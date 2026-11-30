@@ -1,0 +1,5 @@
+[tool.pytest.ini_options]
+addopts = "-m 'not live'"
+markers = [
+    "live: marks tests that call live external services (deselected by default; run with '-m live')",
+]

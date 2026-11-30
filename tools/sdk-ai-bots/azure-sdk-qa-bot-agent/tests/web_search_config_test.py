@@ -55,13 +55,7 @@ def test_create_web_search_tool_passes_allowed_domains() -> None:
     )
 
 
-_RUN_LIVE = os.environ.get("RUN_LIVE_WEB_SEARCH_TESTS") == "1"
-
-
-@pytest.mark.skipif(
-    not _RUN_LIVE,
-    reason="Live Foundry web_search test; set RUN_LIVE_WEB_SEARCH_TESTS=1 to run.",
-)
+@pytest.mark.live
 @pytest.mark.asyncio
 async def test_live_web_search_excludes_sensitive_internal_info_from_queries() -> None:
     """Verify the agent omits credentials and internal URLs from web_search queries."""

@@ -207,7 +207,7 @@ public class ReleasePlanReadinessServiceTests
     [TestCase("Not detected", 24, false)]
     [TestCase("Inconclusive", 23.99, true)]
     [TestCase("Inconclusive", 24, false)]
-    [TestCase("Error", 23.99, true)]
+    [TestCase("Error", 23.99, false)]
     [TestCase("Error", 24, false)]
     public async Task WorkItemCacheLifetimeDependsOnThePersistedResult(string status, double hours, bool reuse)
     {

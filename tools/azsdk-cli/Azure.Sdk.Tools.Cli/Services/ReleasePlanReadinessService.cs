@@ -221,8 +221,9 @@ public sealed class ReleasePlanReadinessService(IDevOpsService devOps, IServiceA
                 item.ValidationEnvironment == environment &&
                 item.CheckedAt >= scopeChangedAt && item.CheckedAt <= now)
                 .MaxBy(item => item.CheckedAt);
-            if (observation is null || observation.Status != ServiceApiReadinessResponse.Passed &&
-                now - observation.CheckedAt >= NonPassedLifetime)
+            if (observation is null || observation.Status == ServiceApiReadinessResponse.Error ||
+                (observation.Status != ServiceApiReadinessResponse.Passed &&
+                now - observation.CheckedAt >= NonPassedLifetime))
             {
                 return false;
             }

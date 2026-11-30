@@ -144,7 +144,9 @@ async def test_handle_chat_logs_metadata_only_without_prompt_or_answer(
     import logging
 
     import server
-    from models import ChatMessage, ChatRequest, ChatResponse, TenantID
+    from config.tenant_config import TenantID
+    from models.chat import ChatRequest, ChatResponse, Message
+    from models.conversation import Role
 
     secret_prompt = "TOP_SECRET_USER_PROMPT_VALUE"
     secret_answer = "TOP_SECRET_BOT_ANSWER_VALUE"
@@ -158,8 +160,8 @@ async def test_handle_chat_logs_metadata_only_without_prompt_or_answer(
     req = ChatRequest(
         tenant_id=TenantID.TYPESPEC_CHANNEL_QA_BOT,
         conversation_id="conv-123",
-        message=ChatMessage(
-            role="user",
+        message=Message(
+            role=Role.User,
             content=secret_prompt,
             user_name="Sensitive Person",
         ),

@@ -6,7 +6,11 @@ from collections.abc import Awaitable, Callable, Iterable, MutableMapping
 
 from agent_framework import FunctionInvocationContext, FunctionMiddleware
 
-from utils.content_sanitization import is_target_private_github_repo, sanitize_text
+from utils.content_sanitization import (
+    is_target_private_github_repo,
+    redact_teams_links,
+    sanitize_text,
+)
 
 
 class ToolInputSanitizationMiddleware(FunctionMiddleware):
@@ -59,7 +63,7 @@ class ToolInputSanitizationMiddleware(FunctionMiddleware):
             and bool(owner.strip())
             and bool(repo.strip())
         )
-        redact_teams_links = is_github_target and not is_target_private_github_repo(
+        strip_teams_links = is_github_target and not is_target_private_github_repo(
             owner, repo
         )
 
@@ -67,8 +71,9 @@ class ToolInputSanitizationMiddleware(FunctionMiddleware):
         for field in self._TEXT_FIELDS:
             val = context.arguments.get(field)
             if isinstance(val, str) and val:
-                context.arguments[field] = sanitize_text(
-                    val, redact_teams_links=redact_teams_links
-                )
+                sanitized = sanitize_text(val)
+                if strip_teams_links:
+                    sanitized = redact_teams_links(sanitized)
+                context.arguments[field] = sanitized
 
         await call_next()

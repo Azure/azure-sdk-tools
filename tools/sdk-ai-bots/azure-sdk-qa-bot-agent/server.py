@@ -250,10 +250,9 @@ async def handle_chat(req: ChatRequest):
         req.tenant_id = TenantID.TYPESPEC_CHANNEL_QA_BOT
     tenant = req.tenant_id.value
     logger.info(
-        "Chat request: tenant=%s, conversation=%s, user=%s, message=%s",
+        "Chat request: tenant=%s, conversation=%s, message=%s",
         tenant,
         req.conversation_id,
-        req.message.user_name or req.message.user_id,
         req.message.content,
     )
     record_chat_request(tenant)

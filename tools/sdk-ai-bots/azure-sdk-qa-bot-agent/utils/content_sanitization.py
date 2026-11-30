@@ -70,33 +70,34 @@ def _presidio() -> tuple[AnalyzerEngine, AnonymizerEngine]:
     return AnalyzerEngine(registry=registry, nlp_engine=_BlankSpacyNlpEngine()), AnonymizerEngine()
 
 
-def sanitize_text(text: str, *, redact_teams_links: bool = False) -> str:
-    """Redact credentials and PII via Presidio, and optionally strip Teams links."""
+def sanitize_text(text: str) -> str:
+    """Redact credentials and PII via Presidio."""
     if not text:
         return text
 
-    updated = text
     analyzer, anonymizer = _presidio()
-    results = analyzer.analyze(text=updated, language="en")
-    if results:
-        anonymizer_results = [
-            AnonymizerRecognizerResult(
-                entity_type=r.entity_type,
-                start=r.start,
-                end=r.end,
-                score=r.score,
-            )
-            for r in results
-        ]
-        updated = anonymizer.anonymize(
-            text=updated,
-            analyzer_results=anonymizer_results,
-        ).text
+    results = analyzer.analyze(text=text, language="en")
+    if not results:
+        return text
 
-    if redact_teams_links:
-        updated = _TEAMS_LINK_RE.sub("n/a (internal Teams thread)", updated)
+    anonymizer_results = [
+        AnonymizerRecognizerResult(
+            entity_type=r.entity_type,
+            start=r.start,
+            end=r.end,
+            score=r.score,
+        )
+        for r in results
+    ]
+    return anonymizer.anonymize(
+        text=text,
+        analyzer_results=anonymizer_results,
+    ).text
 
-    return updated
+
+def redact_teams_links(text: str) -> str:
+    """Replace internal Teams deep links with a non-sensitive placeholder."""
+    return _TEAMS_LINK_RE.sub("n/a (internal Teams thread)", text) if text else text
 
 
 def is_target_private_github_repo(owner: str | None, repo: str | None) -> bool:
@@ -124,14 +125,14 @@ class LogSanitizationFilter(logging.Filter):
                 message = record.getMessage()
             except Exception:
                 message = str(record.msg)
-            record.msg = sanitize_text(message, redact_teams_links=True)
+            record.msg = redact_teams_links(sanitize_text(message))
             record.args = ()
             if record.exc_info and not record.exc_text:
                 record.exc_text = logging.Formatter().formatException(record.exc_info)
             # Clear exc_info after sanitizing exc_text so formatters and exporters cannot read raw exception data.
             record.exc_info = None
             if record.exc_text:
-                record.exc_text = sanitize_text(record.exc_text, redact_teams_links=True)
+                record.exc_text = redact_teams_links(sanitize_text(record.exc_text))
             return True
         finally:
             self._local.active = False

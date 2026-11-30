@@ -1,11 +1,14 @@
-import { spawn } from "node:child_process";
+import { execFile, spawn } from "node:child_process";
 import { createRequire } from "node:module";
+import { promisify } from "node:util";
 import { lstat, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
 import { basename, dirname, extname, join } from "node:path";
 import { parse, stringify } from "yaml";
 import { Logger } from "./log.js";
 
 const require = createRequire(import.meta.url);
+const expectedPnpmVersion: string = require("../package.json").optionalDependencies.pnpm;
+const execFileAsync = promisify(execFile);
 
 export function pnpmEmitterLockPath(manifest: string): string {
   return join(dirname(manifest), `${basename(manifest, extname(manifest))}-pnpm-lock.yaml`);
@@ -105,14 +108,42 @@ export async function pnpmWorkspaceContent(manifest: string, contents?: string):
   return stringify(config);
 }
 
-export async function pnpmCommand(workingDir: string, args: string[]): Promise<void> {
+export function resolvePnpmCli(resolver: NodeRequire = require): string {
   let cli: string;
+  let actualVersion: string;
   try {
-    cli = require.resolve("pnpm/bin/pnpm.mjs");
+    cli = resolver.resolve("pnpm/bin/pnpm.mjs");
+    actualVersion = resolver("pnpm/package.json").version;
   } catch (cause) {
     throw new Error(
       "Emitter pnpm support is unavailable; reinstall tsp-client with optional dependencies on a supported platform",
       { cause },
+    );
+  }
+  if (actualVersion !== expectedPnpmVersion) {
+    throw new Error(
+      `Emitter pnpm requires version ${expectedPnpmVersion}, but resolved version ${actualVersion}; reinstall tsp-client with optional dependencies`,
+    );
+  }
+  return cli;
+}
+
+export async function pnpmCommand(
+  workingDir: string,
+  args: string[],
+  resolver: NodeRequire = require,
+): Promise<void> {
+  const cli = resolvePnpmCli(resolver);
+  let actualVersion: string;
+  try {
+    const result = await execFileAsync(process.execPath, [cli, "--version"], { cwd: workingDir });
+    actualVersion = result.stdout.trim();
+  } catch (cause) {
+    throw new Error("Could not determine the emitter pnpm binary version", { cause });
+  }
+  if (actualVersion !== expectedPnpmVersion) {
+    throw new Error(
+      `Emitter pnpm requires version ${expectedPnpmVersion}, but the binary reports ${actualVersion}; reinstall tsp-client with optional dependencies`,
     );
   }
   await new Promise<void>((resolve, reject) => {

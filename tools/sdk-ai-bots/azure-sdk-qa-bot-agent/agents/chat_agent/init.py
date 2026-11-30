@@ -21,7 +21,8 @@ if _project_root not in sys.path:
 
 # Environment
 load_dotenv(override=False)
-os.environ.setdefault("ENABLE_SENSITIVE_DATA", "true")
+# Opt-in only: keep raw prompt/completion payloads out of OTel traces by default.
+os.environ.setdefault("ENABLE_SENSITIVE_DATA", "false")
 
 from agent_framework import Agent
 from agent_framework import CompactionProvider

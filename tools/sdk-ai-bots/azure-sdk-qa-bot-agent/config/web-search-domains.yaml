@@ -2,7 +2,7 @@
 # Subdomains are automatically included by the Responses API (max 100 entries).
 allowed_domains:
   - typespec.io
-  - github.io
+  - azure.github.io
   - github.com
   - microsoft.com
   - nuget.org

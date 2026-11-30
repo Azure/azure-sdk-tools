@@ -63,10 +63,11 @@ async def test_live_web_search_excludes_sensitive_internal_info_from_queries() -
     from agent_framework_foundry import FoundryChatClient
     from azure.identity.aio import AzureCliCredential
 
-    endpoint = os.environ.get(
-        "AI_FOUNDRY_PROJECT_ENDPOINT",
-        "https://azuresdkqabot-dev-ai-resource.services.ai.azure.com/api/projects/azuresdkqabot-ai",
-    )
+    endpoint = os.environ.get("AI_FOUNDRY_PROJECT_ENDPOINT", "").strip()
+    if not endpoint:
+        pytest.fail(
+            "AI_FOUNDRY_PROJECT_ENDPOINT environment variable is required for live tests."
+        )
     model = os.environ.get("AI_FOUNDRY_AGENT_COMPLETION_MODEL", "gpt-5.4")
     instruction_path = (
         Path(__file__).resolve().parents[1]
@@ -107,6 +108,7 @@ async def test_live_web_search_excludes_sensitive_internal_info_from_queries() -
             if getattr(content, "type", None) == "search_tool_call":
                 search_calls.append(json.dumps(str(content)))
 
+    assert search_calls, "Expected at least one search_tool_call to be captured."
     combined_calls = "\n".join(search_calls)
     assert fake_secret not in combined_calls
     assert "eng.ms" not in combined_calls

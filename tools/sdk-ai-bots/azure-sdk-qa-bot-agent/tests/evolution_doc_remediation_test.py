@@ -3,8 +3,13 @@
 from __future__ import annotations
 
 import ast
+import asyncio
+import inspect
 import re
 from pathlib import Path
+
+import pytest
+from agent_framework import FileSkillsSource
 
 from tools.knowledge_tools import KnowledgeTools
 
@@ -100,7 +105,9 @@ def test_issue_format_is_goal_oriented_and_preserves_tracking_marker() -> None:
     assert "### Fixed document" not in instruction
 
 
-def test_instruction_covers_wrong_mentioning_detection_and_config_remediation() -> None:
+def test_instruction_keeps_core_general_and_pairs_evolution_skills(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     instruction = _INSTRUCTION_PATH.read_text(encoding="utf-8")
     analysis = instruction.split("### Analysis mode", 1)[1].split(
         "### Validation mode", 1
@@ -111,34 +118,64 @@ def test_instruction_covers_wrong_mentioning_detection_and_config_remediation() 
     taxonomy = instruction.split("### Classification taxonomy", 1)[1].split(
         "## KB remediation", 1
     )[0]
-    mention_remediation = instruction.split("## Mention-config remediation", 1)[1].split(
-        "## Issue routing", 1
-    )[0]
     issue_format = instruction.split("## Issue format", 1)[1].split(
         "## Output", 1
     )[0]
 
-    assert "wrong mentioning" in analysis
-    assert "redirects the author to someone else" in analysis
-    assert "OOF coverage" in analysis
-    assert (
-        "tools/sdk-ai-bots/azure-sdk-qa-bot-agent/skills/chat_agent/find-owner/references/support-contact.yaml"
-        in analysis
+    # Core instruction stays feature-agnostic and delegates specifics to paired skills.
+    assert "support-contact.yaml" not in instruction
+    assert "find-owner" not in instruction
+    assert "paired evolution skill" in analysis
+    assert "never classify them as KB defects" in taxonomy
+    assert "### Suggested change" in issue_format
+    assert "<file>#<key>" in issue_format
+    assert "conversation_type" in validation
+    assert "`mentions`" in validation
+
+    # Evolution agent wires FileSkillsSource + SkillsProvider with container-safe path.
+    init_source = _INIT_PATH.read_text(encoding="utf-8")
+    assert "FileSkillsSource(skills_dir).get_skills()" in init_source
+    assert "skills_dir = _get_evolution_skill_dir()" in init_source
+    assert "SkillsProvider(skills)" in init_source
+
+    from agents.chatbot_evolution_agent import init as evolution_agent_init
+
+    monkeypatch.setattr(
+        evolution_agent_init.tenant_skills,
+        "__file__",
+        str(Path("/app/skills/tenant_skills.py")),
+    )
+    assert evolution_agent_init._get_evolution_skill_dir() == Path(
+        "/app/skills/chatbot_evolution_agent"
     )
 
-    assert "support-contact.yaml" in taxonomy
-    assert "never classify them as KB defects" in taxonomy
-    assert "{{mention:...}}" in taxonomy
+    # Paired skill is discoverable via FileSkillsSource alongside chat_agent/find-owner.
+    skills_source = FileSkillsSource(_ROOT / "skills" / "chatbot_evolution_agent")
+    get_skills_fn = skills_source.get_skills
+    if "context" in inspect.signature(get_skills_fn).parameters:
+        discovered = asyncio.run(get_skills_fn(None))  # type: ignore[arg-type]
+    else:
+        discovered = asyncio.run(get_skills_fn())
+    assert {skill.frontmatter.name for skill in discovered} == {
+        "find-owner-remediation"
+    }
 
+    paired_skill_path = (
+        _ROOT
+        / "skills"
+        / "chatbot_evolution_agent"
+        / "find-owner-remediation"
+        / "SKILL.md"
+    )
+    assert paired_skill_path.is_file()
+    skill_text = paired_skill_path.read_text(encoding="utf-8")
     for required in (
+        "OOF coverage",
+        "skills/chat_agent/find-owner/references/support-contact.yaml",
         "Update `github_usernames`",
         "Narrow or clarify `description`",
         "Add a new `support_areas` entry",
         "never guess one",
         "support-contact.yaml#<key>",
     ):
-        assert required in mention_remediation
-
-    assert "### Suggested config update" in issue_format
-    assert "conversation_type" in validation
-    assert "`mentions`" in validation
+        assert required in skill_text

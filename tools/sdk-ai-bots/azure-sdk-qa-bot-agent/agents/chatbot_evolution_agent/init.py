@@ -30,11 +30,14 @@ os.environ.setdefault("ENABLE_SENSITIVE_DATA", "true")
 
 from agent_framework import Agent
 from agent_framework import CompactionProvider
+from agent_framework import FileSkillsSource
+from agent_framework import SkillsProvider
 from agent_framework import ToolResultCompactionStrategy
 from agent_framework_foundry_hosting import ResponsesHostServer
 
 import config.app_config as app_config
 from config.app_config import get as cfg
+from skills import tenant_skills
 from tools.chatagent_tools import ChatAgentTools
 from tools.conversation_tools import ConversationTools
 from tools.ado_mcp_tools import create_ado_issue, create_evolution_ado_mcp_tool
@@ -63,6 +66,10 @@ logger = logging.getLogger(__name__)
 MAX_TOOL_CALLS_PER_TURN = 40
 # Reserve a tool-free iteration for the final structured response.
 MAX_TOOL_CALL_ITERATIONS = MAX_TOOL_CALLS_PER_TURN + 1
+
+
+def _get_evolution_skill_dir() -> Path:
+    return Path(tenant_skills.__file__).parent / "chatbot_evolution_agent"
 
 
 def _load_instructions(file_path: Path) -> str:
@@ -151,11 +158,23 @@ async def main() -> None:
             "create_evolution_ado_mcp_tool failed to initialize, skipped"
         )
 
+    # Paired evolution skills for modular chatbot features.
+    skills_dir = _get_evolution_skill_dir()
+    skills = (
+        await FileSkillsSource(skills_dir).get_skills()
+        if skills_dir.exists()
+        else []
+    )
+
     # Compaction provider — compact history before and after each turn.
     compaction_provider = CompactionProvider(
         before_strategy=ToolResultCompactionStrategy(keep_last_tool_call_groups=2),
         after_strategy=ToolResultCompactionStrategy(keep_last_tool_call_groups=1),
     )
+
+    context_providers: list = [compaction_provider]
+    if skills:
+        context_providers.insert(0, SkillsProvider(skills))
 
     reasoning_effort = cfg("AI_FOUNDRY_AGENT_REASONING_EFFORT")
     agent = Agent(
@@ -164,7 +183,7 @@ async def main() -> None:
         id=agent_id,
         instructions=instructions,
         tools=tools,
-        context_providers=[compaction_provider],
+        context_providers=context_providers,
         middleware=[ToolOutputSecurityMiddleware()],
         default_options={
             "reasoning": {"effort": reasoning_effort},

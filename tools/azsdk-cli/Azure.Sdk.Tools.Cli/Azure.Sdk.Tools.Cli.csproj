@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
@@ -8,8 +8,7 @@
     <IsPackable>true</IsPackable>
     <IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
     <ToolCommandName>azsdk</ToolCommandName>
-    <!-- CS8002: GitHub.Copilot.SDK is not strong-named (preview package) -->
-    <NoWarn>ASP0000;CS8603;CS8618;CS8625;CS8604;CS8002</NoWarn>
+    <NoWarn>ASP0000;CS8603;CS8618;CS8625;CS8604</NoWarn>
     <WarningsAsErrors>CA2254</WarningsAsErrors>
     <EnforceCodeStyleInBuild>true</EnforceCodeStyleInBuild>
     <AssemblyName>azsdk</AssemblyName>
@@ -24,7 +23,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="GitHub.Copilot.SDK" Version="1.0.8" />
+    <PackageReference Include="Microsoft.Copilot.SDK" Version="2.0.1" />
     <PackageReference Include="Azure.Monitor.OpenTelemetry.Exporter" Version="1.5.0" />
     <PackageReference Include="MessagePack" Version="3.1.8" />
     <PackageReference Include="Microsoft.Bcl.Memory" Version="10.0.10" />
@@ -90,28 +89,9 @@
   </Target>
   <!-- END Exclude asp net configs from release archives -->
 
-  <!-- The default auto-bundling breaks CI due to networking/compliance constraints -->
-  <!-- See https://github.com/github/copilot-sdk/pull/494 -->
+  <!-- CI installs Copilot CLI separately due to networking/compliance constraints. -->
   <PropertyGroup Condition="'$(TF_BUILD)' == 'True'">
     <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
   </PropertyGroup>
-
-  <!-- On managed devices where npmjs.org is blocked (e.g. 1ES policy), redirect
-       the Copilot CLI download to whatever registry npm is configured to use.
-       NPM_CONFIG_REGISTRY env var takes priority; if not set, we read from npm config. -->
-  <PropertyGroup Condition="'$(NPM_CONFIG_REGISTRY)' != ''">
-    <CopilotNpmRegistryUrl>$(NPM_CONFIG_REGISTRY)</CopilotNpmRegistryUrl>
-  </PropertyGroup>
-
-  <Target Name="_GetNpmRegistryUrl" BeforeTargets="_DownloadCopilotCli"
-          Condition="'$(CopilotNpmRegistryUrl)' == '' And '$(CopilotSkipCliDownload)' != 'true' And '$(TF_BUILD)' != 'True'">
-    <Exec Command="npm config get registry" ConsoleToMSBuild="true" StandardOutputImportance="low" IgnoreExitCode="true" EchoOff="true">
-      <Output TaskParameter="ConsoleOutput" PropertyName="_NpmConfigRegistry" />
-      <Output TaskParameter="ExitCode" PropertyName="_NpmExitCode" />
-    </Exec>
-    <PropertyGroup Condition="'$(_NpmExitCode)' == '0' And '$(_NpmConfigRegistry)' != '' And !$(_NpmConfigRegistry.Contains('registry.npmjs.org'))">
-      <CopilotNpmRegistryUrl>$(_NpmConfigRegistry.Trim())</CopilotNpmRegistryUrl>
-    </PropertyGroup>
-  </Target>
 
 </Project>

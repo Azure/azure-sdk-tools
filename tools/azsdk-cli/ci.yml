@@ -34,19 +34,24 @@ extends:
     # Force-create git tags/releases to work around the CFSClean network isolation
     # policy bypass for this pipeline. Tracked by https://github.com/Azure/azure-sdk-tools/issues/16602
     ForceCreate: true
-    # GitHub.Copilot.SDK dependency is not strong name signed. Skip validation in order to sign azsdk cli.
-    RequireStrongNames: false
-    # Install copilot-cli separately from the copilot agent sdk.
-    # We skip the auto-bundling due to network/compliance restrictions
+    # Install the CLI version pinned by Microsoft.Copilot.SDK; CI disables auto-bundling.
     TestPreSteps:
       - task: NodeTool@0
         inputs:
           versionSpec: '24.x'
         displayName: Install Node.js
-      - script: |
-          npm install --global @github/copilot@1.0.5  --registry https://pkgs.dev.azure.com/azure-sdk/public/_packaging/azure-sdk-tools/npm/registry/
-          copilot --version
+      - template: /eng/common/pipelines/templates/steps/create-authenticated-npmrc.yml
+        parameters:
+          npmrcPath: $(Agent.TempDirectory)/azsdk-copilot.npmrc
+          registryUrl: https://pkgs.dev.azure.com/azure-sdk/public/_packaging/azure-sdk-tools/npm/registry/
+      - task: PowerShell@2
         displayName: Install Copilot CLI
+        inputs:
+          pwsh: true
+          filePath: tools/azsdk-cli/install-copilot-cli.ps1
+          arguments: -Version '1.0.114'
+        env:
+          NPM_CONFIG_USERCONFIG: $(resolvedNpmrcPath)
     StandaloneExeMatrix:
       - rid: linux-x64
         framework: net8.0

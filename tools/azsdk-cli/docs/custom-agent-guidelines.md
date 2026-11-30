@@ -11,6 +11,8 @@ There are two distinct types of agents used in the Azure SDK tools:
 | **Copilot SDK Agents** | `CopilotAgents/` in azsdk-cli | Programmatic agents embedded in CLI tools | GitHub Copilot CLI |
 | **Custom Agents** | `.github/agents/*.agent.md` | User-facing interactive agents in VS Code | GitHub Copilot |
 
+`azsdk` uses Microsoft Copilot SDK v2 and starts the Copilot runtime as a subprocess. If the build skips bundling (`-p:CopilotSkipCliDownload=true`), install a GitHub Copilot CLI that supports SDK protocol v4 (CI uses 1.0.114). Set `AZSDK_COPILOT_CLI_PATH` or `COPILOT_CLI_PATH` to the executable. To mirror the SDK's build-time runtime download, set `COPILOT_CLI_DOWNLOAD_BASE_URL` to a mirror of the Copilot CLI release assets.
+
 ## When to Use Each Type
 
 ### Decision Flowchart

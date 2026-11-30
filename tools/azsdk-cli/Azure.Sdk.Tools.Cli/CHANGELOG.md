@@ -16,6 +16,8 @@
 
 ### Other Changes
 
+- Migrated to `Microsoft.Copilot.SDK` 2.0.1. When using an external GitHub Copilot CLI, use a version that supports Copilot SDK protocol v4, such as 1.0.114.
+
 ## 0.6.58 (2026-11-10)
 
 ### Features Added

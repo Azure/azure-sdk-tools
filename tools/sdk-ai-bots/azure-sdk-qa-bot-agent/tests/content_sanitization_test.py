@@ -19,7 +19,7 @@ from middleware.tool_input_sanitization import ToolInputSanitizationMiddleware
 from utils.content_sanitization import (
     LogSanitizationFilter,
     install_log_sanitization,
-    is_public_github_repo,
+    is_target_private_github_repo,
     sanitize_text,
 )
 
@@ -36,7 +36,7 @@ def _make_context(tool_name: str, arguments: dict, session=None):
 def test_sanitize_text_redacts_secrets_and_ignores_trace_ids():
     out_secret = sanitize_text(
         "token = 'ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD'",
-        is_public_target=True,
+        redact_teams_links=True,
     )
     assert "ghp_" not in out_secret
     assert "1234567890abcdefghijklmnopqrstuvwxyzABCD" not in out_secret
@@ -44,10 +44,20 @@ def test_sanitize_text_redacts_secrets_and_ignores_trace_ids():
 
     out_sas = sanitize_text(
         "https://acct.blob.core.windows.net/c/b?sv=2023-01-01&sig=AbCdEfGhIjKlMnOpQrStUvWxYz012345",
-        is_public_target=True,
+        redact_teams_links=True,
     )
     assert "AbCdEfGhIjKlMnOpQrStUvWxYz012345" not in out_sas
     assert "<CREDENTIAL_OR_SECRET>" in out_sas
+
+    conn_str = (
+        "Endpoint=sb://mybus.servicebus.windows.net/;"
+        "SharedAccessKeyName=RootManageSharedAccessKey;"
+        "SharedAccessKey=AbCdEfGhIjKlMnOpQrStUvWxYz0123456789ABCDEF="
+    )
+    out_conn = sanitize_text(conn_str, redact_teams_links=True)
+    assert "AbCdEfGhIjKlMnOpQrStUvWxYz0123456789ABCDEF=" not in out_conn
+    assert "<CREDENTIAL_OR_SECRET>" in out_conn
+    assert "Endpoint=sb://mybus.servicebus.windows.net/" in out_conn
 
     pem_full = (
         "key:\n"
@@ -57,14 +67,14 @@ def test_sanitize_text_redacts_secrets_and_ignores_trace_ids():
         "-----END RSA PRIVATE KEY-----\n"
         "after"
     )
-    out_pem = sanitize_text(pem_full, is_public_target=True)
+    out_pem = sanitize_text(pem_full, redact_teams_links=True)
     assert "someSecretKeyBodyLine1" not in out_pem
     assert "END RSA PRIVATE KEY" not in out_pem
     assert "<CREDENTIAL_OR_SECRET>" in out_pem
     assert "after" in out_pem
 
     pem_truncated = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw"
-    out_trunc = sanitize_text(pem_truncated, is_public_target=True)
+    out_trunc = sanitize_text(pem_truncated, redact_teams_links=True)
     assert "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw" not in out_trunc
     assert "<CREDENTIAL_OR_SECRET>" in out_trunc
 
@@ -73,7 +83,7 @@ def test_sanitize_text_redacts_secrets_and_ignores_trace_ids():
         "**Trace ID:** af58ea288fe9139d441ced9646bc73b2\n"
         "**Source:** https://github.com/Azure/azure-sdk-for-net/blob/main/doc/dev/SDKBreakingChanges.md"
     )
-    assert sanitize_text(clean, is_public_target=True) == clean
+    assert sanitize_text(clean, redact_teams_links=True) == clean
 
 
 def test_sanitize_text_redacts_public_vs_private_targets():
@@ -84,20 +94,20 @@ def test_sanitize_text_redacts_public_vs_private_targets():
     )
     body = f"User alice@microsoft.com asked a question.\nSee {teams_url}"
 
-    public_text = sanitize_text(body, is_public_target=True)
+    public_text = sanitize_text(body, redact_teams_links=True)
     assert "alice@microsoft.com" not in public_text
     assert "<EMAIL_ADDRESS>" in public_text
     assert "teams.microsoft.com" not in public_text
     assert "n/a (internal Teams thread)" in public_text
 
-    private_text = sanitize_text(body, is_public_target=False)
+    private_text = sanitize_text(body, redact_teams_links=False)
     assert "alice@microsoft.com" not in private_text
     assert "teams.microsoft.com" in private_text
 
 
 def test_repo_visibility_helper():
-    assert is_public_github_repo("Azure", "azure-sdk-pr") is False
-    assert is_public_github_repo("Azure", "azure-sdk-for-net") is True
+    assert is_target_private_github_repo("Azure", "azure-sdk-pr") is True
+    assert is_target_private_github_repo("Azure", "azure-sdk-for-net") is False
 
 
 @pytest.mark.asyncio
@@ -228,4 +238,19 @@ def test_log_sanitization_filter_redacts_logger_records():
     assert "ghp_" not in exc_output
     assert "<EMAIL_ADDRESS>" in exc_output
     assert "<CREDENTIAL_OR_SECRET>" in exc_output
+
+
+def test_server_configure_logging_after_uvicorn_config_preserves_sanitization():
+    import logging
+    import uvicorn
+    import server
+
+    config = uvicorn.Config(server.app, host="127.0.0.1", port=0)
+    assert config is not None
+    server._configure_logging()
+
+    for name in ("uvicorn", "uvicorn.error", "uvicorn.access"):
+        uv_logger = logging.getLogger(name)
+        for handler in uv_logger.handlers:
+            assert any(isinstance(f, LogSanitizationFilter) for f in handler.filters)
 

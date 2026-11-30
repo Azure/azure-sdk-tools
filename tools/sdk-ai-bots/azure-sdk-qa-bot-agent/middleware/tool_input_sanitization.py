@@ -6,7 +6,7 @@ from collections.abc import Awaitable, Callable, Iterable, MutableMapping
 
 from agent_framework import FunctionInvocationContext, FunctionMiddleware
 
-from utils.content_sanitization import is_public_github_repo, sanitize_text
+from utils.content_sanitization import is_target_private_github_repo, sanitize_text
 
 
 class ToolInputSanitizationMiddleware(FunctionMiddleware):
@@ -52,10 +52,15 @@ class ToolInputSanitizationMiddleware(FunctionMiddleware):
             and "/" in context.arguments["repository"]
         ):
             owner, repo = context.arguments["repository"].split("/", 1)
-        is_public = (
-            is_public_github_repo(owner, repo)
-            if isinstance(owner, str) and isinstance(repo, str) and owner and repo
-            else False
+        # Strip Teams links for GitHub targets outside the private allowlist; ADO tools have no owner/repo and keep them.
+        is_github_target = (
+            isinstance(owner, str)
+            and isinstance(repo, str)
+            and bool(owner.strip())
+            and bool(repo.strip())
+        )
+        redact_teams_links = is_github_target and not is_target_private_github_repo(
+            owner, repo
         )
 
         # Mutate arguments in-place so the downstream tool receives sanitized text.
@@ -63,7 +68,7 @@ class ToolInputSanitizationMiddleware(FunctionMiddleware):
             val = context.arguments.get(field)
             if isinstance(val, str) and val:
                 context.arguments[field] = sanitize_text(
-                    val, is_public_target=is_public
+                    val, redact_teams_links=redact_teams_links
                 )
 
         await call_next()

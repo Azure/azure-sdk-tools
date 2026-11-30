@@ -386,4 +386,7 @@ async def _update_thread_memory(message: ConversationMessage) -> None:
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8089)
+    # Configure uvicorn logging first so _configure_logging() wraps its handlers too.
+    config = uvicorn.Config(app, host="0.0.0.0", port=8089)
+    _configure_logging()
+    uvicorn.Server(config).run()

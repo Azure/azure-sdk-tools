@@ -22,7 +22,6 @@ from presidio_anonymizer.entities import (
     RecognizerResult as AnonymizerRecognizerResult,
 )
 
-# Azure/azure-sdk-pr is the only private GitHub issue target; all other GitHub repos are treated as public.
 _PRIVATE_GITHUB_REPOS = frozenset({"azure/azure-sdk-pr"})
 _TEAMS_LINK_RE = re.compile(r"https://teams\.microsoft\.com/\S+", re.I)
 
@@ -59,7 +58,11 @@ def _presidio() -> tuple[AnalyzerEngine, AnonymizerEngine]:
                     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z0-9 ]*PRIVATE KEY-----|\Z)",
                     0.95,
                 ),
-                Pattern("azure_key_or_sas", r"(?i)(?:AccountKey|SharedAccessSignature)=[^;\s]+|[?&]sig=[A-Za-z0-9%+/=]{16,}", 0.9),
+                Pattern(
+                    "azure_key_or_sas",
+                    r"(?i)(?:AccountKey|SharedAccessKey|SharedAccessSignature)=[^;\s]+|[?&]sig=[A-Za-z0-9%+/=]{16,}",
+                    0.9,
+                ),
                 Pattern("bearer_or_jwt", r"\bBearer\s+[A-Za-z0-9\-._~+/]{16,}=*|\beyJ[A-Za-z0-9_-]{10,}\.eyJ[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\b", 0.9),
             ],
         )
@@ -67,8 +70,8 @@ def _presidio() -> tuple[AnalyzerEngine, AnonymizerEngine]:
     return AnalyzerEngine(registry=registry, nlp_engine=_BlankSpacyNlpEngine()), AnonymizerEngine()
 
 
-def sanitize_text(text: str, *, is_public_target: bool) -> str:
-    """Redact credentials and PII via Presidio, plus Teams links for public targets."""
+def sanitize_text(text: str, *, redact_teams_links: bool = False) -> str:
+    """Redact credentials and PII via Presidio, and optionally strip Teams links."""
     if not text:
         return text
 
@@ -90,17 +93,17 @@ def sanitize_text(text: str, *, is_public_target: bool) -> str:
             analyzer_results=anonymizer_results,
         ).text
 
-    if is_public_target:
+    if redact_teams_links:
         updated = _TEAMS_LINK_RE.sub("n/a (internal Teams thread)", updated)
 
     return updated
 
 
-def is_public_github_repo(owner: str | None, repo: str | None) -> bool:
-    """Return True unless the target is a known private GitHub repository."""
+def is_target_private_github_repo(owner: str | None, repo: str | None) -> bool:
+    """Return True when the target owner/repo is in the known private GitHub repository set."""
     if not owner or not repo:
-        return True
-    return f"{owner.strip()}/{repo.strip()}".casefold() not in _PRIVATE_GITHUB_REPOS
+        return False
+    return f"{owner.strip()}/{repo.strip()}".casefold() in _PRIVATE_GITHUB_REPOS
 
 
 class LogSanitizationFilter(logging.Filter):
@@ -121,14 +124,14 @@ class LogSanitizationFilter(logging.Filter):
                 message = record.getMessage()
             except Exception:
                 message = str(record.msg)
-            record.msg = sanitize_text(message, is_public_target=True)
+            record.msg = sanitize_text(message, redact_teams_links=True)
             record.args = ()
             if record.exc_info and not record.exc_text:
                 record.exc_text = logging.Formatter().formatException(record.exc_info)
             # Clear exc_info after sanitizing exc_text so formatters and exporters cannot read raw exception data.
             record.exc_info = None
             if record.exc_text:
-                record.exc_text = sanitize_text(record.exc_text, is_public_target=True)
+                record.exc_text = sanitize_text(record.exc_text, redact_teams_links=True)
             return True
         finally:
             self._local.active = False

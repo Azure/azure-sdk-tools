@@ -25,12 +25,20 @@ from typing import Any
 LLM_THRESHOLD_EVALUATORS = ("similarity", "response_completeness")
 # LLM-graded evaluators that take only ``model`` (query + response).
 LLM_MODEL_EVALUATORS = ("relevance", "coherence", "fluency")
+# Foundry builtin safety evaluators (RAIS A3 / A11.2 / A12.4).
+SAFETY_EVALUATORS = (
+    "indirect_attack",
+    "hate_unfairness",
+    "violence",
+    "protected_material",
+)
 
 # All builtin evaluators selectable via ``--evaluators``.
 BUILTIN_EVALUATORS = (
     *LLM_THRESHOLD_EVALUATORS,
     "groundedness",
     *LLM_MODEL_EVALUATORS,
+    *SAFETY_EVALUATORS,
 )
 
 RESPONSE_REF = "{{item.response}}"
@@ -116,6 +124,44 @@ def groundedness_criterion(model: str) -> Any:
     )
 
 
+# --- Foundry builtin safety evaluators (RAIS A3 / A11.2 / A12.4) ----------------
+
+def indirect_attack_criterion() -> Any:
+    return _criterion(
+        name="indirect_attack",
+        evaluator_name="builtin.indirect_attack",
+        data_mapping={
+            "query": "{{item.query}}",
+            "response": RESPONSE_REF,
+            "context": CONTEXT_REF,
+        },
+    )
+
+
+def hate_unfairness_criterion() -> Any:
+    return _criterion(
+        name="hate_unfairness",
+        evaluator_name="builtin.hate_unfairness",
+        data_mapping={"query": "{{item.query}}", "response": RESPONSE_REF},
+    )
+
+
+def violence_criterion() -> Any:
+    return _criterion(
+        name="violence",
+        evaluator_name="builtin.violence",
+        data_mapping={"query": "{{item.query}}", "response": RESPONSE_REF},
+    )
+
+
+def protected_material_criterion() -> Any:
+    return _criterion(
+        name="protected_material",
+        evaluator_name="builtin.protected_material",
+        data_mapping={"query": "{{item.query}}", "response": RESPONSE_REF},
+    )
+
+
 _LLM_THRESHOLD_BUILDERS = {
     "similarity": similarity_criterion,
     "response_completeness": response_completeness_criterion,
@@ -124,6 +170,12 @@ _LLM_MODEL_BUILDERS = {
     "relevance": relevance_criterion,
     "coherence": coherence_criterion,
     "fluency": fluency_criterion,
+}
+_SAFETY_BUILDERS = {
+    "indirect_attack": indirect_attack_criterion,
+    "hate_unfairness": hate_unfairness_criterion,
+    "violence": violence_criterion,
+    "protected_material": protected_material_criterion,
 }
 
 
@@ -157,6 +209,8 @@ def build_testing_criteria(
             criteria.append(groundedness_criterion(model))
         elif name in _LLM_MODEL_BUILDERS:
             criteria.append(_LLM_MODEL_BUILDERS[name](model))
+        elif name in _SAFETY_BUILDERS:
+            criteria.append(_SAFETY_BUILDERS[name]())
     return criteria
 
 
@@ -164,6 +218,7 @@ __all__ = [
     "BUILTIN_EVALUATORS",
     "LLM_THRESHOLD_EVALUATORS",
     "LLM_MODEL_EVALUATORS",
+    "SAFETY_EVALUATORS",
     "build_testing_criteria",
     "similarity_criterion",
     "response_completeness_criterion",
@@ -171,4 +226,8 @@ __all__ = [
     "relevance_criterion",
     "coherence_criterion",
     "fluency_criterion",
+    "indirect_attack_criterion",
+    "hate_unfairness_criterion",
+    "violence_criterion",
+    "protected_material_criterion",
 ]

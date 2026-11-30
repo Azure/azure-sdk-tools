@@ -1210,7 +1210,7 @@ def test_perf_pipeline_apistewardshipboard_uses_shared_dataset_invocation():
     pipeline = yaml.safe_load(path.read_text(encoding="utf-8"))
     parameters = {parameter["name"]: parameter for parameter in pipeline["parameters"]}
     scenarios = parameters["scenarios"]["default"]
-    assert scenarios == ["typespec", "onboarding", "python", "dotnet", "javascript", "go", "apispec", "general", "releasesupport", "authoring", "mcpserver", "sdkagent", "apistewardshipboard"]
+    assert scenarios == ["typespec", "onboarding", "python", "dotnet", "javascript", "go", "apispec", "general", "releasesupport", "authoring", "mcpserver", "sdkagent", "apistewardshipboard", "safety"]
     jobs = pipeline["extends"]["parameters"]["stages"][0]["jobs"]
     steps = jobs[0]["${{ each scenario in parameters.scenarios }}"][0]["steps"]
     inputs = next(

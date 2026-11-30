@@ -29,6 +29,7 @@ parameters:
       - mcpserver
       - sdkagent
       - apistewardshipboard
+      - safety
   - name: maxConcurrency
     type: number
     default: 2

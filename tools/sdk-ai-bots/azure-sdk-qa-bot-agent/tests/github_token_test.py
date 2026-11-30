@@ -45,6 +45,16 @@ async def test_acquire_token_selects_installation(
 
 @pytest.mark.asyncio
 async def test_static_token_retains_precedence(monkeypatch) -> None:
+    for hosted_var in (
+        "ENVIRONMENT",
+        "BOT_ENV",
+        "WEBSITE_SITE_NAME",
+        "TF_BUILD",
+        "SYSTEM_TEAMFOUNDATIONCOLLECTIONURI",
+        "FOUNDRY_AGENT_NAME",
+        "AGENT_SERVER_PORT",
+    ):
+        monkeypatch.delenv(hosted_var, raising=False)
     monkeypatch.setenv("GITHUB_TOKEN", "static-token")
     with patch.object(github, "_get_github_app_token", new=AsyncMock()) as mint:
         assert await github._get_github_token("Microsoft") == ("static-token", None)

@@ -62,8 +62,6 @@ extends:
               - checkout: self
                 displayName: 'Checkout repository'
 
-              - template: /eng/common/pipelines/templates/steps/login-to-github.yml
-
               - task: PipAuthenticate@1
                 displayName: 'Authenticate pip to Azure Artifacts'
                 inputs:
@@ -73,6 +71,7 @@ extends:
                 displayName: 'Run Feedback Job Scan'
                 inputs:
                   azureSubscription: $(SERVICE_CONNECTION)
+                  addSpnToEnvironment: true
                   scriptType: bash
                   scriptLocation: inlineScript
                   workingDirectory: $(workingDirectory)
@@ -83,6 +82,11 @@ extends:
                     export AZURE_CORE_WELCOME_MESSAGE=false
                     az version > /dev/null 2>&1 || true
                     az config set core.welcome_message=false 2>/dev/null || true
+
+                    # Export SPN variables deterministically so AzurePipelinesCredential
+                    # activates without probing the 1ES pool VM managed identity.
+                    export AZURESUBSCRIPTION_CLIENT_ID="${AZURESUBSCRIPTION_CLIENT_ID:-${servicePrincipalId:-}}"
+                    export AZURESUBSCRIPTION_TENANT_ID="${AZURESUBSCRIPTION_TENANT_ID:-${tenantId:-}}"
 
                     python -m pip install --upgrade pip
                     python -m pip install keyring artifacts-keyring --retries 5 --timeout 60
@@ -109,7 +113,8 @@ extends:
 
                     python scripts/run_feedback_jobs.py "${JOB_ARGS[@]}"
                 env:
+                  ENVIRONMENT: 'production'
                   AZURE_CORE_WELCOME_MESSAGE: 'false'
                   AZURE_APPCONFIG_ENDPOINT: $(AZURE_APPCONFIG_ENDPOINT)
-                  GITHUB_TOKEN: $(GH_TOKEN)
+                  AZURESUBSCRIPTION_SERVICE_CONNECTION_ID: $(AZURESUBSCRIPTION_SERVICE_CONNECTION_ID)
                   SYSTEM_ACCESSTOKEN: $(System.AccessToken)

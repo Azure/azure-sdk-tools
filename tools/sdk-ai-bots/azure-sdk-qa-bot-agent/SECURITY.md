@@ -133,7 +133,13 @@ The attached policy defines the enabled risk checks, the input/output and suppor
 
 ### C8 — Authentication and secrets
 
-In [GitHub App mode](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/github_mcp_tools.py), the signing key stays in Key Vault. A Key Vault signing operation creates the authentication JWT without exporting the key. The app uses short-lived installation tokens to access GitHub and refreshes them as needed.
+In [GitHub App mode](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/github_mcp_tools.py), the signing key stays in Key Vault. A Key Vault signing operation creates the authentication JWT without exporting the key. The app uses short-lived installation tokens to access GitHub and refreshes them as needed. Static `GITHUB_TOKEN` overrides are rejected in production and hosted/CI runtimes.
+
+Additional runtime secret isolation controls:
+
+- [utils/runtime_env.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/utils/runtime_env.py) scrubs `SSH_PRIVATE_KEY` (and `GITHUB_TOKEN` on App Service) from `server.py` at startup so the backend web server cannot read Knowledge Sync SSH credentials; [server-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/server-cd.yml) also supports targeting an isolated `KNOWLEDGE_SYNC_APP_NAME` host.
+- [tools/ado_mcp_tools.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/ado_mcp_tools.py) passes an explicit minimal environment allowlist (`_build_ado_mcp_env`) instead of `{**os.environ}` when spawning the `@azure-devops/mcp` `npx` subprocess.
+- [pipelines/feedback-job.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/feedback-job.yml) sets `addSpnToEnvironment: true` with `AZURESUBSCRIPTION_*` variables so `AzurePipelinesCredential` activates deterministically without probing the pool VM managed identity, and no longer injects static `GITHUB_TOKEN`.
 
 ## 6. References
 

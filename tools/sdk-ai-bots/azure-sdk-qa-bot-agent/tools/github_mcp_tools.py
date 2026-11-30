@@ -48,6 +48,16 @@ _GITHUB_API = "https://api.github.com"
 _GITHUB_MCP_URL = "https://api.githubcopilot.com/mcp/"
 _DEFAULT_INSTALLATION_OWNER = "Azure"
 _GITHUB_TOKEN_ENV = "GITHUB_TOKEN"
+_GITHUB_ALLOW_STATIC_TOKEN_ENV = "GITHUB_ALLOW_STATIC_TOKEN"
+_PRODUCTION_ENV_NAMES = frozenset({"prod", "production"})
+_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
+_HOSTED_RUNTIME_ENV_VARS = (
+    "WEBSITE_SITE_NAME",
+    "TF_BUILD",
+    "SYSTEM_TEAMFOUNDATIONCOLLECTIONURI",
+    "FOUNDRY_AGENT_NAME",
+    "AGENT_SERVER_PORT",
+)
 # Refresh the token 5 minutes before it expires.
 _TOKEN_REFRESH_BUFFER_SECS = 5 * 60
 # Toolsets exposed by the GitHub MCP server (shared by every agent).
@@ -410,6 +420,36 @@ async def _get_github_app_token(
     return await _acquire_github_app_token(installation_owner)
 
 
+def _is_production_runtime() -> bool:
+    """Return True when explicitly running in a production environment."""
+    for key in ("ENVIRONMENT", "BOT_ENV"):
+        value = (os.environ.get(key) or "").strip().lower()
+        if value in _PRODUCTION_ENV_NAMES:
+            return True
+    return False
+
+
+def _is_hosted_or_ci_runtime() -> bool:
+    """Return True when running on App Service, Foundry, or Azure Pipelines."""
+    return any((os.environ.get(var) or "").strip() for var in _HOSTED_RUNTIME_ENV_VARS)
+
+
+def _static_token_is_allowed() -> bool:
+    """Return True only when static ``GITHUB_TOKEN`` fallback is permitted.
+
+    Static ``GITHUB_TOKEN`` is never allowed in production environments. In
+    hosted or CI runtimes it is rejected unless ``GITHUB_ALLOW_STATIC_TOKEN``
+    is explicitly opted in for non-production debugging. Local development
+    retains static ``GITHUB_TOKEN`` convenience.
+    """
+    if _is_production_runtime():
+        return False
+    if _is_hosted_or_ci_runtime():
+        opt_in = (os.environ.get(_GITHUB_ALLOW_STATIC_TOKEN_ENV) or "").strip().lower()
+        return opt_in in _TRUTHY_VALUES
+    return True
+
+
 async def _get_github_token(
     installation_owner: str | None = None,
 ) -> tuple[str, datetime | None]:
@@ -417,11 +457,16 @@ async def _get_github_token(
 
     Returns:
         (token, expires_at)
-        - static `GITHUB_TOKEN` mode => `expires_at` is None
+        - static `GITHUB_TOKEN` mode (local dev only) => `expires_at` is None
         - GitHub App mode => `expires_at` is token expiry UTC time
     """
     static_token = (os.environ.get(_GITHUB_TOKEN_ENV) or "").strip()
     if static_token:
+        if not _static_token_is_allowed():
+            raise RuntimeError(
+                "Static GITHUB_TOKEN is prohibited in production/hosted runtimes. "
+                "Remove GITHUB_TOKEN and use Key Vault GitHub App credentials instead."
+            )
         return static_token, None
 
     token, expires_at = await _get_github_app_token(installation_owner)

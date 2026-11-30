@@ -4,11 +4,11 @@
 # The azure-sdk-automation app queues this pipeline from main when an SDK PR gets
 # the `service-api-version-check-requested` label, passing the PR URL and the
 # Azure service connection to use for ARM and release-plan access.
-# The pipeline builds the azsdk CLI from this repository, reads the SDK PR
-# through the GitHub API, saves the result to the release plan, posts one result
-# comment, and adds `service-api-version-check-passed` only when the result is
-# Passed. It never checks out or runs code from the SDK PR, and it does not
-# poll, block merging, or merge.
+# The pipeline installs the released azsdk CLI through the shared template,
+# reads the SDK PR through the GitHub API, saves the result to the release plan,
+# posts one result comment, and adds `service-api-version-check-passed` only when
+# the result is Passed. It never checks out or runs code from the SDK PR, and it
+# does not poll, block merging, or merge.
 trigger: none
 pr: none
 
@@ -22,8 +22,6 @@ parameters:
 
 variables:
   - template: /eng/pipelines/templates/variables/image.yml
-  - name: AzsdkPublishDirectory
-    value: $(Agent.TempDirectory)/azsdk
 
 jobs:
   - job: CheckServiceApiReadiness
@@ -36,10 +34,7 @@ jobs:
       - checkout: self
         fetchDepth: 1
 
-      - template: /eng/pipelines/templates/steps/install-dotnet.yml
-
-      - pwsh: dotnet publish tools/azsdk-cli/Azure.Sdk.Tools.Cli/Azure.Sdk.Tools.Cli.csproj --configuration Release --output "$(AzsdkPublishDirectory)"
-        displayName: Build azsdk CLI
+      - template: /eng/common/pipelines/templates/steps/install-azsdk-cli.yml
 
       - template: /eng/common/pipelines/templates/steps/login-to-github.yml
         parameters:
@@ -57,11 +52,10 @@ jobs:
           scriptPath: eng/scripts/Invoke-ServiceApiReadinessCheck.ps1
           arguments: >
             -PullRequestUrl $env:SDK_PULL_REQUEST_URL
-            -AzsdkPath "$(AzsdkPublishDirectory)/azsdk"
             -PipelineRunUrl "$(System.CollectionUri)$(System.TeamProject)/_build/results?buildId=$(Build.BuildId)"
         env:
           # Passed through the environment so the URL is never parsed as script text.
           SDK_PULL_REQUEST_URL: ${{ parameters.PullRequestUrl }}
-          GH_TOKEN: $(GH_TOKEN)
+          AZSDK: $(AZSDK)
           GITHUB_TOKEN: $(GH_TOKEN)
           AZSDK_SERVICE_READINESS_ENVIRONMENT: azure-public-cloud

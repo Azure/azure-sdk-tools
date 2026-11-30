@@ -13,6 +13,7 @@ BeforeAll {
       status = $Status
       plane = $Plane
       headSha = 'a' * 40
+      headRepository = 'Azure/azure-sdk-for-net'
       checkedAt = '2026-11-24T23:42:54+00:00'
       detail = 'API versions were read from SDK metadata files.'
       projects = @([pscustomobject]@{
@@ -23,7 +24,7 @@ BeforeAll {
             packagePath = 'sdk/cognitiveservices/Azure.ResourceManager.CognitiveServices'
             commitSha = 'b' * 40
             apiVersion = '2026-11-15-preview'
-            metadataFiles = @('tsp-location.yaml', 'metadata.json')
+            metadataFiles = @('sdk/example/metadata/tsp-location.yaml', 'sdk/example/metadata/metadata.json')
           }
           matches = $MatchedTypes
         })
@@ -81,6 +82,11 @@ Describe 'Format-ServiceApiReadinessComment' -Tag 'UnitTest' {
     $body | Should -Match '\| accounts \| East US, West US \|'
     $body | Should -Match '<details><summary>Matching resource types \(1\)</summary>'
     $body | Should -Match '\[Pipeline run\]\(https://dev.azure.com/run/1\)'
+  }
+
+  It 'links metadata evidence files at the checked SDK head' {
+    $body = Format-ServiceApiReadinessComment (New-ReadinessResult) 'https://dev.azure.com/run/1'
+    $body | Should -Match '\[sdk/example/metadata/tsp-location\.yaml\]\(https://github\.com/Azure/azure-sdk-for-net/blob/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/sdk/example/metadata/tsp-location\.yaml\)'
   }
 
   It 'omits the resource-type section when nothing matched' {

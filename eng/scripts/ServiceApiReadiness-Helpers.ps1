@@ -80,7 +80,7 @@ function Format-ServiceApiReadinessCommentLines($Result, [string]$PipelineRunUrl
       "- Spec commit: $(ConvertTo-MarkdownText ($source.commitSha ? $source.commitSha : 'missing'))"
       "- API version: $(ConvertTo-MarkdownText ($source.apiVersion ? $source.apiVersion : 'missing'))"
       "- Provider: $(ConvertTo-MarkdownText ($project.namespace ? $project.namespace : 'unresolved'))"
-      "- SDK metadata files: $(ConvertTo-MarkdownText ($source.metadataFiles -join ', '))"
+      "- SDK metadata files: $(Format-MetadataFileLinks $source.metadataFiles $Result.headRepository $Result.headSha)"
       "- $(ConvertTo-MarkdownText $project.detail)"
     )
 
@@ -101,6 +101,21 @@ function Format-ServiceApiReadinessCommentLines($Result, [string]$PipelineRunUrl
   }
 
   return $lines
+}
+
+function Format-MetadataFileLinks([string[]]$Paths, [string]$Repository, [string]$CommitSha) {
+  if ($Paths.Count -eq 0) { return 'not listed' }
+
+  return ($Paths | ForEach-Object {
+      $path = $_
+      $displayPath = ConvertTo-MarkdownText $path
+      if ($Repository -notmatch '^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$' -or $CommitSha -notmatch '^[a-fA-F0-9]{40,64}$') {
+        return $displayPath
+      }
+
+      $encodedPath = ($path -split '/' | ForEach-Object { [uri]::EscapeDataString($_) }) -join '/'
+      return "[$displayPath](https://github.com/$Repository/blob/$CommitSha/$encodedPath)"
+    }) -join ', '
 }
 
 function Format-ServiceApiReadinessErrorComment([string]$HeadSha, [string]$PipelineRunUrl) {

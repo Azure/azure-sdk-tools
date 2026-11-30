@@ -13,15 +13,12 @@ out or run. The script:
 Nothing is published when the pull request is closed or its head changed during
 the check. The script fails when the CLI fails, after publishing an Unknown result.
 
-GH_TOKEN must allow writing comments and labels on the SDK repository.
+GITHUB_TOKEN must allow writing comments and labels on the SDK repository.
 #>
 [CmdletBinding()]
 param(
   [Parameter(Mandatory)]
   [string]$PullRequestUrl,
-
-  [Parameter(Mandatory)]
-  [string]$AzsdkPath,
 
   [Parameter(Mandatory)]
   [string]$PipelineRunUrl
@@ -30,20 +27,23 @@ param(
 Set-StrictMode -Version 4
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'ServiceApiReadiness-Helpers.ps1')
+. (Join-Path $PSScriptRoot '..\common\scripts\Invoke-GitHubAPI.ps1')
 
-function Invoke-GitHubApi {
-  $output = $input | gh api @args
-  if ($LASTEXITCODE -ne 0) { throw "gh api $($args -join ' ') failed with exit code $LASTEXITCODE." }
-  return $output
+$authToken = $env:GITHUB_TOKEN
+if ([string]::IsNullOrWhiteSpace($authToken)) {
+  throw 'GITHUB_TOKEN is required to read and update the SDK pull request.'
 }
 
 function Get-PullRequestState([string]$Repository, [int]$Number) {
-  return Invoke-GitHubApi "repos/$Repository/pulls/$Number" | ConvertFrom-Json
+  $owner, $name = $Repository.Split('/', 2)
+  return Get-GitHubPullRequest -RepoOwner $owner -RepoName $name -PullRequestNumber $Number -AuthToken $authToken
 }
 
 function Get-ResultCommentIds([string]$Repository, [int]$Number) {
   $query = '.[] | select(.user.type == "Bot" and (.body | startswith("{0}"))) | .id' -f $ServiceApiReadinessCommentMarker
-  return Invoke-GitHubApi --paginate "repos/$Repository/issues/$Number/comments" --jq $query
+  $commentIds = gh api --paginate "repos/$Repository/issues/$Number/comments" --jq $query
+  if ($LASTEXITCODE -ne 0) { throw "Failed to list result comments for $Repository#$Number (gh exit code $LASTEXITCODE)." }
+  return $commentIds
 }
 
 function Remove-ResultComment([string]$Repository, [string]$CommentId) {
@@ -62,15 +62,15 @@ function Remove-ResultComment([string]$Repository, [string]$CommentId) {
 }
 
 function Set-ResultComment([string]$Repository, [int]$Number, [string]$Body) {
+  $owner, $name = $Repository.Split('/', 2)
   $commentIds = @(Get-ResultCommentIds $Repository $Number)
-  $request = @{ body = $Body } | ConvertTo-Json -Compress
   if ($commentIds.Count -gt 0) {
     $commentId = $commentIds[0]
-    $request | Invoke-GitHubApi -X PATCH "repos/$Repository/issues/comments/$commentId" --input - | Out-Null
+    Update-GitHubIssueComment -RepoOwner $owner -RepoName $name -CommentId $commentId -Comment $Body -AuthToken $authToken | Out-Null
     Write-Host "Updated result comment $commentId."
   }
   else {
-    $request | Invoke-GitHubApi -X POST "repos/$Repository/issues/$Number/comments" --input - | Out-Null
+    Add-GitHubIssueComment -RepoOwner $owner -RepoName $name -IssueNumber $Number -Comment $Body -AuthToken $authToken | Out-Null
     Write-Host 'Created result comment.'
   }
 
@@ -91,7 +91,10 @@ if ($before.state -ne 'open') {
 }
 
 Write-Host "Checking $PullRequestUrl at head $($before.head.sha)."
-$output = & $AzsdkPath pkg validate-service-api-readiness --pull-request-url $PullRequestUrl --record-release-plan --output json
+if ([string]::IsNullOrWhiteSpace($env:AZSDK)) {
+  throw 'AZSDK must be set by the shared azsdk CLI installer.'
+}
+$output = & $env:AZSDK pkg validate-service-api-readiness --pull-request-url $PullRequestUrl --record-release-plan --output json
 $cliExitCode = $LASTEXITCODE
 
 if ($cliExitCode -eq 0) {
@@ -116,12 +119,13 @@ else {
   Set-ResultComment $repository $number $body
 
   $hasPassedLabel = @($after.labels | Where-Object name -EQ $ServiceApiReadinessPassedLabel).Count -gt 0
+  $owner, $name = $repository.Split('/', 2)
   if ($passed -and -not $hasPassedLabel) {
-    @{ labels = @($ServiceApiReadinessPassedLabel) } | ConvertTo-Json -Compress | Invoke-GitHubApi -X POST "repos/$repository/issues/$number/labels" --input - | Out-Null
+    Add-GitHubIssueLabels -RepoOwner $owner -RepoName $name -IssueNumber $number -Labels $ServiceApiReadinessPassedLabel -AuthToken $authToken | Out-Null
     Write-Host "Added $ServiceApiReadinessPassedLabel."
   }
   elseif (-not $passed -and $hasPassedLabel) {
-    Invoke-GitHubApi -X DELETE "repos/$repository/issues/$number/labels/$ServiceApiReadinessPassedLabel" | Out-Null
+    Remove-GitHubIssueLabel -RepoOwner $owner -RepoName $name -IssueNumber $number -LabelName $ServiceApiReadinessPassedLabel -AuthToken $authToken | Out-Null
     Write-Host "Removed $ServiceApiReadinessPassedLabel."
   }
 }

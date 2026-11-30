@@ -4,7 +4,7 @@
 
 ### Added
 
-- Added the on-demand service API-version readiness pipeline with a required service-connection input and a bounded PR comment.
+- Added the on-demand service API-version readiness pipeline using the shared CLI installer and GitHub API helpers, with a bounded PR comment.
 
 ### Bugs Fixed
 

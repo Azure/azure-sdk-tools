@@ -665,6 +665,43 @@ def test_postprocess_handles_plain_text_output_without_extracting_references() -
     assert result.references is None
 
 
+def test_enrich_references_strips_inline_markdown_links() -> None:
+    kb_ref = Reference(
+        title="What is APIView? | API approvals | [Approve first release](#tab/firstrelease)",
+        source="azure-sdk-docs-eng",
+        link="https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview",
+        content="Approve first release details.",
+    )
+    enriched = ChatService._enrich_references(
+        [
+            ChatAgentReference(
+                title="What is APIView? | API approvals | Approve first release",
+                link="https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview",
+            ),
+            ChatAgentReference(
+                title="See [SDK guidelines](https://azure.github.io/azure-sdk/)",
+                link="https://azure.github.io/azure-sdk/",
+            ),
+        ],
+        [kb_ref],
+    )
+
+    assert enriched == [
+        Reference(
+            title="What is APIView? | API approvals | Approve first release",
+            source="azure-sdk-docs-eng",
+            link="https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview",
+            content="Approve first release details.",
+        ),
+        Reference(
+            title="See SDK guidelines",
+            source="",
+            link="https://azure.github.io/azure-sdk/",
+            content="",
+        ),
+    ]
+
+
 def test_chat_agent_structured_output_schema_is_strict() -> None:
     from openai.lib._parsing._responses import type_to_text_format_param
 

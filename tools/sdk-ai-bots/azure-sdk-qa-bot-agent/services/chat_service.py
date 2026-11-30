@@ -50,7 +50,12 @@ from utils.azure_ai_foundry import (
     set_stateless_session_id,
 )
 from utils.teams_image import get_image_data_uri
-from utils.text_util import BRANCH_PREFIX_RE, preprocess_message, preprocess_html_content
+from utils.text_util import (
+    BRANCH_PREFIX_RE,
+    preprocess_html_content,
+    preprocess_message,
+    strip_markdown_links,
+)
 from utils.azure_memory_store import sanitize_scope
 from azure.ai.projects.aio import AIProjectClient
 from azure.ai.projects.models import AgentVersionDetails
@@ -800,14 +805,15 @@ class ChatService:
         title_lookup: dict[str, Reference] = {}
         if retrieved_references:
             for ref in retrieved_references:
+                ref_title = strip_markdown_links(ref.title)
                 if ref.link:
-                    link_title_lookup[(ref.link, ref.title)] = ref
+                    link_title_lookup[(ref.link, ref_title)] = ref
                     link_lookup[ref.link] = ref
                     path = urlparse(ref.link).path.rstrip("/")
                     if path:
                         path_lookup[path] = ref
-                if ref.title:
-                    title_lookup[ref.title] = ref
+                if ref_title:
+                    title_lookup[ref_title] = ref
 
         def _match_reference(link: str, title: str) -> Reference | None:
             """Prefer matching sections, then fall back to link, title, or path."""
@@ -826,7 +832,7 @@ class ChatService:
 
         extracted: list[Reference] = []
         for item in raw_references:
-            title = item.title.strip()
+            title = strip_markdown_links(item.title)
             link = item.link.strip()
             if not title or not link:
                 continue
@@ -836,7 +842,7 @@ class ChatService:
             # When the title from the knowledge base includes source info
             # (e.g. "topic | source"), prefer that over the agent's title.
             if matched and matched.title and matched.source:
-                title = matched.title
+                title = strip_markdown_links(matched.title)
             extracted.append(
                 Reference(
                     title=title,

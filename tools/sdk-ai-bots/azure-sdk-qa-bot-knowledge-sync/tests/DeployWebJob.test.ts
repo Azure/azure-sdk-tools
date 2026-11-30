@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
 const { execFileSync, readFile, delay } = vi.hoisted(() => ({
@@ -65,6 +66,31 @@ describe('WebJob deployment', () => {
             Authorization: 'Bearer secret-token'
         });
         expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+
+    it('deploys a named WebJob with its custom settings and upload filename', async () => {
+        const wikiEnv = { ...env, WEBJOB_NAME: 'wiki-index', WEBJOB_SETTINGS: 'wiki/settings.job' };
+        const wikiSettings = { ...settings, schedule: '0 0 4 * * *' };
+        const jobUrl = 'https://test-app.scm.azurewebsites.net/api/triggeredwebjobs/wiki-index';
+        const defaultRead = readFile.getMockImplementation()!;
+        readFile.mockImplementation(async (file) => file === resolve(wikiEnv.WEBJOB_SETTINGS)
+            ? JSON.stringify(wikiSettings)
+            : defaultRead(file));
+        fetchMock.mockImplementation(async (_url, options) => {
+            if (fetchMock.mock.calls.length === 1) return new Response(null, { status: 404 });
+            return new Response(options.method === 'PUT' ? null : JSON.stringify({ name: wikiEnv.WEBJOB_NAME, settings: wikiSettings }));
+        });
+
+        await deploy(wikiEnv);
+
+        expect(fetchMock).toHaveBeenCalledWith(jobUrl, expect.objectContaining({
+            method: 'PUT',
+            headers: expect.objectContaining({ 'Content-Disposition': 'attachment; filename="wiki-index.zip"' })
+        }));
+        expect(fetchMock).toHaveBeenCalledWith(`${jobUrl}/settings`, expect.objectContaining({
+            method: 'PUT',
+            body: JSON.stringify(wikiSettings)
+        }));
     });
 
     it.each([400, 401, 403, 500, 503])('reports upload HTTP %i without exposing response contents', async (status) => {

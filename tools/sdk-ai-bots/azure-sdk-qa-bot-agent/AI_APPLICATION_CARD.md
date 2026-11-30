@@ -11,7 +11,7 @@ This document records the transparency, intended use, risk, oversight, and evalu
 | **External customer exposure** | None (internal Microsoft tenant only; Teams channels and Entra ID EasyAuth) | None directly; may create/comment on issues in allowlisted `issueTracker` repositories (internal by default or configurable allowlist) |
 | **Restricted / Sensitive Use check** | Not a Restricted or Sensitive Use scenario (developer documentation & engineering workflow Q&A only; no consequential decisions about individuals) | Not a Restricted or Sensitive Use scenario (documentation remediation and issue triage only) |
 | **Owner team** | Azure SDK Engineering System (`tools/sdk-ai-bots/`) | Azure SDK Engineering System (`tools/sdk-ai-bots/`) |
-| **Primary security & architecture docs** | [SECURITY.md](SECURITY.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md) | [SECURITY.md](SECURITY.md), [TROUBLESHOOTING.md](TROUBLESHOOTING.md) |
+| **Primary security & architecture docs** | [SECURITY.md](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/SECURITY.md), [TROUBLESHOOTING.md](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/TROUBLESHOOTING.md) | [SECURITY.md](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/SECURITY.md), [TROUBLESHOOTING.md](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/TROUBLESHOOTING.md) |
 
 ## 2. Intended Uses and Unsupported Uses (`A1`, `A7`)
 
@@ -31,7 +31,7 @@ This document records the transparency, intended use, risk, oversight, and evalu
 
 - **Model hosting:** Both agents run on Azure OpenAI / Microsoft Foundry managed model deployments configured per agent (`agents/chat_agent/agent.yaml`, `agents/azure_mcp_server_agent/agent.yaml`, `agents/chatbot_evolution_agent/agent.yaml`) with Azure AI Content Safety filters enabled.
 - **Suitability review:** Before adopting or upgrading a model deployment, maintainers review the official Model Card for reasoning quality, tool-calling reliability, context window, safety filtering, and data residency, and validate performance using the Foundry evaluation suite (`tools/sdk-ai-bots/azure-sdk-qa-bot-evaluation/`).
-- **Decommissioning & fallback (`A2.3.b`):** Model retirement, validation, staged cutover, and rollback follow [TROUBLESHOOTING.md Section 5.4](TROUBLESHOOTING.md#54-model-decommissioning-and-fallback-procedure-rais-a23b).
+- **Decommissioning & fallback (`A2.3.b`):** Model retirement, validation, staged cutover, and rollback follow [TROUBLESHOOTING.md Section 5.4](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/TROUBLESHOOTING.md#54-model-decommissioning-and-fallback-procedure-rais-a23b).
 
 ## 4. Capabilities, Limitations, and Transparency (`A7`, `A8`, `A9`, `A13`)
 
@@ -48,13 +48,13 @@ This document records the transparency, intended use, risk, oversight, and evalu
 | **Unauthorized Autonomous Actions (Agentic Boundary)** | Evolution Agent redirected to write to unapproved GitHub repos, ADO projects, or production KB containers | Code-enforced `EvolutionWritePolicyMiddleware` (`C13`) validating GitHub `owner`/`repo` and ADO `project`/`workItemId` against `knowledge-config.json` + `Azure/azure-sdk-pr` before tool execution; `EVOLUTION_ALLOW_EXTERNAL_GITHUB_WRITES=false` kill switch; isolated candidate dev KB container + optimistic ETag locking (`C9`–`C11`). |
 | **Sensitive Data & Credential Disclosure** | Leakage of internal Teams discussions, PII, or credentials via logs, telemetry traces, or public issue writes | Managed Identity & Key Vault non-exportable JWT signing (`C8`); static `GITHUB_TOKEN` blocked in hosted/production runtimes; metadata-only server INFO logging and `ENABLE_SENSITIVE_DATA=false` default (`C14`); strict 32-hex `trace_id` KQL validation and secret redaction in `fetch_chat_trace`; pre-write PII/secret sanitization middleware. |
 | **Inaccurate or Ungrounded Guidance** | Hallucinated Azure SDK policies, stale TypeSpec guidance, or wrong channel routing | Grounded RAG retrieval with citations; tenant-specific system skills; continuous Foundry evaluation benchmarks (`core` and `full` datasets grading `similarity`, `response_completeness`, and `groundedness`); human feedback loop via Evolution Agent. |
-| **Operational Safety & Availability** | Runaway loops, bad prompt/model rollout, or service outages | Bounded tool-call caps (`C7`); Logic App auto-reply kill switch, Evolution Agent write kill switch, and staged `dev` -> `preview` -> `prod` rollout gates ([TROUBLESHOOTING.md Sections 5–6](TROUBLESHOOTING.md#5-responsible-ai-incident-response-kill-switches-and-model-decommissioning)). |
+| **Operational Safety & Availability** | Runaway loops, bad prompt/model rollout, or service outages | Bounded tool-call caps (`C7`); Logic App auto-reply kill switch, Evolution Agent write kill switch, and staged `dev` -> `preview` -> `prod` rollout gates ([TROUBLESHOOTING.md Sections 5–6](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/TROUBLESHOOTING.md#5-responsible-ai-incident-response-kill-switches-and-model-decommissioning)). |
 
 ## 6. Human Oversight and Operational Governance (`A5`, `A6`, `A11`–`A14`)
 
 - **Human-in-the-loop review:** Evolution Agent does not merge pull requests or edit production knowledge bases directly; human maintainers review and merge all documentation PRs and triage filed issues.
 - **Auditability:** Every Evolution Agent write decision (allow or deny) emits structured audit logs recording tool name, operation, destination, and reason (`utils/evolution_write_policy.py`).
-- **Staged rollout & incident response:** All changes pass `dev` -> `preview` -> `prod` rollout gates and follow the alert thresholds and kill-switch procedures in [TROUBLESHOOTING.md](TROUBLESHOOTING.md).
+- **Staged rollout & incident response:** All changes pass `dev` -> `preview` -> `prod` rollout gates and follow the alert thresholds and kill-switch procedures in [TROUBLESHOOTING.md](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/TROUBLESHOOTING.md).
 
 ## 7. Evaluation Evidence (`A3`, `A11.2`, `A12.4`)
 

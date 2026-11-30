@@ -2,8 +2,7 @@
 # (https://github.com/Azure/azure-sdk-tools/issues/17122).
 #
 # The azure-sdk-automation app queues this pipeline from main when an SDK PR gets
-# the `service-api-version-check-requested` label, passing the PR URL and the
-# Azure service connection to use for ARM and release-plan access.
+# the `service-api-version-check-requested` label, passing the PR URL.
 # The pipeline installs the released azsdk CLI through the shared template,
 # reads the SDK PR through the GitHub API, saves the result to the release plan,
 # posts one result comment, and adds `service-api-version-check-passed` only when
@@ -15,9 +14,6 @@ pr: none
 parameters:
   - name: PullRequestUrl
     displayName: SDK pull request URL, such as https://github.com/Azure/azure-sdk-for-net/pull/123
-    type: string
-  - name: ReadinessServiceConnection
-    displayName: Azure service connection for ARM and release-plan access
     type: string
 
 variables:
@@ -46,7 +42,7 @@ jobs:
       - task: AzureCLI@2
         displayName: Check and publish readiness result
         inputs:
-          azureSubscription: ${{ parameters.ReadinessServiceConnection }}
+          azureSubscription: opensource-api-connection
           scriptType: pscore
           scriptLocation: scriptPath
           scriptPath: eng/scripts/Invoke-ServiceApiReadinessCheck.ps1

@@ -1,9 +1,8 @@
 """Runtime environment hygiene for the backend server process.
 
-Removes secrets that belong exclusively to sibling jobs (such as the
-Knowledge Sync WebJob's ``SSH_PRIVATE_KEY``) from the backend web server's
-process environment so neither ``server.py`` nor any child process it spawns
-can read them.
+Provides defense-in-depth scrubbing of retired or disallowed ambient secrets
+(such as any legacy ``SSH_PRIVATE_KEY`` App Service setting or static
+``GITHUB_TOKEN`` on App Service) from ``server.py``'s process environment.
 """
 
 from __future__ import annotations

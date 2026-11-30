@@ -118,10 +118,24 @@ async def test_static_github_token_never_allowed_in_production_even_with_opt_in(
 
 
 @pytest.mark.asyncio
-async def test_static_github_token_allowed_in_non_prod_hosted_with_explicit_opt_in(
+async def test_static_github_token_rejected_in_hosted_runtime_when_env_unset_even_with_opt_in(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.delenv("ENVIRONMENT", raising=False)
+    monkeypatch.delenv("BOT_ENV", raising=False)
+    monkeypatch.setenv("FOUNDRY_AGENT_NAME", "azure-sdk-chat-agent")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_debug_token")
+    monkeypatch.setenv("GITHUB_ALLOW_STATIC_TOKEN", "true")
+
+    with pytest.raises(RuntimeError, match="Static GITHUB_TOKEN is prohibited"):
+        await github._get_github_token("Azure")
+
+
+@pytest.mark.asyncio
+async def test_static_github_token_allowed_in_explicit_non_prod_hosted_with_opt_in(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "dev")
     monkeypatch.delenv("BOT_ENV", raising=False)
     monkeypatch.setenv("TF_BUILD", "True")
     monkeypatch.setenv("GITHUB_TOKEN", "ghp_debug_token")

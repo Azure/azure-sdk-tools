@@ -66,11 +66,7 @@
         "authType": {
           "type": "string",
           "description": "Authentication type for repository access",
-          "enum": ["public", "ssh", "token", "local", "azure-devops"]
-        },
-        "sshHost": {
-          "type": "string",
-          "description": "SSH host configuration (required for SSH auth)"
+          "enum": ["public", "token", "local", "azure-devops"]
         },
         "tokenEnvVar": {
           "type": "string",
@@ -86,21 +82,7 @@
         }
       },
       "required": ["url", "branch", "authType"],
-      "additionalProperties": false,
-      "allOf": [
-        {
-          "if": {
-            "properties": {
-              "authType": {
-                "const": "ssh"
-              }
-            }
-          },
-          "then": {
-            "required": ["sshHost"]
-          }
-        }
-      ]
+      "additionalProperties": false
     },
     "IssueTracker": {
       "oneOf": [

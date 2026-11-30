@@ -35,24 +35,23 @@ describe('server CD job separation', () => {
         expect(server.templateContext).toBeUndefined();
     });
 
-    it('owns knowledge steps and artifact without depending on server image variables', () => {
+    it('owns knowledge steps and artifact without depending on server image variables or SSH keys', () => {
         expect(knowledge.job).toBe('DeployKnowledgeSync');
         expect(knowledge.dependsOn).toBe('DeployServer');
         expect(knowledge.steps.map((step: any) => step.displayName ?? step.template ?? Object.keys(step)[0])).toEqual([
             'Checkout repository', '/eng/common/pipelines/templates/steps/create-authenticated-npmrc.yml',
             'Use Node.js 24.x for Scheduled Knowledge Sync', 'Install Scheduled Knowledge Sync Dependencies',
             'Test Scheduled Knowledge Sync', 'Build and Package Scheduled Knowledge Sync',
-            "${{ if in(parameters.deploymentTarget, 'all', 'knowledge-sync') }}", 'Deploy Scheduled Knowledge Sync WebJob'
+            'Deploy Scheduled Knowledge Sync WebJob'
         ]);
         expect(knowledge.steps[2].inputs.versionSpec).toBe('24.x');
         expect(knowledge.steps.slice(3, 6).map((step: any) => step.bash)).toEqual([
             'npm ci', 'npm test -- --no-file-parallelism',
             'npm run build:webjob -- $(Build.ArtifactStagingDirectory)/knowledge-sync/knowledge-sync.zip'
         ]);
-        expect(knowledge.steps[6]["${{ if in(parameters.deploymentTarget, 'all', 'knowledge-sync') }}"].map((step: any) => step.displayName)).toEqual([
-            'Download Knowledge Sync SSH Key', 'Configure Knowledge Sync SSH Key'
-        ]);
-        expect(knowledge.steps[7].inputs.inlineScript).toBe('node "$(syncWorkingDirectory)/scripts/deploy-webjob.mjs"');
+        expect(knowledge.steps[6].inputs.inlineScript).toBe('node "$(syncWorkingDirectory)/scripts/deploy-webjob.mjs"');
+        expect(JSON.stringify(knowledge)).not.toContain('EMU-SSH-PRIVATE-KEY');
+        expect(JSON.stringify(knowledge)).not.toContain('SSH_PRIVATE_KEY');
         expect(knowledge.templateContext.outputs).toEqual([{
             output: 'pipelineArtifact', path: '$(Build.ArtifactStagingDirectory)/knowledge-sync',
             artifact: 'knowledge-sync', displayName: 'Publish Scheduled Knowledge Sync ZIP', condition: 'succeededOrFailed()'

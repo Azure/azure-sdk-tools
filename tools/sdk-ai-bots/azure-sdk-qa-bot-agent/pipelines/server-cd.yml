@@ -275,58 +275,6 @@ extends:
                   displayName: 'Build and Package Scheduled Knowledge Sync'
                   workingDirectory: $(syncWorkingDirectory)
 
-                - ${{ if in(parameters.deploymentTarget, 'all', 'knowledge-sync') }}:
-                  - task: DownloadSecureFile@1
-                    name: sshPrivateKey
-                    displayName: 'Download Knowledge Sync SSH Key'
-                    inputs:
-                      secureFile: 'EMU-SSH-PRIVATE-KEY'
-
-                  - task: AzureCLI@2
-                    displayName: 'Configure Knowledge Sync SSH Key'
-                    inputs:
-                      azureSubscription: $(SERVICE_CONNECTION)
-                      scriptType: bash
-                      scriptLocation: inlineScript
-                      inlineScript: |
-                        node --input-type=module <<'NODE'
-                        import { readFileSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs';
-                        import { tmpdir } from 'node:os';
-                        import { join } from 'node:path';
-                        import { execFileSync } from 'node:child_process';
-                        let directory;
-                        try {
-                          const value = readFileSync(process.env.SSH_KEY_FILE, 'utf8').trim();
-                          const key = value.startsWith('-----BEGIN ') ? value : Buffer.from(value, 'base64').toString('utf8').trim();
-                          if (!/^-----BEGIN (OPENSSH|RSA|EC|DSA|ENCRYPTED)? ?PRIVATE KEY-----/.test(key)) {
-                            throw new Error('Invalid key format');
-                          }
-                          directory = mkdtempSync(join(tmpdir(), 'ssh-setting-'));
-                          const settings = join(directory, 'settings.json');
-                          writeFileSync(settings, JSON.stringify({ SSH_PRIVATE_KEY: Buffer.from(key + '\n').toString('base64') }), { mode: 0o600 });
-                          const resolveTarget = (candidate, fallback) =>
-                            candidate && !candidate.startsWith('$(') ? candidate : fallback;
-                          const targetApp = resolveTarget(process.env.KNOWLEDGE_SYNC_APP_NAME, process.env.APP_NAME);
-                          const targetRg = resolveTarget(process.env.KNOWLEDGE_SYNC_RESOURCE_GROUP, process.env.RESOURCE_GROUP);
-                          execFileSync('az', ['webapp', 'config', 'appsettings', 'set',
-                            '--name', targetApp, '--resource-group', targetRg,
-                            '--settings', '@' + settings, '--only-show-errors', '--output', 'none'],
-                            { stdio: ['ignore', 'pipe', 'pipe'], timeout: 120000 });
-                          console.log('Knowledge sync SSH setting configured.');
-                        } catch {
-                          console.error('SSH setting configuration failed; check secure file format and App Service permissions.');
-                          process.exitCode = 1;
-                        } finally {
-                          if (directory) rmSync(directory, { recursive: true, force: true });
-                        }
-                        NODE
-                    env:
-                      SSH_KEY_FILE: $(sshPrivateKey.secureFilePath)
-                      APP_NAME: $(APP_NAME)
-                      RESOURCE_GROUP: $(RESOURCE_GROUP)
-                      KNOWLEDGE_SYNC_APP_NAME: $(KNOWLEDGE_SYNC_APP_NAME)
-                      KNOWLEDGE_SYNC_RESOURCE_GROUP: $(KNOWLEDGE_SYNC_RESOURCE_GROUP)
-
                 - task: AzureCLI@2
                   displayName: 'Deploy Scheduled Knowledge Sync WebJob'
                   continueOnError: false
@@ -334,18 +282,9 @@ extends:
                     azureSubscription: $(SERVICE_CONNECTION)
                     scriptType: bash
                     scriptLocation: inlineScript
-                    inlineScript: |
-                      if [ -n "${KNOWLEDGE_SYNC_APP_NAME:-}" ] && [[ "${KNOWLEDGE_SYNC_APP_NAME}" != '$('* ]]; then
-                        export APP_NAME="${KNOWLEDGE_SYNC_APP_NAME}"
-                      fi
-                      if [ -n "${KNOWLEDGE_SYNC_RESOURCE_GROUP:-}" ] && [[ "${KNOWLEDGE_SYNC_RESOURCE_GROUP}" != '$('* ]]; then
-                        export RESOURCE_GROUP="${KNOWLEDGE_SYNC_RESOURCE_GROUP}"
-                      fi
-                      node "$(syncWorkingDirectory)/scripts/deploy-webjob.mjs"
+                    inlineScript: node "$(syncWorkingDirectory)/scripts/deploy-webjob.mjs"
                   env:
                     WEBJOB_ZIP: $(Build.ArtifactStagingDirectory)/knowledge-sync/knowledge-sync.zip
                     APP_NAME: $(APP_NAME)
                     RESOURCE_GROUP: $(RESOURCE_GROUP)
-                    KNOWLEDGE_SYNC_APP_NAME: $(KNOWLEDGE_SYNC_APP_NAME)
-                    KNOWLEDGE_SYNC_RESOURCE_GROUP: $(KNOWLEDGE_SYNC_RESOURCE_GROUP)
                     WEBJOB_NAME: $(webjobName)

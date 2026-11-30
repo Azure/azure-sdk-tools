@@ -198,93 +198,7 @@ function getAuthenticatedUrl(repo: RepositoryConfig): string {
         return repo.url;
     }
     
-    if (repo.authType === 'ssh') {
-        // SSH URLs should be used as-is, assuming SSH keys are configured
-        console.log(`Using SSH authentication for ${repo.name} with host ${repo.sshHost || 'default'}`);
-        return repo.url;
-    }
-    
     return repo.url;
-}
-
-/**
- * Setup SSH configuration for git operations (Windows and Linux compatible)
- */
-async function setupSSHConfig(sshDir: string): Promise<void> {
-    const sshPrivateKey = process.env.SSH_PRIVATE_KEY;
-    
-    if (!sshPrivateKey) {
-        console.warn('SSH_PRIVATE_KEY environment variable not found');
-        return;
-    }
-    
-    try {
-        // Create .ssh directory if it doesn't exist
-        if (!fs.existsSync(sshDir)) {
-            fs.mkdirSync(sshDir, { recursive: true });
-        }
-        
-        // Set correct permissions on .ssh directory (700 = owner read/write/execute only)
-        fs.chmodSync(sshDir, 0o700);
-        
-        // Decode and write the private key
-        const privateKeyPath = path.join(sshDir, 'id_ed25519');
-        const decodedKey = Buffer.from(sshPrivateKey, 'base64').toString('utf-8');
-        
-        fs.writeFileSync(privateKeyPath, decodedKey);
-        
-        // Set correct permissions on the private key file (600 = owner read/write only)
-        fs.chmodSync(privateKeyPath, 0o600);
-    
-        // Create SSH config for github-microsoft
-        const sshConfigPath = path.join(sshDir, 'config');
-        const sshConfig = `# For cloud-and-ai-microsoft repositories
-Host github-microsoft
-    HostName github.com
-    User git
-    IdentityFile ${privateKeyPath.replace(/\\/g, '/')}
-    IdentitiesOnly yes
-    StrictHostKeyChecking no
-    UserKnownHostsFile /dev/null
-
-# For general GitHub repositories  
-Host github.com
-    HostName github.com
-    User git
-    StrictHostKeyChecking no
-    UserKnownHostsFile /dev/null
-`;
-        
-        fs.writeFileSync(sshConfigPath, sshConfig);
-        
-        // Set correct permissions on SSH config file (644 = owner read/write, group/others read only)
-        fs.chmodSync(sshConfigPath, 0o644);
-
-        console.log(`SSH configuration setup completed`);
-        console.log(`SSH directory: ${sshDir}`);
-        console.log(`Private key path: ${privateKeyPath}`);
-        console.log(`SSH config path: ${sshConfigPath}`);
-
-        // Set GIT_SSH_COMMAND environment variable to use the custom SSH config
-        process.env.GIT_SSH_COMMAND = `ssh -F "${sshConfigPath}" -o StrictHostKeyChecking=no`;
-        
-        // Test SSH connection
-        console.log('Testing SSH connection to github-microsoft...');
-        try {
-            const { execSync } = require('child_process');
-            const testResult = execSync(`ssh -F "${sshConfigPath}" -T git@github-microsoft -o ConnectTimeout=10`, {
-                stdio: 'pipe',
-                timeout: 15000
-            }).toString();
-            console.log('SSH test result:', testResult);
-        } catch (testError) {
-            console.warn('SSH test failed (this might be normal):', testError.message);
-        }
-        
-    } catch (error) {
-        console.error('Error setting up SSH configuration:', error);
-        throw error;
-    }
 }
 
 /**
@@ -298,9 +212,6 @@ async function setupDocumentationRepositories(docsDir: string): Promise<void> {
     } catch (error) {
         console.warn('Failed to configure git HTTP version, continuing anyway:', error);
     }
-    
-    // Setup SSH configuration first
-    await setupSSHConfig(path.join(path.dirname(docsDir), '.ssh'));
     
     // Load repository configurations from the config file
     const repositories = ConfigurationLoader.getRepositoryConfigs();
@@ -827,6 +738,14 @@ async function uploadFilesToBlobStorage(
     }
 }
 
+// Blob prefixes retained across daily syncs: static curated assets and the frozen snapshot of
+// the archived cloud-and-ai-microsoft/resource-provider-contract repository.
+export const PRESERVED_BLOB_PREFIXES = ['static_', 'azure_resource_manager_rpc/'] as const;
+
+export function shouldPreserveBlob(blobPath: string): boolean {
+    return PRESERVED_BLOB_PREFIXES.some(prefix => blobPath.startsWith(prefix));
+}
+
 /**
  * Clean up expired blobs
  */
@@ -850,8 +769,8 @@ async function cleanupExpiredBlobs(currentFiles: ProcessedMarkdownFile[]): Promi
 
         for (const blob of blobs) {
             const blobPath = blob[0];
-            // Skip static files
-            if (blobPath.startsWith('static_')) {
+            // Skip static files and frozen archived-repo snapshots
+            if (shouldPreserveBlob(blobPath)) {
                 continue;
             }
             

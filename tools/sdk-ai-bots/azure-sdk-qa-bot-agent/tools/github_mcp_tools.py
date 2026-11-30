@@ -420,6 +420,9 @@ async def _get_github_app_token(
     return await _acquire_github_app_token(installation_owner)
 
 
+_EXPLICIT_NON_PROD_ENV_NAMES = frozenset({"dev", "development", "local", "test"})
+
+
 def _is_production_runtime() -> bool:
     """Return True when explicitly running in a production environment."""
     for key in ("ENVIRONMENT", "BOT_ENV"):
@@ -427,6 +430,16 @@ def _is_production_runtime() -> bool:
         if value in _PRODUCTION_ENV_NAMES:
             return True
     return False
+
+
+def _is_explicitly_non_production_runtime() -> bool:
+    """Return True only when an explicit non-production environment is configured."""
+    values = [
+        (os.environ.get(key) or "").strip().lower()
+        for key in ("ENVIRONMENT", "BOT_ENV")
+        if (os.environ.get(key) or "").strip()
+    ]
+    return bool(values) and all(v in _EXPLICIT_NON_PROD_ENV_NAMES for v in values)
 
 
 def _is_hosted_or_ci_runtime() -> bool:
@@ -439,14 +452,16 @@ def _static_token_is_allowed() -> bool:
 
     Static ``GITHUB_TOKEN`` is never allowed in production environments. In
     hosted or CI runtimes it is rejected unless ``GITHUB_ALLOW_STATIC_TOKEN``
-    is explicitly opted in for non-production debugging. Local development
-    retains static ``GITHUB_TOKEN`` convenience.
+    is explicitly opted in AND an explicit non-production ``ENVIRONMENT`` /
+    ``BOT_ENV`` is set (so hosted production containers with an unset
+    environment never honor the debug opt-in). Local development retains
+    static ``GITHUB_TOKEN`` convenience.
     """
     if _is_production_runtime():
         return False
     if _is_hosted_or_ci_runtime():
         opt_in = (os.environ.get(_GITHUB_ALLOW_STATIC_TOKEN_ENV) or "").strip().lower()
-        return opt_in in _TRUTHY_VALUES
+        return opt_in in _TRUTHY_VALUES and _is_explicitly_non_production_runtime()
     return True
 
 

@@ -44,8 +44,8 @@ stimuli:
           dest: tspconfig.yaml
         - src: ../fixtures/Microsoft.Widget/Widget/package.json
           dest: package.json
-        - src: ../scripts/check-node-dependencies.cjs
-          dest: check-node-dependencies.cjs
+        - src: ../scripts/check-node-dependencies.ts
+          dest: check-node-dependencies.ts
         - src: ../scripts/check-discussion-case.mjs
           dest: check-discussion-case.mjs
         - src: ../fixtures/002015-ARM-preserve-public-patch-model-names/contract.json
@@ -70,25 +70,25 @@ stimuli:
             - azure-typespec-author
       - &a3
         type: run-command
-        name: fixture-dependencies
+        # name: fixture-dependencies
         config:
-          command: node check-node-dependencies.cjs packages
+          command: node check-node-dependencies.ts packages
           expected_exit_code: 0
       - &a4
         type: run-command
-        name: compile-typespec
+        # name: compile-typespec
         config:
           command: tsp compile .
           expected_exit_code: 0
       - &a5
         type: run-command
-        name: fresh-compiled-contract
+        # name: fresh-compiled-contract
         config:
           command: node check-discussion-case.mjs
           expected_exit_code: 0
       - &a6
         type: prompt
-        name: semantic-answer-and-limitations
+        # name: semantic-answer-and-limitations
         config:
           prompt: >-
             Evaluate the completed task against the stimulus rubric. Accept semantically equivalent

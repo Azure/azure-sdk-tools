@@ -98,3 +98,47 @@ def test_issue_format_is_goal_oriented_and_preserves_tracking_marker() -> None:
     assert "### Expected behavior" in issue_format
     assert "rather than copying verbatim" in issue_format
     assert "### Fixed document" not in instruction
+
+
+def test_instruction_covers_wrong_mentioning_detection_and_config_remediation() -> None:
+    instruction = _INSTRUCTION_PATH.read_text(encoding="utf-8")
+    analysis = instruction.split("### Analysis mode", 1)[1].split(
+        "### Validation mode", 1
+    )[0]
+    validation = instruction.split("### Validation mode", 1)[1].split(
+        "### Validation semantics", 1
+    )[0]
+    taxonomy = instruction.split("### Classification taxonomy", 1)[1].split(
+        "## KB remediation", 1
+    )[0]
+    mention_remediation = instruction.split("## Mention-config remediation", 1)[1].split(
+        "## Issue routing", 1
+    )[0]
+    issue_format = instruction.split("## Issue format", 1)[1].split(
+        "## Output", 1
+    )[0]
+
+    assert "wrong mentioning" in analysis
+    assert "redirects the author to someone else" in analysis
+    assert "OOF coverage" in analysis
+    assert (
+        "tools/sdk-ai-bots/azure-sdk-qa-bot-agent/skills/chat_agent/find-owner/references/support-contact.yaml"
+        in analysis
+    )
+
+    assert "support-contact.yaml" in taxonomy
+    assert "never classify them as KB defects" in taxonomy
+    assert "{{mention:...}}" in taxonomy
+
+    for required in (
+        "Update `github_usernames`",
+        "Narrow or clarify `description`",
+        "Add a new `support_areas` entry",
+        "never guess one",
+        "support-contact.yaml#<key>",
+    ):
+        assert required in mention_remediation
+
+    assert "### Suggested config update" in issue_format
+    assert "conversation_type" in validation
+    assert "`mentions`" in validation

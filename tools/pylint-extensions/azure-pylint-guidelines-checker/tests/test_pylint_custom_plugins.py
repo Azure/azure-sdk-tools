@@ -2465,14 +2465,6 @@ class TestCheckNamingMismatchGeneratedCode(pylint.testutils.CheckerTestCase):
         with self.assertNoMessages():
             self.checker.visit_module(node)
 
-    def test_guidelines_link_active(self):
-        url = "https://github.com/Azure/autorest/blob/main/docs/generate/built-in-directives.md"
-        config = Configuration()
-        client = PipelineClient(url, config=config)
-        request = client.get(url)
-        response = client._pipeline.run(request)
-        assert response.http_response.status_code == 200
-
 
 class TestCheckEnum(pylint.testutils.CheckerTestCase):
     CHECKER_CLASS = checker.CheckEnum

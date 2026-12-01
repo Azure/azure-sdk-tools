@@ -48,14 +48,11 @@ _GITHUB_API = "https://api.github.com"
 _GITHUB_MCP_URL = "https://api.githubcopilot.com/mcp/"
 _DEFAULT_INSTALLATION_OWNER = "Azure"
 _GITHUB_TOKEN_ENV = "GITHUB_TOKEN"
-_GITHUB_ISSUE_READ_TOKEN_ENV = "GITHUB_ISSUE_READ_TOKEN"
 _GITHUB_ALLOW_STATIC_TOKEN_ENV = "GITHUB_ALLOW_STATIC_TOKEN"
 _PRODUCTION_ENV_NAMES = frozenset({"prod", "production"})
 _TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 _HOSTED_RUNTIME_ENV_VARS = (
     "WEBSITE_SITE_NAME",
-    "TF_BUILD",
-    "SYSTEM_TEAMFOUNDATIONCOLLECTIONURI",
     "FOUNDRY_AGENT_NAME",
     "AGENT_SERVER_PORT",
 )
@@ -443,8 +440,8 @@ def _is_explicitly_non_production_runtime() -> bool:
     return bool(values) and all(v in _EXPLICIT_NON_PROD_ENV_NAMES for v in values)
 
 
-def _is_hosted_or_ci_runtime() -> bool:
-    """Return True when running on App Service, Foundry, or Azure Pipelines."""
+def _is_hosted_runtime() -> bool:
+    """Return True when running on App Service or Foundry hosted containers."""
     return any((os.environ.get(var) or "").strip() for var in _HOSTED_RUNTIME_ENV_VARS)
 
 
@@ -452,15 +449,16 @@ def _static_token_is_allowed() -> bool:
     """Return True only when static ``GITHUB_TOKEN`` fallback is permitted.
 
     Static ``GITHUB_TOKEN`` is never allowed in production environments. In
-    hosted or CI runtimes it is rejected unless ``GITHUB_ALLOW_STATIC_TOKEN``
-    is explicitly opted in AND an explicit non-production ``ENVIRONMENT`` /
-    ``BOT_ENV`` is set (so hosted production containers with an unset
-    environment never honor the debug opt-in). Local development retains
-    static ``GITHUB_TOKEN`` convenience.
+    hosted App Service or Foundry runtimes it is rejected unless
+    ``GITHUB_ALLOW_STATIC_TOKEN`` is explicitly opted in AND an explicit
+    non-production ``ENVIRONMENT`` / ``BOT_ENV`` is set (so hosted production
+    containers with an unset environment never honor the debug opt-in). Local
+    development and Azure Pipelines jobs using short-lived ``login-to-github``
+    tokens retain ``GITHUB_TOKEN`` support.
     """
     if _is_production_runtime():
         return False
-    if _is_hosted_or_ci_runtime():
+    if _is_hosted_runtime():
         opt_in = (os.environ.get(_GITHUB_ALLOW_STATIC_TOKEN_ENV) or "").strip().lower()
         return opt_in in _TRUTHY_VALUES and _is_explicitly_non_production_runtime()
     return True
@@ -1152,14 +1150,7 @@ async def _get_github_issue_payload(issue_url: str) -> dict:
     if match is None:
         raise ValueError(f"Invalid GitHub issue URL: {issue_url}")
 
-    # Allow a short-lived read-only GitHub App token minted by pipeline steps
-    # (issues:read) for deterministic issue-state polling without enabling
-    # static GITHUB_TOKEN overrides for general GitHub MCP usage.
-    issue_read_token = (os.environ.get(_GITHUB_ISSUE_READ_TOKEN_ENV) or "").strip()
-    if issue_read_token:
-        token = issue_read_token
-    else:
-        token, _ = await _get_github_token()
+    token, _ = await _get_github_token()
     headers = {
         "Authorization": "Bearer " + token,
         "Accept": "application/vnd.github+json",

@@ -63,12 +63,6 @@ extends:
                 displayName: 'Checkout repository'
 
               - template: /eng/common/pipelines/templates/steps/login-to-github.yml
-                parameters:
-                  VariableNamePrefix: GITHUB_ISSUE_READ_TOKEN
-                  TokenRequest:
-                    permissions:
-                      issues: read
-                      metadata: read
 
               - task: PipAuthenticate@1
                 displayName: 'Authenticate pip to Azure Artifacts'
@@ -124,9 +118,8 @@ extends:
 
                     python scripts/run_feedback_jobs.py "${JOB_ARGS[@]}"
                 env:
-                  ENVIRONMENT: 'production'
                   AZURE_CORE_WELCOME_MESSAGE: 'false'
                   AZURE_APPCONFIG_ENDPOINT: $(AZURE_APPCONFIG_ENDPOINT)
                   AZURESUBSCRIPTION_SERVICE_CONNECTION_ID: $(AZURESUBSCRIPTION_SERVICE_CONNECTION_ID)
-                  GITHUB_ISSUE_READ_TOKEN: $(GITHUB_ISSUE_READ_TOKEN)
+                  GITHUB_TOKEN: $(GH_TOKEN)
                   SYSTEM_ACCESSTOKEN: $(System.AccessToken)

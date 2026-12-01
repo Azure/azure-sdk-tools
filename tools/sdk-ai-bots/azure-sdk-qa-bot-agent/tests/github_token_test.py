@@ -49,8 +49,6 @@ async def test_static_token_retains_precedence(monkeypatch) -> None:
         "ENVIRONMENT",
         "BOT_ENV",
         "WEBSITE_SITE_NAME",
-        "TF_BUILD",
-        "SYSTEM_TEAMFOUNDATIONCOLLECTIONURI",
         "FOUNDRY_AGENT_NAME",
         "AGENT_SERVER_PORT",
     ):

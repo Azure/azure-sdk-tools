@@ -1,5 +1,57 @@
 # Release History
 
+## 0.6.59 (Unreleased)
+
+### Features Added
+
+- `release-plan link-sdk-pr` and `azsdk_link_sdk_pull_request_to_release_plan` now add `auto-release` to eligible open, non-draft public Azure SDK PRs targeting `main` for management-only release plans, including manually generated PRs. Data-plane, test, Private Preview, and inactive plans are excluded. Existing labels are preserved, repeated linking is safe, and labeling failures report that linking succeeded but labeling needs a retry. CI and review requirements still apply before merge.
+- After the emailer accepts an overdue release-plan reminder, the CLI records the UTC send time in the release plan's `Custom.OverdueLastNotifiedDate` field. If the email is accepted but the date cannot be saved, the error is reported separately and the email is not resent. Each recorded reminder counts as plan activity for abandonment cleanup.
+
+### Breaking Changes
+
+### Bugs Fixed
+
+- Overdue release-plan logs now show plan IDs, cleanup and email outcomes, skip reasons, and summary counts. Successfully sent generic reminders no longer fail the command because of an assessment warning; cleanup and actual reminder-send failures remain errors.
+- `api-review create`, `package get-approval-status`, and `package mark-released` now accept the same language aliases and normalize them for API Review Hub and APIView. Both `js` and `javascript` are sent to API Review Hub as `javascript`, to APIView as `JavaScript`, and default to `azure-sdk-for-js` when creating a review.
+- Customize the `azsdk_typespec_retrieve_knowledge` response content specifically for telemetry to ensure it stays within the Application Insights custom-property size limit.
+
+### Other Changes
+
+## 0.6.58 (2026-11-10)
+
+### Features Added
+
+- SDK breaking-change classification now reports `suppressionStatus` as `none`, `partiallySuppressed`, or `suppressed` by matching each entry's original breaking changes against the language and package entries in the TypeSpec project's `sdk-suppressions.yaml`.
+- Automatic overdue release-plan cleanup now skips recently updated plans and SDK PRs with recent commits, submitted reviews, or human comments. The inactivity window defaults to 30 days and can be set with `--inactivity-days`. Routine bot comments and CI checks do not reset it. Missing or unreadable activity prevents abandonment and reports an error. Overdue reminders describe abandonment as conditional on those activity checks.
+
+## 0.6.57 (2026-11-06)
+
+### Features Added
+
+- Updated `azsdk_customized_code_update` to modify only the content required by the request and preserve unrelated existing `client.tsp` content.
+
+## 0.6.56 (2026-10-28)
+
+### Features Added
+
+- `eng package-info` supports `--package-path` to inspect one local SDK package and return its information directly, or export it with `--out-dir`. Existing bulk export remains supported.
+- Package discovery now populates `PackageInfo.ApiVersions` from generated metadata for Java, JavaScript, Python, Go, and .NET. Output entries preserve `Namespace` and `Version` from the `apiVersions` map, falling back to an unnamed `apiVersion` when the map is absent or empty. Namespace/version pairs are deduplicated and sorted, with version strings trimmed. Missing metadata leaves the array empty; malformed or unreadable metadata logs a warning without failing package discovery.
+- After manual abandonment is saved, linked open unmerged SDK PRs are closed regardless of author, then receive a plan-specific notice. Already abandoned plans can finish cleanup of open PRs without rewriting ADO state. Cleanup failures return success with warnings and manual follow-up guidance. A failed notice may leave the PR closed; rerunning does not repair missing notices on closed PRs. Closed and merged PRs are never changed.
+
+### Breaking Changes
+
+- `release-plan abandon` now accepts only `--release-plan-id`; `azsdk_abandon_release_plan` accepts only `releasePlanId`. The work item ID input is no longer supported for manual abandonment.
+
+### Bugs Fixed
+
+- Manual release-plan abandonment now protects finished and partially completed releases using recorded SDK releases and live linked SDK PR merge states, rejects unverifiable or concurrently changed plans, and guards the state update with the existing work-item revision check. Already abandoned plans keep their ADO state; teams must request language-exclusion exceptions for unreleased languages and contact SDK Release Support channel on Teams instead of abandoning a partially completed release.
+- Simplified release-plan lookup and linked SDK PR validation for manual abandonment: only the expected public Azure SDK repository is accepted, and partial-release guidance identifies the SDK Release Support channel on Teams.
+- Corrected development-guide links and Coding Agent settings instructions to use valid absolute, locale-neutral URLs instead of relative or placeholder links.
+
+### Other Changes
+
+- Added release-plan lifecycle evals covering API review, SDK generation, pending SDK releases, and completed releases with consistent mock fixtures. Plan-status guidance keeps next-step questions read-only, and evals use the current serialized plan fields.
+
 ## 0.6.55 (2026-10-22)
 
 ### Features Added
@@ -13,6 +65,7 @@
 
 ### Bugs Fixed
 
+- Package-only release status updates reject multiple active release plans without changing any plan. Supply a release-plan ID or triggering SDK PR to select the intended plan; SDK release type and merged PR status no longer choose an arbitrary match.
 - Private Preview release plans now complete when an already-merged specification PR is linked after creation, using the existing merged-spec completion check. Private Preview linking guidance no longer requests SDK generation.
 - Release approval checks now include API Review Hub package name approval; optional API review or inherited API approval does not waive it. An approved API Review Hub result skips APIView; otherwise, complete APIView approval is also sufficient, including after an invalid API Review Hub response. Individual approvals are never combined across providers.
 

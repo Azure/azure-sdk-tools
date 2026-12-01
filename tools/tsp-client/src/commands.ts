@@ -13,8 +13,8 @@ import {
   readTspLocation,
   removeDirectory,
 } from "./fs.js";
-import { cp, mkdir, readFile, stat, unlink, writeFile } from "fs/promises";
-import { npmCommand, npxCommand, npmViewPackageDevDependencies } from "./npm.js";
+import { cp, mkdir, readFile, stat, writeFile } from "fs/promises";
+import { npmCommand, npmViewPackageDevDependencies } from "./npm.js";
 import {
   compileTsp,
   discoverEntrypointFile,
@@ -34,7 +34,6 @@ import { parse as parseYaml } from "yaml";
 import { config as dotenvConfig } from "dotenv";
 import { basename, dirname, extname, relative, resolve } from "node:path";
 import { doesFileExist } from "./network.js";
-import { sortOpenAPIDocument } from "@azure-tools/typespec-autorest";
 import { createTspClientMetadata } from "./metadata.js";
 import { parse as parseShell } from "shell-quote";
 
@@ -597,59 +596,6 @@ export async function updateCommand(argv: any) {
   await generateCommand(argv);
 }
 
-export async function convertCommand(argv: any): Promise<void> {
-  const outputDir = argv["output-dir"];
-  const swaggerReadme = argv["swagger-readme"];
-  const arm = argv["arm"];
-  const fullyCompatible = argv["fully-compatible"];
-  const debug = argv["debug"];
-  let rootUrl = resolvePath(outputDir);
-
-  Logger.info("Converting swagger to typespec...");
-  let readme = swaggerReadme!;
-  if (await doesFileExist(readme)) {
-    readme = normalizePath(resolve(readme));
-  }
-  try {
-    // Build the command to convert to typespec
-    const args = [
-      "autorest",
-      "--openapi-to-typespec",
-      "--csharp=false",
-      "--use=@autorest/openapi-to-typespec",
-      `--output-folder="${outputDir}"`,
-      `"${readme}"`,
-    ];
-
-    if (arm) {
-      args.push("--isArm");
-    }
-
-    if (fullyCompatible) {
-      args.push("--isFullCompatible");
-    }
-
-    if (debug) {
-      args.push("--debug");
-    }
-    await npxCommand(outputDir, args);
-
-    if (arm) {
-      try {
-        await unlink(joinPaths(rootUrl, "resources.json"));
-      } catch (err) {
-        Logger.error(`Error occurred while attempting to delete resources.json: ${err}`);
-        process.exit(1);
-      }
-    }
-  } catch (err) {
-    Logger.error(
-      `An error occurred during convert command. Verify that autorest is accessible via npx (or installed globally) and try again. Error: ${err}`,
-    );
-    process.exit(1);
-  }
-}
-
 export async function generateConfigFilesCommand(argv: any) {
   const outputDir = argv["output-dir"];
   const packageJsonPath = normalizePath(resolve(argv["package-json"]));
@@ -808,21 +754,6 @@ export async function installDependencies(argv: any) {
   }
   Logger.info("Installing dependencies from npm...");
   await npmCommand(installPath, args);
-}
-
-export async function sortSwaggerCommand(argv: any): Promise<void> {
-  Logger.info("Sorting a swagger content...");
-  let swaggerFile = argv["swagger-file"];
-  if (swaggerFile === undefined || !(await doesFileExist(swaggerFile))) {
-    throw new Error(`Swagger file not found: ${swaggerFile ?? "[Not Specified]"}`);
-  }
-  swaggerFile = normalizePath(resolve(swaggerFile));
-
-  const content = await readFile(swaggerFile);
-  const document = JSON.parse(content.toString());
-  const sorted = sortOpenAPIDocument(document);
-  await writeFile(swaggerFile, JSON.stringify(sorted, null, 2));
-  Logger.info(`${swaggerFile} has been sorted.`);
 }
 
 function getEmitterPackageJsonPath(repoRoot: string, tspLocation: TspLocation): string {

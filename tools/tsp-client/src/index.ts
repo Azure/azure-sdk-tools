@@ -2,13 +2,11 @@ import yargs from "yargs/yargs";
 import { hideBin } from "yargs/helpers";
 import { checkDebugLogging, Logger, printBanner, usageText } from "./log.js";
 import {
-  convertCommand,
   generateCommand,
   generateConfigFilesCommand,
   generateLockFileCommand,
   initCommand,
   installDependencies,
-  sortSwaggerCommand,
   syncCommand,
   updateCommand,
 } from "./commands.js";
@@ -233,30 +231,6 @@ const parser = yargs(hideBin(process.argv))
     },
   )
   .command(
-    "convert",
-    "Convert a swagger specification to TypeSpec",
-    (yargs: any) => {
-      return yargs
-        .option("swagger-readme", {
-          type: "string",
-          description: "Path to the swagger readme file",
-          demandOption: true,
-        })
-        .option("arm", {
-          type: "boolean",
-          description: "Convert swagger to ARM TypeSpec",
-        })
-        .option("fully-compatible", {
-          type: "boolean",
-          description: "Convert swagger to fully compatible TypeSpec",
-        });
-    },
-    async (argv: any) => {
-      argv["output-dir"] = resolveOutputDir(argv);
-      await convertCommand(argv);
-    },
-  )
-  .command(
     "generate-config-files",
     "Generate emitter-package.json and emitter-package-lock.json files from a TypeSpec emitter's package.json",
     (yargs: any) => {
@@ -307,20 +281,6 @@ const parser = yargs(hideBin(process.argv))
     async (argv: any) => {
       argv["output-dir"] = resolveOutputDir(argv);
       await generateLockFileCommand(argv);
-    },
-  )
-  .command(
-    "sort-swagger <swagger-file>",
-    "Sort a swagger file to be the same content order with TypeSpec generated swagger",
-    (yargs: any) => {
-      return yargs.positional("swagger-file", {
-        type: "string",
-        description: "Path to the swagger file",
-      });
-    },
-    async (argv: any) => {
-      commandPreamble(argv);
-      await sortSwaggerCommand(argv);
     },
   )
   .command(

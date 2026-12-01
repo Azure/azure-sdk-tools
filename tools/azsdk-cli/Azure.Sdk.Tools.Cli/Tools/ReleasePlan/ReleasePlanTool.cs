@@ -2271,28 +2271,40 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 throw new InvalidOperationException($"Failed to fetch pull request {repoOwner}/{repoName}#{prNumber}");
             }
 
-            // Check if the PR body already contains the release plan link (main indicator)
             var header = "## Release Plan Details";
-            if (!string.IsNullOrEmpty(pr.Body) && pr.Body.Contains(header, StringComparison.OrdinalIgnoreCase))
+            var body = pr.Body ?? string.Empty;
+            var existingLink = Regex.Match(body,
+                $"(?:{Regex.Escape(ReleasePlanWorkItem.DashboardBaseUrl)}|{Regex.Escape(ReleasePlanWorkItem.DashboardBaseUrlTest)})[0-9]+");
+            string updatedBody;
+            if (existingLink.Success)
             {
-                // If already contains release plan info, just return without doing anything
-                return;
+                updatedBody = body.Remove(existingLink.Index, existingLink.Length)
+                    .Insert(existingLink.Index, releasePlan.ReleasePlanLink);
+                if (updatedBody == body)
+                {
+                    return;
+                }
             }
+            else
+            {
+                if (body.Contains(header, StringComparison.OrdinalIgnoreCase))
+                {
+                    return;
+                }
 
-            var linksBuilder = new StringBuilder(header);
-            linksBuilder.AppendLine();
-            linksBuilder.AppendLine($"- Release Plan: {releasePlan.ReleasePlanLink}");
-            linksBuilder.AppendLine($"- Work Item Link: {releasePlan.WorkItemHtmlUrl}");
-            linksBuilder.AppendLine($"- Spec Pull Request: {releasePlan.ActiveSpecPullRequest}");
-            linksBuilder.Append($"- Spec API version: {releasePlan.SpecAPIVersion}");
+                var linksBuilder = new StringBuilder(header);
+                linksBuilder.AppendLine();
+                linksBuilder.AppendLine($"- Release Plan: {releasePlan.ReleasePlanLink}");
+                linksBuilder.AppendLine($"- Work Item Link: {releasePlan.WorkItemHtmlUrl}");
+                linksBuilder.AppendLine($"- Spec Pull Request: {releasePlan.ActiveSpecPullRequest}");
+                linksBuilder.Append($"- Spec API version: {releasePlan.SpecAPIVersion}");
 
-            var links = linksBuilder.ToString();
-            var appendedBody = string.IsNullOrEmpty(pr.Body)
-                ? links
-                : $"{pr.Body}\n{links}";
+                var links = linksBuilder.ToString();
+                updatedBody = string.IsNullOrEmpty(body) ? links : $"{body}\n{links}";
+            }
             try
             {
-                await githubService.UpdatePullRequestAsync(repoOwner, repoName, prNumber, pr.Title, appendedBody, pr.State.Value, ct);
+                await githubService.UpdatePullRequestAsync(repoOwner, repoName, prNumber, pr.Title, updatedBody, pr.State.Value, ct);
             }
             catch (Exception ex)
             {

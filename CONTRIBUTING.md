@@ -14,7 +14,7 @@ See language specific guidelines:
 ## Inactive pull requests
 
 Microsoft GitHub Policy Service checks for inactive pull requests daily using
-[the stale PR policy](.github/policies/pr.stale.yml). After 14 days without activity,
+[the stale PR policy](https://github.com/Azure/azure-sdk-tools/blob/main/.github/policies/pr.stale.yml). After 14 days without activity,
 it adds `no-recent-activity` and a warning comment. After another 14 days without
 activity, it closes the PR. Ready-to-review PRs whose titles start with `[AutoPR `
 are exempt; draft automation PRs are not. The policy tracks these PRs with the

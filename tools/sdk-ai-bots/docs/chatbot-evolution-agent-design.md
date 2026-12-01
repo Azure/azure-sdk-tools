@@ -81,8 +81,8 @@ The agent classifies each case into exactly one root cause and acts accordingly:
 | `missing_content` | No KB chunk covers the user's intent. | KB issue | Best maintained KB source's configured tracker; fallback when unavailable |
 | `outdated_content` | KB guidance contradicts or has drifted from the current source of truth. | KB issue | Authoritative KB source's configured tracker; fallback when unavailable |
 | `insufficient_content` | Related KB guidance exists but omits the rule, applicability, decision criteria, or cross-document connection needed for reasonable use. This includes facts that exist elsewhere but are not coherently connected to the owning workflow. | KB issue | Authoritative KB source's configured tracker; fallback when unavailable |
-| `retrieval_mismatch` | A complete passage or explicit cross-reference chain exists but was not retrieved (including missed skill loading), or an agent-owned skill reference or config file (or a repository config file read directly by the bot) is outdated, missing an entry, or mis-scoped. Disconnected facts across documents are not sufficient. | System issue | `Azure/azure-sdk-pr` |
-| `reasoning_gap` | Retrieved chunks or accurate skill/config/tool evidence explicitly state the correct rule or target, but the bot reasoned poorly, ignored it, or misused an instruction rule or response feature. | System issue | `Azure/azure-sdk-pr` |
+| `retrieval_mismatch` | A complete passage or explicit cross-reference chain exists but was not retrieved (including missed skill loading), or a non-KB config read by the bot is outdated, missing an entry, or mis-scoped. Disconnected facts across documents are not sufficient. | System issue | `Azure/azure-sdk-pr` |
+| `reasoning_gap` | Retrieved chunks or tool/config evidence explicitly state the correct rule or target, but the bot reasoned poorly, ignored it, or violated an instruction rule. | System issue | `Azure/azure-sdk-pr` |
 | `out_of_scope` | The intent is outside the tenant's scope. | System issue | `Azure/azure-sdk-pr` |
 
 #### 2.2.3 Agent instruction

@@ -23,7 +23,6 @@ Inspect the paired `pr-review` skill and PR ownership config with `get_file_cont
 
 - **`retrieval_mismatch`** — the bot failed to load `pr-review` or read `CODEOWNERS`, or the matched `CODEOWNERS` rule on the PR's base branch lists an outdated or wrong owner.
 - **`reasoning_gap`** — `CODEOWNERS` or PR reviewer evidence already identified the right owner, but the bot misread `CODEOWNERS` pattern precedence, ignored the changed file paths, or misapplied `pr-review/SKILL.md` owner-selection guidance.
-- Never mutate dev KB for `pr-review` or `CODEOWNERS` changes.
 
 ## Minimal fix selection
 

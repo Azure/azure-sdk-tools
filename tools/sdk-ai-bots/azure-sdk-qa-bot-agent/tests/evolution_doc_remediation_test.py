@@ -130,12 +130,12 @@ def test_instruction_keeps_core_general_and_pairs_evolution_skills(
         "CODEOWNERS",
     ):
         assert skill_specific not in instruction
+    assert "6. **Investigate the KB.**" in analysis
+    assert "paired evolution skill" in analysis
+    assert "paired evolution skill" in taxonomy
     assert "agents/chat_agent/instruction.md" in taxonomy
     assert "{{mention:...}}" in taxonomy
-    assert "paired evolution skill" in analysis
-    assert "never classify them as KB defects" in taxonomy
-    assert "authoritative KB source lacks or misstates durable guidance" in taxonomy
-    assert "repository config file read directly by the bot" in taxonomy
+    assert "non-KB config read by the bot" in taxonomy
     assert "### Suggested change" in issue_format
     assert "<file>#<key>" in issue_format
     assert "conversation_type" in validation
@@ -196,6 +196,7 @@ def test_instruction_keeps_core_general_and_pairs_evolution_skills(
         "pr-review",
         "CODEOWNERS",
         "conversation_type",
+        "dev KB",
     ):
         assert forbidden not in find_owner_skill
 
@@ -224,5 +225,6 @@ def test_instruction_keeps_core_general_and_pairs_evolution_skills(
         "find-owner",
         "support-contact.yaml",
         "conversation_type",
+        "dev KB",
     ):
         assert forbidden not in pr_review_skill

@@ -23,7 +23,6 @@ Inspect the paired `find-owner` skill files on `main` in `Azure/azure-sdk-tools`
 
 - **`retrieval_mismatch`** — the bot failed to load `find-owner`, or `support-contact.yaml` is outdated, missing a recurring support area, or mis-scoped.
 - **`reasoning_gap`** — `support-contact.yaml` already identified the right area and owner, but the bot selected the wrong contact or misapplied `find-owner/SKILL.md`.
-- Never mutate dev KB for `find-owner` or `support-contact.yaml` changes.
 
 ## Minimal fix selection
 

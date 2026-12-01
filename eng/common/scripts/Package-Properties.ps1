@@ -172,7 +172,7 @@ class PackageProps {
             if ($ciArtifactResult -and $null -ne $ciArtifactResult.ArtifactConfig) {
                 $this.ArtifactDetails = [Hashtable]$ciArtifactResult.ArtifactConfig
 
-                $repoRoot = Resolve-Path (Join-Path $PSScriptRoot ".." ".." "..")
+                $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot ".." ".." "..")).ProviderPath
                 $ciYamlPath = [System.IO.Path]::GetRelativePath($repoRoot, $ciArtifactResult.Location)
                 $ciYamlPath = [System.IO.Path]::TrimEndingDirectorySeparator($ciYamlPath).Replace("`\", "/")
                 $ciYamlPath = "/$ciYamlPath"
@@ -198,14 +198,13 @@ class PackageProps {
                     if (!$currentPath.StartsWith("/")) {
                         $newPath = Join-Path $repoRoot $relRoot $currentPath
                     }
-                    # it is a possibility that users may have a triggerPath dependency on a file that no longer exists.
-                    # before we resolve it to get rid of possible relative references, we should check if the file exists
-                    # if it doesn't, we should just leave it as is. Otherwise we would _crash_ here when a user accidentally
-                    # left a triggeringPath on a file that had been deleted
+                    # Ignore paths that no longer exist.
                     if (Test-Path $newPath) {
-                        $relativePath = [System.IO.Path]::GetRelativePath($repoRoot, $newPath)
-                        $relativePath = [System.IO.Path]::TrimEndingDirectorySeparator($relativePath).Replace("`\", "/")
-                        $adjustedPaths += "/$relativePath"
+                        foreach ($resolvedPath in (Resolve-Path -Path $newPath)) {
+                            $relativePath = [System.IO.Path]::GetRelativePath($repoRoot, $resolvedPath.ProviderPath)
+                            $relativePath = [System.IO.Path]::TrimEndingDirectorySeparator($relativePath).Replace("`\", "/")
+                            $adjustedPaths += "/$relativePath"
+                        }
                     }
                 }
                 $this.ArtifactDetails["triggeringPaths"] = $adjustedPaths

@@ -29,7 +29,7 @@ find "$STAGE/release/wiki_index" -type d -name '__pycache__' -exec rm -rf {} +
 find "$STAGE/release/wiki_index" -type f -name '*.py[co]' -delete
 cp webjob/run.sh webjob/settings.job "$STAGE/release/"
 sed -i 's/\r$//' "$STAGE/release/run.sh"
-chmod 755 "$STAGE/release/run.sh" "$STAGE/release/runtime/bin/python3" "$STAGE/release/runtime/bin/python3.12"
+chmod 755 "$STAGE/release/run.sh" "$STAGE/release/runtime/bin/python3"
 # Dereference symlinks; Kudu's ZIP extractor writes symlink entries as plain text files.
 (cd "$STAGE/release" && zip -q -r "$STAGE/webjob.zip" .)
 unzip -tq "$STAGE/webjob.zip"

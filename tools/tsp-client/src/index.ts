@@ -12,8 +12,7 @@ import {
   syncCommand,
   updateCommand,
 } from "./commands.js";
-import { normalizePath, resolvePath } from "@typespec/compiler";
-import PromptSync from "prompt-sync";
+import { promptOutputDir, type PromptOutputDirOptions } from "./prompt.js";
 import { getPackageJson } from "./utils.js";
 
 const packageJson = await getPackageJson();
@@ -31,30 +30,11 @@ function commandPreamble(argv: any) {
 }
 
 /** Ensure the output directory exists and allow interactive users to confirm or override the value. */
-export function resolveOutputDir(argv: any): string {
-  let outputDir = resolvePath(process.cwd(), argv["output-dir"]);
-  const usePrompt = argv["prompt"];
-
-  let useOutputDir;
-  if (process.stdin.isTTY && usePrompt) {
-    // Ask user is this is the correct output directory
-    const prompt = PromptSync();
-    useOutputDir = prompt(`Use output directory '${outputDir}'? (y/n)`, "y");
-  } else {
-    // There is no user to ask, so assume yes
-    useOutputDir = "y";
-  }
-
-  if (useOutputDir.toLowerCase() === "n") {
-    const newOutputDir = prompt("Enter output directory: ");
-    if (!newOutputDir) {
-      Logger.error("Output directory is required");
-      process.exit(1);
-    }
-    outputDir = resolvePath(normalizePath(newOutputDir));
-  }
-  Logger.info(`Using output directory '${outputDir}'`);
-
+export async function resolveOutputDir(
+  argv: any,
+  options?: PromptOutputDirOptions,
+): Promise<string> {
+  const outputDir = await promptOutputDir(argv, options);
   commandPreamble(argv);
   return outputDir;
 }
@@ -139,7 +119,7 @@ const parser = yargs(hideBin(process.argv))
           "'output-dir' option is ignored when 'emitter-output-dir' is specified in emitter options.",
         );
       }
-      argv["output-dir"] = resolveOutputDir(argv);
+      argv["output-dir"] = await resolveOutputDir(argv);
       await initCommand(argv);
     },
   )
@@ -153,7 +133,7 @@ const parser = yargs(hideBin(process.argv))
       });
     },
     async (argv: any) => {
-      argv["output-dir"] = resolveOutputDir(argv);
+      argv["output-dir"] = await resolveOutputDir(argv);
       await syncCommand(argv);
     },
   )
@@ -180,7 +160,7 @@ const parser = yargs(hideBin(process.argv))
         });
     },
     async (argv: any) => {
-      argv["output-dir"] = resolveOutputDir(argv);
+      argv["output-dir"] = await resolveOutputDir(argv);
       await generateCommand(argv);
     },
   )
@@ -228,7 +208,7 @@ const parser = yargs(hideBin(process.argv))
           "'output-dir' is only used to find directory containing tsp-location.yaml, the value isn't interpolated when 'emitter-output-dir' is specified in emitter options.",
         );
       }
-      argv["output-dir"] = resolveOutputDir(argv);
+      argv["output-dir"] = await resolveOutputDir(argv);
       await updateCommand(argv);
     },
   )
@@ -252,7 +232,7 @@ const parser = yargs(hideBin(process.argv))
         });
     },
     async (argv: any) => {
-      argv["output-dir"] = resolveOutputDir(argv);
+      argv["output-dir"] = await resolveOutputDir(argv);
       await convertCommand(argv);
     },
   )
@@ -285,7 +265,7 @@ const parser = yargs(hideBin(process.argv))
         });
     },
     async (argv: any) => {
-      argv["output-dir"] = resolveOutputDir(argv);
+      argv["output-dir"] = await resolveOutputDir(argv);
       await generateConfigFilesCommand(argv);
     },
   )
@@ -305,7 +285,7 @@ const parser = yargs(hideBin(process.argv))
         });
     },
     async (argv: any) => {
-      argv["output-dir"] = resolveOutputDir(argv);
+      argv["output-dir"] = await resolveOutputDir(argv);
       await generateLockFileCommand(argv);
     },
   )

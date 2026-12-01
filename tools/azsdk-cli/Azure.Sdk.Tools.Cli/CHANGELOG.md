@@ -13,6 +13,7 @@
 - Service API readiness checks ignore shared service-level build and CI files during package discovery. Unresolved package metadata remains Inconclusive without being reported as mixed API planes.
 - Explicit release-plan recording now returns an error when the validation environment is not configured.
 - Release-plan readiness checks no longer reuse cached `Error` observations, so transient ARM errors are checked again on the next run.
+- Service API readiness records PR-scoped evidence when the plan's API version or spec commit differs, and reports skipped recording without changing the readiness result.
 - Overdue release-plan logs now show plan IDs, cleanup and email outcomes, skip reasons, and summary counts. Successfully sent generic reminders no longer fail the command because of an assessment warning; cleanup and actual reminder-send failures remain errors.
 - `api-review create`, `package get-approval-status`, and `package mark-released` now accept the same language aliases and normalize them for API Review Hub and APIView. Both `js` and `javascript` are sent to API Review Hub as `javascript`, to APIView as `JavaScript`, and default to `azure-sdk-for-js` when creating a review.
 

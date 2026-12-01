@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Azure.Sdk.Tools.Cli.Models;
 using Azure.Sdk.Tools.Cli.Models.AzureDevOps;
 using Azure.Sdk.Tools.Cli.Services;
@@ -161,12 +162,14 @@ public class ReleasePlanReadinessServiceTests
         _readiness.VerifyNoOtherCalls();
     }
 
-    [Test]
-    public async Task ReusesCompactEvidenceUsingExistingPlanValuesAndHistory()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task ReusesCompactEvidenceUsingExistingPlanValuesAndHistory(bool record)
     {
-        var result = await Check(false);
+        var result = await Check(record);
         Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
         Assert.That(result.Detail, Does.Contain("Reused"));
+        Assert.That(result.Detail, Does.Not.Contain("not recorded"));
         Assert.That(result.HeadSha, Is.EqualTo(new string('a', 40)));
         Assert.That(result.CheckedAt, Is.EqualTo(Now.AddMinutes(-10)));
         _readiness.Verify(service => service.CheckAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -321,13 +324,15 @@ public class ReleasePlanReadinessServiceTests
         _readiness.Verify(service => service.ValidateAsync(It.IsAny<ServiceApiReadinessResponse>(), It.IsAny<CancellationToken>()), Times.Once);
     }
 
-    [Test]
-    public async Task UnavailableHistoryFallsBackWithoutPretendingTheCacheIsCurrent()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task UnavailableHistoryFallsBackWithoutPretendingTheCacheIsCurrent(bool record)
     {
         _ado.Setup(service => service.GetWorkItemUpdatesAsync(123, It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("private response"));
-        var result = await Check(false);
+        var result = await Check(record);
         Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
         Assert.That(result.Detail, Does.Contain("unavailable").And.Not.Contains("private response"));
+        Assert.That(result.Detail.Contains("not recorded"), Is.EqualTo(record));
         _readiness.Verify(service => service.GetPackageMetadataAsync("Azure", "azure-sdk-for-java", 12, It.IsAny<CancellationToken>()), Times.Never);
         _readiness.Verify(service => service.CheckAsync("Azure", "azure-sdk-for-java", 12, It.IsAny<CancellationToken>()), Times.Once);
     }
@@ -335,9 +340,10 @@ public class ReleasePlanReadinessServiceTests
     [Test]
     public async Task UnsupportedFutureMetadataIsNeverOverwritten()
     {
-        _plan.Fields[Field] = "{\"schemaVersion\":5,\"results\":[]}";
+        _plan.Fields[Field] = "{\"schemaVersion\":6,\"results\":[],\"pullRequests\":[]}";
         var result = await Check(true);
         Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
+        Assert.That(result.Detail, Does.Contain("not recorded"));
         _ado.Verify(service => service.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -364,9 +370,11 @@ public class ReleasePlanReadinessServiceTests
         Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
         if (!record)
         {
+            Assert.That(result.Detail, Does.Not.Contain("not recorded"));
             Assert.That(written, Is.Null);
             return;
         }
+        Assert.That(result.Detail, Does.Not.Contain("not recorded"));
         Assert.That(written!.Keys, Is.EquivalentTo(new[] { StatusField, CheckedAtField, Field }));
         Assert.That(written[StatusField], Is.EqualTo("Ready"));
         Assert.That(DateTimeOffset.Parse(written[CheckedAtField]), Is.EqualTo(result.CheckedAt));
@@ -380,15 +388,312 @@ public class ReleasePlanReadinessServiceTests
 
     [TestCase("")]
     [TestCase("2025-01-01")]
-    public async Task MissingOrDifferentExistingPlanApiVersionCannotReuseOrRecordEvidence(string version)
+    public async Task MissingOrDifferentPlanVersionRecordsPrScopedEvidence(string version)
     {
         _specification.Fields["Custom.APISpecversion"] = version;
+        Dictionary<string, string>? written = null;
+        _ado.Setup(service => service.UpdateWorkItemAsync(123, It.IsAny<Dictionary<string, string>>(), 5, It.IsAny<CancellationToken>()))
+            .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, revision, ct) => written = fields)
+            .ReturnsAsync(_plan);
 
         var result = await Check(true);
 
         Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
         Assert.That(result.Detail, Does.Not.Contain("Reused"));
+        Assert.That(result.Detail, Does.Contain("PR-scoped").And.Contain("unchanged"));
+        Assert.That(written!.Keys, Is.EquivalentTo(new[] { Field }));
+        using var json = JsonDocument.Parse(WebUtility.HtmlDecode(written[Field]));
+        Assert.That(json.RootElement.GetProperty("schemaVersion").GetInt32(), Is.EqualTo(5));
+        Assert.That(json.RootElement.GetProperty("results")[0].GetProperty("resourceProvider").GetString(), Is.EqualTo("Microsoft.Example"));
+        var scoped = json.RootElement.GetProperty("pullRequests")[0];
+        Assert.That(scoped.GetProperty("pullRequestUrl").GetString(), Is.EqualTo("https://github.com/Azure/azure-sdk-for-java/pull/12"));
+        Assert.That(scoped.GetProperty("headRepository").GetString(), Is.EqualTo("Azure/azure-sdk-for-java"));
+        Assert.That(scoped.GetProperty("headSha").GetString(), Is.EqualTo(new string('a', 40)));
+        Assert.That(scoped.GetProperty("status").GetString(), Is.EqualTo("Passed"));
+        Assert.That(scoped.GetProperty("validationEnvironment").GetString(), Is.EqualTo("validation"));
+        var project = scoped.GetProperty("projects")[0];
+        var source = project.GetProperty("source");
+        Assert.That(source.GetProperty("apiVersion").GetString(), Is.EqualTo(Version));
+        Assert.That(source.GetProperty("configuration").GetString(), Is.EqualTo($"{Project}/tspconfig.yaml"));
+        Assert.That(source.GetProperty("commitSha").GetString(), Is.EqualTo(Commit));
+        Assert.That(source.GetProperty("specRepository").GetString(), Is.EqualTo("Azure/azure-rest-api-specs"));
+        Assert.That(source.GetProperty("packagePath").GetString(), Is.EqualTo("sdk/example/package"));
+        Assert.That(project.GetProperty("namespace").GetString(), Is.EqualTo("Microsoft.Example"));
+        Assert.That(project.GetProperty("matches")[0].GetProperty("resourceType").GetString(), Is.EqualTo("widgets"));
+        Assert.That(_plan.Fields[StatusField], Is.EqualTo("Ready"));
+        Assert.That(_specification.Fields["Custom.APISpecversion"], Is.EqualTo(version));
         _readiness.Verify(service => service.ValidateAsync(result, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task SpecCommitMismatchRecordsOnlyWhenRequested(bool record)
+    {
+        _plan.Fields[ReleasePlanWorkItem.SpecCommitSHAField] = new string('c', 40);
+        Dictionary<string, string>? written = null;
+        _ado.Setup(service => service.UpdateWorkItemAsync(123, It.IsAny<Dictionary<string, string>>(), 5, It.IsAny<CancellationToken>()))
+            .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, revision, ct) => written = fields)
+            .ReturnsAsync(_plan);
+
+        var result = await Check(record);
+
+        Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
+        if (record)
+        {
+            Assert.That(result.Detail, Does.Contain("PR-scoped").And.Contain("unchanged"));
+            Assert.That(written!.Keys, Is.EquivalentTo(new[] { Field }));
+            using var json = JsonDocument.Parse(WebUtility.HtmlDecode(written[Field]));
+            Assert.That(json.RootElement.GetProperty("pullRequests")[0].GetProperty("projects")[0].GetProperty("source").GetProperty("commitSha").GetString(), Is.EqualTo(Commit));
+            Assert.That(_plan.Fields[ReleasePlanWorkItem.SpecCommitSHAField], Is.EqualTo(new string('c', 40)));
+        }
+        else
+        {
+            Assert.That(written, Is.Null);
+        }
+    }
+
+    [Test]
+    public async Task MissingPlanVersionDoesNotChangeNotDetectedResult()
+    {
+        _specification.Fields["Custom.APISpecversion"] = "";
+        var notDetected = Result(true);
+        notDetected.ReadinessStatus = ServiceApiReadinessResponse.NotDetected;
+        notDetected.Projects.Single().ReadinessStatus = ServiceApiReadinessResponse.NotDetected;
+        notDetected.Projects.Single().Matches = [];
+        _readiness.Setup(service => service.ValidateAsync(It.IsAny<ServiceApiReadinessResponse>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(notDetected);
+        Dictionary<string, string>? written = null;
+        _ado.Setup(service => service.UpdateWorkItemAsync(123, It.IsAny<Dictionary<string, string>>(), 5, It.IsAny<CancellationToken>()))
+            .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, revision, ct) => written = fields)
+            .ReturnsAsync(_plan);
+
+        var result = await Check(true);
+
+        Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.NotDetected));
+        using var json = JsonDocument.Parse(WebUtility.HtmlDecode(written![Field]));
+        Assert.That(json.RootElement.GetProperty("pullRequests")[0].GetProperty("status").GetString(), Is.EqualTo("Not detected"));
+        Assert.That(written.Keys, Is.EquivalentTo(new[] { Field }));
+    }
+
+    [Test]
+    public async Task PrScopedEvidenceIsNotReusedAndSurvivesAPlanScopedRecording()
+    {
+        _specification.Fields["Custom.APISpecversion"] = "";
+        _plan.Fields[Field] = "";
+        Dictionary<string, string>? written = null;
+        _ado.Setup(service => service.UpdateWorkItemAsync(123, It.IsAny<Dictionary<string, string>>(), 5, It.IsAny<CancellationToken>()))
+            .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, revision, ct) =>
+            {
+                written = fields;
+                foreach (var field in fields)
+                {
+                    _plan.Fields[field.Key] = field.Value;
+                }
+            })
+            .ReturnsAsync(_plan);
+
+        await Check(true);
+        using var scopedDocument = JsonDocument.Parse(WebUtility.HtmlDecode(written![Field]));
+        var scopedEvidence = JsonNode.Parse(scopedDocument.RootElement.GetProperty("pullRequests")[0].GetRawText());
+        _specification.Fields["Custom.APISpecversion"] = Version;
+
+        var readOnly = await Check(false);
+        Assert.That(readOnly.Detail, Does.Not.Contain("Reused"));
+
+        await Check(true);
+        Assert.That(written!.Keys, Is.EquivalentTo(new[] { StatusField, CheckedAtField, Field }));
+        using var planDocument = JsonDocument.Parse(WebUtility.HtmlDecode(written[Field]));
+        Assert.That(JsonNode.DeepEquals(scopedEvidence,
+            JsonNode.Parse(planDocument.RootElement.GetProperty("pullRequests")[0].GetRawText())), Is.True);
+        Assert.That(planDocument.RootElement.GetProperty("results")[0].GetProperty("status").GetString(), Is.EqualTo("Passed"));
+        Assert.That((await Check(false)).Detail, Does.Contain("Reused"));
+    }
+
+    [Test]
+    public async Task MissingPlanVersionDoesNotRequirePlanScopeHistoryToRecordPrEvidence()
+    {
+        _specification.Fields["Custom.APISpecversion"] = "";
+        _ado.Setup(service => service.GetWorkItemUpdatesAsync(456, It.IsAny<CancellationToken>())).ReturnsAsync([]);
+        Dictionary<string, string>? written = null;
+        _ado.Setup(service => service.UpdateWorkItemAsync(123, It.IsAny<Dictionary<string, string>>(), 5, It.IsAny<CancellationToken>()))
+            .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, revision, ct) => written = fields)
+            .ReturnsAsync(_plan);
+
+        var result = await Check(true);
+
+        Assert.That(result.Detail, Does.Contain("PR-scoped"));
+        Assert.That(written!.Keys, Is.EquivalentTo(new[] { Field }));
+    }
+
+    [TestCase(1)]
+    [TestCase(2)]
+    [TestCase(3)]
+    public async Task PrScopedRecordingPreservesOlderPlanEvidence(int schema)
+    {
+        _specification.Fields["Custom.APISpecversion"] = "";
+        var oldEvidence = JsonSerializer.Serialize(new { schemaVersion = schema, results = new[] { new { apiVersion = Version } } });
+        _plan.Fields[Field] = oldEvidence;
+        Dictionary<string, string>? written = null;
+        _ado.Setup(service => service.UpdateWorkItemAsync(123, It.IsAny<Dictionary<string, string>>(), 5, It.IsAny<CancellationToken>()))
+            .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, revision, ct) => written = fields)
+            .ReturnsAsync(_plan);
+
+        var result = await Check(true);
+
+        Assert.That(result.Detail, Does.Contain("PR-scoped"));
+        using var json = JsonDocument.Parse(WebUtility.HtmlDecode(written![Field]));
+        Assert.That(json.RootElement.GetProperty("legacyPlanEvidence").GetRawText(), Is.EqualTo(oldEvidence));
+        Assert.That(json.RootElement.GetProperty("pullRequests").GetArrayLength(), Is.EqualTo(1));
+    }
+
+    [Test]
+    public async Task PrScopedRecordingKeepsEveryPackageVersion()
+    {
+        _specification.Fields["Custom.APISpecversion"] = "";
+        var metadata = Result(false);
+        metadata.Projects.Add(new ServiceApiReadinessProject
+        {
+            Package = metadata.Packages.Single(), ApiVersion = new("2025-01-01", "Microsoft.Example"), Namespace = "Microsoft.Example"
+        });
+        _readiness.Setup(service => service.GetPackageMetadataAsync("Azure", "azure-sdk-for-java", 12, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(metadata);
+        Dictionary<string, string>? written = null;
+        _ado.Setup(service => service.UpdateWorkItemAsync(123, It.IsAny<Dictionary<string, string>>(), 5, It.IsAny<CancellationToken>()))
+            .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, revision, ct) => written = fields)
+            .ReturnsAsync(_plan);
+
+        await Check(true);
+
+        using var json = JsonDocument.Parse(WebUtility.HtmlDecode(written![Field]));
+        var projects = json.RootElement.GetProperty("pullRequests")[0].GetProperty("projects");
+        Assert.That(projects.EnumerateArray().Select(project => project.GetProperty("source").GetProperty("apiVersion").GetString()),
+            Is.EquivalentTo(new[] { Version, "2025-01-01" }));
+    }
+
+    [Test]
+    public async Task PrScopedRevisionConflictPreservesConcurrentEvidence()
+    {
+        _specification.Fields["Custom.APISpecversion"] = "";
+        _plan.Fields[Field] = "";
+        Dictionary<string, string>? written = null;
+        var attempts = 0;
+        _ado.Setup(service => service.UpdateWorkItemAsync(123, It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+            .Returns<int, Dictionary<string, string>, int, CancellationToken>((id, fields, revision, ct) =>
+            {
+                if (++attempts == 1)
+                {
+                    var concurrent = JsonNode.Parse(WebUtility.HtmlDecode(fields[Field]))!;
+                    concurrent["pullRequests"]![0]!["pullRequestUrl"] = "https://github.com/Azure/azure-sdk-for-net/pull/42";
+                    _plan.Fields[Field] = WebUtility.HtmlEncode(concurrent.ToJsonString());
+                    _plan.Rev = 6;
+                    throw new InvalidOperationException("Revision conflict");
+                }
+                Assert.That(revision, Is.EqualTo(6));
+                written = fields;
+                return Task.FromResult(_plan);
+            });
+
+        var result = await Check(true);
+
+        Assert.That(result.Detail, Does.Contain("PR-scoped"));
+        Assert.That(written!.Keys, Is.EquivalentTo(new[] { Field }));
+        using var json = JsonDocument.Parse(WebUtility.HtmlDecode(written[Field]));
+        Assert.That(json.RootElement.GetProperty("pullRequests").EnumerateArray()
+            .Select(item => item.GetProperty("pullRequestUrl").GetString()), Is.EquivalentTo(new[]
+            {
+                "https://github.com/Azure/azure-sdk-for-net/pull/42",
+                "https://github.com/Azure/azure-sdk-for-java/pull/12"
+            }));
+    }
+
+    [Test]
+    public async Task OlderCheckDoesNotReplaceNewerPrScopedEvidence()
+    {
+        _specification.Fields["Custom.APISpecversion"] = "";
+        _plan.Fields[Field] = "";
+        var metadata = Result(false);
+        _readiness.Setup(service => service.GetPackageMetadataAsync("Azure", "azure-sdk-for-java", 12, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => metadata);
+        Dictionary<string, string>? written = null;
+        _ado.Setup(service => service.UpdateWorkItemAsync(123, It.IsAny<Dictionary<string, string>>(), 5, It.IsAny<CancellationToken>()))
+            .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, revision, ct) => written = fields)
+            .ReturnsAsync(_plan);
+
+        await Check(true);
+        _plan.Fields[Field] = written![Field];
+        metadata.CheckedAt = Now.AddMinutes(-1);
+        written = null;
+
+        var result = await Check(true);
+
+        Assert.That(result.Detail, Does.Contain("not recorded").And.Contain("newer PR-scoped evidence"));
+        Assert.That(written, Is.Null);
+        _ado.Verify(service => service.UpdateWorkItemAsync(123, It.IsAny<Dictionary<string, string>>(), 5, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
+    public async Task NewPrHeadReplacesItsEarlierScopedEvidence()
+    {
+        _specification.Fields["Custom.APISpecversion"] = "";
+        _plan.Fields[Field] = "";
+        var metadata = Result(false);
+        _readiness.Setup(service => service.GetPackageMetadataAsync("Azure", "azure-sdk-for-java", 12, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(() => metadata);
+        Dictionary<string, string>? written = null;
+        _ado.Setup(service => service.UpdateWorkItemAsync(123, It.IsAny<Dictionary<string, string>>(), 5, It.IsAny<CancellationToken>()))
+            .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, revision, ct) => written = fields)
+            .ReturnsAsync(_plan);
+
+        await Check(true);
+        _plan.Fields[Field] = written![Field];
+        metadata.HeadSha = new string('d', 40);
+        metadata.CheckedAt = Now.AddMinutes(1);
+
+        await Check(true);
+
+        using var json = JsonDocument.Parse(WebUtility.HtmlDecode(written![Field]));
+        var entries = json.RootElement.GetProperty("pullRequests");
+        Assert.That(entries.GetArrayLength(), Is.EqualTo(1));
+        Assert.That(entries[0].GetProperty("headSha").GetString(), Is.EqualTo(metadata.HeadSha));
+        Assert.That(entries[0].GetProperty("checkedAt").GetDateTimeOffset(), Is.EqualTo(metadata.CheckedAt));
+    }
+
+    [TestCase(true)]
+    [TestCase(false)]
+    public async Task PrScopedRecordingRequiresMatchingProjectAndCompleteMetadata(bool differentProject)
+    {
+        _specification.Fields["Custom.APISpecversion"] = "";
+        var metadata = Result(false);
+        if (differentProject)
+        {
+            metadata.Packages.Single().TypeSpecLocation = new("specification/other", Commit, "Azure/azure-rest-api-specs");
+        }
+        else
+        {
+            metadata.Projects.Single().ApiVersion = new("", "Microsoft.Example");
+        }
+        _readiness.Setup(service => service.GetPackageMetadataAsync("Azure", "azure-sdk-for-java", 12, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(metadata);
+
+        var result = await Check(true);
+
+        Assert.That(result.Detail, Does.Contain("not recorded").And.Contain(differentProject ? "spec project" : "metadata is incomplete"));
+        _ado.Verify(service => service.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
+
+    [Test]
+    public async Task PlanDisappearingBeforeRecordingIsReported()
+    {
+        _plan.Fields[Field] = "";
+        var snapshot = await _ado.Object.GetReleasePlanReadinessAsync("https://github.com/Azure/azure-sdk-for-java/pull/12", "Java");
+        _ado.SetupSequence(service => service.GetReleasePlanReadinessAsync(It.IsAny<string>(), "Java", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(snapshot)
+            .ReturnsAsync(() => null);
+
+        var result = await Check(true);
+
+        Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
+        Assert.That(result.Detail, Does.Contain("not recorded").And.Contain("no longer available"));
         _ado.Verify(service => service.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
@@ -404,6 +709,7 @@ public class ReleasePlanReadinessServiceTests
 
         Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
         Assert.That(result.Detail, Does.Not.Contain("Reused"));
+        Assert.That(result.Detail, Does.Contain("not recorded").And.Contain(specification ? "history" : "revision"));
         _readiness.Verify(service => service.ValidateAsync(result, It.IsAny<CancellationToken>()), Times.Once);
         _ado.Verify(service => service.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
     }
@@ -441,6 +747,7 @@ public class ReleasePlanReadinessServiceTests
 
         Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
         Assert.That(result.Detail, Does.Not.Contain("Reused"));
+        Assert.That(result.Detail, Does.Contain("not recorded"));
         _readiness.Verify(service => service.ValidateAsync(result, It.IsAny<CancellationToken>()), missingHistory ? Times.Once() : Times.Never());
         _readiness.Verify(service => service.CheckAsync("Azure", "azure-sdk-for-java", 12, It.IsAny<CancellationToken>()), missingHistory ? Times.Never() : Times.Once());
         _ado.Verify(service => service.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -555,9 +862,10 @@ public class ReleasePlanReadinessServiceTests
             .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, revision, ct) => written = fields)
             .ReturnsAsync(_plan);
 
-        await Check(true);
+        var result = await Check(true);
 
         Assert.That(written![StatusField], Is.EqualTo("Ready"));
+        Assert.That(result.Detail, Does.Contain("not fully recorded").And.Contain("evidence was retained"));
         Assert.That(DateTimeOffset.Parse(written[CheckedAtField]), Is.EqualTo(storedTime));
         using var json = JsonDocument.Parse(WebUtility.HtmlDecode(written[Field]));
         Assert.That(json.RootElement.GetProperty("results")[0].GetProperty("checkedAt").GetDateTimeOffset(), Is.EqualTo(storedTime));
@@ -604,10 +912,15 @@ public class ReleasePlanReadinessServiceTests
         _ado.Verify(service => service.GetReleasePlanReadinessAsync(It.IsAny<string>(), "Java", It.IsAny<CancellationToken>()), Times.Exactly(3));
     }
 
-    [Test]
-    public async Task FailedOptionalWriteDoesNotReplaceThePrimaryResult()
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task FailedOptionalWriteDoesNotReplaceThePrimaryResult(bool prScoped)
     {
         _plan.Fields[Field] = "";
+        if (prScoped)
+        {
+            _specification.Fields["Custom.APISpecversion"] = "";
+        }
         _ado.Setup(service => service.UpdateWorkItemAsync(123, It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
             .ThrowsAsync(new InvalidOperationException("private ADO diagnostic"));
         var result = await Check(true);
@@ -790,6 +1103,7 @@ public class ReleasePlanReadinessServiceTests
         return new ServiceApiReadinessResponse
         {
             HeadSha = new string('a', 40),
+            HeadRepository = "Azure/azure-sdk-for-java",
             Plane = "management-plane",
             CheckedAt = Now,
             ReadinessStatus = ready ? ServiceApiReadinessResponse.Passed : ServiceApiReadinessResponse.Inconclusive,

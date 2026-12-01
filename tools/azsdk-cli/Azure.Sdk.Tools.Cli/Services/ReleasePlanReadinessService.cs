@@ -24,6 +24,8 @@ public sealed class ReleasePlanReadinessService(IDevOpsService devOps, IServiceA
         [property: JsonPropertyName("validationEnvironment")] string ValidationEnvironment,
         [property: JsonPropertyName("checkedAt")] DateTimeOffset CheckedAt);
 
+    private sealed record Evidence(Observation[] Results, JsonArray PullRequests, JsonObject? LegacyPlanEvidence);
+
     public async Task<ServiceApiReadinessResponse> CheckAsync(string owner, string repository, int pullRequest,
         bool recordResult, CancellationToken ct)
     {
@@ -66,10 +68,11 @@ public sealed class ReleasePlanReadinessService(IDevOpsService devOps, IServiceA
             if (plan is not null && specification is not null)
             {
                 metadata = await readiness.GetPackageMetadataAsync(owner, repository, pullRequest, ct);
-                if (MatchesPlan(plan, specification, metadata, url, language) && metadata.Plane == SdkPackageMetadataHelper.ManagementPlane &&
+                if (GetRecordingMismatch(plan, specification, metadata, url, language) is null &&
+                    MatchesPlanScope(plan, specification, metadata) && metadata.Plane == SdkPackageMetadataHelper.ManagementPlane &&
                     metadata.ReadinessStatus != ServiceApiReadinessResponse.Error)
                 {
-                    var observations = ReadObservations(plan);
+                    var observations = ReadEvidence(plan).Results;
                     if (observations.Length > 0)
                     {
                         var changedAt = ReadScopeChangedAt(plan, specification, snapshot!.Value.PlanUpdates, snapshot.Value.SpecificationUpdates);
@@ -87,22 +90,44 @@ public sealed class ReleasePlanReadinessService(IDevOpsService devOps, IServiceA
                 ? await readiness.CheckAsync(owner, repository, pullRequest, ct)
                 : await readiness.ValidateAsync(metadata, ct);
             direct.Detail += " Release-plan state was unavailable; ARM was checked directly.";
+            if (recordResult)
+            {
+                direct.Detail += " The result was not recorded.";
+            }
             return direct;
         }
         var result = metadata is null
             ? await readiness.CheckAsync(owner, repository, pullRequest, ct)
             : await readiness.ValidateAsync(metadata, ct);
-        if (recordResult && plan is not null && specification is not null && MatchesPlan(plan, specification, result, url, language) &&
-            result.Plane == SdkPackageMetadataHelper.ManagementPlane && result.Projects.Count > 0)
+        if (recordResult)
         {
-            try
+            if (plan is null || specification is null)
             {
-                await RecordAsync(plan, specification, result, environment, url, language, ct);
-                callerToken.ThrowIfCancellationRequested();
+                result.Detail += " The result was not recorded: a unique release plan and API spec could not be found.";
             }
-            catch (Exception exception) when (exception is not OutOfMemoryException && !callerToken.IsCancellationRequested)
+            else if (result.Plane != SdkPackageMetadataHelper.ManagementPlane)
             {
-                result.Detail += " The optional release-plan update failed; the check result is unchanged.";
+                result.Detail += " The result was not recorded: management-plane readiness evidence is unavailable.";
+            }
+            else if (GetRecordingMismatch(plan, specification, result, url, language) is { } reason)
+            {
+                result.Detail += $" The result was not recorded: {reason}.";
+            }
+            else
+            {
+                try
+                {
+                    var warning = await RecordAsync(plan, specification, result, environment, url, language, ct);
+                    callerToken.ThrowIfCancellationRequested();
+                    if (warning is not null)
+                    {
+                        result.Detail += $" {warning}";
+                    }
+                }
+                catch (Exception exception) when (exception is not OutOfMemoryException && !callerToken.IsCancellationRequested)
+                {
+                    result.Detail += " The optional release-plan update failed; the check result is unchanged.";
+                }
             }
         }
         return result;
@@ -115,34 +140,56 @@ public sealed class ReleasePlanReadinessService(IDevOpsService devOps, IServiceA
         _ => "Unknown"
     };
 
-    private static bool MatchesPlan(ReleasePlanWorkItem plan, ApiSpecWorkItem specification, ServiceApiReadinessResponse result, string url, string language)
+    private static bool MatchesPlanScope(ReleasePlanWorkItem plan, ApiSpecWorkItem specification, ServiceApiReadinessResponse result) =>
+        !string.IsNullOrWhiteSpace(specification.SpecAPIVersion) &&
+        result.Projects.All(project => project.ApiVersion.Version == specification.SpecAPIVersion.Trim()) &&
+        result.Packages.All(package => package.TypeSpecLocation is { } location && location.Commit == plan.SpecCommitSHA.Trim());
+
+    private static string? GetRecordingMismatch(ReleasePlanWorkItem plan, ApiSpecWorkItem specification, ServiceApiReadinessResponse result, string url, string language)
     {
         var planLanguage = language.Equals("DotNet", StringComparison.OrdinalIgnoreCase) ? ".NET" : language;
-        return plan.WorkItemId > 0 && specification.WorkItemId > 0 && plan.Status != "Abandoned" &&
-            plan.ApiSpecWorkItemId == specification.WorkItemId &&
-            plan.SDKInfo.Any(sdk => sdk.Language.Equals(planLanguage, StringComparison.OrdinalIgnoreCase) &&
-                sdk.SdkPullRequestUrl.TrimEnd('/').Equals(url, StringComparison.OrdinalIgnoreCase)) &&
-            result.Projects.Count > 0 && result.Projects.All(project => project.ApiVersion.Version == specification.SpecAPIVersion.Trim()) &&
-            result.Packages.Count > 0 && result.Packages.All(package =>
-                package.MetadataIssues.Length == 0 && package.TypeSpecLocation is { } location &&
-                location.Directory == plan.APISpecProjectPath.Replace('\\', '/').TrimEnd('/') &&
-                location.Commit == plan.SpecCommitSHA.Trim());
+        if (plan.WorkItemId <= 0 || specification.WorkItemId <= 0 || plan.Status == "Abandoned" ||
+            plan.ApiSpecWorkItemId != specification.WorkItemId ||
+            !plan.SDKInfo.Any(sdk => sdk.Language.Equals(planLanguage, StringComparison.OrdinalIgnoreCase) &&
+                sdk.SdkPullRequestUrl.TrimEnd('/').Equals(url, StringComparison.OrdinalIgnoreCase)))
+        {
+            return "the release plan is not associated with this SDK pull request";
+        }
+        if (result.Projects.Count == 0 || result.Packages.Count == 0 ||
+            string.IsNullOrWhiteSpace(result.HeadRepository) || string.IsNullOrWhiteSpace(result.HeadSha) ||
+            result.Projects.Any(project => !result.Packages.Contains(project.Package) ||
+                string.IsNullOrWhiteSpace(project.Package.DirectoryPath.ToString()) || string.IsNullOrWhiteSpace(project.Namespace) ||
+                string.IsNullOrWhiteSpace(project.ApiVersion.Version) || project.Package.TypeSpecLocation is null) ||
+            result.Packages.Any(package => package.MetadataIssues.Length != 0 || package.TypeSpecLocation is null ||
+                string.IsNullOrWhiteSpace(package.TypeSpecLocation.Commit) ||
+                string.IsNullOrWhiteSpace(package.TypeSpecLocation.Repository)))
+        {
+            return "SDK package metadata is incomplete";
+        }
+        if (result.Packages.Any(package => package.TypeSpecLocation is { } location &&
+            location.Directory != plan.APISpecProjectPath.Replace('\\', '/').TrimEnd('/')))
+        {
+            return "the SDK spec project does not match the release plan";
+        }
+        return null;
     }
 
-    private static Observation[] ReadObservations(ReleasePlanWorkItem plan)
+    private static Evidence ReadEvidence(ReleasePlanWorkItem plan)
     {
         var html = plan.ServiceReadinessDetails;
         if (string.IsNullOrEmpty(html))
         {
-            return [];
+            return new([], [], null);
         }
         var text = WebUtility.HtmlDecode(html);
         var document = JsonNode.Parse(text) as JsonObject;
         if (document?["schemaVersion"]?.GetValue<int>() is 1 or 2 or 3)
         {
-            return [];
+            return new([], [], document);
         }
-        if (document?["schemaVersion"]?.GetValue<int>() != 4 || document["results"] is not JsonArray results)
+        var schemaVersion = document?["schemaVersion"]?.GetValue<int>();
+        if (schemaVersion is not (4 or 5) || document?["results"] is not JsonArray results ||
+            schemaVersion == 5 && document["pullRequests"] is not JsonArray)
         {
             throw new InvalidOperationException("Unsupported readiness metadata.");
         }
@@ -159,7 +206,24 @@ public sealed class ReleasePlanReadinessService(IDevOpsService devOps, IServiceA
         {
             throw new InvalidOperationException("Readiness metadata is invalid.");
         }
-        return observations;
+        var pullRequests = schemaVersion == 5 ? (JsonArray)document["pullRequests"]!.DeepClone() : new JsonArray();
+        foreach (var item in pullRequests)
+        {
+            if (item is not JsonObject pullRequest ||
+                string.IsNullOrWhiteSpace(pullRequest["pullRequestUrl"]?.GetValue<string>()) ||
+                string.IsNullOrWhiteSpace(pullRequest["validationEnvironment"]?.GetValue<string>()) ||
+                !DateTimeOffset.TryParse(pullRequest["checkedAt"]?.GetValue<string>(), CultureInfo.InvariantCulture,
+                    DateTimeStyles.RoundtripKind, out _))
+            {
+                throw new InvalidOperationException("PR-scoped readiness metadata is invalid.");
+            }
+        }
+        if (document["legacyPlanEvidence"] is not null and not JsonObject)
+        {
+            throw new InvalidOperationException("Legacy readiness metadata is invalid.");
+        }
+        var legacy = document["legacyPlanEvidence"]?.DeepClone() as JsonObject;
+        return new(observations, pullRequests, legacy);
     }
 
     private static DateTimeOffset? ReadScopeChangedAt(ReleasePlanWorkItem plan, ApiSpecWorkItem specification,
@@ -266,7 +330,7 @@ public sealed class ReleasePlanReadinessService(IDevOpsService devOps, IServiceA
         return (status, timedItems.Min(item => item.CheckedAt));
     }
 
-    private async Task RecordAsync(ReleasePlanWorkItem plan, ApiSpecWorkItem specification, ServiceApiReadinessResponse result, string environment,
+    private async Task<string?> RecordAsync(ReleasePlanWorkItem plan, ApiSpecWorkItem specification, ServiceApiReadinessResponse result, string environment,
         string url, string language, CancellationToken ct)
     {
         var snapshot = await devOps.GetReleasePlanReadinessAsync(url, language, ct);
@@ -274,61 +338,95 @@ public sealed class ReleasePlanReadinessService(IDevOpsService devOps, IServiceA
         {
             if (!snapshot.HasValue)
             {
-                return;
+                return "The result was not recorded: the release plan is no longer available.";
             }
             var current = snapshot.Value.Plan;
             var currentSpecification = snapshot.Value.Specification;
-            if (current.WorkItemId != plan.WorkItemId || currentSpecification.WorkItemId != specification.WorkItemId || !MatchesPlan(current, currentSpecification, result, url, language))
+            if (current.WorkItemId != plan.WorkItemId || currentSpecification.WorkItemId != specification.WorkItemId)
             {
-                return;
+                return "The result was not recorded: the associated release plan or API spec changed.";
             }
-            var changedAt = ReadScopeChangedAt(current, currentSpecification, snapshot.Value.PlanUpdates, snapshot.Value.SpecificationUpdates);
-            if (!changedAt.HasValue || result.CheckedAt < changedAt.Value)
+            var mismatch = GetRecordingMismatch(current, currentSpecification, result, url, language);
+            if (mismatch is not null)
             {
-                return;
+                return $"The result was not recorded: {mismatch}.";
             }
-            var observations = ReadObservations(current).Where(item => item.CheckedAt >= changedAt.Value).ToList();
-            foreach (var project in result.Projects.DistinctBy(project => project.Namespace, StringComparer.OrdinalIgnoreCase))
+            if (current.Revision <= 0)
             {
-                var addition = new Observation(project.Namespace, project.ReadinessStatus,
-                    [.. project.Matches.Select(match => new ServiceApiReadinessMatch
+                return "The result was not recorded: the release-plan revision is unavailable.";
+            }
+            var evidence = ReadEvidence(current);
+            Dictionary<string, string> fields;
+            string? recordingMessage;
+            if (!MatchesPlanScope(current, currentSpecification, result))
+            {
+                if (!UpdatePullRequestEvidence(evidence.PullRequests, result, environment, url))
+                {
+                    return "The result was not recorded: newer PR-scoped evidence was retained.";
+                }
+                fields = new()
+                {
+                    [ReleasePlanWorkItem.ServiceReadinessDetailsField] = SerializeEvidence(evidence)
+                };
+                recordingMessage = "PR-scoped evidence was recorded; the plan-wide readiness status and checked time are unchanged.";
+            }
+            else
+            {
+                var changedAt = ReadScopeChangedAt(current, currentSpecification, snapshot.Value.PlanUpdates, snapshot.Value.SpecificationUpdates);
+                if (!changedAt.HasValue)
+                {
+                    return "The result was not recorded: release-plan scope history is incomplete.";
+                }
+                if (result.CheckedAt < changedAt.Value)
+                {
+                    return "The result was not recorded: the release-plan scope changed after the check.";
+                }
+                var observations = evidence.Results.Where(item => item.CheckedAt >= changedAt.Value).ToList();
+                var retainedExistingEvidence = false;
+                foreach (var project in result.Projects.DistinctBy(project => project.Namespace, StringComparer.OrdinalIgnoreCase))
+                {
+                    var addition = new Observation(project.Namespace, project.ReadinessStatus,
+                        [.. project.Matches.Select(match => new ServiceApiReadinessMatch
+                        {
+                            ResourceType = match.ResourceType,
+                            Regions = [.. match.Regions]
+                        })], environment, result.CheckedAt);
+                    var index = observations.FindIndex(item => item.ResourceProvider.Equals(addition.ResourceProvider, StringComparison.OrdinalIgnoreCase) &&
+                        item.ValidationEnvironment == environment);
+                    var previous = index < 0 ? null : observations[index];
+                    if (previous is not null && (previous.CheckedAt > addition.CheckedAt ||
+                        addition.Status == ServiceApiReadinessResponse.Error && previous.Status == ServiceApiReadinessResponse.Passed))
                     {
-                        ResourceType = match.ResourceType,
-                        Regions = [.. match.Regions]
-                    })], environment, result.CheckedAt);
-                var index = observations.FindIndex(item => item.ResourceProvider.Equals(addition.ResourceProvider, StringComparison.OrdinalIgnoreCase) &&
-                    item.ValidationEnvironment == environment);
-                var previous = index < 0 ? null : observations[index];
-                if (previous is not null && (previous.CheckedAt > addition.CheckedAt ||
-                    addition.Status == ServiceApiReadinessResponse.Error && previous.Status == ServiceApiReadinessResponse.Passed))
-                {
-                    continue;
+                        retainedExistingEvidence = true;
+                        continue;
+                    }
+                    if (index < 0)
+                    {
+                        observations.Add(addition);
+                    }
+                    else
+                    {
+                        observations[index] = addition;
+                    }
                 }
-                if (index < 0)
-                {
-                    observations.Add(addition);
-                }
-                else
-                {
-                    observations[index] = addition;
-                }
-            }
-            var document = new JsonObject { ["schemaVersion"] = 4, ["results"] = JsonSerializer.SerializeToNode(observations) };
-            var json = document.ToJsonString();
-            var html = WebUtility.HtmlEncode(json);
-            var summary = GetEvidenceSummary(result.Projects.Select(project => observations.Single(item =>
-                item.ResourceProvider.Equals(project.Namespace, StringComparison.OrdinalIgnoreCase) &&
-                item.ValidationEnvironment == environment)));
-            var expectedRevision = current.Revision;
-            try
-            {
-                await devOps.UpdateWorkItemAsync(current.WorkItemId, new Dictionary<string, string>
+                var summary = GetEvidenceSummary(result.Projects.Select(project => observations.Single(item =>
+                    item.ResourceProvider.Equals(project.Namespace, StringComparison.OrdinalIgnoreCase) &&
+                    item.ValidationEnvironment == environment)));
+                fields = new()
                 {
                     [ReleasePlanWorkItem.ServiceReadinessStatusField] = ToAdoStatus(summary.Status),
                     [ReleasePlanWorkItem.ServiceReadinessCheckedAtField] = summary.CheckedAt.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture),
-                    [ReleasePlanWorkItem.ServiceReadinessDetailsField] = html
-                }, expectedRevision, ct);
-                return;
+                    [ReleasePlanWorkItem.ServiceReadinessDetailsField] = SerializeEvidence(new([.. observations], evidence.PullRequests, null))
+                };
+                recordingMessage = retainedExistingEvidence
+                    ? "The result was not fully recorded: existing newer or passed evidence was retained."
+                    : null;
+            }
+            var expectedRevision = current.Revision;
+            try
+            {
+                await devOps.UpdateWorkItemAsync(current.WorkItemId, fields, expectedRevision, ct);
+                return recordingMessage;
             }
             catch (Exception exception) when (attempt == 0 && exception is not OutOfMemoryException && !ct.IsCancellationRequested)
             {
@@ -340,5 +438,61 @@ public sealed class ReleasePlanReadinessService(IDevOpsService devOps, IServiceA
                 snapshot = latest;
             }
         }
+        throw new InvalidOperationException("Release-plan recording did not complete.");
+    }
+
+    private static bool UpdatePullRequestEvidence(JsonArray pullRequests, ServiceApiReadinessResponse result, string environment, string url)
+    {
+        var existing = pullRequests
+            .Select((node, index) => (Node: node!, Index: index))
+            .Where(item => item.Node["pullRequestUrl"]!.GetValue<string>().Equals(url, StringComparison.OrdinalIgnoreCase) &&
+                item.Node["validationEnvironment"]!.GetValue<string>() == environment)
+            .ToArray();
+        if (existing.Length > 1)
+        {
+            throw new InvalidOperationException("Duplicate PR-scoped readiness evidence.");
+        }
+        if (existing.Length == 1 && DateTimeOffset.Parse(existing[0].Node["checkedAt"]!.GetValue<string>(), CultureInfo.InvariantCulture) > result.CheckedAt)
+        {
+            return false;
+        }
+        var entry = new JsonObject
+        {
+            ["pullRequestUrl"] = url,
+            ["headRepository"] = result.HeadRepository,
+            ["headSha"] = result.HeadSha,
+            ["validationEnvironment"] = environment,
+            ["checkedAt"] = result.CheckedAt,
+            ["status"] = result.ReadinessStatus,
+            ["projects"] = JsonSerializer.SerializeToNode(result.Projects)
+        };
+        if (existing.Length == 0)
+        {
+            pullRequests.Add(entry);
+        }
+        else
+        {
+            pullRequests[existing[0].Index] = entry;
+        }
+        return true;
+    }
+
+    private static string SerializeEvidence(Evidence evidence)
+    {
+        var hasScopedEvidence = evidence.PullRequests.Count > 0 || evidence.LegacyPlanEvidence is not null;
+        var document = new JsonObject
+        {
+            ["schemaVersion"] = hasScopedEvidence ? 5 : 4,
+            ["results"] = JsonSerializer.SerializeToNode(evidence.Results)
+        };
+        if (hasScopedEvidence)
+        {
+            document["pullRequests"] = evidence.PullRequests;
+            if (evidence.LegacyPlanEvidence is not null)
+            {
+                document["legacyPlanEvidence"] = evidence.LegacyPlanEvidence;
+            }
+        }
+        return WebUtility.HtmlEncode(document.ToJsonString());
     }
 }

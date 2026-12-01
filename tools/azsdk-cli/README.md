@@ -173,7 +173,7 @@ Metadata-only mode requires PR input and retains the captured-head contract.
 | --- | --- | --- | --- |
 | PR URL, ordinary CLI/MCP | `ValidateServiceApiReadiness` -> `ReleasePlanReadinessService.CheckAsync` | When configured for an Azure-owned SDK PR, look up its plan first; then read current SDK metadata and reuse matching evidence or check ARM. | None. |
 | PR URL, `--metadata-only` | `HandleCommand` -> `GetPackageMetadataAsync` | GitHub metadata and pinned provider scope only. | None; no ADO lookup or ARM credential. |
-| PR URL, `--record-release-plan` | `HandleCommand` -> `ReleasePlanReadinessService.CheckAsync` | Same PR validation/reuse flow; record only after a fresh check with a valid association. | Three fields under a revision guard. |
+| PR URL, `--record-release-plan` | `HandleCommand` -> `ReleasePlanReadinessService.CheckAsync` | Same PR validation/reuse flow; record only after a fresh check with a valid association. | Plan-wide fields or PR-scoped details under a revision guard. |
 | Local package, ordinary CLI/MCP | `ValidateServiceApiReadiness` -> existing language `GetPackageInfo` -> `CheckPackageAsync` | Local SDK files, pinned spec reads, then ARM for management-plane packages. | None; no ADO lookup or PR-head claim. |
 | Local inspection | `PackageInfoTool.ExecuteSinglePackage` -> existing language `GetPackageInfo` | Local package metadata. `--include-resource-types` additionally calls `PackageApiMetadataService.GetPackageInfoAsync` for pinned spec enrichment. | None; never an ARM readiness check. |
 
@@ -203,30 +203,35 @@ that did not record evidence.
 It returns the associated plan, API-spec child, evidence, and scope histories in
 one owner lookup, not one HTTP request. The plan owns SDK PR association and
 project/commit scope; its API-spec child supplies `Custom.APISpecversion`.
-Missing associations or incomplete histories prevent reuse. Other API versions
-are checked directly and are not recorded under that plan.
-
-An empty API-version field on the linked API-spec item also prevents reuse and
-recording, but does not prevent a direct check from passing when the generated SDK
-metadata supplies the version and ARM advertises it. Missing API-version evidence
-in the SDK metadata instead makes a management-plane check Inconclusive.
+Missing associations or incomplete histories prevent plan-wide reuse. If the
+plan's API version is missing or differs from the SDK metadata, or the spec
+commits differ, the CLI checks ARM directly and records PR-scoped evidence.
+It preserves the plan-wide status and time; PR-scoped evidence is not reused.
+An SDK spec-project mismatch or incomplete SDK metadata prevents recording.
+Missing API-version evidence in the SDK metadata makes a management-plane check
+Inconclusive.
+When recording is requested but the result cannot be recorded, the response detail
+explains why; the readiness status remains unchanged.
 
 The lookup maps ADO items through the existing `ReleasePlanWorkItem` and
 `ApiSpecWorkItem` models before returning them to the coordinator. Readiness
 status/time/details are mapped in the existing release-plan mapper; API version
 remains mapped from the linked API-spec item. Generic model patches exclude the
-readiness fields. Only the explicit revision-checked three-field update writes them.
+readiness fields. Only explicit revision-checked recording writes them.
 
 | Fixed ADO field | Type | Meaning |
 | --- | --- | --- |
 | `Custom.ServiceApiVersionReadinessStatus` | `string` | Recorded readiness summary. |
 | `Custom.ServiceApiVersionReadinessCheckedAt` | `dateTime` | Original check time. |
-| `Custom.ServiceReadinessDetails` | `html` | HTML-encoded schema-4 provider evidence. |
+| `Custom.ServiceReadinessDetails` | `html` | HTML-encoded plan-wide and PR-scoped evidence. |
 
-Schema 4 stores `resourceProvider`, raw `status`, `checkedAt`,
-`validationEnvironment`, and `matchedResourceTypes` entries with `resourceType`
-and `regions`. Scope is not duplicated in JSON. The CLI HTML-encodes compact JSON
-and decodes exactly once on read. ADO enforces its payload limits; a rejected
+Plan-wide-only evidence uses schema 4. Schema 5 preserves those observations and
+adds PR-scoped results with the PR URL and head, environment, check time, and each package's
+spec repository, project, commit, API version, provider, status, and matches.
+Older schema-4 observations remain readable. Older schemas are not reused and
+are preserved when recording a PR-scoped result. The previous schema-4 reader
+treats schema 5 as unsupported and does not overwrite it. The CLI HTML-encodes
+compact JSON and decodes exactly once on read. ADO enforces its payload limits; a rejected
 optional update preserves the completed readiness result and reports a warning.
 There is no client-side payload-size preflight or observation-count cap. No data
 is truncated, and the old short-string details field is unused.
@@ -246,7 +251,8 @@ future, or inconsistent evidence is not reusable; unsupported future schemas
 are not overwritten.
 
 Add CLI-only `--record-release-plan` with PR input to permit one revision-checked
-update of all three fields. It is incompatible with local input and
+update of the readiness fields. Matching plan scope updates all three fields;
+PR-scoped results update only the details field. It is incompatible with local input and
 `--metadata-only`; normal CLI/MCP validation stays read-only. Optional ADO
 failures preserve the primary check result with a safe warning. Existing
 `AZSDKTOOLS_AGENT_TESTING=true` selects only plans tagged `Release Planner App Test`;

@@ -1,0 +1,67 @@
+id: pr.stale
+name: GitOps.PullRequestIssueManagement
+description: Manage stale pull requests
+owner:
+resource: repository
+disabled: false
+where:
+configuration:
+  resourceManagementConfiguration:
+    scheduledSearches:
+      - description: Mark PRs with no activity for 14 days as stale
+        frequencies:
+          - daily:
+              time: 13:00
+        filters:
+          - isPullRequest
+          - isOpen
+          - or:
+              - isDraftPullRequest
+              - not:
+                  titleContains:
+                    pattern: '^\[AutoPR '
+                    isRegex: true
+          - isNotLabeledWith:
+              label: no-recent-activity
+          - noActivitySince:
+              days: 14
+        actions:
+          - addLabel:
+              label: no-recent-activity
+          - addReply:
+              reply: >-
+                Hi @${issueAuthor}.
+                Your PR has had no activity for 14 days and is marked as stale.
+                If there is no further activity within 14 days, this PR will automatically be closed.
+                To keep it active, push changes, leave a comment as the PR author or a maintainer,
+                or remove the `no-recent-activity` label.
+
+      - description: Close PRs with no activity for 14 days after being marked stale
+        frequencies:
+          - daily:
+              time: 13:00
+        filters:
+          - isPullRequest
+          - isOpen
+          - or:
+              - isDraftPullRequest
+              - not:
+                  titleContains:
+                    pattern: '^\[AutoPR '
+                    isRegex: true
+          - hasLabel:
+              label: no-recent-activity
+          - noActivitySince:
+              days: 14
+        actions:
+          - closeIssue
+          - addReply:
+              reply: >-
+                Hi @${issueAuthor}.
+                This PR has been closed because there has been no activity for 14 days
+                after it was marked as stale.
+                If this change is still needed, please leave a comment containing `/reopen`
+                or reopen the PR and remove the `no-recent-activity` label.
+
+onFailure:
+onSuccess:

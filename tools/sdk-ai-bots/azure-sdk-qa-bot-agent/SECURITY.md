@@ -132,6 +132,18 @@ The attached policy defines the enabled risk checks, the input/output and suppor
 
 In [GitHub App mode](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/github_mcp_tools.py), the signing key stays in Key Vault. A Key Vault signing operation creates the authentication JWT without exporting the key. The app uses short-lived installation tokens to access GitHub and refreshes them as needed.
 
+### C14 — Logs, telemetry, trace queries, and evaluation data privacy
+
+Prompts, responses, traces, and evaluation artifacts are minimized and access-controlled across every persistence store:
+
+| Store | Data persisted | Retention policy | Access & privacy controls |
+| --- | --- | --- | --- |
+| **Cosmos DB (`azure-sdk-qa-bot`)** — `conversation-messages`, `conversation-mappings`, `qa-records`, `feedback-records`, `experience-episodes` | Teams thread transcripts, bot answers, feedback reactions, tenant memory episodes | Configure container TTL per compliance target (default review target: 90 days for operational transcripts; indefinite only for curated non-PII episodes) | Managed Identity RBAC (`Cosmos DB Built-in Data Contributor` scoped to backend/agent identities only); no direct user access |
+| **Application Insights / Log Analytics** | OpenTelemetry metrics, dependency spans, operational logs | 30 days (`retentionInDays: 30` in `azure.bicep`) | `server.py` logs operational metadata only (tenant, conversation ID, lengths, latency) — never raw prompts, answers, or user names. Hosted agents default `ENABLE_SENSITIVE_DATA=false` so raw prompt/completion payloads are not exported to OTel spans unless explicitly enabled for non-prod debugging. Telemetry queries require Managed Identity with least-privilege `Log Analytics Reader` / `Monitoring Reader`. |
+| **App Insights trace query (`utils/azure_monitor.py`, `tools/monitor_tools.py`)** | Read-only span lookup by OTel `trace_id` | Read-only (inherits App Insights retention) | `query_spans_by_trace_id()` and `MonitorTools.fetch_chat_trace()` strictly validate `trace_id` against `^[0-9a-fA-F]{32}$` before constructing KQL (preventing KQL injection) and redact secret-bearing attribute keys and credential tokens before returning span data to the Evolution Agent. |
+| **Microsoft Foundry project** | Hosted agent conversations, evaluation runs, and model telemetry | Managed by Foundry workspace retention | Scoped to Azure SDK project RBAC; no public endpoints |
+| **Evaluation datasets & artifacts (`azure-sdk-qa-bot-evaluation/`, Azure Storage)** | Curated JSONL questions/expected answers and per-run eval reports | Curated datasets versioned in Git; CI/storage run artifacts purged per pipeline/blob lifecycle policy | Curated datasets must contain only sanitized technical questions with no credentials, customer secrets, or raw internal PII. Storage containers use Managed Identity RBAC restricted to evaluation pipelines and maintainers. |
+
 ## 6. References
 
 - [Azure AI Content Safety overview](https://learn.microsoft.com/azure/ai-services/content-safety/overview)

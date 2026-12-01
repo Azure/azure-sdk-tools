@@ -41,6 +41,46 @@ def test_get_web_search_allowed_domains_raises_when_empty(tmp_path: Path) -> Non
             get_web_search_allowed_domains()
 
 
+def test_get_web_search_allowed_domains_normalizes_and_deduplicates(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "web-search-domains.yaml"
+    cfg_file.write_text(
+        "allowed_domains:\n  - '  TypeSpec.io '\n  - microsoft.com\n  - typespec.io\n",
+        encoding="utf-8",
+    )
+    with patch("utils.azure_ai_foundry._WEB_SEARCH_DOMAINS_PATH", cfg_file):
+        assert get_web_search_allowed_domains() == ["typespec.io", "microsoft.com"]
+
+
+@pytest.mark.parametrize(
+    "raw_yaml",
+    [
+        "allowed_domains:\n  - 123\n",
+        "allowed_domains:\n  - '   '\n",
+        "allowed_domains:\n  - https://typespec.io\n",
+        "allowed_domains:\n  - github.com/Azure\n",
+        "allowed_domains:\n  - '*.microsoft.com'\n",
+        "allowed_domains:\n  - localhost\n",
+    ],
+)
+def test_get_web_search_allowed_domains_rejects_invalid_entries(
+    tmp_path: Path, raw_yaml: str
+) -> None:
+    cfg_file = tmp_path / "web-search-domains.yaml"
+    cfg_file.write_text(raw_yaml, encoding="utf-8")
+    with patch("utils.azure_ai_foundry._WEB_SEARCH_DOMAINS_PATH", cfg_file):
+        with pytest.raises(ValueError):
+            get_web_search_allowed_domains()
+
+
+def test_get_web_search_allowed_domains_rejects_over_100_entries(tmp_path: Path) -> None:
+    cfg_file = tmp_path / "web-search-domains.yaml"
+    entries = "\n".join(f"  - d{i}.example.com" for i in range(101))
+    cfg_file.write_text(f"allowed_domains:\n{entries}\n", encoding="utf-8")
+    with patch("utils.azure_ai_foundry._WEB_SEARCH_DOMAINS_PATH", cfg_file):
+        with pytest.raises(ValueError, match="100-domain limit"):
+            get_web_search_allowed_domains()
+
+
 def test_create_web_search_tool_passes_allowed_domains() -> None:
     mock_client = MagicMock()
     with patch(

@@ -3,7 +3,6 @@
 allowed_domains:
   - typespec.io
   - azure.github.io
-  - github.com
   - microsoft.com
   - nuget.org
   - repo.maven.apache.org

@@ -59,12 +59,17 @@ def create_openai_client(
 _WEB_SEARCH_DOMAINS_PATH = (
     Path(__file__).resolve().parents[1] / "config" / "web-search-domains.yaml"
 )
+_MAX_WEB_SEARCH_DOMAINS = 100
+_DOMAIN_PATTERN = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
 
 
 def get_web_search_allowed_domains() -> list[str]:
-    """Return allowed domains from ``config/web-search-domains.yaml``.
+    """Return validated, normalized allowed domains from ``config/web-search-domains.yaml``.
 
-    Fails closed if the allowlist file is missing or ``allowed_domains`` is empty.
+    Fails closed if the allowlist file is missing, ``allowed_domains`` is empty,
+    any entry is not a valid bare hostname, or the count exceeds Foundry's 100-domain cap.
     """
     if not _WEB_SEARCH_DOMAINS_PATH.exists():
         raise FileNotFoundError(
@@ -76,7 +81,29 @@ def get_web_search_allowed_domains() -> list[str]:
         raise ValueError(
             f"Web search allowlist must define a non-empty 'allowed_domains' list: {_WEB_SEARCH_DOMAINS_PATH}"
         )
-    return allowed_domains
+
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for entry in allowed_domains:
+        if not isinstance(entry, str):
+            raise ValueError(
+                f"Web search allowlist entry must be a string, got {type(entry).__name__}: {entry!r}"
+            )
+        domain = entry.strip().lower()
+        if not domain or not _DOMAIN_PATTERN.match(domain):
+            raise ValueError(
+                f"Invalid web search allowlist domain (expected bare hostname without scheme, path, or wildcard): {entry!r}"
+            )
+        if domain not in seen:
+            seen.add(domain)
+            normalized.append(domain)
+
+    if len(normalized) > _MAX_WEB_SEARCH_DOMAINS:
+        raise ValueError(
+            f"Web search allowlist exceeds Foundry's {_MAX_WEB_SEARCH_DOMAINS}-domain limit ({len(normalized)} configured)"
+        )
+
+    return normalized
 
 
 def create_web_search_tool(agent_client: FoundryChatClient):

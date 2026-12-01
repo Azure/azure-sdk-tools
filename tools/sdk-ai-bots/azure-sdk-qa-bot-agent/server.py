@@ -21,6 +21,7 @@ load_dotenv(override=False)
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from channel_mirror_routes import router as channel_mirror_router
 from models.bot_config import ChannelConfigResponse
 from models.chat import ChatRequest, ChatResponse
 from models.conversation import ConversationMessage, SaveConversationMessageResponse
@@ -127,6 +128,7 @@ async def lifespan(application: FastAPI):
 
 
 app = FastAPI(title="Azure SDK QA Bot Backend", version=VERSION, lifespan=lifespan)
+app.include_router(channel_mirror_router)
 
 
 @app.get("/ping")

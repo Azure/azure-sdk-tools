@@ -283,9 +283,9 @@ Both mapping requests use `sourceChannelId`, `sourceMessageId` (the source
 root post ID), `targetChannelId`, and `isFirstTarget` (based on the target
 list order). The write also takes `targetMessageId` and `targetGroupId`.
 
-The two channel mirrors share a [workflow template](pipelines/logicapp-mirror/template.json)
-with separate [Azure SDK](pipelines/logicapp-mirror/parameters.azure_sdk.prod.json)
-and [Azure MCP Server](pipelines/logicapp-mirror/parameters.azure_mcp_server.prod.json)
+The two channel mirrors share a [workflow template](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-mirror/template.json)
+with separate [Azure SDK](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-mirror/parameters.azure_sdk.prod.json)
+and [Azure MCP Server](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-mirror/parameters.azure_mcp_server.prod.json)
 parameter files. They use the Teams connection to receive and forward
 messages and call the data API with a managed identity. A reply is skipped
 only when the API reports that its thread mapping is missing; other lookup

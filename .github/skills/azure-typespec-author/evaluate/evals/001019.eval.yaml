@@ -78,6 +78,21 @@ stimuli:
         config:
           required:
             - azure-typespec-author
+      - &tsp-code-added-1
+        type: file-matches
+        config:
+          path: client.tsp
+          pattern: '@(?:TypeSpec\.Versioning\.)?removed\(Versions\.v2024_10_01_preview\)'
+      - &tsp-code-added-2
+        type: file-matches
+        config:
+          path: client.tsp
+          pattern: '@(?:TypeSpec\.Versioning\.)?renamedFrom\(Versions\.v2024_10_01_preview,\s*"EmployeeClientDetails"\)'
+      - &tsp-code-added-3
+        type: file-contains
+        config:
+          path: client.tsp
+          value: 'access(Access.internal)'
       - &a3
         type: run-command
         # name: fixture-dependencies
@@ -161,6 +176,9 @@ stimuli:
         config:
           required:
             - azure-typespec-author
+      - *tsp-code-added-1
+      - *tsp-code-added-2
+      - *tsp-code-added-3
       - *a3
       - *a4
       - *a5
@@ -191,6 +209,9 @@ stimuli:
     environment: *a1
     rubric: *a2
     graders:
+      - *tsp-code-added-1
+      - *tsp-code-added-2
+      - *tsp-code-added-3
       - *a3
       - *a4
       - *a5
@@ -200,7 +221,9 @@ stimuli:
       max_tokens: 100000
 scoring:
   weights:
-    run-command: 0.85
+    run-command: 0.25
     prompt: 0.1
     skill-invocation: 0.05
+    file-matches: 0.3
+    file-contains: 0.3
   threshold: 0.97

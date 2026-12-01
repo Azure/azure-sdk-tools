@@ -79,6 +79,26 @@ stimuli:
         config:
           required:
             - azure-typespec-author
+      - &tsp-code-removed-1
+        type: file-contains
+        config:
+          path: employee.tsp
+          value: 'createOrUpdate is ArmResourceCreateOrReplaceAsync<Employee>;'
+          negate: true
+      - &tsp-code-removed-2
+        type: file-contains
+        config:
+          path: main.tsp
+          value: 'v2024_10_01_preview'
+          negate: true
+      - &tsp-code-added-1
+        type: file-exists
+        config:
+          path: private-employee.tsp
+      - &tsp-code-added-2
+        type: file-exists
+        config:
+          path: private-preview.tsp
       - &a3
         type: run-command
         # name: fixture-dependencies
@@ -168,6 +188,10 @@ stimuli:
         config:
           required:
             - azure-typespec-author
+      - *tsp-code-removed-1
+      - *tsp-code-removed-2
+      - *tsp-code-added-1
+      - *tsp-code-added-2
       - *a3
       - *a4
       - *a5
@@ -200,6 +224,10 @@ stimuli:
     environment: *a1
     rubric: *a2
     graders:
+      - *tsp-code-removed-1
+      - *tsp-code-removed-2
+      - *tsp-code-added-1
+      - *tsp-code-added-2
       - *a3
       - *a4
       - *a5
@@ -209,7 +237,9 @@ stimuli:
       max_tokens: 100000
 scoring:
   weights:
-    run-command: 0.85
+    run-command: 0.25
     prompt: 0.1
     skill-invocation: 0.05
+    file-contains: 0.3
+    file-exists: 0.3
   threshold: 0.97

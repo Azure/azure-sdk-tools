@@ -19,9 +19,10 @@ compatibility: "azure-sdk-mcp server, SDK package merged on release branch. Supp
 ## Steps
 
 1. **Collect Info** — Get `packageName` and `language` from the user. Optionally get `branch` (defaults to main).
-2. **Determine Intent** — If the user explicitly asks to "check readiness" or "check if ready", run `azure-sdk-mcp:azsdk_release_sdk` with `checkReady: true`. Otherwise, proceed to trigger the release directly.
-3. **Trigger Release** — Run `azure-sdk-mcp:azsdk_release_sdk` with `checkReady: false` (the default). Show pipeline link and inform user they must approve the release stage.
-4. **Review Results** — If the release fails due to readiness issues, display failing checks and guide user to resolve.
+2. **Determine Intent** — If the user explicitly asks to "check readiness" or "check if ready", run `azure-sdk-mcp:azsdk_release_sdk` with `checkReady: true`. Otherwise, continue with release-plan confirmation.
+3. **Confirm Release Plan** — If no ID is in context, ask the user to check whether a release plan exists for this package and provide its ID if it does. If an ID is already in context, show it and ask the user to confirm it is correct. Wait for the answer before queueing. If the user confirms no plan exists, continue without an ID.
+4. **Trigger Release** — Run `azure-sdk-mcp:azsdk_release_sdk` with `checkReady: false` and the confirmed `releasePlanId` when available; omit `releasePlanId` when the user confirms no plan exists. Show pipeline link and inform user they must approve the release stage.
+5. **Review Results** — If the release fails due to readiness issues, display failing checks and guide user to resolve.
 
 ## Examples
 

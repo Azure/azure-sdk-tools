@@ -596,6 +596,49 @@ export async function updateCommand(argv: any) {
   await generateCommand(argv);
 }
 
+export async function convertCommand(argv: any): Promise<void> {
+  const outputDir = argv["output-dir"] ?? ".";
+  const swaggerReadme = argv["swagger-readme"] ?? "<path-to-readme.md>";
+  const autorestArgs = [
+    "npx autorest",
+    "--openapi-to-typespec",
+    "--csharp=false",
+    "--use=@autorest/openapi-to-typespec",
+    `--output-folder="${outputDir}"`,
+    `"${swaggerReadme}"`,
+  ];
+
+  if (argv["arm"]) {
+    autorestArgs.push("--isArm");
+  }
+  if (argv["fully-compatible"]) {
+    autorestArgs.push("--isFullCompatible");
+  }
+  if (argv["debug"]) {
+    autorestArgs.push("--debug");
+  }
+
+  const lines = [
+    "The 'convert' command has been removed from tsp-client.",
+    "",
+    "To convert a Swagger specification to TypeSpec directly using AutoRest, run:",
+    `  ${autorestArgs.join(" ")}`,
+  ];
+  if (!argv["arm"] && !argv["fully-compatible"]) {
+    lines.push("  (Add --isArm for ARM specs and/or --isFullCompatible for full compatibility.)");
+  } else if (argv["arm"]) {
+    lines.push("  (Remove the generated 'resources.json' file afterward if not needed.)");
+  }
+  lines.push(
+    "",
+    "For Swagger-to-TypeSpec migration guidance, see:",
+    "  https://azure.github.io/typespec-azure/docs/migrate-swagger/01-get-started/",
+  );
+
+  Logger.error(lines.join("\n"));
+  process.exitCode = 1;
+}
+
 export async function generateConfigFilesCommand(argv: any) {
   const outputDir = argv["output-dir"];
   const packageJsonPath = normalizePath(resolve(argv["package-json"]));
@@ -754,6 +797,21 @@ export async function installDependencies(argv: any) {
   }
   Logger.info("Installing dependencies from npm...");
   await npmCommand(installPath, args);
+}
+
+export async function sortSwaggerCommand(argv: any): Promise<void> {
+  const swaggerFileArg = argv["swagger-file"] ? `"${argv["swagger-file"]}"` : "<swagger-file>";
+  const lines = [
+    "The 'sort-swagger' command has been removed from tsp-client.",
+    "",
+    "To sort an OpenAPI/Swagger document, use one of the following alternatives:",
+    "  - Call `sortOpenAPIDocument` from `@azure-tools/typespec-autorest` directly in a Node script.",
+    `  - Run a previous version of tsp-client: npx @azure-tools/typespec-client-generator-cli@0.33.2 sort-swagger ${swaggerFileArg}`,
+    "  - For Swagger-to-TypeSpec migration comparisons, see: https://azure.github.io/typespec-azure/docs/migrate-swagger/01-get-started/",
+  ];
+
+  Logger.error(lines.join("\n"));
+  process.exitCode = 1;
 }
 
 function getEmitterPackageJsonPath(repoRoot: string, tspLocation: TspLocation): string {

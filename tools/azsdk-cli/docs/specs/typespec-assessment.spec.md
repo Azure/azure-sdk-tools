@@ -24,7 +24,7 @@ Although CI provides many automated validations, TypeSpec reviewers still need t
 The purpose of `azure-typespec-assessment` skill is to:
 
 - Integrate existing validation and compatibility tools into the inner-loop experience so users can identify issues during local development.
-- Use AI where deterministic tools cannot infer the intent behind changes, especially TypeSpec versioning. For example, `@added`, `@renamedFrom`, and `@removed` may collectively add a default property value, as shown in this [TypeSpec versioning example](https://github.com/Azure/azure-sdk-tools/blob/main/.github/skills/azure-typespec-author/evaluate/fixtures/001005-version-add-preview-after-preview/employee.tsp#L23-L29).
+- Use AI where deterministic tools cannot infer the intent behind changes, especially TypeSpec versioning. For example, `@added`, `@renamedFrom`, and `@removed` may collectively add a default property value.
 - Generate human-readable summaries of API behavior and impact so users can better understand their TypeSpec changes.
 
 ---

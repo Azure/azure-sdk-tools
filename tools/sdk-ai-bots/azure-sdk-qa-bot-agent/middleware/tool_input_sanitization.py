@@ -47,7 +47,7 @@ class ToolInputSanitizationMiddleware(FunctionMiddleware):
         "comment",
         "description",
         "commentText",
-        "new_text",
+        "replacement_content",
         "text",
     )
 

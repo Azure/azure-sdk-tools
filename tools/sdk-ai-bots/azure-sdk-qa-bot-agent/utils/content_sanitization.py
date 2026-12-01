@@ -62,7 +62,7 @@ _CREDENTIAL_PATTERNS: tuple[Pattern, ...] = (
     ),
     Pattern(
         name="api_or_client_secret",
-        regex=r"(?i)\b(?:api[-_]?key|x-functions-key|client_secret|ado_pat|azure_devops_pat)\s*[:=]\s*['\"]?[A-Za-z0-9\-._~+/=]{12,}['\"]?",
+        regex=r"(?i)\b(?:api[-_]?key|x-functions-key|client_secret|ado_pat|azure_devops_pat)\b['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9\-._~+/=]{12,}['\"]?",
         score=0.9,
     ),
     Pattern(

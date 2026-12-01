@@ -76,12 +76,14 @@ def test_sanitize_text_redacts_secrets_and_ignores_trace_ids():
     assert "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw" not in out_trunc
     assert "<CREDENTIAL_OR_SECRET>" in out_trunc
 
-    # Additional secret formats: api-key, x-functions-key, Basic auth, client_secret, sk-..., encoded SAS.
+    # Additional secret formats: api-key, x-functions-key, Basic auth, client_secret (plain/JSON/dict), sk-..., encoded SAS.
     for sample in (
         "api-key: abcdef1234567890abcdef",
         "x-functions-key=funcKey1234567890abcd",
         "Authorization: Basic dXNlcjpwYXNzd29yZDEyMzQ=",
         "client_secret=superSecretValue123456",
+        '{"client_secret": "superSecretValue123456"}',
+        "{'api_key': 'superSecretValue123456'}",
         "key = sk-proj-1234567890abcdefghijklmnop",
         "https://acct.blob.core.windows.net/c/b%3Fsv%3D2023-01-01%26sig%3DAbCdEfGhIjKlMnOpQrStUvWxYz012345",
     ):
@@ -212,13 +214,15 @@ async def test_middleware_sanitizes_update_knowledge_and_ado_comment_write():
     kb_ctx = _make_context(
         "update_knowledge",
         {
-            "file_path": "docs/guide.md",
-            "new_text": (
+            "blob_path": "docs/guide.md",
+            "expected_content": "Old passage with api-key=oldSecretValue123456",
+            "replacement_content": (
                 "Contact azsdk@microsoft.com with api-key=abcdef1234567890abcdef.\n"
                 "Channel: https://teams.microsoft.com/l/channel/19%3Asupport/General\n"
                 "Thread: https://teams.microsoft.com/l/message/19%3Aabc/123\n"
                 "Portal: https://eng.ms/docs/internal"
             ),
+            "etag": '"0x8D0000000000000"',
         },
     )
     await mw.process(kb_ctx, call_next)
@@ -233,12 +237,13 @@ async def test_middleware_sanitizes_update_knowledge_and_ado_comment_write():
     await mw.process(ado_ctx, call_next)
 
     assert called == 2
-    assert "azsdk@microsoft.com" in kb_ctx.arguments["new_text"]
-    assert "abcdef1234567890abcdef" not in kb_ctx.arguments["new_text"]
-    assert "<CREDENTIAL_OR_SECRET>" in kb_ctx.arguments["new_text"]
-    assert "https://teams.microsoft.com/l/channel/19%3Asupport/General" in kb_ctx.arguments["new_text"]
-    assert "https://teams.microsoft.com/l/message/19%3Aabc/123" in kb_ctx.arguments["new_text"]
-    assert "https://eng.ms/docs/internal" in kb_ctx.arguments["new_text"]
+    assert kb_ctx.arguments["expected_content"] == "Old passage with api-key=oldSecretValue123456"
+    assert "azsdk@microsoft.com" in kb_ctx.arguments["replacement_content"]
+    assert "abcdef1234567890abcdef" not in kb_ctx.arguments["replacement_content"]
+    assert "<CREDENTIAL_OR_SECRET>" in kb_ctx.arguments["replacement_content"]
+    assert "https://teams.microsoft.com/l/channel/19%3Asupport/General" in kb_ctx.arguments["replacement_content"]
+    assert "https://teams.microsoft.com/l/message/19%3Aabc/123" in kb_ctx.arguments["replacement_content"]
+    assert "https://eng.ms/docs/internal" in kb_ctx.arguments["replacement_content"]
 
     assert "alice@microsoft.com" in ado_ctx.arguments["text"]
     assert "ghp_" not in ado_ctx.arguments["text"]

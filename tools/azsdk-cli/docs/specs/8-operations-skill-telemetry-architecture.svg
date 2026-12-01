@@ -1,88 +1,177 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1160 760" width="1160" height="760" role="img" aria-labelledby="title description">
-  <!-- cspell:words azsdk revalidate worktree worktrees Segoe Consolas labelledby -->
-  <title id="title">Common Skill Telemetry Architecture</title>
-  <desc id="description">The producer writes JSON events to a shared local folder, and the common hook reads the same folder. Example for a normal clone: C:\workspace\azure-rest-api-specs\.git\azsdk-skill-telemetry\eventId.ready.json. PostToolUse triggers the hook script.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1100" height="636" viewBox="0 0 1100 636" style="max-width: 100%; height: auto; display: block;" role="img" aria-labelledby="title description">
+  <!-- cspell:words AppInsights azsdk AZSDKTOOLS Consolas DataX Kusto opentelemetry Segoe -->
+  <title id="title">Common Skill Telemetry — Architecture and End-to-End Flow</title>
+  <desc id="description">End-to-end architecture and runtime flow using three colors: Blue for Existing today, Green for New capabilities to build, and Purple for Shared stages used by both streams with explicit Existing vs. Missing/New breakdowns inside each shared box.</desc>
   <defs>
-    <marker id="arrow" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto">
-      <path d="M0 0L8 4L0 8" fill="none" stroke="#536983" stroke-width="1.6"/>
+    <marker id="mBlue" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0L7 4L0 8" fill="none" stroke="#0067b8" stroke-width="1.8"/>
     </marker>
-    <marker id="triggerArrow" markerWidth="10" markerHeight="10" refX="8" refY="4" orient="auto">
-      <path d="M0 0L8 4L0 8" fill="none" stroke="#c08a28" stroke-width="1.6"/>
+    <marker id="mGreen" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0L7 4L0 8" fill="none" stroke="#107c41" stroke-width="1.8"/>
     </marker>
+    <marker id="mPurple" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M0 0L7 4L0 8" fill="none" stroke="#6b4eff" stroke-width="1.8"/>
+    </marker>
+    <style>
+      .sans { font-family: "Segoe UI", Arial, sans-serif; }
+      .mono { font-family: Consolas, "Courier New", monospace; }
+    </style>
   </defs>
 
-  <rect width="1160" height="760" rx="12" fill="#ffffff"/>
+  <rect width="1100" height="636" rx="14" fill="#ffffff" stroke="#e2e8f0"/>
 
-  <g font-family="Segoe UI, Arial, sans-serif" fill="#17263d">
-    <text x="32" y="44" font-size="26" font-weight="700">Common Skill Telemetry Architecture</text>
-    <text x="32" y="70" font-size="14" fill="#52647d">File-based handoff: the producer writes and the hook reads the SAME target-worktree queue.</text>
+  <!-- ==================== HEADER & 3-COLOR LEGEND ==================== -->
+  <text x="24" y="37" class="sans" font-size="21" font-weight="700" fill="#0f172a">Architecture &amp; End-to-End Flow</text>
+  <text x="24" y="58" class="sans" font-size="12.5" fill="#475569">Blue = Existing today · Green = New (to build) · Purple = Shared stage (explicitly split into Existing vs. Missing/New)</text>
 
-    <!-- Top lane -->
-    <rect x="24" y="92" width="1112" height="236" rx="14" fill="#f7f4ff" stroke="#d7c9f3" stroke-width="1.5"/>
-    <text x="44" y="120" font-size="13" font-weight="700" letter-spacing="0.8">SKILL-SPECIFIC: DEFINE AND PRODUCE</text>
+  <g transform="translate(546, 16)" class="sans">
+    <rect x="0" y="0" width="154" height="26" rx="13" fill="#eef6fc" stroke="#93c5fd"/>
+    <circle cx="15" cy="13" r="4.5" fill="#0067b8"/>
+    <text x="26" y="17.5" font-size="11.5" font-weight="700" fill="#0067b8">Existing Today</text>
 
-    <rect x="44" y="138" width="256" height="170" rx="10" fill="#ffffff" stroke="#9672ca" stroke-width="1.5"/>
-    <text x="62" y="168" font-size="18" font-weight="700">Skill telemetry contract</text>
-    <text x="62" y="198" font-size="15">Approved schema + version</text>
-    <text x="62" y="224" font-size="15">Data source + scope</text>
-    <text x="62" y="250" font-size="15">When data becomes valid</text>
-    <text x="62" y="286" font-size="13.5" fill="#52647d">Schema defines shape, not values.</text>
+    <rect x="164" y="0" width="156" height="26" rx="13" fill="#edf9f2" stroke="#86efac"/>
+    <circle cx="179" cy="13" r="4.5" fill="#107c41"/>
+    <text x="190" y="17.5" font-size="11.5" font-weight="700" fill="#107c41">New (To Build)</text>
 
-    <path d="M300 223H342" fill="none" stroke="#536983" stroke-width="2" marker-end="url(#arrow)"/>
-
-    <rect x="348" y="138" width="356" height="170" rx="10" fill="#ffffff" stroke="#9672ca" stroke-width="1.5"/>
-    <text x="368" y="168" font-size="18" font-weight="700">Agent / skill collector</text>
-    <text x="368" y="198" font-size="15">Agent follows the skill instructions.</text>
-    <text x="368" y="224" font-size="15">Scripts calculate measurable facts.</text>
-    <text x="368" y="250" font-size="15">Publish a complete structured event.</text>
-    <text x="368" y="286" font-size="13.5" fill="#52647d">No direct telemetry upload.</text>
-
-    <path d="M704 223H746" fill="none" stroke="#536983" stroke-width="2" marker-end="url(#arrow)"/>
-
-    <rect x="752" y="138" width="364" height="170" rx="10" fill="#edfaf6" stroke="#4b9d88" stroke-width="1.5"/>
-    <text x="772" y="168" font-size="18" font-weight="700">Intermediate JSON file</text>
-    <text x="772" y="198" font-family="Consolas, 'Courier New', monospace" font-size="13.5">C:\workspace\azure-rest-api-specs\</text>
-    <text x="788" y="222" font-family="Consolas, 'Courier New', monospace" font-size="13.5">.git\azsdk-skill-telemetry\</text>
-    <text x="804" y="246" font-family="Consolas, 'Courier New', monospace" font-size="13.5">&lt;eventId&gt;.ready.json</text>
-    <text x="772" y="286" font-size="13.5" fill="#52647d">Example: normal clone. Local, untracked data.</text>
-
-    <!-- Host trigger & queue handoff -->
-    <rect x="44" y="356" width="356" height="72" rx="10" fill="#fff9eb" stroke="#cfac60" stroke-width="1.5"/>
-    <text x="64" y="384" font-size="18" font-weight="700">Host event: PostToolUse</text>
-    <text x="64" y="408" font-size="13.5" fill="#52647d">Triggers the script, not a skill-completion signal.</text>
-
-    <path d="M222 428V518" fill="none" stroke="#c08a28" stroke-width="2" stroke-dasharray="6 5" marker-end="url(#triggerArrow)"/>
-    <text x="234" y="476" font-size="13.5" fill="#52647d">runs</text>
-
-    <path d="M934 308V446H340V518" fill="none" stroke="#536983" stroke-width="2" marker-end="url(#arrow)"/>
-    <text x="540" y="434" font-size="15">Hook reads ready files from this path</text>
-
-    <!-- Bottom lane -->
-    <rect x="24" y="486" width="1112" height="174" rx="14" fill="#f1f7ff" stroke="#bfd3ef" stroke-width="1.5"/>
-    <text x="44" y="512" font-size="13" font-weight="700" letter-spacing="0.8">SHARED FRAMEWORK: READ, VALIDATE AND DELIVER</text>
-
-    <rect x="44" y="524" width="356" height="116" rx="10" fill="#ffffff" stroke="#719ace" stroke-width="1.5"/>
-    <text x="64" y="554" font-size="18" font-weight="700">Common hook script</text>
-    <text x="64" y="584" font-size="15">Check opt-out; claim ready files</text>
-    <text x="64" y="610" font-size="15">Validate schema / privacy; deduplicate</text>
-
-    <path d="M400 582H442" fill="none" stroke="#536983" stroke-width="2" marker-end="url(#arrow)"/>
-
-    <rect x="448" y="524" width="328" height="116" rx="10" fill="#ffffff" stroke="#719ace" stroke-width="1.5"/>
-    <text x="468" y="554" font-size="18" font-weight="700">Shared azsdk sender</text>
-    <text x="468" y="584" font-size="15">Revalidate; export; flush</text>
-    <text x="468" y="610" font-size="15">Record status; bounded retries</text>
-
-    <path d="M776 582H818" fill="none" stroke="#536983" stroke-width="2" marker-end="url(#arrow)"/>
-
-    <rect x="824" y="524" width="292" height="116" rx="10" fill="#e1efff" stroke="#5286c3" stroke-width="1.5"/>
-    <text x="844" y="554" font-size="18" font-weight="700">Application Insights</text>
-    <text x="844" y="584" font-size="15">Approved telemetry fields</text>
-    <text x="844" y="610" font-size="15">KQL / Power BI</text>
-
-    <!-- Footer notes -->
-    <text x="32" y="690" font-size="15">Producer writes the JSON file. The common hook reads it and sends only approved fields.</text>
-    <text x="32" y="716" font-size="13.5" fill="#52647d">The path shown assumes a normal clone; linked worktrees use their own Git administrative folder.</text>
-    <text x="32" y="740" font-size="13.5" fill="#52647d">No ready file = no upload. Hook = a script, not another AI turn. Export success does not confirm ingestion.</text>
+    <rect x="330" y="0" width="202" height="26" rx="13" fill="#f3f0ff" stroke="#d2c8ff"/>
+    <circle cx="345" cy="13" r="4.5" fill="#6b4eff"/>
+    <text x="356" y="17.5" font-size="11.5" font-weight="700" fill="#5b3ce6">Shared (Existing + New)</text>
   </g>
+
+  <!-- ==================== TOP: STEP 1 (SHARED) + 2 LOCAL STREAMS ==================== -->
+  <!-- Step 1: Purple Shared Stage with Existing vs Missing -->
+  <rect x="20" y="96" width="214" height="214" rx="11" fill="#faf8ff" stroke="#6b4eff" stroke-width="1.8"/>
+  <circle cx="40" cy="117" r="10.5" fill="#6b4eff"/>
+  <text x="40" y="121" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#ffffff">1</text>
+  <text x="57" y="121" class="sans" font-size="10.5" font-weight="700" fill="#5b3ce6">COPILOT HOST · SHARED</text>
+  <text x="32" y="144" class="sans" font-size="14" font-weight="700" fill="#0f172a">User Runs Skill</text>
+
+  <rect x="30" y="154" width="194" height="72" rx="7" fill="#eef6fc" stroke="#93c5fd"/>
+  <text x="40" y="170" class="sans" font-size="10" font-weight="700" fill="#0067b8">EXISTING TODAY</text>
+  <text x="40" y="187" class="sans" font-size="11.5" fill="#1e293b">Runs skill / SKILL.md &amp;</text>
+  <text x="40" y="203" class="sans" font-size="11.5" fill="#1e293b">fires PostToolUse hook</text>
+  <text x="40" y="219" class="sans" font-size="11" fill="#475569">(detects vscode vs. cli)</text>
+
+  <rect x="30" y="234" width="194" height="64" rx="7" fill="#edf9f2" stroke="#86efac"/>
+  <text x="40" y="250" class="sans" font-size="10" font-weight="700" fill="#107c41">MISSING TODAY (NEW)</text>
+  <text x="40" y="267" class="sans" font-size="11.5" fill="#1e293b">Detect copilot-app client</text>
+  <text x="40" y="283" class="sans" font-size="11" fill="#047857">(today falls back to cli)</text>
+
+  <!-- Fork from Step 1 -->
+  <path d="M234 172H252V131H268" fill="none" stroke="#0067b8" stroke-width="1.9" marker-end="url(#mBlue)"/>
+  <path d="M234 252H252V268H268" fill="none" stroke="#107c41" stroke-width="1.9" marker-end="url(#mGreen)"/>
+
+  <!-- Stream 1 (Blue — 100% Existing Today) -->
+  <rect x="270" y="76" width="810" height="110" rx="12" fill="#eef6fc" stroke="#0067b8" stroke-width="1.6"/>
+  <text x="286" y="97" class="sans" font-size="12" font-weight="700" fill="#0067b8">STREAM 1 (EXISTING TODAY · ZERO SKILL WORK) — Records "Skill Was Opened"</text>
+
+  <rect x="286" y="106" width="464" height="68" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-width="1.4"/>
+  <circle cx="306" cy="126" r="10" fill="#0067b8"/>
+  <text x="306" y="130" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#ffffff">2</text>
+  <text x="323" y="130" class="sans" font-size="13.5" font-weight="700" fill="#0f172a">PostToolUse Hook Sends skill_invocation</text>
+  <text x="300" y="150" class="mono" font-size="11.5" fill="#0067b8">azsdk ingest-telemetry --event-type skill_invocation</text>
+  <text x="300" y="166" class="sans" font-size="11.5" fill="#5b6777">azsdk_tool_telemetry.ps1 fires at skill start (duration ≈ 0.7 ms)</text>
+
+  <rect x="764" y="106" width="302" height="68" rx="8" fill="#ffffff" stroke="#93c5fd" stroke-dasharray="4 3" stroke-width="1.3"/>
+  <text x="778" y="127" class="sans" font-size="12" font-weight="700" fill="#1e3a8a">Coverage of Stream 1</text>
+  <text x="778" y="146" class="sans" font-size="11.5" fill="#107c41">✓ Invocation count, SkillName, ClientName</text>
+  <text x="778" y="164" class="sans" font-size="11.5" fill="#b45309">✗ No duration, status, or domain metrics</text>
+
+  <!-- Stream 2 (Green — New Path) -->
+  <rect x="270" y="198" width="810" height="130" rx="12" fill="#edf9f2" stroke="#107c41" stroke-width="1.6"/>
+  <text x="286" y="219" class="sans" font-size="12" font-weight="700" fill="#107c41">STREAM 2 (NEW — skill.result) — Records "What the Skill Accomplished"</text>
+
+  <rect x="286" y="228" width="376" height="88" rx="8" fill="#ffffff" stroke="#86efac" stroke-width="1.4"/>
+  <circle cx="306" cy="248" r="10" fill="#107c41"/>
+  <text x="306" y="252" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#ffffff">3</text>
+  <text x="323" y="252" class="sans" font-size="13" font-weight="700" fill="#0f172a">Skill Writes Local Queue</text>
+  <rect x="524" y="237" width="126" height="18" rx="9" fill="#d1fae5"/>
+  <text x="587" y="250" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#065f46">OPT-IN PER SKILL</text>
+  <text x="300" y="272" class="mono" font-size="11.5" fill="#107c41">&lt;git-dir&gt;/azsdk-skill-telemetry/&lt;id&gt;.ready.json</text>
+  <text x="300" y="290" class="sans" font-size="11.5" fill="#334155">PR-reviewed schemaUrl · Atomic .writing → .ready.json</text>
+  <text x="300" y="306" class="sans" font-size="11" font-weight="600" fill="#107c41">Zero network I/O · git status stays clean</text>
+
+  <path d="M662 272H684" fill="none" stroke="#107c41" stroke-width="1.8" marker-end="url(#mGreen)"/>
+
+  <rect x="686" y="228" width="380" height="88" rx="8" fill="#ffffff" stroke="#86efac" stroke-width="1.4"/>
+  <circle cx="706" cy="248" r="10" fill="#107c41"/>
+  <text x="706" y="252" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#ffffff">4</text>
+  <text x="723" y="252" class="sans" font-size="13" font-weight="700" fill="#0f172a">Hook Sweeps Queue</text>
+  <rect x="920" y="237" width="134" height="18" rx="9" fill="#d1fae5"/>
+  <text x="987" y="250" text-anchor="middle" class="sans" font-size="9.5" font-weight="700" fill="#065f46">NEW IN SHARED HOOK</text>
+  <text x="700" y="272" class="sans" font-size="11.5" fill="#334155">Claims .ready.json → .processing &amp; invokes</text>
+  <text x="700" y="290" class="mono" font-size="11.5" fill="#107c41">azsdk ingest-telemetry --event-file ...</text>
+  <text x="700" y="306" class="sans" font-size="11" fill="#5b6777">Script exists; sweep, opt-out purge &amp; retry are new</text>
+
+  <!-- ==================== CONVERGENCE BUS ==================== -->
+  <path d="M1080 131H1092V348" fill="none" stroke="#0067b8" stroke-width="1.8"/>
+  <path d="M1080 272H1092V348" fill="none" stroke="#107c41" stroke-width="1.8"/>
+  <path d="M1092 348H186V372" fill="none" stroke="#6b4eff" stroke-width="2" marker-end="url(#mPurple)"/>
+  <rect x="336" y="337" width="428" height="22" rx="11" fill="#f3f0ff" stroke="#d2c8ff"/>
+  <text x="550" y="352" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#5b3ce6">Both streams enter the same shared pipeline (Existing + New)</text>
+
+  <!-- ==================== BOTTOM: SHARED STAGES 5 -> 6 -> 7 (ALL PURPLE) ==================== -->
+  <!-- Step 5: azsdk CLI -->
+  <rect x="20" y="374" width="346" height="226" rx="11" fill="#faf8ff" stroke="#6b4eff" stroke-width="1.7"/>
+  <circle cx="42" cy="395" r="10.5" fill="#6b4eff"/>
+  <text x="42" y="399" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#ffffff">5</text>
+  <text x="59" y="399" class="sans" font-size="10.5" font-weight="700" fill="#5b3ce6">AZSDK CLI (.NET) · SHARED</text>
+  <text x="32" y="421" class="sans" font-size="14" font-weight="700" fill="#0f172a">Ingest, Sanitize &amp; Export</text>
+
+  <rect x="32" y="431" width="322" height="72" rx="7" fill="#eef6fc" stroke="#93c5fd"/>
+  <text x="42" y="447" class="sans" font-size="10" font-weight="700" fill="#0067b8">EXISTING TODAY</text>
+  <text x="42" y="464" class="sans" font-size="11.5" fill="#1e293b">• --event-type, StartActivity, device/client tags</text>
+  <text x="42" y="480" class="sans" font-size="11.5" fill="#1e293b">• Scalar string path redaction ([PATH REDACTED])</text>
+  <text x="42" y="496" class="sans" font-size="11.5" fill="#1e293b">• ForceFlush(2s) via Azure Monitor HTTPS</text>
+
+  <rect x="32" y="511" width="322" height="78" rx="7" fill="#edf9f2" stroke="#86efac"/>
+  <text x="42" y="527" class="sans" font-size="10" font-weight="700" fill="#107c41">MISSING TODAY (NEW)</text>
+  <text x="42" y="544" class="sans" font-size="11.5" fill="#1e293b">• --event-file, schemaUrl &amp; OTel type validation</text>
+  <text x="42" y="560" class="sans" font-size="11.5" fill="#1e293b">• Real duration/status, EventId &amp; Activity.AddEvent()</text>
+  <text x="42" y="576" class="sans" font-size="11.5" fill="#1e293b">• Path redaction on string[] &amp; ActivityEvent tags</text>
+
+  <path d="M366 487H386" fill="none" stroke="#6b4eff" stroke-width="1.9" marker-end="url(#mPurple)"/>
+
+  <!-- Step 6: DataX App Insights -->
+  <rect x="388" y="374" width="336" height="226" rx="11" fill="#faf8ff" stroke="#6b4eff" stroke-width="1.7"/>
+  <circle cx="410" cy="395" r="10.5" fill="#6b4eff"/>
+  <text x="410" y="399" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#ffffff">6</text>
+  <text x="427" y="399" class="sans" font-size="10.5" font-weight="700" fill="#5b3ce6">DATAX APP INSIGHTS · SHARED</text>
+  <text x="400" y="421" class="sans" font-size="14" font-weight="700" fill="#0f172a">2 Built-In Azure Monitor Tables</text>
+
+  <rect x="400" y="431" width="312" height="72" rx="7" fill="#eef6fc" stroke="#93c5fd"/>
+  <text x="410" y="447" class="sans" font-size="10" font-weight="700" fill="#0067b8">EXISTING TODAY</text>
+  <text x="410" y="464" class="sans" font-size="11.5" fill="#1e293b">• Both dependencies &amp; traces tables exist</text>
+  <text x="410" y="480" class="sans" font-size="11.5" fill="#1e293b">• dependencies stores skill_invocation, user_prompt,</text>
+  <text x="410" y="496" class="sans" font-size="11.5" fill="#1e293b">  ToolExecuted, and CommandExecuted spans</text>
+
+  <rect x="400" y="511" width="312" height="78" rx="7" fill="#edf9f2" stroke="#86efac"/>
+  <text x="410" y="527" class="sans" font-size="10" font-weight="700" fill="#107c41">MISSING TODAY (NEW DATA)</text>
+  <text x="410" y="544" class="sans" font-size="11.5" fill="#1e293b">• dependencies: new skill.result summary rows</text>
+  <text x="410" y="560" class="sans" font-size="11.5" fill="#1e293b">• traces: 0 rows today → new ActivityEvent item</text>
+  <text x="410" y="576" class="sans" font-size="11.5" fill="#1e293b">  rows (joined to skill.result via operation_Id)</text>
+
+  <path d="M724 487H744" fill="none" stroke="#6b4eff" stroke-width="1.9" marker-end="url(#mPurple)"/>
+
+  <!-- Step 7: DataX (Kusto) -> Power BI -->
+  <rect x="746" y="374" width="334" height="226" rx="11" fill="#faf8ff" stroke="#6b4eff" stroke-width="1.7"/>
+  <circle cx="768" cy="395" r="10.5" fill="#6b4eff"/>
+  <text x="768" y="399" text-anchor="middle" class="sans" font-size="11.5" font-weight="700" fill="#ffffff">7</text>
+  <text x="785" y="399" class="sans" font-size="10.5" font-weight="700" fill="#5b3ce6">DATAX (KUSTO) → POWER BI · SHARED</text>
+  <text x="758" y="421" class="sans" font-size="14" font-weight="700" fill="#0f172a">Sync, Dedup &amp; Dashboards</text>
+
+  <rect x="758" y="431" width="310" height="72" rx="7" fill="#eef6fc" stroke="#93c5fd"/>
+  <text x="768" y="447" class="sans" font-size="10" font-weight="700" fill="#0067b8">EXISTING TODAY</text>
+  <text x="768" y="464" class="sans" font-size="11.5" fill="#1e293b">• DataX syncs dependencies table → Kusto</text>
+  <text x="768" y="480" class="sans" font-size="11.5" fill="#1e293b">• Power BI Overview: skill_invocation counts,</text>
+  <text x="768" y="496" class="sans" font-size="11.5" fill="#1e293b">  active DevDeviceId, and vscode / cli split</text>
+
+  <rect x="758" y="511" width="310" height="78" rx="7" fill="#edf9f2" stroke="#86efac"/>
+  <text x="768" y="527" class="sans" font-size="10" font-weight="700" fill="#107c41">MISSING TODAY (NEW)</text>
+  <text x="768" y="544" class="sans" font-size="11.5" fill="#1e293b">• Sync traces → Kusto + KQL EventId dedup</text>
+  <text x="768" y="560" class="sans" font-size="11.5" fill="#1e293b">• Overview: completion % &amp; P50/P90 duration</text>
+  <text x="768" y="576" class="sans" font-size="11.5" fill="#1e293b">• Opt-in Skill Drill-Through pages</text>
+
+  <!-- Footer -->
+  <text x="20" y="620" class="sans" font-size="11.5" fill="#475569">Opt-out: AZSDKTOOLS_COLLECT_TELEMETRY=false skips hook &amp; CLI export today (existing); purging local .ready.json queue files on opt-out is new.</text>
 </svg>

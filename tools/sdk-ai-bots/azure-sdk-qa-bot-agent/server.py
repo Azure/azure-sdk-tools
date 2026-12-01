@@ -95,6 +95,8 @@ def _configure_logging() -> None:
             handler.setFormatter(formatter)
             handler.addFilter(request_id_filter)
 
+    install_log_sanitization()
+
     # Suppress noisy Azure SDK HTTP / credential / telemetry loggers
     for noisy in (
         "azure.core.pipeline.policies.http_logging_policy",
@@ -110,7 +112,6 @@ def _configure_logging() -> None:
 _configure_logging()
 logger = logging.getLogger(__name__)
 configure_metrics()
-install_log_sanitization()
 
 
 @asynccontextmanager

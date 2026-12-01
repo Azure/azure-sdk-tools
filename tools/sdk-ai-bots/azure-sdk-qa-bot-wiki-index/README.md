@@ -29,6 +29,8 @@ python -m wiki_index.main
 
 The `wiki-index` App Service WebJob (`webjob/run.sh`, `webjob/settings.job`) runs this daily at 04:00 UTC, two hours after the knowledge sync that produces its input. Build the WebJob package on Linux x64 with `bash scripts/build-webjob.sh <output.zip>`, and deploy it via `server-cd.yml` (`deploymentTarget: wiki-index` or `all` for `dev` and `prod`).
 
+On App Service, Kudu defaults `WEBJOBS_IDLE_TIMEOUT` to 120 seconds, so long-running full rebuilds require configuring `WEBJOBS_IDLE_TIMEOUT` (and `SCM_COMMAND_IDLE_TIMEOUT` if needed) on the App Service.
+
 ### Incremental reconcile
 
 State lives in a manifest blob in the wiki container, holding a content hash plus the extracted entities/concepts per source document, and the content hash, input hash, and source refs per page. Each run:
@@ -83,6 +85,7 @@ Settings are read from the environment first and then from Azure App Configurati
 | `STORAGE_WIKI_OUTPUT_CONTAINER` | `wiki` | generated wiki container |
 | `AZURE_OPENAI_ENDPOINT` | — | Azure OpenAI endpoint |
 | `WIKI_SYNTHESIS_DEPLOYMENT` | `gpt-5.6-sol` | chat deployment |
+| `WIKI_MIN_DOCS` | `2` | min source docs for an entity/concept page |
 | `STORAGE_ACCOUNT_RESOURCE_ID` | — | storage account the indexer reads (setup only) |
 | `SEARCH_USER_ASSIGNED_IDENTITY_RESOURCE_ID` | — | identity the indexer runs as (setup only) |
 

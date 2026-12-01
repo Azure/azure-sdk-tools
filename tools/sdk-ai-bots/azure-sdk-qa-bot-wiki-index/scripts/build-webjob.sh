@@ -22,11 +22,13 @@ export PATH="$RUNTIME/bin:$PATH"
 [[ "$("$RUNTIME/bin/python3" --version)" = "Python $PYTHON_VERSION" ]]
 mkdir -p "$STAGE/release/runtime" "$STAGE/release/site-packages"
 cp -R "$RUNTIME/bin" "$RUNTIME/lib" "$STAGE/release/runtime/"
-"$RUNTIME/bin/python3" -m pip install --no-cache-dir --target "$STAGE/release/site-packages" -r requirements.txt
+"$RUNTIME/bin/python3" -m pip install --no-cache-dir --retries 5 --timeout 60 --target "$STAGE/release/site-packages" -r requirements.txt
 cp -R wiki_index "$STAGE/release/"
+find "$STAGE/release/wiki_index" -type d -name '__pycache__' -exec rm -rf {} +
+find "$STAGE/release/wiki_index" -type f -name '*.py[co]' -delete
 cp webjob/run.sh webjob/settings.job "$STAGE/release/"
 sed -i 's/\r$//' "$STAGE/release/run.sh"
 chmod 755 "$STAGE/release/run.sh" "$STAGE/release/runtime/bin/python3"
-(cd "$STAGE/release" && zip -q -r "$STAGE/webjob.zip" .)
+(cd "$STAGE/release" && zip -q -r -y "$STAGE/webjob.zip" .)
 unzip -tq "$STAGE/webjob.zip"
 mv "$STAGE/webjob.zip" "$OUTPUT"

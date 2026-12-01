@@ -129,11 +129,11 @@ extends:
                       displayName: Publish Evaluation Results (${{ scenario }}, ${{ parameters.scope }})
                       condition: always()
           - job: 'evaluation_report'
-            displayName: 'Generate and email scheduled evaluation report'
+            displayName: 'Generate and email evaluation report'
             dependsOn:
               - ${{ each scenario in parameters.scenarios }}:
                   - eval_${{ scenario }}
-            condition: and(succeededOrFailed(), eq(variables['Build.Reason'], 'Schedule'))
+            condition: and(succeededOrFailed(), in(variables['Build.Reason'], 'Schedule', 'Manual'))
             steps:
               - task: UsePythonVersion@0
                 displayName: 'Use Python 3.12'

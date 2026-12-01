@@ -17,7 +17,8 @@ Microsoft GitHub Policy Service checks for inactive pull requests daily using
 [the stale PR policy](.github/policies/pr.stale.yml). After 14 days without activity,
 it adds `no-recent-activity` and a warning comment. After another 14 days without
 activity, it closes the PR. Ready-to-review PRs whose titles start with `[AutoPR `
-are exempt; draft automation PRs are not.
+are exempt; draft automation PRs are not. The policy tracks these PRs with the
+`auto-pr` label.
 
 The GitHub Event Processor continues to remove the label when the author or a
 maintainer comments, or when changes are pushed, a review is requested, or the PR

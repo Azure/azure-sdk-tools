@@ -502,11 +502,6 @@ local.settings.json
 .testruns
 .results
 
-# oav converter
-tools/oav-traffic-converter/input-example/
-tools/oav-traffic-converter/output-example/
-tools/oav-traffic-converter/build/
-
 # assets reporting
 tools/assets-automation/assets-reporting/generated/
 tools/assets-automation/assets-reporting/summary.md

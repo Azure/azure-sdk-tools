@@ -71,7 +71,7 @@ it("loads the pnpm module through tsx in an ESM process", async () => {
   const source = pathToFileURL(resolve("src/pnpm.ts")).href;
   const result = await exec(process.execPath, [
     "--import",
-    require.resolve("tsx"),
+    pathToFileURL(require.resolve("tsx")).href,
     "--input-type=module",
     "-e",
     `await import(${JSON.stringify(source)}); console.log('loaded');`,
@@ -227,6 +227,32 @@ it.each(["malformed", "failure", "oversized"])(
     await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
+
+it("drains oversized npm output until the policy subprocess exits", async () => {
+  const { dir, marker } = await auditFixture();
+  const bin = join(dir, "bin");
+  const script = join(bin, "npm-fixture.mjs");
+  const completed = join(dir, "npm-completed");
+  await writeFile(
+    script,
+    `import { writeFileSync } from 'node:fs'; console.log('x'.repeat(5000)); setTimeout(() => writeFileSync(${JSON.stringify(completed)}, 'done'), 200);\n`,
+  );
+  if (process.platform === "win32") {
+    await writeFile(
+      join(bin, "npm.cmd"),
+      `@echo off\r\n"${process.execPath}" "%~dp0npm-fixture.mjs" %*\r\n`,
+    );
+  } else {
+    await writeFile(
+      join(bin, "npm"),
+      `#!${process.execPath}\nimport(${JSON.stringify(script)});\n`,
+    );
+    await chmod(join(bin, "npm"), 0o755);
+  }
+  await expect(auditPnpmDependencies(dir)).rejects.toThrow(/effective audit setting/i);
+  expect(await readFile(completed, "utf8")).toBe("done");
+  await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+});
 
 it.skipIf(process.platform === "win32")(
   "times out and fails closed if npm audit-policy lookup hangs",

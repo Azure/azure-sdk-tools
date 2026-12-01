@@ -313,6 +313,7 @@ async function npmAuditEnabled(workingDir: string): Promise<boolean> {
       return;
     }
     let stdout = "";
+    let oversized = false;
     let done = false;
     const finish = (value?: string) => {
       if (done) return;
@@ -326,17 +327,20 @@ async function npmAuditEnabled(workingDir: string): Promise<boolean> {
       finish();
     }, 10_000);
     child.stdout?.on("data", (chunk: Buffer) => {
+      if (oversized) return;
       stdout += chunk.toString();
       if (stdout.length > 4096) {
-        child.kill();
-        finish();
+        // Keep draining until close; killing a Windows command shim can leave
+        // its child running while callers clean up the working directory.
+        stdout = "";
+        oversized = true;
       }
     });
     // Drain without retaining or logging potentially sensitive diagnostics.
     child.stderr?.on("data", () => {});
     child.once("error", () => finish());
     child.once("close", (code, signal) => {
-      if (code !== 0 || signal) finish();
+      if (code !== 0 || signal || oversized) finish();
       else finish(stdout.trim());
     });
   });

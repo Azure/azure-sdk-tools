@@ -101,7 +101,6 @@ tsp-client/
 - `npm run clean` - Remove compiled output
 - `npm run purge` - Remove node_modules and package-lock.json
 - `npm test` - Run all tests
-- `npm run test:commands` - Run the run_commands.ts script for testing
 - `npm run watch` - Build in watch mode for development
 - `npm run format` - Format code using Prettier
 - `npm run format:check` - Check code formatting
@@ -141,9 +140,6 @@ npm test
 
 # Run specific test file
 npm test -- commands.spec.ts
-
-# Run command integration tests
-npm run test:commands
 ```
 
 ### Writing Tests
@@ -196,17 +192,18 @@ The project uses these Prettier settings (see `.prettierrc.json`):
 ### Local Development
 
 1. Build the project: `npm run build`
-2. Use the built executable: `npx tsx src/index.js [command] [options]`
+2. Use the built executable: `node cmd/tsp-client.js [command] [options]`
 
 ### Using Debugger
 
 For VS Code debugging:
 
-1. Set breakpoints in TypeScript source files
-2. Select the "Javascript Debug Terminal" from the VS Code terminal options
-3. Run with tsx for direct TypeScript debugging:
+1. Build the project so source maps are up to date (`npm run build` or `npm run watch`)
+2. Set breakpoints in TypeScript source files
+3. Select the "Javascript Debug Terminal" from the VS Code terminal options
+4. Run the built CLI (source maps are enabled in `tsconfig.json`):
    ```bash
-   npx tsx src/index.ts [command] [options]
+   node cmd/tsp-client.js [command] [options]
    ```
 
 ### Logging

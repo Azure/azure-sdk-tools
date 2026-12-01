@@ -94,7 +94,7 @@ export async function deploy(env = process.env) {
     if (!site.reserved || !site.kind?.includes('container')) throw new DeploymentError('Expected Linux container App Service');
     // Read only the required existing app settings and scheduler timezone; never replace app identity/configuration.
     const existingSettings = JSON.parse(az(['webapp', 'config', 'appsettings', 'list', ...target,
-        '--query', "[?name=='AZURE_APPCONFIG_ENDPOINT' || name=='AZURE_CLIENT_ID' || name=='BOT_CLIENT_ID' || name=='WEBSITE_TIME_ZONE' || name=='TZ' || name=='WEBSITE_SKIP_RUNNING_KUDUAGENT' || name=='WEBSITES_ENABLE_APP_SERVICE_STORAGE'].{name:name,value:value}"]));
+        '--query', "[?name=='AZURE_APPCONFIG_ENDPOINT' || name=='AZURE_CLIENT_ID' || name=='BOT_CLIENT_ID' || name=='WEBSITE_TIME_ZONE' || name=='TZ' || name=='WEBSITE_SKIP_RUNNING_KUDUAGENT' || name=='WEBSITES_ENABLE_APP_SERVICE_STORAGE' || name=='WEBJOBS_IDLE_TIMEOUT' || name=='SCM_COMMAND_IDLE_TIMEOUT'].{name:name,value:value}"]));
     const requiredSettings = env.WEBJOB_NAME === 'knowledge-sync'
         ? ['AZURE_APPCONFIG_ENDPOINT', 'AZURE_CLIENT_ID', 'BOT_CLIENT_ID']
         : ['AZURE_APPCONFIG_ENDPOINT', 'AZURE_CLIENT_ID'];
@@ -118,15 +118,21 @@ export async function deploy(env = process.env) {
         await assertPausedAndDrained(job, token);
     }
     const needsAlwaysOn = site.siteConfig?.alwaysOn !== true;
-    const hasStorageSettings =
-        existingSettings.some(setting => setting.name === 'WEBSITE_SKIP_RUNNING_KUDUAGENT' && setting.value === 'false') &&
-        existingSettings.some(setting => setting.name === 'WEBSITES_ENABLE_APP_SERVICE_STORAGE' && setting.value === 'true');
-    if (needsAlwaysOn || !hasStorageSettings) {
-        console.warn('Enabling Always On, the Kudu agent and persistent App Service storage may restart the backend app.');
+    const hasSetting = (name, value) => existingSettings.some(setting => setting.name === name && setting.value === value);
+    const hasMinTimeout = (name) => {
+        const value = Number(existingSettings.find(setting => setting.name === name)?.value);
+        return Number.isFinite(value) && value >= 3600;
+    };
+    const desiredSettings = [];
+    if (!hasSetting('WEBSITE_SKIP_RUNNING_KUDUAGENT', 'false')) desiredSettings.push('WEBSITE_SKIP_RUNNING_KUDUAGENT=false');
+    if (!hasSetting('WEBSITES_ENABLE_APP_SERVICE_STORAGE', 'true')) desiredSettings.push('WEBSITES_ENABLE_APP_SERVICE_STORAGE=true');
+    if (!hasMinTimeout('WEBJOBS_IDLE_TIMEOUT')) desiredSettings.push('WEBJOBS_IDLE_TIMEOUT=3600');
+    if (!hasMinTimeout('SCM_COMMAND_IDLE_TIMEOUT')) desiredSettings.push('SCM_COMMAND_IDLE_TIMEOUT=3600');
+    if (needsAlwaysOn || desiredSettings.length > 0) {
+        console.warn('Enabling Always On, the Kudu agent, persistent App Service storage, or idle timeouts may restart the backend app.');
         if (needsAlwaysOn) az(['webapp', 'config', 'set', ...target, '--always-on', 'true']);
-        if (!hasStorageSettings) {
-            az(['webapp', 'config', 'appsettings', 'set', ...target, '--settings',
-                'WEBSITE_SKIP_RUNNING_KUDUAGENT=false', 'WEBSITES_ENABLE_APP_SERVICE_STORAGE=true']);
+        if (desiredSettings.length > 0) {
+            az(['webapp', 'config', 'appsettings', 'set', ...target, '--settings', ...desiredSettings]);
         }
         // Configuration changes can restart the app; recheck immediately before overwriting this job.
         if (existing) await assertPausedAndDrained(job, token);

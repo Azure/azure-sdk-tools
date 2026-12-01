@@ -253,7 +253,7 @@ describe('WebJob deployment', () => {
         );
     });
 
-    it('skips App Service config writes when Always On and storage settings are already enabled', async () => {
+    it('skips App Service config writes when Always On, storage, and idle timeout settings are already configured', async () => {
         execFileSync.mockImplementation((_command, args: string[]) => {
             if (args[0] === 'account') return JSON.stringify({ accessToken: 'secret-token' });
             if (args[1] === 'show') {
@@ -270,7 +270,9 @@ describe('WebJob deployment', () => {
                     { name: 'AZURE_CLIENT_ID', value: 'test-client' },
                     { name: 'BOT_CLIENT_ID', value: 'bot-client' },
                     { name: 'WEBSITE_SKIP_RUNNING_KUDUAGENT', value: 'false' },
-                    { name: 'WEBSITES_ENABLE_APP_SERVICE_STORAGE', value: 'true' }
+                    { name: 'WEBSITES_ENABLE_APP_SERVICE_STORAGE', value: 'true' },
+                    { name: 'WEBJOBS_IDLE_TIMEOUT', value: '7200' },
+                    { name: 'SCM_COMMAND_IDLE_TIMEOUT', value: '3600' }
                 ]);
             }
             return '{}';
@@ -280,5 +282,20 @@ describe('WebJob deployment', () => {
 
         expect(execFileSync).not.toHaveBeenCalledWith('az', expect.arrayContaining(['config', 'set']), expect.anything());
         expect(execFileSync).not.toHaveBeenCalledWith('az', expect.arrayContaining(['appsettings', 'set']), expect.anything());
+    });
+
+    it('sets WEBJOBS_IDLE_TIMEOUT and SCM_COMMAND_IDLE_TIMEOUT to 3600 when missing', async () => {
+        await deploy(env);
+        expect(execFileSync).toHaveBeenCalledWith(
+            'az',
+            expect.arrayContaining([
+                'appsettings', 'set',
+                'WEBSITE_SKIP_RUNNING_KUDUAGENT=false',
+                'WEBSITES_ENABLE_APP_SERVICE_STORAGE=true',
+                'WEBJOBS_IDLE_TIMEOUT=3600',
+                'SCM_COMMAND_IDLE_TIMEOUT=3600'
+            ]),
+            expect.anything()
+        );
     });
 });

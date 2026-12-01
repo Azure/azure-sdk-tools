@@ -29,7 +29,7 @@ python -m wiki_index.main
 
 The `wiki-index` App Service WebJob (`webjob/run.sh`, `webjob/settings.job`) runs this daily at 04:00 UTC, two hours after the knowledge sync that produces its input. Build the WebJob package on Linux x64 with `bash scripts/build-webjob.sh <output.zip>`, and deploy it via `server-cd.yml` (`deploymentTarget: wiki-index` or `all` for `dev` and `prod`).
 
-On App Service, Kudu defaults `WEBJOBS_IDLE_TIMEOUT` to 120 seconds, so long-running full rebuilds require configuring `WEBJOBS_IDLE_TIMEOUT` (and `SCM_COMMAND_IDLE_TIMEOUT` if needed) on the App Service.
+On App Service, `deploy-webjob.mjs` ensures `WEBJOBS_IDLE_TIMEOUT` and `SCM_COMMAND_IDLE_TIMEOUT` are set to at least `3600` seconds (1 hour) instead of Kudu's 120-second default, preventing slow LLM batches from timing out before `_manifest.json` is written.
 
 ### Incremental reconcile
 

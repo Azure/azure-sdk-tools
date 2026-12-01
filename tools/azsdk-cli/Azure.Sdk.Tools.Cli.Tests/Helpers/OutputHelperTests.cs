@@ -1,4 +1,6 @@
+using System.Text.Json;
 using Azure.Sdk.Tools.Cli.Helpers;
+using Azure.Sdk.Tools.Cli.Models;
 using Azure.Sdk.Tools.Cli.Models.Responses;
 
 namespace Azure.Sdk.Tools.Cli.Tests.Helpers;
@@ -20,6 +22,45 @@ internal class OutputHelperTests
             Message = "message2"
         }
     ];
+
+    [TestCase("{\"name\":\"azure-template\"}", JsonValueKind.Object)]
+    [TestCase("[1,2,3]", JsonValueKind.Array)]
+    public void TestJsonResultIsStructured(string result, JsonValueKind expectedKind)
+    {
+        var response = new DefaultCommandResponse { Result = result };
+        var output = new OutputHelper(OutputHelper.OutputModes.Json);
+
+        using var formatted = JsonDocument.Parse(output.Format(response));
+
+        Assert.That(formatted.RootElement.GetProperty("result").ValueKind, Is.EqualTo(expectedKind));
+        Assert.That(formatted.RootElement.GetProperty("operation_status").GetString(), Is.EqualTo("Succeeded"));
+    }
+
+    [TestCase("plain result")]
+    [TestCase("{invalid JSON")]
+    [TestCase("true")]
+    [TestCase("null")]
+    public void TestNonStructuredResultRemainsAString(string result)
+    {
+        var response = new DefaultCommandResponse { Result = result };
+        var output = new OutputHelper(OutputHelper.OutputModes.Json);
+
+        using var formatted = JsonDocument.Parse(output.Format(response));
+
+        Assert.That(formatted.RootElement.GetProperty("result").GetString(), Is.EqualTo(result));
+        Assert.That(response.Result, Is.EqualTo(result));
+    }
+
+    [Test]
+    public void TestMcpStringResultIsUnchanged()
+    {
+        const string result = "{\"name\":\"azure-template\"}";
+        var output = new OutputHelper(OutputHelper.OutputModes.Mcp);
+
+        using var formatted = JsonDocument.Parse(output.Format(new DefaultCommandResponse { Result = result }));
+
+        Assert.That(formatted.RootElement.GetProperty("result").GetString(), Is.EqualTo(result));
+    }
 
     [Test]
     public void TestTypedJsonOutput()

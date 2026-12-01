@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using Azure.Sdk.Tools.Cli.Models;
 
 namespace Azure.Sdk.Tools.Cli.Helpers;
@@ -61,6 +62,23 @@ public class OutputHelper : IOutputHelper, IRawOutputHelper
     {
         if (OutputMode != OutputModes.Plain && OutputMode != OutputModes.Hidden)
         {
+            if (OutputMode == OutputModes.Json && response is DefaultCommandResponse { Result: string result })
+            {
+                try
+                {
+                    var structuredResult = JsonNode.Parse(result);
+                    if (structuredResult is JsonObject or JsonArray)
+                    {
+                        var structuredResponse = JsonSerializer.SerializeToNode(response, serializerOptions)!;
+                        structuredResponse["result"] = structuredResult;
+                        return structuredResponse.ToJsonString(serializerOptions);
+                    }
+                }
+                catch (JsonException)
+                {
+                }
+            }
+
             return JsonSerializer.Serialize(response, serializerOptions);
         }
 

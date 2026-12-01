@@ -122,10 +122,16 @@ def test_instruction_keeps_core_general_and_pairs_evolution_skills(
         "## Output", 1
     )[0]
 
-    # Core instruction stays feature-agnostic and delegates specifics to paired skills.
-    assert "support-contact.yaml" not in instruction
-    assert "find-owner" not in instruction
-    assert "CODEOWNERS" not in instruction
+    # Core instruction stays paired with chat_agent/instruction.md and keeps skill specifics out.
+    for skill_specific in (
+        "support-contact.yaml",
+        "find-owner",
+        "pr-review",
+        "CODEOWNERS",
+    ):
+        assert skill_specific not in instruction
+    assert "agents/chat_agent/instruction.md" in taxonomy
+    assert "{{mention:...}}" in taxonomy
     assert "paired evolution skill" in analysis
     assert "never classify them as KB defects" in taxonomy
     assert "authoritative KB source lacks or misstates durable guidance" in taxonomy
@@ -152,7 +158,7 @@ def test_instruction_keeps_core_general_and_pairs_evolution_skills(
         "/app/skills/chatbot_evolution_agent"
     )
 
-    # Paired skill is discoverable via FileSkillsSource alongside chat_agent/find-owner.
+    # Paired skills are discoverable via FileSkillsSource (skill-to-skill pairing).
     skills_source = FileSkillsSource(_ROOT / "skills" / "chatbot_evolution_agent")
     get_skills_fn = skills_source.get_skills
     if "context" in inspect.signature(get_skills_fn).parameters:
@@ -160,29 +166,63 @@ def test_instruction_keeps_core_general_and_pairs_evolution_skills(
     else:
         discovered = asyncio.run(get_skills_fn())
     assert {skill.frontmatter.name for skill in discovered} == {
-        "find-owner-remediation"
+        "find-owner-remediation",
+        "pr-review-remediation",
     }
 
-    paired_skill_path = (
+    find_owner_skill = (
         _ROOT
         / "skills"
         / "chatbot_evolution_agent"
         / "find-owner-remediation"
         / "SKILL.md"
-    )
-    assert paired_skill_path.is_file()
-    skill_text = paired_skill_path.read_text(encoding="utf-8")
+    ).read_text(encoding="utf-8")
     for required in (
         "OOF coverage",
         "skills/chat_agent/find-owner/references/support-contact.yaml",
+        "skills/chat_agent/find-owner/SKILL.md",
         "Update `github_usernames`",
         "Narrow or clarify `description`",
         "Add a new `support_areas` entry",
+        "never guess one",
+        "support-contact.yaml#<key>",
+    ):
+        assert required in find_owner_skill
+    for forbidden in (
+        "agents/chat_agent/instruction.md",
+        "{{mention:",
+        "{{contact:",
+        "prompts/tenants",
+        "pr-review",
+        "CODEOWNERS",
+        "conversation_type",
+    ):
+        assert forbidden not in find_owner_skill
+
+    pr_review_skill = (
+        _ROOT
+        / "skills"
+        / "chatbot_evolution_agent"
+        / "pr-review-remediation"
+        / "SKILL.md"
+    ).read_text(encoding="utf-8")
+    for required in (
+        "OOF coverage",
+        "skills/chat_agent/pr-review/SKILL.md",
         "Update repository `CODEOWNERS`",
         "PR's base branch",
         "last-matching-pattern wins",
         "never guess one",
-        "support-contact.yaml#<key>",
         ".github/CODEOWNERS#<pattern>",
     ):
-        assert required in skill_text
+        assert required in pr_review_skill
+    for forbidden in (
+        "agents/chat_agent/instruction.md",
+        "{{mention:",
+        "{{contact:",
+        "prompts/tenants",
+        "find-owner",
+        "support-contact.yaml",
+        "conversation_type",
+    ):
+        assert forbidden not in pr_review_skill

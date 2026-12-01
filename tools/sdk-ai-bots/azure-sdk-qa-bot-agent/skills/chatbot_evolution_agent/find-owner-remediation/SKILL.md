@@ -19,7 +19,7 @@ Inspect the paired feature files on `main` in `Azure/azure-sdk-tools` with `get_
 - `tools/sdk-ai-bots/azure-sdk-qa-bot-agent/skills/chat_agent/find-owner/references/support-contact.yaml`
 - `tools/sdk-ai-bots/azure-sdk-qa-bot-agent/skills/chat_agent/find-owner/SKILL.md`
 - `tools/sdk-ai-bots/azure-sdk-qa-bot-agent/agents/chat_agent/instruction.md`, the matching `prompts/tenants/*.md`, and `skills/chat_agent/pr-review/SKILL.md` (for PR questions)
-- When the trace shows the bot read a repository's `CODEOWNERS` or used PR requested reviewers derived from it, also inspect that repository's `.github/CODEOWNERS` (or `CODEOWNERS`) on its default branch and compare against the PR's changed file paths (applying GitHub's last-matching-pattern wins rule).
+- When the trace shows the bot read a repository's `CODEOWNERS` or used PR requested reviewers derived from it, also inspect that repository's `.github/CODEOWNERS` (or `CODEOWNERS`, or `docs/CODEOWNERS`) on the PR's base branch (falling back to the default branch when no PR is involved) and compare against the PR's changed file paths (applying GitHub's last-matching-pattern wins rule).
 
 ## Classification
 

@@ -179,6 +179,7 @@ def test_instruction_keeps_core_general_and_pairs_evolution_skills(
         "Narrow or clarify `description`",
         "Add a new `support_areas` entry",
         "Update repository `CODEOWNERS`",
+        "PR's base branch",
         "last-matching-pattern wins",
         "never guess one",
         "support-contact.yaml#<key>",

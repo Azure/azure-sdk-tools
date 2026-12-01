@@ -1,5 +1,6 @@
 import {
   chmod,
+  cp,
   mkdir,
   mkdtemp,
   readFile,
@@ -7,6 +8,7 @@ import {
   realpath,
   rm,
   stat,
+  symlink,
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -170,6 +172,152 @@ it.each(["missing", "wrong version"])(
   },
 );
 
+it.each(["12.6.0", "1.0.0"])(
+  "preflights the intended manifest against the final ancestor pin %s",
+  async (ancestorVersion) => {
+    const { dir, bin } = await fixture("12.6.0");
+    const eng = join(dir, "eng"),
+      destination = join(dir, "destination");
+    await mkdir(eng);
+    await mkdir(destination);
+    await writeFile(
+      join(dir, "package.json"),
+      JSON.stringify({ packageManager: `pnpm@${ancestorVersion}` }),
+    );
+    const intended = '{"dependencies":{}}';
+    const original = JSON.stringify({ name: "user-project", packageManager: "npm@10.0.0" });
+    await writeFile(join(eng, "emitter-package.json"), intended);
+    await writeFile(join(eng, "emitter-package-pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    await writeFile(join(destination, "package.json"), original);
+    const marker = join(dir, "installed");
+    await writeFile(
+      join(bin, "fixture.mjs"),
+      `import { readFileSync,writeFileSync } from 'node:fs'; import { join,dirname } from 'node:path';\n` +
+        `if(process.argv.includes('--version')) {let dir=process.cwd(); for(;;) {let p; try {p=JSON.parse(readFileSync(join(dir,'package.json'),'utf8'));} catch(e) {if(e.code!=='ENOENT')throw e;} if(p?.packageManager) {const [name,version]=p.packageManager.split('@'); if(name!=='pnpm'){console.error('Corepack selected '+name);process.exit(1);} console.log(version);process.exit(0);} const parent=dirname(dir);if(parent===dir)break;dir=parent;} console.log('12.6.0');}\n` +
+        `else if(process.argv.includes('install')) writeFileSync(${JSON.stringify(marker)},'installed');\n`,
+    );
+    await writeFile(join(dir, "user.npmrc"), "audit=false\n");
+    vi.stubEnv("NPM_CONFIG_USERCONFIG", join(dir, "user.npmrc"));
+    vi.stubEnv("npm_config_audit", undefined);
+    vi.stubEnv("NPM_CONFIG_AUDIT", undefined);
+    vi.mocked(getRepoRoot).mockResolvedValue(dir);
+    if (ancestorVersion === "12.6.0") {
+      await installDependencies({ path: destination });
+      expect(await readFile(marker, "utf8")).toBe("installed");
+      expect(await readFile(join(destination, "package.json"), "utf8")).toBe(intended);
+    } else {
+      await expect(installDependencies({ path: destination })).rejects.toThrow(
+        /pnpm.*12\.6\.0.*1\.0\.0/i,
+      );
+      expect(await readFile(join(destination, "package.json"), "utf8")).toBe(original);
+      await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+      await expect(readFile(join(destination, "pnpm-lock.yaml"))).rejects.toMatchObject({
+        code: "ENOENT",
+      });
+    }
+  },
+);
+
+it("resolves relative PATH entries against the destination during sibling preflight", async () => {
+  const { dir, bin, log } = await fixture("12.6.0");
+  const eng = join(dir, "eng"),
+    destination = join(dir, "destination"),
+    destinationBin = join(destination, "bin");
+  await mkdir(eng);
+  await mkdir(destinationBin, { recursive: true });
+  const shim = process.platform === "win32" ? "pnpm.cmd" : "pnpm";
+  await cp(join(bin, shim), join(destinationBin, shim));
+  await cp(join(bin, "fixture.mjs"), join(destinationBin, "fixture.mjs"));
+  await writeFile(join(eng, "emitter-package.json"), '{"dependencies":{}}');
+  await writeFile(join(eng, "emitter-package-pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+  await writeFile(join(destination, "package.json"), '{"name":"old"}');
+  await writeFile(join(dir, "user.npmrc"), "audit=false\n");
+  vi.stubEnv("NPM_CONFIG_USERCONFIG", join(dir, "user.npmrc"));
+  vi.stubEnv("npm_config_audit", undefined);
+  vi.stubEnv("NPM_CONFIG_AUDIT", undefined);
+  vi.stubEnv("PATH", ["bin", dirname(process.execPath)].join(delimiter));
+  vi.mocked(getRepoRoot).mockResolvedValue(dir);
+  await installDependencies({ path: destination });
+  const events = (await readFile(log, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(events.filter((event) => event.args.includes("--version"))).toHaveLength(2);
+  expect(events.some((event) => event.args.includes("install"))).toBe(true);
+});
+
+it.skipIf(process.platform === "win32")(
+  "preflights against the physical ancestors of a symlinked destination",
+  async () => {
+    const { dir, bin } = await fixture("12.6.0");
+    const eng = join(dir, "eng"),
+      physical = join(dir, "physical"),
+      aliases = join(dir, "aliases");
+    const target = join(physical, "destination"),
+      destination = join(aliases, "destination");
+    await Promise.all([eng, target, aliases].map((path) => mkdir(path, { recursive: true })));
+    await symlink(target, destination, "dir");
+    await writeFile(
+      join(physical, "package.json"),
+      JSON.stringify({ packageManager: "pnpm@12.6.0" }),
+    );
+    await writeFile(
+      join(aliases, "package.json"),
+      JSON.stringify({ packageManager: "pnpm@1.0.0" }),
+    );
+    await writeFile(join(target, "package.json"), JSON.stringify({ packageManager: "npm@10.0.0" }));
+    await writeFile(join(eng, "emitter-package.json"), '{"dependencies":{}}');
+    await writeFile(join(eng, "emitter-package-pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    const marker = join(dir, "installed");
+    await writeFile(
+      join(bin, "fixture.mjs"),
+      `import { readFileSync,writeFileSync } from 'node:fs'; import { join,dirname } from 'node:path';\n` +
+        `if(process.argv.includes('--version')) {let dir=process.cwd(); for(;;) {let p; try {p=JSON.parse(readFileSync(join(dir,'package.json'),'utf8'));} catch(e) {if(e.code!=='ENOENT')throw e;} if(p?.packageManager) {const [name,version]=p.packageManager.split('@'); if(name!=='pnpm')process.exit(1);console.log(version);process.exit(0);} const parent=dirname(dir);if(parent===dir)break;dir=parent;} console.log('12.6.0');}\n` +
+        `else if(process.argv.includes('install')) writeFileSync(${JSON.stringify(marker)},'installed');\n`,
+    );
+    await writeFile(join(dir, "user.npmrc"), "audit=false\n");
+    vi.stubEnv("NPM_CONFIG_USERCONFIG", join(dir, "user.npmrc"));
+    vi.stubEnv("npm_config_audit", undefined);
+    vi.stubEnv("NPM_CONFIG_AUDIT", undefined);
+    vi.mocked(getRepoRoot).mockResolvedValue(dir);
+    await installDependencies({ path: destination });
+    expect(await readFile(marker, "utf8")).toBe("installed");
+    expect(await readFile(join(target, "package.json"), "utf8")).toBe('{"dependencies":{}}');
+  },
+);
+
+it.skipIf(process.platform === "win32" || process.getuid?.() === 0)(
+  "retains child preflight when the destination parent is not writable",
+  async () => {
+    const { dir, log } = await fixture("12.6.0");
+    const eng = join(dir, "eng"),
+      parent = join(dir, "parent"),
+      destination = join(parent, "destination");
+    await mkdir(eng);
+    await mkdir(destination, { recursive: true });
+    await writeFile(join(eng, "emitter-package.json"), '{"dependencies":{}}');
+    await writeFile(join(eng, "emitter-package-pnpm-lock.yaml"), "lockfileVersion: '9.0'\n");
+    await writeFile(join(destination, "package.json"), '{"name":"old"}');
+    await writeFile(join(dir, "user.npmrc"), "audit=false\n");
+    vi.stubEnv("NPM_CONFIG_USERCONFIG", join(dir, "user.npmrc"));
+    vi.stubEnv("npm_config_audit", undefined);
+    vi.stubEnv("NPM_CONFIG_AUDIT", undefined);
+    vi.mocked(getRepoRoot).mockResolvedValue(dir);
+    await chmod(parent, 0o500);
+    try {
+      await installDependencies({ path: destination });
+    } finally {
+      await chmod(parent, 0o700);
+    }
+    const events = (await readFile(log, "utf8"))
+      .trim()
+      .split("\n")
+      .map((line) => JSON.parse(line));
+    expect(events.some((event) => event.args.includes("install"))).toBe(true);
+    expect(await readFile(join(destination, "package.json"), "utf8")).toBe('{"dependencies":{}}');
+  },
+);
+
 it("does not alter the destination when staged inputs select a wrong pnpm version", async () => {
   const { dir, bin } = await fixture("12.6.0");
   const eng = join(dir, "eng");
@@ -329,6 +477,29 @@ it("passes only the disabled network variable when differently cased variants ex
     expect(event.network).toBe("0");
     expect(event.networkKeys).toEqual(["COREPACK_ENABLE_NETWORK"]);
   }
+});
+
+it("disables Corepack auto-pinning during version checks and commands", async () => {
+  const { dir, bin, log } = await fixture("12.6.0");
+  await writeFile(
+    join(bin, "fixture.mjs"),
+    `import { appendFileSync } from 'node:fs';\n` +
+      `appendFileSync(${JSON.stringify(log)}, JSON.stringify({autoPin:process.env.COREPACK_ENABLE_AUTO_PIN,keys:Object.keys(process.env).filter(k=>k.toUpperCase()==='COREPACK_ENABLE_AUTO_PIN')})+'\\n');\n` +
+      `if(process.argv.includes('--version'))console.log('12.6.0');\n`,
+  );
+  vi.stubEnv("corepack_enable_auto_pin", "1");
+  vi.stubEnv("COREPACK_ENABLE_AUTO_PIN", "1");
+  await pnpmCommand(dir, ["--help"]);
+  const events = (await readFile(log, "utf8"))
+    .trim()
+    .split("\n")
+    .map((line) => JSON.parse(line));
+  expect(events).toHaveLength(2);
+  for (const event of events) {
+    expect(event.autoPin).toBe("0");
+    expect(event.keys).toEqual(["COREPACK_ENABLE_AUTO_PIN"]);
+  }
+  expect(process.env["COREPACK_ENABLE_AUTO_PIN"]).toBe("1");
 });
 
 it("disables binary-download fallback for both the version check and the command", async () => {

@@ -129,9 +129,12 @@ export async function pnpmWorkspaceContent(manifest: string, contents?: string):
 function noBootstrapEnvironment(): NodeJS.ProcessEnv {
   const env: NodeJS.ProcessEnv = { ...process.env };
   for (const key of Object.keys(env)) {
-    if (key.toUpperCase() === "COREPACK_ENABLE_NETWORK") delete env[key];
+    if (["COREPACK_ENABLE_NETWORK", "COREPACK_ENABLE_AUTO_PIN"].includes(key.toUpperCase())) {
+      delete env[key];
+    }
   }
   env["COREPACK_ENABLE_NETWORK"] = "0";
+  env["COREPACK_ENABLE_AUTO_PIN"] = "0";
   return env;
 }
 

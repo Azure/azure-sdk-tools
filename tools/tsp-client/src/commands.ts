@@ -20,6 +20,7 @@ import {
   mkdir,
   mkdtemp,
   readFile,
+  realpath,
   rm,
   stat,
   unlink,
@@ -972,9 +973,23 @@ export async function installDependencies(argv: any) {
       { path: joinPaths(installPath, "pnpm-workspace.yaml"), next: Buffer.from(workspace) },
       { path: joinPaths(installPath, "pnpm-lock.yaml"), next: Buffer.from(lockContents) },
     ];
-    // A Corepack shim selects a version from package.json. Check the intended
-    // input in an isolated child directory before overwriting destination files.
-    const preflightDir = await mkdtemp(joinPaths(installPath, ".tsp-pnpm-preflight-"));
+    // Corepack searches ancestors for packageManager. A sibling of the real
+    // destination has the same ancestors without seeing the old manifest.
+    const physicalInstallPath = await realpath(installPath);
+    const preflightParent = dirname(physicalInstallPath);
+    let preflightDir: string;
+    if (preflightParent === physicalInstallPath) {
+      preflightDir = await mkdtemp(joinPaths(installPath, ".tsp-pnpm-preflight-"));
+    } else {
+      try {
+        preflightDir = await mkdtemp(joinPaths(preflightParent, ".tsp-pnpm-preflight-"));
+      } catch (error: any) {
+        // Preserve the previous behavior when the destination is writable but
+        // its parent cannot be used for a sibling preflight.
+        if (!["EACCES", "EPERM", "EROFS"].includes(error.code)) throw error;
+        preflightDir = await mkdtemp(joinPaths(installPath, ".tsp-pnpm-preflight-"));
+      }
+    }
     try {
       for (const file of files)
         await writeFile(joinPaths(preflightDir, basename(file.path)), file.next);

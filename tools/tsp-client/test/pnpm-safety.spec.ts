@@ -138,6 +138,27 @@ it("honors an environment audit opt-out over the project setting", async () => {
   await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
+it("fails closed if npm cannot query audit with an explicit workspace selector", async () => {
+  const { dir, marker } = await auditFixture();
+  const repo = join(dir, "workspace"),
+    member = join(repo, "packages", "member");
+  await mkdir(member, { recursive: true });
+  await writeFile(
+    join(repo, "package.json"),
+    JSON.stringify({ private: true, workspaces: ["packages/*"] }),
+  );
+  await writeFile(
+    join(member, "package.json"),
+    JSON.stringify({ name: "member", version: "1.0.0" }),
+  );
+  await writeFile(join(repo, ".npmrc"), "audit=false\n");
+  await writeFile(join(member, ".npmrc"), "audit=true\n");
+  vi.stubEnv("NPM_CONFIG_WORKSPACE", undefined);
+  vi.stubEnv("npm_config_workspace", "member");
+  await expect(auditPnpmDependencies(member)).rejects.toThrow(/effective audit setting/i);
+  await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+});
+
 it("runs pnpm audit when the effective npm audit policy is enabled", async () => {
   const { dir, marker } = await auditFixture();
   vi.stubEnv("npm_config_audit", "true");
@@ -227,6 +248,38 @@ it.each(["malformed", "failure", "oversized"])(
     await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
+
+it("never audits when a workspace lookup may hide a global opt-out", async () => {
+  const { dir, marker } = await auditFixture();
+  const bin = join(dir, "bin");
+  const script = join(bin, "npm-fixture.mjs");
+  await writeFile(
+    script,
+    `const args=process.argv.slice(2);\n` +
+      `if(args[0]==='prefix')console.log(${JSON.stringify(dir)});\n` +
+      `else if(args.some(x=>x.startsWith('--prefix=')))console.log('true');\n` +
+      `else {console.log(JSON.stringify({error:{code:'ENOWORKSPACES'}}));process.exitCode=1;}\n`,
+  );
+  if (process.platform === "win32") {
+    await writeFile(
+      join(bin, "npm.cmd"),
+      `@echo off\r\n"${process.execPath}" "%~dp0npm-fixture.mjs" %*\r\n`,
+    );
+  } else {
+    await writeFile(
+      join(bin, "npm"),
+      `#!${process.execPath}\nimport(${JSON.stringify(script)});\n`,
+    );
+    await chmod(join(bin, "npm"), 0o755);
+  }
+  try {
+    await auditPnpmDependencies(dir);
+  } catch (error) {
+    expect(error).toBeInstanceOf(Error);
+    expect((error as Error).message).toMatch(/effective audit setting/i);
+  }
+  await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+});
 
 it("drains oversized npm output until the policy subprocess exits", async () => {
   const { dir, marker } = await auditFixture();

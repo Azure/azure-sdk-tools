@@ -23,12 +23,14 @@ export PATH="$RUNTIME/bin:$PATH"
 mkdir -p "$STAGE/release/runtime" "$STAGE/release/site-packages"
 cp -R "$RUNTIME/bin" "$RUNTIME/lib" "$STAGE/release/runtime/"
 "$RUNTIME/bin/python3" -m pip install --no-cache-dir --retries 5 --timeout 60 --target "$STAGE/release/site-packages" -r requirements.txt
+rm -rf "$STAGE/release/runtime/bin/pip"* "$STAGE/release/runtime/lib/python3.12/ensurepip" "$STAGE/release/runtime/lib/python3.12/site-packages/pip"*
 cp -R wiki_index "$STAGE/release/"
 find "$STAGE/release/wiki_index" -type d -name '__pycache__' -exec rm -rf {} +
 find "$STAGE/release/wiki_index" -type f -name '*.py[co]' -delete
 cp webjob/run.sh webjob/settings.job "$STAGE/release/"
 sed -i 's/\r$//' "$STAGE/release/run.sh"
-chmod 755 "$STAGE/release/run.sh" "$STAGE/release/runtime/bin/python3"
-(cd "$STAGE/release" && zip -q -r -y "$STAGE/webjob.zip" .)
+chmod 755 "$STAGE/release/run.sh" "$STAGE/release/runtime/bin/python3" "$STAGE/release/runtime/bin/python3.12"
+# Dereference symlinks; Kudu's ZIP extractor writes symlink entries as plain text files.
+(cd "$STAGE/release" && zip -q -r "$STAGE/webjob.zip" .)
 unzip -tq "$STAGE/webjob.zip"
 mv "$STAGE/webjob.zip" "$OUTPUT"

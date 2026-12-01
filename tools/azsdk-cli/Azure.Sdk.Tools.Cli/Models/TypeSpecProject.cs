@@ -9,6 +9,7 @@ namespace Azure.Sdk.Tools.Cli.Models
     public class TypeSpecProject
     {
         public static readonly string TSPCONFIG_FILENAME = "tspconfig.yaml";
+        private string TypeSpecConfigYaml { get; set; }
 
         public string Name { get; set; }
         public string ProjectRootPath { get; set; }
@@ -30,6 +31,7 @@ namespace Azure.Sdk.Tools.Cli.Models
             Name = string.Empty;
             ProjectRootPath = string.Empty;
             SdkServicePath = string.Empty;
+            TypeSpecConfigYaml = string.Empty;
         }
 
         public static bool IsValidTypeSpecProjectPath(string typeSpecProjectPath)
@@ -69,7 +71,7 @@ namespace Azure.Sdk.Tools.Cli.Models
                 throw new Exception($"Failed to load contents of tspconfig.yaml in the [{typeSpecProjectPath}]");
             }
 
-            typeSpecProject.IsManagementPlane = ClassifySdkType(tspConfigYaml) == SdkType.Management;
+            typeSpecProject.TypeSpecConfigYaml = tspConfigYaml;
             return typeSpecProject;
         }
 
@@ -119,6 +121,12 @@ namespace Azure.Sdk.Tools.Cli.Models
                 parent is YamlMappingNode mapping && mapping.Children.TryGetValue(new YamlScalarNode(name), out var value) ? value : null;
         }
 
-        public bool IsManagementPlane { get; private set; }
+        public bool IsManagementPlane
+        {
+            get
+            {
+                return TypeSpecConfigYaml.Contains("azure-resource-provider-folder: ./resource-manager") || TypeSpecConfigYaml.Contains("@azure-tools/typespec-azure-rulesets/resource-manager");
+            }
+        }
     }
 }

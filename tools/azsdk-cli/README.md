@@ -345,8 +345,8 @@ change which providers are checked.
 Deletion-only packages and rename source packages are checked unless their
 directory is absent at the captured head. No surviving affected package is
 Inconclusive. The recorded directory locates the pinned `tspconfig.yaml`, whose explicit
-configuration markers determine management or data plane. The shared
-`TypeSpecProject.ClassifySdkType` recognizes the resource-manager/data-plane
+configuration markers determine management or data plane. The pinned-configuration
+classifier, `TypeSpecProject.ClassifySdkType`, recognizes the resource-manager/data-plane
 linter rulesets and the AutoRest resource-provider folder. Directory names and
 PR labels are not plane evidence. Missing, malformed, conflicting, inherited-only,
 or unmarked configuration is unresolved; readiness remains Inconclusive without
@@ -365,7 +365,7 @@ and local inputs follow the separate entry paths above; neither looks up ADO.
 | Capture PR | `CheckPullRequestAsync` gets the current head repository/SHA and pinned base from GitHub. | Every subsequent SDK read must use that captured revision. |
 | Find affected packages | `DiscoverPackagesAsync` -> `GetChangedPackagesAsync` -> `FindChangedPackagesAsync`; `GetPackageDirectories`, `FindPackageRootAsync`, and `ReadGenerationLocationTextAsync` locate/cache `tsp-location.yaml`. | Changed files do not directly identify package roots; deleted/renamed source packages need the pinned base to identify their former root. |
 | Confirm surviving packages | `PackageExistsAtHeadAsync` excludes only packages whose head directory is absent. | Deleting one source file must not omit a surviving affected package. |
-| Populate package | `PopulateGenerationMetadataAsync` -> `PopulateTypeSpecLocationAsync` -> shared `ParseTypeSpecLocation` and `TypeSpecProject.ClassifySdkType`. | PackageInfo gains the exact spec pin and management/data-plane type before any ARM request. |
+| Populate package | `PopulateGenerationMetadataAsync` -> `PopulateTypeSpecLocationAsync` -> shared `ParseTypeSpecLocation` and pinned-configuration classifier `TypeSpecProject.ClassifySdkType`. | PackageInfo gains the exact spec pin and management/data-plane type before any ARM request. |
 | Resolve versions | `ReadMetadataPathsAsync`, `PopulatePackageApiVersionsAsync`, and `ReadPackageApiVersions` use shared `GetMetadataFileLocation`/`ReadApiVersionsByProvider`. | Generated metadata supplies each exact provider/version; Java combines all matching files. |
 | Prepare checks | `HasValidationEvidence` sets plane/issues; `PopulateValidationProjectsAsync` references the same packages and selected versions. | Incomplete or mixed-plane metadata is not a valid ARM check. Explicit providers avoid extra Swagger reads. |
 | Resolve scalar scope | `PopulateResourceTypesAsync` -> `ReadPinnedSwaggerResourceTypesAsync`; mapping/discovery/path methods read the pinned output and owning providers. | Scalar metadata lacks provider keys; this is also reused by explicit resource-type inspection. It is not an ARM resource-type filter. |

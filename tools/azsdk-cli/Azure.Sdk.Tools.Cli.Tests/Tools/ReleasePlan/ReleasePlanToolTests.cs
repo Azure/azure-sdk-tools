@@ -206,6 +206,23 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             service.Verify(s => s.CreateReleasePlanWorkItemAsync(It.IsAny<ReleasePlanWorkItem>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
+        [Test]
+        public async Task CreateReleasePlan_PrivatePreviewWithoutEmitterPackages_StillCreatesPlan()
+        {
+            // Private Preview specs are not ready for package generation and may have no emitter config.
+            var noEmitterConfigProject = TypeSpecProject.ParseTypeSpecConfig("TypeSpecTestData/specification/testcontoso/Contoso.Management");
+            Mock.Get(typeSpecHelper).Setup(x => x.ParseTypeSpecProjectAsync(It.IsAny<string>(), It.IsAny<INpxHelper>(), It.IsAny<ILogger>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(noEmitterConfigProject);
+
+            var response = await releasePlanTool.CreateReleasePlan(null,
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "July 2025", "Private Preview",
+                specPullRequestUrl: "https://github.com/Azure/azure-rest-api-specs-pr/pull/35446",
+                isTestReleasePlan: true);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(response.ReleasePlanDetails, Is.Not.Null);
+        }
+
         [TestCase("0123456789abcdef0123456789abcdef01234567")]
         [TestCase("")]
         public async Task UpdateReleasePlan_WritesSpecCommitOnlyWhenProvided(string sha)

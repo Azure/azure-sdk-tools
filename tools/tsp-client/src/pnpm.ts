@@ -1,8 +1,19 @@
-import spawn = require("cross-spawn");
+import spawn from "cross-spawn";
 import type { SpawnOptions } from "node:child_process";
 import { constants } from "node:fs";
-import { access, lstat, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
-import { basename, delimiter, dirname, extname, join, resolve } from "node:path";
+import {
+  access,
+  chmod,
+  lstat,
+  mkdtemp,
+  readFile,
+  realpath,
+  rename,
+  rm,
+  stat,
+  writeFile,
+} from "node:fs/promises";
+import { basename, delimiter, dirname, extname, isAbsolute, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import { Logger } from "./log.js";
 
@@ -29,10 +40,19 @@ export async function pnpmLockExists(path: string): Promise<boolean> {
 
 /** Stage the contents on the same filesystem so a failed replacement does not truncate the target. */
 export async function publishEmitterFile(path: string, contents: string): Promise<void> {
+  let originalMode: number | undefined;
+  try {
+    const existing = await lstat(path);
+    if (!existing.isFile()) throw new Error(`Expected a regular emitter file: ${path}`);
+    originalMode = existing.mode & 0o7777;
+  } catch (error: any) {
+    if (error.code !== "ENOENT") throw error;
+  }
   const dir = await mkdtemp(join(dirname(path), ".tsp-emitter-"));
   const staged = join(dir, "input");
   try {
     await writeFile(staged, contents);
+    if (originalMode !== undefined) await chmod(staged, originalMode);
     await rename(staged, path);
   } finally {
     await rm(dir, { force: true, recursive: true }).catch((error) => {
@@ -106,6 +126,15 @@ export async function pnpmWorkspaceContent(manifest: string, contents?: string):
   return stringify(config);
 }
 
+function noBootstrapEnvironment(): NodeJS.ProcessEnv {
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === "COREPACK_ENABLE_NETWORK") delete env[key];
+  }
+  env["COREPACK_ENABLE_NETWORK"] = "0";
+  return env;
+}
+
 function environmentValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
   if (process.platform !== "win32") return env[name];
   const key = Object.keys(env)
@@ -115,7 +144,11 @@ function environmentValue(env: NodeJS.ProcessEnv, name: string): string | undefi
 }
 
 /** Resolve only explicit PATH entries: Windows command lookup otherwise searches cwd first. */
-async function findPnpm(workingDir: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+async function findExecutable(
+  name: "npm" | "pnpm",
+  workingDir: string,
+  env: NodeJS.ProcessEnv,
+): Promise<string | undefined> {
   const path = environmentValue(env, "PATH") ?? "";
   const extensions =
     process.platform === "win32"
@@ -127,7 +160,7 @@ async function findPnpm(workingDir: string, env: NodeJS.ProcessEnv): Promise<str
     const directory = process.platform === "win32" ? item.replace(/^"(.*)"$/, "$1") : item;
     if (!directory) continue;
     for (const extension of extensions) {
-      const candidate = join(resolve(workingDir, directory), `pnpm${extension}`);
+      const candidate = join(resolve(workingDir, directory), `${name}${extension}`);
       try {
         if (!(await stat(candidate)).isFile()) continue;
         await access(candidate, constants.X_OK);
@@ -140,7 +173,7 @@ async function findPnpm(workingDir: string, env: NodeJS.ProcessEnv): Promise<str
   return undefined;
 }
 
-function spawnPnpm(executable: string, args: string[], options: SpawnOptions) {
+function spawnExecutable(executable: string, args: string[], options: SpawnOptions) {
   try {
     return spawn(executable, args, options);
   } catch (error) {
@@ -160,18 +193,14 @@ export async function preparePnpmCommand(
 ): Promise<(args: string[]) => Promise<void>> {
   // pnpm and Corepack wrappers may otherwise download a native binary during
   // the version check. Package installation and audit still use their registry.
-  const env: NodeJS.ProcessEnv = { ...process.env };
-  for (const key of Object.keys(env)) {
-    if (key.toUpperCase() === "COREPACK_ENABLE_NETWORK") delete env[key];
-  }
-  env["COREPACK_ENABLE_NETWORK"] = "0";
+  const env = noBootstrapEnvironment();
   const setup = `Install pnpm ${expectedPnpmVersion} and ensure it is available on PATH; automatic binary downloads are disabled`;
-  const executable = await findPnpm(pathBase, env);
+  const executable = await findExecutable("pnpm", pathBase, env);
   if (!executable) throw new Error(`pnpm not found on PATH. ${setup}`);
   const actualVersion = await new Promise<string>((resolveVersion, reject) => {
-    let child: ReturnType<typeof spawnPnpm>;
+    let child: ReturnType<typeof spawnExecutable>;
     try {
-      child = spawnPnpm(executable, ["--version"], {
+      child = spawnExecutable(executable, ["--version"], {
         cwd: workingDir,
         env,
         stdio: ["ignore", "pipe", "pipe"],
@@ -210,9 +239,9 @@ export async function preparePnpmCommand(
   }
   return async (args: string[]) => {
     await new Promise<void>((resolveCommand, reject) => {
-      let child: ReturnType<typeof spawnPnpm>;
+      let child: ReturnType<typeof spawnExecutable>;
       try {
-        child = spawnPnpm(executable, ["--dir", workingDir, ...args], {
+        child = spawnExecutable(executable, ["--dir", workingDir, ...args], {
           cwd: workingDir,
           env,
           stdio: "inherit",
@@ -241,8 +270,87 @@ export async function pnpmCommand(workingDir: string, args: string[]): Promise<v
   )(args);
 }
 
-/** npm install reports audit findings without failing the install; retain a visible audit. */
+/** Read npm's effective audit policy without printing configuration or credentials. */
+async function npmAuditEnabled(workingDir: string): Promise<boolean> {
+  const message =
+    "Could not determine npm's effective audit setting; pnpm audit was not run. Check npm and its configuration.";
+  const env = noBootstrapEnvironment();
+  // Match the POSIX shell used by npmCommand: it preserves a logical PWD
+  // only if that absolute path identifies the current working directory.
+  if (process.platform !== "win32") {
+    let physicalDirectory: string;
+    try {
+      physicalDirectory = await realpath(workingDir);
+    } catch {
+      throw new Error(message);
+    }
+    let validLogicalPwd = false;
+    if (env["PWD"] && isAbsolute(env["PWD"])) {
+      try {
+        const [pwdStat, cwdStat] = await Promise.all([
+          stat(env["PWD"], { bigint: true }),
+          stat(workingDir, { bigint: true }),
+        ]);
+        validLogicalPwd = pwdStat.dev === cwdStat.dev && pwdStat.ino === cwdStat.ino;
+      } catch {
+        // A missing or inaccessible PWD is not authoritative.
+      }
+    }
+    if (!validLogicalPwd) env["PWD"] = physicalDirectory;
+  }
+  const executable = await findExecutable("npm", workingDir, env);
+  if (!executable) throw new Error(message);
+  const result = await new Promise<string>((resolveResult, reject) => {
+    let child: ReturnType<typeof spawnExecutable>;
+    try {
+      child = spawnExecutable(executable, ["config", "get", "audit", "--json"], {
+        cwd: workingDir,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch {
+      reject(new Error(message));
+      return;
+    }
+    let stdout = "";
+    let done = false;
+    const finish = (value?: string) => {
+      if (done) return;
+      done = true;
+      clearTimeout(timer);
+      if (value === undefined) reject(new Error(message));
+      else resolveResult(value);
+    };
+    const timer = setTimeout(() => {
+      child.kill();
+      finish();
+    }, 10_000);
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout += chunk.toString();
+      if (stdout.length > 4096) {
+        child.kill();
+        finish();
+      }
+    });
+    // Drain without retaining or logging potentially sensitive diagnostics.
+    child.stderr?.on("data", () => {});
+    child.once("error", () => finish());
+    child.once("close", (code, signal) => {
+      if (code !== 0 || signal) finish();
+      else finish(stdout.trim());
+    });
+  });
+  if (result === "false") return false;
+  if (result === "true") return true;
+  throw new Error(message);
+}
+
+/** Honor npm's effective audit opt-out; pnpm findings remain non-fatal. */
 export async function auditPnpmDependencies(workingDir: string): Promise<void> {
+  if (!(await npmAuditEnabled(workingDir))) {
+    Logger.debug("Skipping pnpm audit because npm audit is disabled.");
+    return;
+  }
   try {
     await pnpmCommand(workingDir, ["audit"]);
   } catch (error) {

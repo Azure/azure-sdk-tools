@@ -110,7 +110,7 @@ Sort an existing swagger specification to be the same content order with TypeSpe
 
 ### generate-config-files
 
-This command generates the default configuration files used by tsp-client. Run this command to generate the `emitter-package.json` and `emitter-package-lock.json` under the **eng/** directory of your current repository.
+This command generates the default configuration files used by tsp-client. Run it to generate `emitter-package.json` and its npm or pnpm lockfile under the **eng/** directory of your current repository.
 
 **Required: Use the `--package-json` flag to specify the path to the package.json file of the emitter you will use to generate client libraries.**
 
@@ -209,7 +209,7 @@ Example `emitter-package.json` generated using overrides:
 
 ### generate-lock-file
 
-Generate an emitter-package-lock.json under the eng/ directory based on existing `<repo-root>/eng/emitter-package.json`.
+Generate an npm or pnpm emitter lockfile under the eng/ directory based on existing `<repo-root>/eng/emitter-package.json`.
 
 Example:
 
@@ -237,7 +237,7 @@ For pnpm operations, provision a trusted **pnpm 12.6.0** executable on `PATH` be
 
 Review dependency versions, peer resolution, integrity, sources and generated output when migrating; pnpm does not automatically preserve an npm dependency graph. Configure the same registry and authentication at lock generation and installation (for example through a user `.npmrc` or `NPM_CONFIG_USERCONFIG`); pnpm lockfiles do not necessarily record registry URLs. A repository-level `.npmrc` is not automatically inherited by the isolated emitter workspace, and pnpm 12 does not honor `npm_config_registry` like npm. Do not commit credentials. Provision a pnpm store cache in CI if warm-store performance is desired; this tool does not configure CI caching.
 
-Optional per-emitter settings may be committed as `eng/emitter-package-pnpm-workspace.yaml` (or `eng/example-pnpm-workspace.yaml` for a custom manifest). Settings are used in an isolated single-project workspace. The sidecar supports `overrides` and `allowBuilds`; local dependency paths, patches, and other settings that require files outside this workspace are not supported. Unapproved dependency build scripts fail the install and side-effects caching is disabled; explicitly configure `allowBuilds` to approve required scripts. pnpm audit runs after installation and reports findings or registry failures without failing generation, as npm install does. pnpm and npm audit results and script policies are not identical. npm `overrides` and `--overrides` are not automatically translated; migrate them explicitly to pnpm workspace overrides before generating a pnpm lock.
+Optional per-emitter settings may be committed as `eng/emitter-package-pnpm-workspace.yaml` (or `eng/example-pnpm-workspace.yaml` for a custom manifest). Settings are used in an isolated single-project workspace. The sidecar supports `overrides` and `allowBuilds`; local dependency paths, patches, and other settings that require files outside this workspace are not supported. Unapproved dependency build scripts fail the install and side-effects caching is disabled; explicitly configure `allowBuilds` to approve required scripts. `tsp-client` reads npm's effective `audit` setting in the installation workspace: when it is `false`, no pnpm audit is sent; otherwise pnpm audit runs after installation and reports findings or registry failures without failing generation. If the setting cannot be determined, the command fails without submitting an audit request. npm must therefore also be available on `PATH`. pnpm and npm audit results and script policies are not identical. npm `overrides` and `--overrides` are not automatically translated; migrate them explicitly to pnpm workspace overrides before generating a pnpm lock.
 
 ### install-dependencies
 

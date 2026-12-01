@@ -1,4 +1,5 @@
 import {
+  chmod,
   cp,
   lstat,
   mkdtemp,
@@ -305,6 +306,25 @@ describe("pnpm emitter dependencies", () => {
     );
   }, 30000);
 
+  it("installs a real standalone emitter dependency from the committed lock", async () => {
+    root = await mkdtemp(join(tmpdir(), "tsp-pnpm-standalone-package-"));
+    const eng = join(root, "eng");
+    const output = join(root, "lock-output");
+    const destination = join(root, "destination");
+    await Promise.all([eng, output, destination].map((path) => mkdir(path)));
+    await writeFile(
+      join(eng, "emitter-package.json"),
+      JSON.stringify({ name: "standalone-emitter", dependencies: { "is-number": "6.0.0" } }),
+    );
+    vi.mocked(getRepoRoot).mockResolvedValue(root);
+    await generateLockFileCommand({ "output-dir": output, "package-manager": "pnpm" });
+    await installDependencies({ path: destination });
+    const installed = JSON.parse(
+      await readFile(join(destination, "node_modules/is-number/package.json"), "utf8"),
+    );
+    expect(installed.version).toBe("6.0.0");
+  }, 30000);
+
   it("rejects npm-only options before changing a pnpm emitter manifest", async () => {
     root = await mkdtemp(join(tmpdir(), "tsp-pnpm-args-"));
     const manifest = join(root, "emitter.json");
@@ -372,6 +392,44 @@ describe("pnpm emitter dependencies", () => {
       if (prior === undefined)
         await expect(readFile(lock)).rejects.toMatchObject({ code: "ENOENT" });
       else expect(await readFile(lock, "utf8")).toBe(prior);
+    },
+    30000,
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "preserves the prior lock mode when manifest publication fails",
+    async () => {
+      root = await mkdtemp(join(tmpdir(), "tsp-pnpm-rollback-mode-"));
+      const manifest = join(root, "emitter.json");
+      const lock = join(root, "emitter-pnpm-lock.yaml");
+      const source = join(root, "source.json");
+      await writeFile(manifest, JSON.stringify({ name: "fixture" }));
+      await writeFile(source, JSON.stringify({ name: "is-number", version: "7.0.0" }));
+      vi.mocked(getRepoRoot).mockResolvedValue(root);
+      await generateLockFileCommandCore(root, manifest, [], "pnpm");
+      await chmod(lock, 0o600);
+      const prior = await readFile(lock, "utf8");
+      let lockBeforeFailure: string | undefined;
+      const realPublish = publishEmitterFile;
+      vi.spyOn(pnpm, "publishEmitterFile").mockImplementation(async (path, contents) => {
+        if (path === manifest) {
+          lockBeforeFailure = await readFile(lock, "utf8");
+          throw new Error("manifest publication failed");
+        }
+        await realPublish(path, contents);
+      });
+      await expect(
+        generateConfigFilesCommand({
+          "output-dir": root,
+          "package-json": source,
+          "emitter-package-json-path": manifest,
+          "package-manager": "pnpm",
+        }),
+      ).rejects.toThrow("manifest publication failed");
+      expect(lockBeforeFailure).toBeDefined();
+      expect(lockBeforeFailure).not.toBe(prior);
+      expect(await readFile(lock, "utf8")).toBe(prior);
+      expect((await stat(lock)).mode & 0o777).toBe(0o600);
     },
     30000,
   );

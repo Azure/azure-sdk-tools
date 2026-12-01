@@ -1,5 +1,12 @@
 # Release History
 
+## 0.2.3 (2026-11-30)
+
+### Bugs Fixed
+
+- Emit structured `ChatAgentOutput` (`answer` and `references`) from `chat_agent` and `azure_mcp_server_agent` and enrich reference metadata in `ChatService` instead of relying on Markdown footer parsing.
+- Strip nested Markdown links from reference titles via `strip_markdown_links` so Teams renders reference links reliably.
+
 ## 0.2.2 (2026-11-18)
 
 ### Features Added

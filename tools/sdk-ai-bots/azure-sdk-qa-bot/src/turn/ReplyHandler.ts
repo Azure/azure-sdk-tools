@@ -174,11 +174,21 @@ export class ReplyHandler {
         .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
         .join(' ');
     };
-    reply += '\n\n**References**\n';
+    const sanitizeReferenceLabel = (label: string) => {
+      let cleaned = label.replace(/\r?\n+/g, ' ').trim();
+      let previous = '';
+      while (cleaned !== previous) {
+        previous = cleaned;
+        cleaned = cleaned.replace(/\[([^\[\]]+)\]\([^)\n]*\)/g, '$1');
+      }
+      return cleaned.replace(/(?<!\\)([\[\]])/g, '\\$1');
+    };
+    reply += '\n\n<br>\n\n**References**\n';
     referencesMap.forEach((links, source) => {
       const sourceName = source ? prettierSource(source) : '';
       links.forEach((title, link) => {
-        const referenceLabel = sourceName ? `${title} | ${sourceName}` : title;
+        const rawLabel = sourceName ? `${title} | ${sourceName}` : title;
+        const referenceLabel = sanitizeReferenceLabel(rawLabel);
         reply += `- [${referenceLabel}](${link})\n`;
       });
     });

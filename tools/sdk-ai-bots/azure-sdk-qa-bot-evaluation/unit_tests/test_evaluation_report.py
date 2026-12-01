@@ -96,23 +96,70 @@ class EvaluationReportTests(unittest.TestCase):
 
     def test_email_payload_contains_report_and_correct_recipient(self):
         opener = MagicMock()
-        with patch.dict(os.environ, {"AZURE_SDK_EMAILER_URL": "https://emailer.example.test/send"}):
+        opener.open.return_value.__enter__.return_value.status = 202
+        sender = "non-people-account-for-chatbot <azure-sdk-qa-bot-dm@microsoft.com>"
+        with patch.object(report, "get_azure_cli_token", return_value="graph-token") as token:
             with patch.object(report, "build_opener", return_value=opener):
-                report.send_report_email("# Report\n<script>untrusted</script>", 123, "azuresdkqabotproject@service.microsoft.com")
+                report.send_report_email(
+                    "# Report\n<script>untrusted</script>", 123,
+                    "azuresdkqabotproject@service.microsoft.com", sender,
+                )
+        token.assert_called_once_with("https://graph.microsoft.com/")
         request = opener.open.call_args.args[0]
         self.assertEqual(request.get_method(), "POST")
-        payload = json.loads(request.data)
-        self.assertEqual(payload["EmailTo"], "azuresdkqabotproject@service.microsoft.com")
-        self.assertIn("run 123", payload["Subject"])
-        self.assertIn("buildId=123", payload["Body"])
-        self.assertIn("&lt;script&gt;untrusted&lt;/script&gt;", payload["Body"])
-        self.assertNotIn("<script>", payload["Body"])
+        self.assertEqual(
+            request.full_url,
+            "https://graph.microsoft.com/v1.0/users/azure-sdk-qa-bot-dm%40microsoft.com/sendMail",
+        )
+        self.assertEqual(request.get_header("Authorization"), "Bearer graph-token")
+        message = json.loads(request.data)["message"]
+        self.assertEqual(message["from"]["emailAddress"], {
+            "name": "non-people-account-for-chatbot",
+            "address": "azure-sdk-qa-bot-dm@microsoft.com",
+        })
+        self.assertEqual(message["toRecipients"][0]["emailAddress"]["address"], "azuresdkqabotproject@service.microsoft.com")
+        self.assertIn("run 123", message["subject"])
+        self.assertEqual(message["body"]["contentType"], "HTML")
+        self.assertIn("buildId=123", message["body"]["content"])
+        self.assertIn("&lt;script&gt;untrusted&lt;/script&gt;", message["body"]["content"])
+        self.assertNotIn("<script>", message["body"]["content"])
 
-    def test_missing_or_insecure_email_service_configuration_fails(self):
-        for value in ("", "$(AzureSDKEmailerSasURL)", "http://emailer.example.test"):
-            with self.subTest(value=value), patch.dict(os.environ, {"AZURE_SDK_EMAILER_URL": value}):
-                with self.assertRaisesRegex(ValueError, "HTTPS Azure SDK email service"):
-                    report.send_report_email("report", 123, "team@example.test")
+    def test_invalid_sender_fails_before_requesting_token(self):
+        for value in ("", "not-a-mailbox", "sender@example.test\ninjected"):
+            with self.subTest(value=value), patch.object(report, "get_azure_cli_token") as token:
+                with self.assertRaisesRegex(ValueError, "sender mailbox"):
+                    report.send_report_email("report", 123, "team@example.test", value)
+                token.assert_not_called()
+
+    def test_graph_token_never_uses_pipeline_access_token(self):
+        result = MagicMock(returncode=0, stdout="graph-token\n")
+        with patch.dict(os.environ, {"SYSTEM_ACCESSTOKEN": "devops-token"}):
+            with patch.object(report.shutil, "which", return_value="az"):
+                with patch.object(report.subprocess, "run", return_value=result) as run:
+                    self.assertEqual(report.get_azure_cli_token(report.GRAPH_RESOURCE), "graph-token")
+        self.assertIn(report.GRAPH_RESOURCE, run.call_args.args[0])
+
+    def test_graph_token_failure_is_explicit(self):
+        result = MagicMock(returncode=1, stdout="", stderr="permission denied")
+        with patch.object(report.shutil, "which", return_value="az"):
+            with patch.object(report.subprocess, "run", return_value=result):
+                with self.assertRaisesRegex(RuntimeError, "permission denied"):
+                    report.get_azure_cli_token(report.GRAPH_RESOURCE)
+
+    def test_unexpected_graph_response_fails(self):
+        opener = MagicMock()
+        opener.open.return_value.__enter__.return_value.status = 200
+        with patch.object(report, "get_azure_cli_token", return_value="graph-token"):
+            with patch.object(report, "build_opener", return_value=opener):
+                with self.assertRaisesRegex(RuntimeError, "unexpected HTTP status 200"):
+                    report.send_report_email("report", 123, "team@example.test", "sender@example.test")
+
+    def test_email_options_must_be_provided_together(self):
+        for option in ("--email-to", "--email-from"):
+            with self.subTest(option=option), patch.object(sys, "stderr", new_callable=io.StringIO):
+                with self.assertRaises(SystemExit) as error:
+                    report.main(["--build-id", "123", "--output", "report.md", option, "team@example.test"])
+                self.assertEqual(error.exception.code, 2)
 
     def test_main_sends_report_after_writing_it(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -123,11 +170,12 @@ class EvaluationReportTests(unittest.TestCase):
                         result = report.main([
                             "--build-id", "123", "--output", str(output),
                             "--allow-in-progress", "--email-to", "team@example.test",
+                            "--email-from", "sender@example.test",
                         ])
             self.assertEqual(result, 0)
             self.assertEqual(output.read_text(encoding="utf-8"), "report")
             generate.assert_called_once_with(123, "token", allow_in_progress=True)
-            send.assert_called_once_with("report", 123, "team@example.test")
+            send.assert_called_once_with("report", 123, "team@example.test", "sender@example.test")
 
     def test_email_failure_fails_command_but_preserves_report(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -139,6 +187,7 @@ class EvaluationReportTests(unittest.TestCase):
                             result = report.main([
                                 "--build-id", "123", "--output", str(output),
                                 "--email-to", "team@example.test",
+                                "--email-from", "sender@example.test",
                             ])
             self.assertEqual(result, 1)
             self.assertIn("delivery failed", stderr.getvalue())

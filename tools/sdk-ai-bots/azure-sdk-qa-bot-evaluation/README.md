@@ -132,19 +132,31 @@ but are not scored by an evaluator.
 Scheduled runs use the default core scope and all default scenarios, even when
 there have been no code changes.
 
-After all evaluation jobs finish, scheduled runs generate a Markdown report,
+To trigger a manual run, select **Run pipeline** in Azure DevOps and choose the
+scope and scenarios.
+
+After all evaluation jobs finish, scheduled and manual runs generate a Markdown report,
 publish it as the `evaluation-report` artifact, and email the report to
 AzureSDKQaBotProject <azuresdkqabotproject@service.microsoft.com>. This job also
-runs when evaluation jobs fail, but is skipped for manual runs and canceled
-pipelines. Missing scenario results are identified in the report.
+runs when evaluation jobs fail, but is skipped for canceled pipelines.
+Missing scenario results are identified in the report.
 
-Configure the pipeline's secret `AzureSDKEmailerSasURL` variable with the existing
-Azure SDK email service URL. The report job uses `System.AccessToken` to read the
+Email is sent through [Microsoft Graph sendMail](https://learn.microsoft.com/graph/api/user-sendmail?view=graph-rest-1.0)
+from non-people-account-for-chatbot <azure-sdk-qa-bot-dm@microsoft.com>, using the
+`azuresdkqabot-dev` service connection. Its identity must have Microsoft Graph
+application `Mail.Send` permission with administrator consent and be authorized
+to send from this Exchange Online mailbox. Restrict its mailbox access to the
+intended sender using your organization's Exchange application access controls.
+The mailbox controls the display name recipients see. No email-service URL or
+mailbox password is required.
+
+The report job uses `System.AccessToken` to read the
 current run's timeline and artifacts; the pipeline's build identity must have
 permission to view builds. Report-generation or email-delivery errors fail the
 report job. If email delivery fails, the generated report is still published.
 Because the report is generated inside the running pipeline, its overall build
 result is shown as pending rather than a final result.
+Microsoft Graph's `202 Accepted` response confirms submission, not final delivery.
 
 To create a Markdown report from a completed evaluation pipeline run, sign in with
 `az login` using an account that can read the Azure SDK internal project, then run:
@@ -152,6 +164,10 @@ To create a Markdown report from a completed evaluation pipeline run, sign in wi
 ```bash
 python evaluation_report.py --build-id <build-id> --output evaluation-report.md
 ```
+
+To also email the report, add
+`--email-to azuresdkqabotproject@service.microsoft.com --email-from "non-people-account-for-chatbot <azure-sdk-qa-bot-dm@microsoft.com>"`.
+Azure CLI must be signed in with an identity authorized to send from that mailbox.
 
 The report lists each case's raw evaluator verdict and the overall and per-scenario
 pass rates. A case fails if any recorded evaluator fails; missing required results

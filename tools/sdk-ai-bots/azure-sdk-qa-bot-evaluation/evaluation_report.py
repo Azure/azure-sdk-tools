@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from email.utils import parseaddr
 from html import escape
 import io
 import json
@@ -14,7 +15,7 @@ import subprocess
 import sys
 from pathlib import Path, PurePosixPath
 from urllib.error import URLError
-from urllib.parse import urlparse
+from urllib.parse import quote, urlparse
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from zipfile import BadZipFile, ZipFile
 
@@ -22,6 +23,7 @@ ORGANIZATION = "https://dev.azure.com/azure-sdk"
 PROJECT = "internal"
 DEFINITION_ID = 7918
 RESOURCE = "499b84ac-1321-427f-aa17-267ca6975798"
+GRAPH_RESOURCE = "https://graph.microsoft.com/"
 OPTIONAL_METRICS = {"groundedness", "route_channel"}
 ARTIFACT_PATTERN = re.compile(r"^evaluation-results-(.+)-(core|full)$")
 JOB_PATTERN = re.compile(r"^evaluation \((.+), (core|full)\)$")
@@ -40,15 +42,19 @@ class SafeRedirectHandler(HTTPRedirectHandler):
 def get_token() -> str:
     if token := os.environ.get("SYSTEM_ACCESSTOKEN"):
         return token
+    return get_azure_cli_token(RESOURCE)
+
+
+def get_azure_cli_token(resource: str) -> str:
     az = shutil.which("az")
     if not az:
         raise RuntimeError("Azure CLI is required; install it and sign in with az login.")
     result = subprocess.run(
-        [az, "account", "get-access-token", "--resource", RESOURCE, "--query", "accessToken", "-o", "tsv"],
+        [az, "account", "get-access-token", "--resource", resource, "--query", "accessToken", "-o", "tsv"],
         capture_output=True, text=True, check=False,
     )
     if result.returncode or not result.stdout.strip():
-        raise RuntimeError(f"Could not obtain an Azure DevOps token: {result.stderr.strip()}")
+        raise RuntimeError(f"Could not obtain a token for {resource}: {result.stderr.strip()}")
     return result.stdout.strip()
 
 
@@ -198,29 +204,38 @@ def generate_report(build_id: int, token: str, *, allow_in_progress: bool = Fals
     return render_report(build, scenarios)
 
 
-def send_report_email(report: str, build_id: int, recipient: str) -> None:
-    emailer_url = os.environ.get("AZURE_SDK_EMAILER_URL", "")
-    parsed = urlparse(emailer_url)
-    if parsed.scheme != "https" or not parsed.hostname:
-        raise ValueError("Set AZURE_SDK_EMAILER_URL to the HTTPS Azure SDK email service URL")
+def send_report_email(report: str, build_id: int, recipient: str, sender: str) -> None:
+    sender_name, sender_address = parseaddr(sender)
+    if "@" not in sender_address or any(char in sender for char in "\r\n"):
+        raise ValueError("--email-from must identify a Microsoft 365 sender mailbox")
     run_url = f"{ORGANIZATION}/{PROJECT}/_build/results?buildId={build_id}"
     payload = {
-        "EmailTo": recipient,
-        "CC": "",
-        "Subject": f"Azure SDK QA Bot evaluation report - run {build_id}",
-        "Body": (
-            f'<p><a href="{run_url}">View pipeline run</a></p>'
-            f'<pre style="white-space: pre-wrap">{escape(report)}</pre>'
-        ),
+        "message": {
+            "from": {"emailAddress": {"name": sender_name, "address": sender_address}},
+            "toRecipients": [{"emailAddress": {"address": recipient}}],
+            "subject": f"Azure SDK QA Bot evaluation report - run {build_id}",
+            "body": {
+                "contentType": "HTML",
+                "content": (
+                    f'<p><a href="{run_url}">View pipeline run</a></p>'
+                    f'<pre style="white-space: pre-wrap">{escape(report)}</pre>'
+                ),
+            },
+        },
     }
+    token = get_azure_cli_token(GRAPH_RESOURCE)
     request = Request(
-        emailer_url,
+        f"{GRAPH_RESOURCE}v1.0/users/{quote(sender_address, safe='')}/sendMail",
         data=json.dumps(payload).encode("utf-8"),
-        headers={"Content-Type": "application/json; charset=utf-8"},
+        headers={
+            "Authorization": f"Bearer {token}",
+            "Content-Type": "application/json; charset=utf-8",
+        },
         method="POST",
     )
     with build_opener(SafeRedirectHandler()).open(request, timeout=120) as response:
-        response.read()
+        if response.status != 202:
+            raise RuntimeError(f"Microsoft Graph sendMail returned unexpected HTTP status {response.status}")
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -231,15 +246,18 @@ def main(argv: list[str] | None = None) -> int:
         "--allow-in-progress", action="store_true",
         help="Allow a running pipeline after all evaluation jobs have completed",
     )
-    parser.add_argument("--email-to", help="Email recipient; requires AZURE_SDK_EMAILER_URL")
+    parser.add_argument("--email-to", help="Email recipient; requires Microsoft Graph Mail.Send permission")
+    parser.add_argument("--email-from", help="Microsoft 365 sender mailbox, optionally with a display name")
     args = parser.parse_args(argv)
+    if bool(args.email_to) != bool(args.email_from):
+        parser.error("--email-to and --email-from must be specified together")
     try:
         report = generate_report(args.build_id, get_token(), allow_in_progress=args.allow_in_progress)
         args.output.write_text(report, encoding="utf-8")
         print(f"Report written to {args.output}")
         if args.email_to:
-            send_report_email(report, args.build_id, args.email_to)
-            print(f"Report emailed to {args.email_to}")
+            send_report_email(report, args.build_id, args.email_to, args.email_from)
+            print(f"Microsoft Graph accepted the report from {args.email_from} for delivery to {args.email_to}")
     except (OSError, ValueError, KeyError, RuntimeError, URLError, BadZipFile) as exc:
         print(f"Could not create or email evaluation report: {exc}", file=sys.stderr)
         return 1

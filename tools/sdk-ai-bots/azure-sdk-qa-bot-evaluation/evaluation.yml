@@ -139,19 +139,21 @@ extends:
                 displayName: 'Use Python 3.12'
                 inputs:
                   versionSpec: '3.12'
-              - task: PythonScript@0
+              - task: AzureCLI@2
                 displayName: 'Generate report and email AzureSDKQaBotProject'
                 inputs:
-                  scriptSource: filePath
-                  scriptPath: tools/sdk-ai-bots/azure-sdk-qa-bot-evaluation/evaluation_report.py
+                  azureSubscription: azuresdkqabot-dev
+                  scriptType: bash
+                  scriptLocation: scriptPath
+                  scriptPath: tools/sdk-ai-bots/azure-sdk-qa-bot-evaluation/run_evaluation_report.sh
                   arguments: >-
                     --build-id $(Build.BuildId)
                     --output "$(Build.ArtifactStagingDirectory)/evaluation-report.md"
                     --allow-in-progress
                     --email-to azuresdkqabotproject@service.microsoft.com
+                    --email-from "non-people-account-for-chatbot <azure-sdk-qa-bot-dm@microsoft.com>"
                 env:
                   SYSTEM_ACCESSTOKEN: $(System.AccessToken)
-                  AZURE_SDK_EMAILER_URL: $(AzureSDKEmailerSasURL)
             templateContext:
               outputs:
                 - output: pipelineArtifact

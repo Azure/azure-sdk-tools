@@ -125,8 +125,11 @@ def test_instruction_keeps_core_general_and_pairs_evolution_skills(
     # Core instruction stays feature-agnostic and delegates specifics to paired skills.
     assert "support-contact.yaml" not in instruction
     assert "find-owner" not in instruction
+    assert "CODEOWNERS" not in instruction
     assert "paired evolution skill" in analysis
     assert "never classify them as KB defects" in taxonomy
+    assert "authoritative KB source lacks or misstates durable guidance" in taxonomy
+    assert "repository config file read directly by the bot" in taxonomy
     assert "### Suggested change" in issue_format
     assert "<file>#<key>" in issue_format
     assert "conversation_type" in validation
@@ -175,7 +178,10 @@ def test_instruction_keeps_core_general_and_pairs_evolution_skills(
         "Update `github_usernames`",
         "Narrow or clarify `description`",
         "Add a new `support_areas` entry",
+        "Update repository `CODEOWNERS`",
+        "last-matching-pattern wins",
         "never guess one",
         "support-contact.yaml#<key>",
+        ".github/CODEOWNERS#<pattern>",
     ):
         assert required in skill_text

@@ -116,12 +116,40 @@ Describe 'Format-ServiceApiReadinessComment' -Tag 'UnitTest' {
     $matched = @(1..1000 | ForEach-Object {
         [pscustomobject]@{ resourceType = ('resource-type-' + ('x' * 100) + $_); regions = @('East US') }
       })
-    $body = Format-ServiceApiReadinessComment (New-ReadinessResult -MatchedTypes $matched) 'https://dev.azure.com/run/1'
+    $result = New-ReadinessResult -MatchedTypes $matched
+    $result.detail = 'The result was not recorded: the API version is missing.'
+    $body = Format-ServiceApiReadinessComment $result 'https://dev.azure.com/run/1'
 
     $body.Length | Should -BeLessOrEqual $GitHubCommentLimit
     $body | Should -Match 'The result is too large to include in a comment'
+    $body | Should -Match 'The result was not recorded: the API version is missing'
     $body | Should -Match '\[pipeline run\]\(https://dev.azure.com/run/1\)'
     $body | Should -Not -Match 'resource-type-'
+  }
+
+  It 'keeps the summary within the GitHub limit when the detail itself is too long' {
+    $result = New-ReadinessResult
+    $result.detail = ('x' * ($GitHubCommentLimit + 1)) + ' The result was not recorded: the API version is missing.'
+
+    $body = Format-ServiceApiReadinessComment $result 'https://dev.azure.com/run/1'
+
+    $body.Length | Should -BeLessOrEqual $GitHubCommentLimit
+    $body | Should -Match 'The result is too large to include in a comment'
+    $body | Should -Match 'The result was not recorded: the API version is missing'
+  }
+
+  It 'does not split a Unicode character when shortening detail' -ForEach @(
+    @{ Padding = '' }
+    @{ Padding = 'x' }
+  ) {
+    $result = New-ReadinessResult
+    $result.detail = ([char]::ConvertFromUtf32(0x1F600) * $GitHubCommentLimit) + $Padding + ' The result was not recorded.'
+
+    $body = Format-ServiceApiReadinessComment $result 'https://dev.azure.com/run/1'
+
+    $body.Length | Should -BeLessOrEqual $GitHubCommentLimit
+    $body | Should -Match 'The result was not recorded'
+    $body | Should -Not -Match '(?<![\uD800-\uDBFF])[\uDC00-\uDFFF]|[\uD800-\uDBFF](?![\uDC00-\uDFFF])'
   }
 }
 

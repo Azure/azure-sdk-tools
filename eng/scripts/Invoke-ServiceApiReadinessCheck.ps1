@@ -100,6 +100,7 @@ $cliExitCode = $LASTEXITCODE
 if ($cliExitCode -eq 0) {
   $result = ($output -join "`n") | ConvertFrom-Json
   Write-Host "Readiness status: $($result.status) ($($result.plane))."
+  Write-Host "Readiness details: $(ConvertTo-MarkdownText $result.detail)"
   $headSha = $result.headSha
   $body = Format-ServiceApiReadinessComment $result $PipelineRunUrl
   $passed = Test-ServiceApiReadinessPassed $result

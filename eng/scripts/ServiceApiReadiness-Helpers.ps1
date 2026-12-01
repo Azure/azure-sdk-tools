@@ -52,12 +52,23 @@ function Format-ServiceApiReadinessComment($Result, [string]$PipelineRunUrl) {
   if ($body.Length -le $GitHubCommentLimit) { return $body }
 
   $lines = Format-ServiceApiReadinessCommentLines $Result $PipelineRunUrl
-  $lines += @('', "Regions are omitted because the full result is longer than a GitHub comment allows. See the [pipeline run]($PipelineRunUrl) for the full result.")
+  $lines += @('', "Regions are omitted because the full result is longer than a GitHub comment allows. See the [pipeline run]($PipelineRunUrl) for details.")
   $body = $lines -join "`n"
   if ($body.Length -le $GitHubCommentLimit) { return $body }
 
   $lines = Format-CommentHeader $Result.headSha (Get-ReadinessDisplayStatus $Result.status $Result.plane)
-  $lines += "The result is too large to include in a comment. See the [pipeline run]($PipelineRunUrl) for details."
+  $detail = ConvertTo-MarkdownText $Result.detail
+  $summary = "The result is too large to include in a comment. See the [pipeline run]($PipelineRunUrl) for details."
+  $body = ($lines + @($detail, '', $summary)) -join "`n"
+  if ($body.Length -le $GitHubCommentLimit) { return $body }
+
+  $available = $GitHubCommentLimit - (($lines + @('...', '', $summary)) -join "`n").Length
+  if ($available -gt 0) {
+    $start = $detail.Length - $available
+    if ([char]::IsLowSurrogate($detail[$start])) { $start++ }
+    return ($lines + @("...$($detail.Substring($start))", '', $summary)) -join "`n"
+  }
+  $lines += $summary
   return $lines -join "`n"
 }
 

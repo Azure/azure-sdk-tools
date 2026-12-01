@@ -11,7 +11,6 @@ import {
   writeFile,
 } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { createRequire } from "node:module";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -25,12 +24,7 @@ import {
 } from "../src/commands.js";
 import { getRepoRoot } from "../src/git.js";
 import * as workspaceFs from "../src/fs.js";
-import {
-  pnpmCommand,
-  pnpmWorkspaceContent,
-  publishEmitterFile,
-  resolvePnpmCli,
-} from "../src/pnpm.js";
+import { pnpmCommand, pnpmWorkspaceContent, publishEmitterFile } from "../src/pnpm.js";
 import * as pnpm from "../src/pnpm.js";
 
 vi.mock("../src/git.js", async (importOriginal) => ({
@@ -61,73 +55,6 @@ afterEach(async () => {
 });
 
 describe("pnpm emitter dependencies", () => {
-  it("rejects an incompatible ancestor pnpm when the optional dependency is missing", async () => {
-    root = await mkdtemp(join(tmpdir(), "tsp-pnpm-resolution-"));
-    const cliDir = join(root, "node_modules", "tsp-client", "dist");
-    const pnpmDir = join(root, "node_modules", "pnpm");
-    await mkdir(cliDir, { recursive: true });
-    await mkdir(join(pnpmDir, "bin"), { recursive: true });
-    await writeFile(
-      join(pnpmDir, "package.json"),
-      JSON.stringify({ name: "pnpm", version: "1.0.0" }),
-    );
-    await writeFile(join(pnpmDir, "bin", "pnpm.mjs"), "");
-    const resolver = createRequire(join(cliDir, "pnpm.js"));
-
-    expect(() => resolvePnpmCli(resolver)).toThrow(/pnpm.*12\.6\.0.*1\.0\.0/i);
-  });
-
-  it("accepts the pinned ancestor pnpm and reports a missing installation", async () => {
-    root = await mkdtemp(join(tmpdir(), "tsp-pnpm-resolution-"));
-    const cliDir = join(root, "node_modules", "tsp-client", "dist");
-    const pnpmDir = join(root, "node_modules", "pnpm");
-    await mkdir(cliDir, { recursive: true });
-    await mkdir(join(pnpmDir, "bin"), { recursive: true });
-    await writeFile(
-      join(pnpmDir, "package.json"),
-      JSON.stringify({ name: "pnpm", version: "12.6.0" }),
-    );
-    await writeFile(join(pnpmDir, "bin", "pnpm.mjs"), "");
-    expect(resolvePnpmCli(createRequire(join(cliDir, "pnpm.js")))).toBe(
-      join(pnpmDir, "bin", "pnpm.mjs"),
-    );
-
-    // Use a separate root outside the ancestor package search path.
-    const isolated = await mkdtemp(join(tmpdir(), "tsp-pnpm-missing-"));
-    try {
-      expect(() => resolvePnpmCli(createRequire(join(isolated, "pnpm.js")))).toThrow(
-        "Emitter pnpm support is unavailable",
-      );
-    } finally {
-      await rm(isolated, { recursive: true, force: true });
-    }
-  });
-
-  it("checks the executed pnpm version before installing", async () => {
-    root = await mkdtemp(join(tmpdir(), "tsp-pnpm-binary-version-"));
-    const cliDir = join(root, "node_modules", "tsp-client", "dist");
-    const pnpmDir = join(root, "node_modules", "pnpm");
-    const cli = join(pnpmDir, "bin", "pnpm.mjs");
-    const marker = join(root, "installed");
-    await mkdir(cliDir, { recursive: true });
-    await mkdir(join(pnpmDir, "bin"), { recursive: true });
-    await writeFile(join(pnpmDir, "package.json"), JSON.stringify({ version: "12.6.0" }));
-    const script = (version: string) =>
-      `import { writeFileSync } from 'node:fs';\n` +
-      `if (process.argv.includes('--version')) console.log(${JSON.stringify(version)});\n` +
-      `else writeFileSync(${JSON.stringify(marker)}, 'installed');\n`;
-    await writeFile(cli, script("1.0.0"));
-    const resolver = createRequire(join(cliDir, "pnpm.js"));
-
-    await expect(pnpmCommand(root, ["install"], resolver)).rejects.toThrow(
-      /pnpm.*12\.6\.0.*1\.0\.0/i,
-    );
-    await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
-    await writeFile(cli, script("12.6.0"));
-    await pnpmCommand(root, ["install"], resolver);
-    expect(await readFile(marker, "utf8")).toBe("installed");
-  });
-
   it("stages the committed pnpm lockfile for generation", async () => {
     root = await mkdtemp(join(tmpdir(), "tsp-pnpm-lock-"));
     const eng = join(root, "eng");
@@ -255,7 +182,7 @@ describe("pnpm emitter dependencies", () => {
     const manifest = join(root, "emitter.json");
     await writeFile(manifest, JSON.stringify(config));
     await expect(pnpmWorkspaceContent(manifest)).rejects.toThrow(
-      "tsp-client supplies its own pnpm version",
+      "tsp-client requires its pinned pnpm version",
     );
   });
 
@@ -356,7 +283,7 @@ describe("pnpm emitter dependencies", () => {
     expect(installed.version).toBe("6.0.0");
   }, 30000);
 
-  it("generates and uses a standalone committed lock without global pnpm", async () => {
+  it("generates and uses a standalone committed lock with provisioned pnpm", async () => {
     root = await mkdtemp(join(tmpdir(), "tsp-pnpm-standalone-"));
     const eng = join(root, "eng");
     const output = join(root, "lock-output");

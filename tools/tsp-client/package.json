@@ -40,6 +40,7 @@
   ],
   "devDependencies": {
     "@types/chai": "^4.3.5",
+    "@types/cross-spawn": "^6.0.6",
     "@types/node": "^20.4.8",
     "@types/prompt-sync": "^4.2.1",
     "@typespec/compiler": "^1.0.0-0",
@@ -57,6 +58,7 @@
     "@types/shell-quote": "^1.7.5",
     "@types/yargs": "^17.0.32",
     "chalk": "^5.3.0",
+    "cross-spawn": "^7.1.2",
     "dotenv": "^16.4.5",
     "prompt-sync": "^4.2.0",
     "shell-quote": "^1.8.3",
@@ -66,8 +68,5 @@
   },
   "peerDependencies": {
     "@typespec/compiler": "1.0.0-rc.1 || >=1.0.0 <2.0.0"
-  },
-  "optionalDependencies": {
-    "pnpm": "12.6.0"
   }
 }

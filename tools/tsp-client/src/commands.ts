@@ -13,7 +13,18 @@ import {
   readTspLocation,
   removeDirectory,
 } from "./fs.js";
-import { cp, lstat, mkdir, mkdtemp, readFile, rm, stat, unlink, writeFile } from "fs/promises";
+import {
+  chmod,
+  cp,
+  lstat,
+  mkdir,
+  mkdtemp,
+  readFile,
+  rm,
+  stat,
+  unlink,
+  writeFile,
+} from "fs/promises";
 import { tmpdir } from "node:os";
 import { isDeepStrictEqual } from "node:util";
 import { npmCommand, npxCommand, npmViewPackageDevDependencies } from "./npm.js";
@@ -23,6 +34,7 @@ import {
   pnpmEmitterLockPath,
   pnpmLockExists,
   pnpmWorkspaceContent,
+  preparePnpmCommand,
   publishEmitterFile,
 } from "./pnpm.js";
 import {
@@ -953,13 +965,70 @@ export async function installDependencies(argv: any) {
         );
       }
     }
-    await cp(emitterManifest, joinPaths(installPath, "package.json"));
-    await writeFile(joinPaths(installPath, "pnpm-workspace.yaml"), workspace);
-    await writeFile(joinPaths(installPath, "pnpm-lock.yaml"), lockContents);
     dotenvConfig({ path: resolve(repoRoot, ".env") });
+    const destinationManifest = joinPaths(installPath, "package.json");
+    const files = [
+      { path: destinationManifest, next: await readFile(emitterManifest) },
+      { path: joinPaths(installPath, "pnpm-workspace.yaml"), next: Buffer.from(workspace) },
+      { path: joinPaths(installPath, "pnpm-lock.yaml"), next: Buffer.from(lockContents) },
+    ];
+    // A Corepack shim selects a version from package.json. Check the intended
+    // input in an isolated child directory before overwriting destination files.
+    const preflightDir = await mkdtemp(joinPaths(installPath, ".tsp-pnpm-preflight-"));
+    try {
+      for (const file of files)
+        await writeFile(joinPaths(preflightDir, basename(file.path)), file.next);
+      await preparePnpmCommand(preflightDir, installPath);
+    } finally {
+      await rm(preflightDir, { recursive: true, force: true }).catch((error) =>
+        Logger.warn(`Could not clean up pnpm preflight directory: ${error}`),
+      );
+    }
+    const originals = await Promise.all(
+      files.map(async ({ path, next }) => {
+        if (!(await pnpmLockExists(path)))
+          return { path, next, contents: undefined, mode: undefined };
+        return {
+          path,
+          next,
+          contents: await readFile(path),
+          mode: (await stat(path)).mode & 0o7777,
+        };
+      }),
+    );
+    const touched: typeof originals = [];
+    let runPnpm: (args: string[]) => Promise<void>;
+    try {
+      for (const original of originals) {
+        if (!original.contents?.equals(original.next)) {
+          touched.push(original);
+          if (original.path === destinationManifest) await cp(emitterManifest, original.path);
+          else await writeFile(original.path, original.next);
+        }
+      }
+      // A shim such as Corepack can select a different version after staging
+      // package.json, so recheck in the final context before running install.
+      runPnpm = await preparePnpmCommand(installPath);
+    } catch (error) {
+      try {
+        for (const original of touched.reverse()) {
+          if (original.contents === undefined) await rm(original.path, { force: true });
+          else {
+            await writeFile(original.path, original.contents);
+            await chmod(original.path, original.mode!);
+          }
+        }
+      } catch (rollbackError) {
+        throw new AggregateError(
+          [error, rollbackError],
+          "Could not restore the standalone pnpm inputs",
+        );
+      }
+      throw error;
+    }
     const pnpmArgs = ["install", "--frozen-lockfile"];
     if (process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true") pnpmArgs.push("--force");
-    await pnpmCommand(installPath, pnpmArgs);
+    await runPnpm(pnpmArgs);
     await auditPnpmDependencies(installPath);
     return;
   }

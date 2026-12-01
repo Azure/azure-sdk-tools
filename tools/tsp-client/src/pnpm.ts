@@ -1,14 +1,12 @@
-import { execFile, spawn } from "node:child_process";
-import { createRequire } from "node:module";
-import { promisify } from "node:util";
-import { lstat, mkdtemp, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, extname, join } from "node:path";
+import spawn = require("cross-spawn");
+import type { SpawnOptions } from "node:child_process";
+import { constants } from "node:fs";
+import { access, lstat, mkdtemp, readFile, rename, rm, stat, writeFile } from "node:fs/promises";
+import { basename, delimiter, dirname, extname, join, resolve } from "node:path";
 import { parse, stringify } from "yaml";
 import { Logger } from "./log.js";
 
-const require = createRequire(import.meta.url);
-const expectedPnpmVersion: string = require("../package.json").optionalDependencies.pnpm;
-const execFileAsync = promisify(execFile);
+const expectedPnpmVersion = "12.6.0";
 
 export function pnpmEmitterLockPath(manifest: string): string {
   return join(dirname(manifest), `${basename(manifest, extname(manifest))}-pnpm-lock.yaml`);
@@ -52,7 +50,7 @@ export async function pnpmWorkspaceContent(manifest: string, contents?: string):
     packageJson.devEngines?.packageManager !== undefined
   ) {
     throw new Error(
-      "Remove packageManager or devEngines.packageManager from the emitter manifest; tsp-client supplies its own pnpm version",
+      "Remove packageManager or devEngines.packageManager from the emitter manifest; tsp-client requires its pinned pnpm version",
     );
   }
   if (packageJson.pnpm || packageJson.workspaces) {
@@ -108,58 +106,139 @@ export async function pnpmWorkspaceContent(manifest: string, contents?: string):
   return stringify(config);
 }
 
-export function resolvePnpmCli(resolver: NodeRequire = require): string {
-  let cli: string;
-  let actualVersion: string;
-  try {
-    cli = resolver.resolve("pnpm/bin/pnpm.mjs");
-    actualVersion = resolver("pnpm/package.json").version;
-  } catch (cause) {
-    throw new Error(
-      "Emitter pnpm support is unavailable; reinstall tsp-client with optional dependencies on a supported platform",
-      { cause },
-    );
-  }
-  if (actualVersion !== expectedPnpmVersion) {
-    throw new Error(
-      `Emitter pnpm requires version ${expectedPnpmVersion}, but resolved version ${actualVersion}; reinstall tsp-client with optional dependencies`,
-    );
-  }
-  return cli;
+function environmentValue(env: NodeJS.ProcessEnv, name: string): string | undefined {
+  if (process.platform !== "win32") return env[name];
+  const key = Object.keys(env)
+    .sort()
+    .find((item) => item.toUpperCase() === name);
+  return key === undefined ? undefined : env[key];
 }
 
-export async function pnpmCommand(
-  workingDir: string,
-  args: string[],
-  resolver: NodeRequire = require,
-): Promise<void> {
-  const cli = resolvePnpmCli(resolver);
-  let actualVersion: string;
+/** Resolve only explicit PATH entries: Windows command lookup otherwise searches cwd first. */
+async function findPnpm(workingDir: string, env: NodeJS.ProcessEnv): Promise<string | undefined> {
+  const path = environmentValue(env, "PATH") ?? "";
+  const extensions =
+    process.platform === "win32"
+      ? (environmentValue(env, "PATHEXT") || ".COM;.EXE;.BAT;.CMD")
+          .split(";")
+          .filter((extension) => /^\.[a-z0-9]+$/i.test(extension))
+      : [""];
+  for (const item of path.split(delimiter)) {
+    const directory = process.platform === "win32" ? item.replace(/^"(.*)"$/, "$1") : item;
+    if (!directory) continue;
+    for (const extension of extensions) {
+      const candidate = join(resolve(workingDir, directory), `pnpm${extension}`);
+      try {
+        if (!(await stat(candidate)).isFile()) continue;
+        await access(candidate, constants.X_OK);
+        return candidate;
+      } catch {
+        // Missing or non-executable entries are not usable PATH candidates.
+      }
+    }
+  }
+  return undefined;
+}
+
+function spawnPnpm(executable: string, args: string[], options: SpawnOptions) {
   try {
-    const result = await execFileAsync(process.execPath, [cli, "--version"], { cwd: workingDir });
-    actualVersion = result.stdout.trim();
-  } catch (cause) {
-    throw new Error("Could not determine the emitter pnpm binary version", { cause });
+    return spawn(executable, args, options);
+  } catch (error) {
+    if (process.platform === "win32" || (error as NodeJS.ErrnoException).code !== "ENOEXEC") {
+      throw error;
+    }
+    // A provisioned pnpm can be a shell shim without a shebang. Use a fixed
+    // shell program with literal positional arguments, including the resolved path.
+    return spawn("/bin/sh", ["-c", 'exec "$@"', "tsp-client-pnpm", executable, ...args], options);
   }
-  if (actualVersion !== expectedPnpmVersion) {
-    throw new Error(
-      `Emitter pnpm requires version ${expectedPnpmVersion}, but the binary reports ${actualVersion}; reinstall tsp-client with optional dependencies`,
-    );
+}
+
+/** Resolve and verify pnpm before touching a standalone installation destination. */
+export async function preparePnpmCommand(
+  workingDir: string,
+  pathBase = workingDir,
+): Promise<(args: string[]) => Promise<void>> {
+  // pnpm and Corepack wrappers may otherwise download a native binary during
+  // the version check. Package installation and audit still use their registry.
+  const env: NodeJS.ProcessEnv = { ...process.env };
+  for (const key of Object.keys(env)) {
+    if (key.toUpperCase() === "COREPACK_ENABLE_NETWORK") delete env[key];
   }
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(process.execPath, [cli, "--dir", workingDir, ...args], {
-      cwd: workingDir,
-      stdio: "inherit",
+  env["COREPACK_ENABLE_NETWORK"] = "0";
+  const setup = `Install pnpm ${expectedPnpmVersion} and ensure it is available on PATH; automatic binary downloads are disabled`;
+  const executable = await findPnpm(pathBase, env);
+  if (!executable) throw new Error(`pnpm not found on PATH. ${setup}`);
+  const actualVersion = await new Promise<string>((resolveVersion, reject) => {
+    let child: ReturnType<typeof spawnPnpm>;
+    try {
+      child = spawnPnpm(executable, ["--version"], {
+        cwd: workingDir,
+        env,
+        stdio: ["ignore", "pipe", "pipe"],
+      });
+    } catch (cause) {
+      reject(new Error(`Could not execute pnpm. ${setup}`, { cause }));
+      return;
+    }
+    let stdout = "";
+    let stderr = "";
+    child.stdout?.on("data", (chunk: Buffer) => {
+      stdout = (stdout + chunk.toString()).slice(0, 4097);
     });
-    child.once("error", reject);
-    child.once("exit", (code, signal) => {
-      if (code === 0) resolve();
-      else
+    child.stderr?.on("data", (chunk: Buffer) => {
+      stderr = (stderr + chunk.toString()).slice(-2048);
+    });
+    child.once("error", (cause) =>
+      reject(new Error(`Could not execute pnpm. ${setup}`, { cause })),
+    );
+    child.once("close", (code, signal) => {
+      if (code === 0) resolveVersion(stdout.trim());
+      else {
+        const reason = signal ? `signal ${signal}` : `exit ${code}`;
         reject(
-          new Error(`pnpm ${args[0]} failed (${signal ? `signal ${signal}` : `exit ${code}`})`),
+          new Error(
+            `pnpm --version failed (${reason}). ${setup}${stderr ? `\n${stderr.trim()}` : ""}`,
+          ),
         );
+      }
     });
   });
+  if (actualVersion !== expectedPnpmVersion) {
+    throw new Error(
+      `Emitter pnpm requires version ${expectedPnpmVersion}, but the executable reports ${actualVersion}. ${setup}`,
+    );
+  }
+  return async (args: string[]) => {
+    await new Promise<void>((resolveCommand, reject) => {
+      let child: ReturnType<typeof spawnPnpm>;
+      try {
+        child = spawnPnpm(executable, ["--dir", workingDir, ...args], {
+          cwd: workingDir,
+          env,
+          stdio: "inherit",
+        });
+      } catch (cause) {
+        reject(new Error(`Could not start pnpm ${args[0]}`, { cause }));
+        return;
+      }
+      child.once("error", (cause) =>
+        reject(new Error(`Could not start pnpm ${args[0]}`, { cause })),
+      );
+      child.once("exit", (code, signal) => {
+        if (code === 0) resolveCommand();
+        else
+          reject(
+            new Error(`pnpm ${args[0]} failed (${signal ? `signal ${signal}` : `exit ${code}`})`),
+          );
+      });
+    });
+  };
+}
+
+export async function pnpmCommand(workingDir: string, args: string[]): Promise<void> {
+  await (
+    await preparePnpmCommand(workingDir)
+  )(args);
 }
 
 /** npm install reports audit findings without failing the install; retain a visible audit. */

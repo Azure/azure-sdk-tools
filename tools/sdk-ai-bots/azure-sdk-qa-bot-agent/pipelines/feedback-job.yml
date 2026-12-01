@@ -62,6 +62,14 @@ extends:
               - checkout: self
                 displayName: 'Checkout repository'
 
+              - template: /eng/common/pipelines/templates/steps/login-to-github.yml
+                parameters:
+                  VariableNamePrefix: GITHUB_ISSUE_READ_TOKEN
+                  TokenRequest:
+                    permissions:
+                      issues: read
+                      metadata: read
+
               - task: PipAuthenticate@1
                 displayName: 'Authenticate pip to Azure Artifacts'
                 inputs:
@@ -87,6 +95,9 @@ extends:
                     # activates without probing the 1ES pool VM managed identity.
                     export AZURESUBSCRIPTION_CLIENT_ID="${AZURESUBSCRIPTION_CLIENT_ID:-${servicePrincipalId:-}}"
                     export AZURESUBSCRIPTION_TENANT_ID="${AZURESUBSCRIPTION_TENANT_ID:-${tenantId:-}}"
+                    if [[ "${AZURESUBSCRIPTION_SERVICE_CONNECTION_ID:-}" == '$('* ]]; then
+                      unset AZURESUBSCRIPTION_SERVICE_CONNECTION_ID
+                    fi
 
                     python -m pip install --upgrade pip
                     python -m pip install keyring artifacts-keyring --retries 5 --timeout 60
@@ -117,4 +128,5 @@ extends:
                   AZURE_CORE_WELCOME_MESSAGE: 'false'
                   AZURE_APPCONFIG_ENDPOINT: $(AZURE_APPCONFIG_ENDPOINT)
                   AZURESUBSCRIPTION_SERVICE_CONNECTION_ID: $(AZURESUBSCRIPTION_SERVICE_CONNECTION_ID)
+                  GITHUB_ISSUE_READ_TOKEN: $(GITHUB_ISSUE_READ_TOKEN)
                   SYSTEM_ACCESSTOKEN: $(System.AccessToken)

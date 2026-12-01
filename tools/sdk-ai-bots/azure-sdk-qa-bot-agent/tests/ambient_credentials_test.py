@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from unittest.mock import AsyncMock, patch
 
+import httpx
 import pytest
 import yaml
 
@@ -144,19 +145,70 @@ async def test_static_github_token_allowed_in_explicit_non_prod_hosted_with_opt_
     assert await github._get_github_token("Azure") == ("ghp_debug_token", None)
 
 
-def test_feedback_job_pipeline_uses_spn_and_omits_github_token() -> None:
+@pytest.mark.asyncio
+async def test_issue_read_token_works_for_issue_state_polling_in_prod(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setenv("GITHUB_ISSUE_READ_TOKEN", "ghs_scoped_issue_read")
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        assert request.headers["Authorization"] == "Bearer ghs_scoped_issue_read"
+        return httpx.Response(200, json={"state": "closed"})
+
+    client = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    with (
+        patch.object(github, "_get_github_token", new=AsyncMock()) as get_tok,
+        patch("tools.github_mcp_tools.httpx.AsyncClient", return_value=client),
+    ):
+        state = await github.get_github_issue_state(
+            "https://github.com/Azure/azure-sdk-pr/issues/123"
+        )
+
+    assert state == "closed"
+    get_tok.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_issue_read_token_does_not_bypass_github_app_for_mcp_tools(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "production")
+    monkeypatch.delenv("GITHUB_TOKEN", raising=False)
+    monkeypatch.setenv("GITHUB_ISSUE_READ_TOKEN", "ghs_scoped_issue_read")
+
+    with patch.object(
+        github,
+        "_get_github_app_token",
+        new=AsyncMock(return_value=("ghs_app_token", None)),
+    ) as mint:
+        assert await github._get_github_token("Azure") == ("ghs_app_token", None)
+    mint.assert_awaited_once_with("Azure")
+
+
+def test_feedback_job_pipeline_uses_spn_and_scoped_issue_read_token() -> None:
     pipeline_path = (
         Path(__file__).resolve().parent.parent / "pipelines" / "feedback-job.yml"
     )
     pipeline = yaml.safe_load(pipeline_path.read_text(encoding="utf-8"))
     steps = pipeline["extends"]["parameters"]["stages"][0]["jobs"][0]["steps"]
+    login_step = next(
+        step
+        for step in steps
+        if "login-to-github.yml" in str(step.get("template", ""))
+    )
+    assert login_step["parameters"]["VariableNamePrefix"] == "GITHUB_ISSUE_READ_TOKEN"
+    assert login_step["parameters"]["TokenRequest"]["permissions"] == {
+        "issues": "read",
+        "metadata": "read",
+    }
+
     cli_step = next(
         step for step in steps if step.get("task") == "AzureCLI@2"
     )
     assert cli_step["inputs"]["addSpnToEnvironment"] is True
     assert "GITHUB_TOKEN" not in cli_step["env"]
+    assert cli_step["env"].get("GITHUB_ISSUE_READ_TOKEN") == "$(GITHUB_ISSUE_READ_TOKEN)"
     assert "AZURESUBSCRIPTION_SERVICE_CONNECTION_ID" in cli_step["env"]
     assert cli_step["env"].get("ENVIRONMENT") == "production"
-    assert not any(
-        "login-to-github.yml" in str(step.get("template", "")) for step in steps
-    )

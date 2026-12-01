@@ -48,6 +48,7 @@ _GITHUB_API = "https://api.github.com"
 _GITHUB_MCP_URL = "https://api.githubcopilot.com/mcp/"
 _DEFAULT_INSTALLATION_OWNER = "Azure"
 _GITHUB_TOKEN_ENV = "GITHUB_TOKEN"
+_GITHUB_ISSUE_READ_TOKEN_ENV = "GITHUB_ISSUE_READ_TOKEN"
 _GITHUB_ALLOW_STATIC_TOKEN_ENV = "GITHUB_ALLOW_STATIC_TOKEN"
 _PRODUCTION_ENV_NAMES = frozenset({"prod", "production"})
 _TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
@@ -1151,7 +1152,14 @@ async def _get_github_issue_payload(issue_url: str) -> dict:
     if match is None:
         raise ValueError(f"Invalid GitHub issue URL: {issue_url}")
 
-    token, _ = await _get_github_token()
+    # Allow a short-lived read-only GitHub App token minted by pipeline steps
+    # (issues:read) for deterministic issue-state polling without enabling
+    # static GITHUB_TOKEN overrides for general GitHub MCP usage.
+    issue_read_token = (os.environ.get(_GITHUB_ISSUE_READ_TOKEN_ENV) or "").strip()
+    if issue_read_token:
+        token = issue_read_token
+    else:
+        token, _ = await _get_github_token()
     headers = {
         "Authorization": "Bearer " + token,
         "Accept": "application/vnd.github+json",

@@ -313,7 +313,7 @@ For feature requests, please provide:
 
 ### Getting Help
 
-- Check the [README.md](./README.md) for usage instructions
+- Check the [README.md](https://github.com/Azure/azure-sdk-tools/blob/main/tools/tsp-client/README.md) for usage instructions
 - Search existing [issues](https://github.com/Azure/azure-sdk-tools/issues)
 - For questions about TypeSpec, refer to the [TypeSpec documentation](https://typespec.io/)
 
@@ -321,6 +321,6 @@ For feature requests, please provide:
 
 This project may contain trademarks or logos for projects, products, or services. Authorized use of Microsoft
 trademarks or logos is subject to and must follow
-[Microsoft's Trademark & Brand Guidelines](https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks/usage/general).
+[Microsoft's Trademark & Brand Guidelines](https://www.microsoft.com/legal/intellectualproperty/trademarks/usage/general).
 Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply Microsoft sponsorship.
 Any use of third-party trademarks or logos are subject to those third-party's policies.

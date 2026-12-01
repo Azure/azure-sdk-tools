@@ -23,7 +23,7 @@ export PATH="$RUNTIME/bin:$PATH"
 mkdir -p "$STAGE/release/runtime" "$STAGE/release/site-packages"
 cp -R "$RUNTIME/bin" "$RUNTIME/lib" "$STAGE/release/runtime/"
 "$RUNTIME/bin/python3" -m pip install --no-cache-dir --retries 5 --timeout 60 --target "$STAGE/release/site-packages" -r requirements.txt
-rm -rf "$STAGE/release/runtime/bin/pip"* "$STAGE/release/runtime/lib/python3.12/ensurepip" "$STAGE/release/runtime/lib/python3.12/site-packages/pip"*
+rm -rf "$STAGE/release/runtime/bin/pip"* "$STAGE/release/runtime/lib/python${PYTHON_VERSION%.*}/ensurepip" "$STAGE/release/runtime/lib/python${PYTHON_VERSION%.*}/site-packages/pip"*
 cp -R wiki_index "$STAGE/release/"
 find "$STAGE/release/wiki_index" -type d -name '__pycache__' -exec rm -rf {} +
 find "$STAGE/release/wiki_index" -type f -name '*.py[co]' -delete

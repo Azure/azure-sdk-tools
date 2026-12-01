@@ -4,7 +4,7 @@ This suite covers naming guidance without SDK generation. It retains member/mode
 HTTP-role, exception, compatibility, scope and ambiguity cases from the authoring suite,
 plus natural routing and negative routing cases. A standalone apply case also verifies
 the required direct-edit, TypeSpec validation, and compile sequence with hermetic
-fixtures; delegated authoring remains covered separately.
+fixtures; delegated authoring is covered by the workflow eval linked below.
 
 Numeric-version enum coverage preserves valid emitter-produced member names without
 inventing underscore overrides or exact-name capability blockers. Member and model
@@ -28,6 +28,7 @@ From `.github/skills`, using Vally 0.14:
 
 ```powershell
 node --test azure-typespec-sdk-naming\evals\fixtures\customization-mcp.test.mjs
+node --test azure-typespec-sdk-naming\evals\preservation.test.mjs
 vally lint azure-typespec-sdk-naming --strict
 vally lint -e azure-typespec-sdk-naming\evals\eval.yaml --strict
 vally eval -e azure-typespec-sdk-naming\evals\eval.yaml --workers 1 --output jsonl --output-dir ..\..\artifacts\naming-evals

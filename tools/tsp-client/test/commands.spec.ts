@@ -1012,7 +1012,7 @@ describe("Retired commands", () => {
     );
   });
 
-  it("sortSwaggerCommand explains the command was removed and suggests alternatives", async () => {
+  it("sortSwaggerCommand explains the command was removed and suggests an older version or Copilot", async () => {
     const errorSpy = vi.spyOn(Logger, "error").mockImplementation(() => {});
 
     await sortSwaggerCommand({ "swagger-file": "./spec.json" });
@@ -1021,8 +1021,9 @@ describe("Retired commands", () => {
     expect(errorSpy).toHaveBeenCalledOnce();
     const message = String(errorSpy.mock.calls[0][0]);
     expect(message).toContain("'sort-swagger' command has been removed");
-    expect(message).toContain("sortOpenAPIDocument");
-    expect(message).toContain("@azure-tools/typespec-autorest");
-    expect(message).toContain('sort-swagger "./spec.json"');
+    expect(message).toContain("older version of tsp-client or GitHub Copilot");
+    expect(message).toContain(
+      'npx @azure-tools/typespec-client-generator-cli@0.33.2 sort-swagger "./spec.json"',
+    );
   });
 });

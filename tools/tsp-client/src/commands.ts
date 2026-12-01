@@ -804,10 +804,8 @@ export async function sortSwaggerCommand(argv: any): Promise<void> {
   const lines = [
     "The 'sort-swagger' command has been removed from tsp-client.",
     "",
-    "To sort an OpenAPI/Swagger document, use one of the following alternatives:",
-    "  - Call `sortOpenAPIDocument` from `@azure-tools/typespec-autorest` directly in a Node script.",
-    `  - Run a previous version of tsp-client: npx @azure-tools/typespec-client-generator-cli@0.33.2 sort-swagger ${swaggerFileArg}`,
-    "  - For Swagger-to-TypeSpec migration comparisons, see: https://azure.github.io/typespec-azure/docs/migrate-swagger/01-get-started/",
+    "To sort an OpenAPI/Swagger document, use an older version of tsp-client or GitHub Copilot instead:",
+    `  npx @azure-tools/typespec-client-generator-cli@0.33.2 sort-swagger ${swaggerFileArg}`,
   ];
 
   Logger.error(lines.join("\n"));

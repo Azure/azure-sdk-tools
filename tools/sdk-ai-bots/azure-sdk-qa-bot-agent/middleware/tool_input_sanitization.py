@@ -6,17 +6,31 @@ from collections.abc import Awaitable, Callable, Iterable, MutableMapping
 
 from agent_framework import FunctionInvocationContext, FunctionMiddleware
 
-from utils.content_sanitization import (
-    is_target_private_github_repo,
-    redact_teams_links,
-    sanitize_text,
-)
+from utils.content_sanitization import SanitizationPolicy, sanitize_text
+
+_PRIVATE_GITHUB_REPOS = frozenset({"azure/azure-sdk-pr"})
+
+
+def is_target_private_github_repo(owner: str | None, repo: str | None) -> bool:
+    """Return True when the target owner/repo is in the known private GitHub repository set."""
+    if not owner or not repo:
+        return False
+    return f"{owner.strip()}/{repo.strip()}".casefold() in _PRIVATE_GITHUB_REPOS
 
 
 class ToolInputSanitizationMiddleware(FunctionMiddleware):
-    """Sanitize credentials, PII, and internal Teams links before outbound tool writes."""
+    """Sanitize credentials, PII, and internal links before outbound tool writes."""
 
-    _DEFAULT_WRITE_TOOLS = frozenset(
+    _INTERNAL_WRITE_TOOLS = frozenset(
+        {
+            # Internal targets (ADO work items/comments and internal dev KB storage)
+            "create_ado_issue",
+            "wit_add_work_item_comment",
+            "wit_work_item_comment_write",
+            "update_knowledge",
+        }
+    )
+    _DEFAULT_WRITE_TOOLS = _INTERNAL_WRITE_TOOLS | frozenset(
         {
             # GitHub issues, PRs, and comments
             "issue_write",
@@ -25,15 +39,31 @@ class ToolInputSanitizationMiddleware(FunctionMiddleware):
             "update_pull_request",
             "add_comment_to_pending_review",
             "pull_request_review_write",
-            # Azure DevOps work items and comments
-            "create_ado_issue",
-            "wit_add_work_item_comment",
         }
     )
-    _TEXT_FIELDS = ("title", "body", "comment", "description", "commentText")
+    _TEXT_FIELDS = (
+        "title",
+        "body",
+        "comment",
+        "description",
+        "commentText",
+        "new_text",
+        "text",
+    )
 
-    def __init__(self, extra_write_tools: Iterable[str] = ()) -> None:
-        self._write_tools = self._DEFAULT_WRITE_TOOLS | frozenset(extra_write_tools)
+    def __init__(
+        self,
+        extra_write_tools: Iterable[str] = (),
+        internal_write_tools: Iterable[str] = (),
+    ) -> None:
+        self._internal_write_tools = self._INTERNAL_WRITE_TOOLS | frozenset(
+            internal_write_tools
+        )
+        self._write_tools = (
+            self._DEFAULT_WRITE_TOOLS
+            | frozenset(extra_write_tools)
+            | self._internal_write_tools
+        )
 
     async def process(
         self,
@@ -56,24 +86,26 @@ class ToolInputSanitizationMiddleware(FunctionMiddleware):
             and "/" in context.arguments["repository"]
         ):
             owner, repo = context.arguments["repository"].split("/", 1)
-        # Strip Teams links for GitHub targets outside the private allowlist; ADO tools have no owner/repo and keep them.
-        is_github_target = (
+        is_github_target = bool(
             isinstance(owner, str)
             and isinstance(repo, str)
-            and bool(owner.strip())
-            and bool(repo.strip())
+            and owner.strip()
+            and repo.strip()
         )
-        strip_teams_links = is_github_target and not is_target_private_github_repo(
-            owner, repo
+        is_internal_target = tool_name in self._internal_write_tools or (
+            is_github_target and is_target_private_github_repo(owner, repo)
+        )
+
+        policy = (
+            SanitizationPolicy.INTERNAL
+            if is_internal_target
+            else SanitizationPolicy.PUBLIC
         )
 
         # Mutate arguments in-place so the downstream tool receives sanitized text.
         for field in self._TEXT_FIELDS:
             val = context.arguments.get(field)
             if isinstance(val, str) and val:
-                sanitized = sanitize_text(val)
-                if strip_teams_links:
-                    sanitized = redact_teams_links(sanitized)
-                context.arguments[field] = sanitized
+                context.arguments[field] = sanitize_text(val, policy=policy)
 
         await call_next()

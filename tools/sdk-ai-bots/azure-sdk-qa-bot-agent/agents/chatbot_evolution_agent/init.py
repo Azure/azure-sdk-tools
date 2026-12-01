@@ -178,6 +178,7 @@ async def main() -> None:
     )
 
     server = ResponsesHostServer(agent)
+    install_log_sanitization()
 
     await server.run_async()
 

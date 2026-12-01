@@ -95,7 +95,7 @@ def _configure_logging() -> None:
             handler.setFormatter(formatter)
             handler.addFilter(request_id_filter)
 
-    install_log_sanitization("uvicorn", "uvicorn.error", "uvicorn.access")
+    install_log_sanitization()
 
     # Suppress noisy Azure SDK HTTP / credential / telemetry loggers
     for noisy in (
@@ -112,11 +112,13 @@ def _configure_logging() -> None:
 _configure_logging()
 logger = logging.getLogger(__name__)
 configure_metrics()
+install_log_sanitization()
 
 
 @asynccontextmanager
 async def lifespan(application: FastAPI):
     """Startup / shutdown lifecycle for the FastAPI app."""
+    install_log_sanitization()
     logger.info("Backend server starting up")
     await app_config.init()
     yield
@@ -250,10 +252,10 @@ async def handle_chat(req: ChatRequest):
         req.tenant_id = TenantID.TYPESPEC_CHANNEL_QA_BOT
     tenant = req.tenant_id.value
     logger.info(
-        "Chat request: tenant=%s, conversation=%s, message=%s",
+        "Chat request: tenant=%s, conversation=%s, message_length=%d",
         tenant,
         req.conversation_id,
-        req.message.content,
+        len(req.message.content or ""),
     )
     record_chat_request(tenant)
     start = time.perf_counter()

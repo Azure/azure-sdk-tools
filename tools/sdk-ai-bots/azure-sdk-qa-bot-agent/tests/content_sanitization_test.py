@@ -2,12 +2,9 @@
 
 from __future__ import annotations
 
-import json
 import sys
-from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock
 
 import pytest
 
@@ -15,12 +12,14 @@ _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from middleware.tool_input_sanitization import ToolInputSanitizationMiddleware
+from middleware.tool_input_sanitization import (
+    ToolInputSanitizationMiddleware,
+    is_target_private_github_repo,
+)
 from utils.content_sanitization import (
     LogSanitizationFilter,
+    SanitizationPolicy,
     install_log_sanitization,
-    is_target_private_github_repo,
-    redact_teams_links,
     sanitize_text,
 )
 
@@ -77,6 +76,18 @@ def test_sanitize_text_redacts_secrets_and_ignores_trace_ids():
     assert "MIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcw" not in out_trunc
     assert "<CREDENTIAL_OR_SECRET>" in out_trunc
 
+    # Additional secret formats: api-key, x-functions-key, Basic auth, client_secret, sk-..., encoded SAS.
+    for sample in (
+        "api-key: abcdef1234567890abcdef",
+        "x-functions-key=funcKey1234567890abcd",
+        "Authorization: Basic dXNlcjpwYXNzd29yZDEyMzQ=",
+        "client_secret=superSecretValue123456",
+        "key = sk-proj-1234567890abcdefghijklmnop",
+        "https://acct.blob.core.windows.net/c/b%3Fsv%3D2023-01-01%26sig%3DAbCdEfGhIjKlMnOpQrStUvWxYz012345",
+    ):
+        redacted = sanitize_text(sample)
+        assert "<CREDENTIAL_OR_SECRET>" in redacted, sample
+
     # Normal OTel trace ID and GitHub link must not trigger false positives.
     clean = (
         "**Trace ID:** af58ea288fe9139d441ced9646bc73b2\n"
@@ -85,22 +96,34 @@ def test_sanitize_text_redacts_secrets_and_ignores_trace_ids():
     assert sanitize_text(clean) == clean
 
 
-def test_sanitize_text_and_redact_teams_links():
+def test_sanitize_text_public_and_internal_policies():
     teams_url = (
         "https://teams.microsoft.com/l/message/19%3Aabc%40thread.skype/1793894"
         "?groupId=3e17dcb0-4257-4a30-b843-77f47f1d4121"
         "&tenantId=72f988bf-86f1-41af-91ab-2d7cd011db47"
     )
-    body = f"User alice@microsoft.com asked a question.\nSee {teams_url}"
+    body = f"User alice@microsoft.com asked a question.\nSee [thread]({teams_url})."
 
-    sanitized = sanitize_text(body)
-    assert "alice@microsoft.com" not in sanitized
-    assert "<EMAIL_ADDRESS>" in sanitized
-    assert "teams.microsoft.com" in sanitized
-
-    public_text = redact_teams_links(sanitized)
+    public_text = sanitize_text(body, policy=SanitizationPolicy.PUBLIC)
+    assert "alice@microsoft.com" not in public_text
+    assert "<EMAIL_ADDRESS>" in public_text
     assert "teams.microsoft.com" not in public_text
-    assert "n/a (internal Teams thread)" in public_text
+    assert "[thread](<INTERNAL_URL>)." in public_text
+
+    internal_text = sanitize_text(body, policy=SanitizationPolicy.INTERNAL)
+    assert "alice@microsoft.com" in internal_text
+    assert teams_url in internal_text
+
+    url_text = sanitize_text(
+        "See https://eng.ms/docs/foo., https://dev.azure.com/azure-sdk/internal/_build/1, "
+        "https://ms.portal.azure.com/#blade, and https://eng.ms.example.com/public",
+        policy=SanitizationPolicy.PUBLIC,
+    )
+    assert "https://eng.ms/docs/foo" not in url_text
+    assert "dev.azure.com/azure-sdk/internal" not in url_text
+    assert "ms.portal.azure.com" not in url_text
+    assert "https://eng.ms.example.com/public" in url_text
+    assert "<INTERNAL_URL>." in url_text
 
 
 def test_repo_visibility_helper():
@@ -123,7 +146,11 @@ async def test_middleware_sanitizes_public_issue_and_pr_before_call():
             "owner": "Azure",
             "repo": "azure-sdk-for-net",
             "title": "[Teams Chatbot]: Issue for alice@microsoft.com",
-            "body": "### Conversation\nhttps://teams.microsoft.com/l/message/19%3Aabc/123",
+            "body": (
+                "### Conversation\n"
+                "https://teams.microsoft.com/l/message/19%3Aabc/123\n"
+                "https://eng.ms/docs/internal"
+            ),
         },
     )
     await mw.process(write_ctx, call_next)
@@ -142,9 +169,10 @@ async def test_middleware_sanitizes_public_issue_and_pr_before_call():
     assert called == 2
     assert "alice@microsoft.com" not in write_ctx.arguments["title"]
     assert "teams.microsoft.com" not in write_ctx.arguments["body"]
-    assert "n/a (internal Teams thread)" in write_ctx.arguments["body"]
+    assert "eng.ms" not in write_ctx.arguments["body"]
+    assert write_ctx.arguments["body"].count("<INTERNAL_URL>") == 2
     assert "alice@microsoft.com" not in pr_ctx.arguments["title"]
-    assert "n/a (internal Teams thread)" in pr_ctx.arguments["body"]
+    assert "<INTERNAL_URL>" in pr_ctx.arguments["body"]
 
 
 @pytest.mark.asyncio
@@ -168,8 +196,53 @@ async def test_middleware_keeps_teams_link_for_private_repo():
     )
     await mw.process(priv_ctx, call_next)
     assert called is True
-    assert "alice@microsoft.com" not in priv_ctx.arguments["title"]
+    assert "alice@microsoft.com" in priv_ctx.arguments["title"]
     assert teams_link in priv_ctx.arguments["body"]
+
+
+@pytest.mark.asyncio
+async def test_middleware_sanitizes_update_knowledge_and_ado_comment_write():
+    mw = ToolInputSanitizationMiddleware()
+    called = 0
+
+    async def call_next():
+        nonlocal called
+        called += 1
+
+    kb_ctx = _make_context(
+        "update_knowledge",
+        {
+            "file_path": "docs/guide.md",
+            "new_text": (
+                "Contact azsdk@microsoft.com with api-key=abcdef1234567890abcdef.\n"
+                "Channel: https://teams.microsoft.com/l/channel/19%3Asupport/General\n"
+                "Thread: https://teams.microsoft.com/l/message/19%3Aabc/123\n"
+                "Portal: https://eng.ms/docs/internal"
+            ),
+        },
+    )
+    await mw.process(kb_ctx, call_next)
+
+    ado_ctx = _make_context(
+        "wit_work_item_comment_write",
+        {
+            "workItemId": 123,
+            "text": "User alice@microsoft.com shared token ghp_1234567890abcdefghijklmnopqrstuvwxyzABCD",
+        },
+    )
+    await mw.process(ado_ctx, call_next)
+
+    assert called == 2
+    assert "azsdk@microsoft.com" in kb_ctx.arguments["new_text"]
+    assert "abcdef1234567890abcdef" not in kb_ctx.arguments["new_text"]
+    assert "<CREDENTIAL_OR_SECRET>" in kb_ctx.arguments["new_text"]
+    assert "https://teams.microsoft.com/l/channel/19%3Asupport/General" in kb_ctx.arguments["new_text"]
+    assert "https://teams.microsoft.com/l/message/19%3Aabc/123" in kb_ctx.arguments["new_text"]
+    assert "https://eng.ms/docs/internal" in kb_ctx.arguments["new_text"]
+
+    assert "alice@microsoft.com" in ado_ctx.arguments["text"]
+    assert "ghp_" not in ado_ctx.arguments["text"]
+    assert "<CREDENTIAL_OR_SECRET>" in ado_ctx.arguments["text"]
 
 
 @pytest.mark.asyncio
@@ -218,9 +291,10 @@ def test_log_sanitization_filter_redacts_logger_records():
         "https://teams.microsoft.com/l/message/19%3Aabc/123",
     )
     output = stream.getvalue()
-    assert "alice@microsoft.com" not in output
+    assert "alice@microsoft.com" in output
     assert "ghp_" not in output
-    assert "teams.microsoft.com" not in output
+    assert "<CREDENTIAL_OR_SECRET>" in output
+    assert "https://teams.microsoft.com/l/message/19%3Aabc/123" in output
 
     stream.truncate(0)
     stream.seek(0)
@@ -232,10 +306,34 @@ def test_log_sanitization_filter_redacts_logger_records():
         test_logger.exception("Unhandled error")
     exc_output = stream.getvalue()
     assert "RuntimeError" in exc_output
-    assert "alice@microsoft.com" not in exc_output
+    assert "alice@microsoft.com" in exc_output
     assert "ghp_" not in exc_output
-    assert "<EMAIL_ADDRESS>" in exc_output
     assert "<CREDENTIAL_OR_SECRET>" in exc_output
+
+    # Version numbers and 10-digit IDs must not be redacted in logs.
+    assert (
+        sanitize_text(
+            "version=1.2.3.4 msg_id=1793894123",
+            policy=SanitizationPolicy.INTERNAL,
+        )
+        == "version=1.2.3.4 msg_id=1793894123"
+    )
+
+    # stack_info is also sanitized, and handlers added after install_log_sanitization() still receive sanitized records.
+    late_stream = io.StringIO()
+    late_handler = logging.StreamHandler(late_stream)
+    late_logger = logging.getLogger("test_late_handler_sanitization")
+    late_logger.handlers = [late_handler]
+    late_logger.setLevel(logging.INFO)
+    late_logger.propagate = False
+    late_logger.info(
+        "Late handler: %s",
+        "Authorization: Basic dXNlcjpwYXNzd29yZDEyMzQ=",
+        stack_info=True,
+    )
+    late_output = late_stream.getvalue()
+    assert "dXNlcjpwYXNzd29yZDEyMzQ=" not in late_output
+    assert "<CREDENTIAL_OR_SECRET>" in late_output
 
 
 def test_server_configure_logging_after_uvicorn_config_preserves_sanitization():
@@ -251,4 +349,28 @@ def test_server_configure_logging_after_uvicorn_config_preserves_sanitization():
         uv_logger = logging.getLogger(name)
         for handler in uv_logger.handlers:
             assert any(isinstance(f, LogSanitizationFilter) for f in handler.filters)
+
+    # Verify uvicorn.logging.AccessFormatter still formats 5-tuple access records without error.
+    from uvicorn.logging import AccessFormatter
+
+    access_formatter = AccessFormatter(fmt='%(client_addr)s - "%(request_line)s" %(status_code)s', use_colors=False)
+    access_record = logging.getLogger("uvicorn.access").makeRecord(
+        "uvicorn.access",
+        logging.INFO,
+        __file__,
+        0,
+        '%s - "%s %s HTTP/%s" %d',
+        (
+            "127.0.0.1:1234",
+            "GET",
+            "/ping?url=https%3A%2F%2Facct.blob.core.windows.net%2Fc%2Fb%3Fsv%3D2023%26sig%3DAbCdEfGhIjKlMnOpQrStUvWxYz012345",
+            "1.1",
+            200,
+        ),
+        None,
+    )
+    formatted = access_formatter.format(access_record)
+    assert "AbCdEfGhIjKlMnOpQrStUvWxYz012345" not in formatted
+    assert "<CREDENTIAL_OR_SECRET>" in formatted
+    assert "200" in formatted
 

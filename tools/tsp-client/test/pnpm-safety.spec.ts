@@ -17,6 +17,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { afterEach, expect, it, vi } from "vitest";
+import { Logger } from "../src/log.js";
 import { auditPnpmDependencies, publishEmitterFile } from "../src/pnpm.js";
 
 const exec = promisify(execFile);
@@ -29,6 +30,7 @@ afterEach(async () => {
       server!.close((error) => (error ? reject(error) : resolveClose())),
     );
   server = undefined;
+  vi.restoreAllMocks();
   vi.unstubAllEnvs();
   if (root) await rm(root, { recursive: true, force: true });
   root = undefined;
@@ -67,6 +69,13 @@ async function auditFixture() {
   return { dir: root, marker };
 }
 
+async function expectKnownAuditDisabled(workingDir: string, marker: string) {
+  const warnings = vi.spyOn(Logger, "warn").mockImplementation(() => {});
+  await auditPnpmDependencies(workingDir);
+  await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+  expect(warnings).not.toHaveBeenCalled();
+}
+
 it("loads the pnpm module through tsx in an ESM process", async () => {
   const source = pathToFileURL(resolve("src/pnpm.ts")).href;
   const result = await exec(process.execPath, [
@@ -81,8 +90,7 @@ it("loads the pnpm module through tsx in an ESM process", async () => {
 
 it("does not run automatic pnpm audit when the effective npm audit policy is disabled", async () => {
   const { dir, marker } = await auditFixture();
-  await auditPnpmDependencies(dir);
-  await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+  await expectKnownAuditDisabled(dir, marker);
 });
 
 it.skipIf(process.platform === "win32")(
@@ -96,8 +104,7 @@ it.skipIf(process.platform === "win32")(
     await writeFile(join(physical, "user.npmrc"), "audit=false\n");
     vi.stubEnv("PWD", join(dir, "unrelated"));
     vi.stubEnv("NPM_CONFIG_USERCONFIG", "${PWD}/user.npmrc");
-    await auditPnpmDependencies(alias);
-    await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    await expectKnownAuditDisabled(alias, marker);
   },
 );
 
@@ -115,8 +122,7 @@ it.skipIf(process.platform === "win32")(
     await writeFile(join(elsewhere, "user.npmrc"), "audit=false\n");
     vi.stubEnv("PWD", alias);
     vi.stubEnv("NPM_CONFIG_USERCONFIG", "${PWD}/../user.npmrc");
-    await auditPnpmDependencies(alias);
-    await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+    await expectKnownAuditDisabled(alias, marker);
   },
 );
 
@@ -125,8 +131,7 @@ it("honors a project audit opt-out over the user setting", async () => {
   await writeFile(join(dir, "package.json"), "{}");
   await writeFile(join(dir, "user.npmrc"), "audit=true\n");
   await writeFile(join(dir, ".npmrc"), "audit=false\n");
-  await auditPnpmDependencies(dir);
-  await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+  await expectKnownAuditDisabled(dir, marker);
 });
 
 it("honors an environment audit opt-out over the project setting", async () => {
@@ -134,11 +139,10 @@ it("honors an environment audit opt-out over the project setting", async () => {
   await writeFile(join(dir, "package.json"), "{}");
   await writeFile(join(dir, ".npmrc"), "audit=true\n");
   vi.stubEnv("npm_config_audit", "false");
-  await auditPnpmDependencies(dir);
-  await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
+  await expectKnownAuditDisabled(dir, marker);
 });
 
-it("fails closed if npm cannot query audit with an explicit workspace selector", async () => {
+it("warns and skips audit if npm cannot query an explicit workspace selector", async () => {
   const { dir, marker } = await auditFixture();
   const repo = join(dir, "workspace"),
     member = join(repo, "packages", "member");
@@ -155,7 +159,11 @@ it("fails closed if npm cannot query audit with an explicit workspace selector",
   await writeFile(join(member, ".npmrc"), "audit=true\n");
   vi.stubEnv("NPM_CONFIG_WORKSPACE", undefined);
   vi.stubEnv("npm_config_workspace", "member");
-  await expect(auditPnpmDependencies(member)).rejects.toThrow(/effective audit setting/i);
+  const warnings = vi.spyOn(Logger, "warn").mockImplementation(() => {});
+  await expect(auditPnpmDependencies(member)).resolves.toBeUndefined();
+  expect(warnings).toHaveBeenCalledWith(
+    expect.stringMatching(/could not determine.*audit.*not run/i),
+  );
   await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
@@ -206,15 +214,19 @@ it("sends no audit request when disabled and sends one when enabled", async () =
   expect(requests).toEqual(["/-/npm/v1/security/advisories/bulk"]);
 }, 30_000);
 
-it("fails closed when npm is unavailable for audit policy lookup", async () => {
+it("warns and skips audit when npm is unavailable", async () => {
   const { dir, marker } = await auditFixture();
   vi.stubEnv("PATH", join(dir, "bin"));
-  await expect(auditPnpmDependencies(dir)).rejects.toThrow(/effective audit setting/i);
+  const warnings = vi.spyOn(Logger, "warn").mockImplementation(() => {});
+  await expect(auditPnpmDependencies(dir)).resolves.toBeUndefined();
+  expect(warnings).toHaveBeenCalledWith(
+    expect.stringMatching(/could not determine.*audit.*not run/i),
+  );
   await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it.each(["malformed", "failure", "oversized"])(
-  "fails closed on %s npm audit-policy output",
+  "warns and skips audit on %s npm audit-policy output",
   async (scenario) => {
     const { dir, marker } = await auditFixture();
     const bin = join(dir, "bin");
@@ -238,13 +250,14 @@ it.each(["malformed", "failure", "oversized"])(
       );
       await chmod(join(bin, "npm"), 0o755);
     }
-    const error = await auditPnpmDependencies(dir).then(
-      () => undefined,
-      (failure: Error) => failure,
+    const warnings = vi.spyOn(Logger, "warn").mockImplementation(() => {});
+    await expect(auditPnpmDependencies(dir)).resolves.toBeUndefined();
+    expect(warnings).toHaveBeenCalledWith(
+      expect.stringMatching(/could not determine.*audit.*not run/i),
     );
-    expect(error).toBeInstanceOf(Error);
-    expect(error!.message).toMatch(/effective audit setting/i);
-    expect(error!.message).not.toContain("private diagnostic");
+    expect(warnings.mock.calls.flat().join("\n")).not.toContain("private diagnostic");
+    expect(warnings.mock.calls.flat().join("\n")).not.toContain("not-a-boolean");
+    expect(warnings.mock.calls.flat().join("\n")).not.toContain(dir);
     await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
   },
 );
@@ -272,12 +285,11 @@ it("never audits when a workspace lookup may hide a global opt-out", async () =>
     );
     await chmod(join(bin, "npm"), 0o755);
   }
-  try {
-    await auditPnpmDependencies(dir);
-  } catch (error) {
-    expect(error).toBeInstanceOf(Error);
-    expect((error as Error).message).toMatch(/effective audit setting/i);
-  }
+  const warnings = vi.spyOn(Logger, "warn").mockImplementation(() => {});
+  await expect(auditPnpmDependencies(dir)).resolves.toBeUndefined();
+  expect(warnings).toHaveBeenCalledWith(
+    expect.stringMatching(/could not determine.*audit.*not run/i),
+  );
   await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
@@ -302,13 +314,17 @@ it("drains oversized npm output until the policy subprocess exits", async () => 
     );
     await chmod(join(bin, "npm"), 0o755);
   }
-  await expect(auditPnpmDependencies(dir)).rejects.toThrow(/effective audit setting/i);
+  const warnings = vi.spyOn(Logger, "warn").mockImplementation(() => {});
+  await expect(auditPnpmDependencies(dir)).resolves.toBeUndefined();
+  expect(warnings).toHaveBeenCalledWith(
+    expect.stringMatching(/could not determine.*audit.*not run/i),
+  );
   expect(await readFile(completed, "utf8")).toBe("done");
   await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
 });
 
 it.skipIf(process.platform === "win32")(
-  "times out and fails closed if npm audit-policy lookup hangs",
+  "times out, warns, and skips audit if npm policy lookup hangs",
   async () => {
     const { dir, marker } = await auditFixture();
     const bin = join(dir, "bin");
@@ -326,7 +342,11 @@ it.skipIf(process.platform === "win32")(
       );
       await chmod(join(bin, "npm"), 0o755);
     }
-    await expect(auditPnpmDependencies(dir)).rejects.toThrow(/effective audit setting/i);
+    const warnings = vi.spyOn(Logger, "warn").mockImplementation(() => {});
+    await expect(auditPnpmDependencies(dir)).resolves.toBeUndefined();
+    expect(warnings).toHaveBeenCalledWith(
+      expect.stringMatching(/could not determine.*audit.*not run/i),
+    );
     await expect(readFile(marker)).rejects.toMatchObject({ code: "ENOENT" });
   },
   15_000,

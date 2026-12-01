@@ -273,10 +273,12 @@ export async function pnpmCommand(workingDir: string, args: string[]): Promise<v
   )(args);
 }
 
+const auditSettingUnavailableMessage =
+  "Could not determine npm's effective audit setting; pnpm audit was not run. Check npm and its configuration.";
+
 /** Read npm's effective audit policy without printing configuration or credentials. */
 async function npmAuditEnabled(workingDir: string): Promise<boolean> {
-  const message =
-    "Could not determine npm's effective audit setting; pnpm audit was not run. Check npm and its configuration.";
+  const message = auditSettingUnavailableMessage;
   const env = noBootstrapEnvironment();
   // Match the POSIX shell used by npmCommand: it preserves a logical PWD
   // only if that absolute path identifies the current working directory.
@@ -352,9 +354,17 @@ async function npmAuditEnabled(workingDir: string): Promise<boolean> {
   throw new Error(message);
 }
 
-/** Honor npm's effective audit opt-out; pnpm findings remain non-fatal. */
+/** Honor npm's effective audit opt-out; audit and policy lookup failures remain non-fatal. */
 export async function auditPnpmDependencies(workingDir: string): Promise<void> {
-  if (!(await npmAuditEnabled(workingDir))) {
+  let enabled: boolean;
+  try {
+    enabled = await npmAuditEnabled(workingDir);
+  } catch {
+    // Do not leak npm diagnostics or submit an audit when the policy is unknown.
+    Logger.warn(auditSettingUnavailableMessage);
+    return;
+  }
+  if (!enabled) {
     Logger.debug("Skipping pnpm audit because npm audit is disabled.");
     return;
   }

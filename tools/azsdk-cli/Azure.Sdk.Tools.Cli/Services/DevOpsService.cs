@@ -213,6 +213,7 @@ namespace Azure.Sdk.Tools.Cli.Services
 
         // Azure DevOps field reference names require "Dotnet", not the CLI's "DotNet" casing.
         private static readonly string[] SUPPORTED_SDK_LANGUAGES = { "Dotnet", "JavaScript", "Python", "Java", "Go" };
+        private static readonly string[] SUPPORTED_PROVISIONING_SDK_LANGUAGES = { "Dotnet", "JavaScript" };
 
         private static bool IsAuthException(HttpStatusCode status) =>
             status is HttpStatusCode.Unauthorized            // 401
@@ -504,7 +505,7 @@ namespace Azure.Sdk.Tools.Cli.Services
             var sdkSlots = SUPPORTED_SDK_LANGUAGES.Select(language => (Language: language, IsProvisioning: false));
             if (releasePlan.IsManagementPlane)
             {
-                sdkSlots = sdkSlots.Concat([("Dotnet", true), ("JavaScript", true)]);
+                sdkSlots = sdkSlots.Concat(SUPPORTED_PROVISIONING_SDK_LANGUAGES.Select(language => (Language: language, IsProvisioning: true)));
             }
             foreach (var slot in sdkSlots)
             {
@@ -1687,7 +1688,12 @@ namespace Azure.Sdk.Tools.Cli.Services
                 // Preserve recorded in-progress runs; the generation tool checks their live status before retrying.
                 var releasePlanWorkItem = await connection.GetWorkItemClient(ct).GetWorkItemAsync(releasePlanWorkItemId, cancellationToken: ct);
                 var releasePlanUpdateDocument = new Microsoft.VisualStudio.Services.WebApi.Patch.Json.JsonPatchDocument();
-                foreach (var lang in SUPPORTED_SDK_LANGUAGES)
+                var sdkFieldIds = SUPPORTED_SDK_LANGUAGES.Concat(
+                    SUPPORTED_PROVISIONING_SDK_LANGUAGES
+                        .Select(language => GetSdkFieldId(language, isProvisioning: true))
+                        .Where(language => releasePlanWorkItem.Fields.TryGetValue($"Custom.{language}PackageName", out var packageName)
+                            && !string.IsNullOrWhiteSpace(packageName?.ToString())));
+                foreach (var lang in sdkFieldIds)
                 {
                     releasePlanWorkItem.Fields.TryGetValue($"Custom.GenerationStatusFor{lang}", out var generationStatus);
                     releasePlanWorkItem.Fields.TryGetValue($"Custom.SDKGenerationPipelineFor{lang}", out var pipelineUrl);

@@ -860,6 +860,77 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             Assert.That(patch.All(op => Equals(op.Value, "Not applicable")), Is.True);
         }
 
+        [TestCase("Dotnet", "JavaScript", "", "Pending", "")]
+        [TestCase("JavaScript", "Dotnet", " \t", "In progress", " \t")]
+        public async Task UpdateSpecPullRequestAsync_ResetsOnlyConfiguredProvisioningStatus(
+            string language, string otherLanguage, string otherPackageName, string status, string pipelineUrl)
+        {
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            plan.Fields[$"Custom.{language}ProvisioningPackageName"] = "provisioning-package";
+            plan.Fields[$"Custom.GenerationStatusFor{language}Provisioning"] = status;
+            plan.Fields[$"Custom.SDKGenerationPipelineFor{language}Provisioning"] = pipelineUrl;
+            plan.Fields[$"Custom.{otherLanguage}ProvisioningPackageName"] = otherPackageName;
+            plan.Fields[$"Custom.GenerationStatusFor{otherLanguage}Provisioning"] = "Pending";
+            plan.Fields[$"Custom.GenerationStatusFor{language}"] = "In progress";
+            plan.Fields[$"Custom.SDKGenerationPipelineFor{language}"] = "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=99";
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(CreateApiSpecWorkItem(200, "https://github.com/Azure/azure-rest-api-specs/pull/123", "Active"));
+
+            var result = await _devOpsService.UpdateSpecPullRequestAsync(
+                100, "https://github.com/Azure/azure-rest-api-specs/pull/456", CancellationToken.None);
+
+            Assert.That(result, Is.True);
+            var patch = _connection.CapturedPatches.Single(p => p.WorkItemId == 100).Document;
+            Assert.That(patch.Single(op => op.Path == $"/fields/Custom.GenerationStatusFor{language}Provisioning").Value, Is.EqualTo("Not applicable"));
+            Assert.That(patch.Any(op => op.Path == $"/fields/Custom.GenerationStatusFor{otherLanguage}Provisioning"), Is.False);
+            Assert.That(patch.Any(op => op.Path == $"/fields/Custom.GenerationStatusFor{language}"), Is.False);
+            Assert.That(plan.Fields[$"Custom.GenerationStatusFor{otherLanguage}Provisioning"], Is.EqualTo("Pending"));
+        }
+
+        [Test]
+        public async Task UpdateSpecPullRequestAsync_InitializesBothConfiguredProvisioningStatuses()
+        {
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            plan.Fields["Custom.DotnetProvisioningPackageName"] = "dotnet-provisioning-package";
+            plan.Fields["Custom.JavaScriptProvisioningPackageName"] = "javascript-provisioning-package";
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(CreateApiSpecWorkItem(200, "https://github.com/Azure/azure-rest-api-specs/pull/123", "Active"));
+
+            var result = await _devOpsService.UpdateSpecPullRequestAsync(
+                100, "https://github.com/Azure/azure-rest-api-specs/pull/456", CancellationToken.None);
+
+            Assert.That(result, Is.True);
+            var patch = _connection.CapturedPatches.Single(p => p.WorkItemId == 100).Document;
+            Assert.That(patch, Has.Count.EqualTo(7));
+            Assert.That(patch.Single(op => op.Path == "/fields/Custom.GenerationStatusForDotnetProvisioning").Value, Is.EqualTo("Not applicable"));
+            Assert.That(patch.Single(op => op.Path == "/fields/Custom.GenerationStatusForJavaScriptProvisioning").Value, Is.EqualTo("Not applicable"));
+        }
+
+        [TestCase("Dotnet")]
+        [TestCase("JavaScript")]
+        public async Task UpdateSpecPullRequestAsync_PreservesRecordedProvisioningInProgressRun(string language)
+        {
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            plan.Fields[$"Custom.{language}ProvisioningPackageName"] = "provisioning-package";
+            plan.Fields[$"Custom.GenerationStatusFor{language}Provisioning"] = "IN PROGRESS";
+            plan.Fields[$"Custom.SDKGenerationPipelineFor{language}Provisioning"] = "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=99";
+            plan.Fields[$"Custom.GenerationStatusFor{language}"] = "Pending";
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(CreateApiSpecWorkItem(200, "https://github.com/Azure/azure-rest-api-specs/pull/123", "Active"));
+
+            var result = await _devOpsService.UpdateSpecPullRequestAsync(
+                100, "https://github.com/Azure/azure-rest-api-specs/pull/456", CancellationToken.None);
+
+            Assert.That(result, Is.True);
+            var patch = _connection.CapturedPatches.Single(p => p.WorkItemId == 100).Document;
+            Assert.That(patch.Single(op => op.Path == $"/fields/Custom.GenerationStatusFor{language}").Value, Is.EqualTo("Not applicable"));
+            Assert.That(patch.Any(op => op.Path == $"/fields/Custom.GenerationStatusFor{language}Provisioning"), Is.False);
+            Assert.That(plan.Fields[$"Custom.GenerationStatusFor{language}Provisioning"], Is.EqualTo("IN PROGRESS"));
+        }
+
         [Test]
         public async Task UpdateSpecPullRequestAsync_AllLanguagesHaveRecordedRuns_DoesNotSendEmptyStatusPatch()
         {

@@ -183,6 +183,29 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(patch.Single(p => p.Path == "/fields/Custom.SpecCommitSHA").Value, Is.EqualTo(sha));
         }
 
+        [TestCase("GA")]
+        [TestCase("Public Preview")]
+        public async Task CreateReleasePlan_WhenEmitterReturnsNoPackages_FailsBeforeCreatingWorkItems(string apiReleaseType)
+        {
+            // A failed emitter run returns a project with no packages instead of null.
+            var emitterFailedProject = TypeSpecProject.ParseTypeSpecConfig("TypeSpecTestData/specification/testcontoso/Contoso.Management");
+            var typeSpecHelperMock = Mock.Get(typeSpecHelper);
+            typeSpecHelperMock.Setup(x => x.ParseTypeSpecProjectAsync(It.IsAny<string>(), It.IsAny<INpxHelper>(), It.IsAny<ILogger>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(emitterFailedProject);
+            var service = new Mock<IDevOpsService>();
+            var tool = new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
+
+            var response = await tool.CreateReleasePlan(null,
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "July 2025", apiReleaseType,
+                specPullRequestUrl: "https://github.com/Azure/azure-rest-api-specs/pull/35446",
+                isTestReleasePlan: true);
+
+            Assert.That(response.ResponseError, Does.Contain("Failed to get SDK packages from TypeSpec metadata"));
+            service.Verify(s => s.CreateReleasePlanWorkItemAsync(It.IsAny<ReleasePlanWorkItem>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
         [TestCase("0123456789abcdef0123456789abcdef01234567")]
         [TestCase("")]
         public async Task UpdateReleasePlan_WritesSpecCommitOnlyWhenProvided(string sha)

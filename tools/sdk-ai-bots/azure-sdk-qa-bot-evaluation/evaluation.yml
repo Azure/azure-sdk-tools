@@ -1,7 +1,15 @@
 trigger: none
 pr: none
 
-# Evaluation pipeline: manually select core/full scope and one or more scenarios.
+schedules:
+  - cron: '0 0 * * 1'
+    displayName: 'Weekly Monday 08:00 (UTC+08:00)'
+    branches:
+      include:
+        - main
+    always: true
+
+# Evaluation pipeline: scheduled with defaults, or manually select scope and scenarios.
 #
 # Evaluates via completion mode (concurrent /completion collection + inline grading)
 # against a local backend started with development configuration for the
@@ -120,3 +128,34 @@ extends:
                       artifact: evaluation-results-${{ scenario }}-${{ parameters.scope }}
                       displayName: Publish Evaluation Results (${{ scenario }}, ${{ parameters.scope }})
                       condition: always()
+          - job: 'evaluation_report'
+            displayName: 'Generate and email scheduled evaluation report'
+            dependsOn:
+              - ${{ each scenario in parameters.scenarios }}:
+                  - eval_${{ scenario }}
+            condition: and(succeededOrFailed(), eq(variables['Build.Reason'], 'Schedule'))
+            steps:
+              - task: UsePythonVersion@0
+                displayName: 'Use Python 3.12'
+                inputs:
+                  versionSpec: '3.12'
+              - task: PythonScript@0
+                displayName: 'Generate report and email AzureSDKQaBotProject'
+                inputs:
+                  scriptSource: filePath
+                  scriptPath: tools/sdk-ai-bots/azure-sdk-qa-bot-evaluation/evaluation_report.py
+                  arguments: >-
+                    --build-id $(Build.BuildId)
+                    --output "$(Build.ArtifactStagingDirectory)/evaluation-report.md"
+                    --allow-in-progress
+                    --email-to azuresdkqabotproject@service.microsoft.com
+                env:
+                  SYSTEM_ACCESSTOKEN: $(System.AccessToken)
+                  AZURE_SDK_EMAILER_URL: $(AzureSDKEmailerSasURL)
+            templateContext:
+              outputs:
+                - output: pipelineArtifact
+                  path: $(Build.ArtifactStagingDirectory)
+                  artifact: evaluation-report
+                  displayName: Publish Evaluation Report
+                  condition: always()

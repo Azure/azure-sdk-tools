@@ -127,7 +127,37 @@ but are not scored by an evaluator.
 
 | Pipeline | Purpose |
 |---|---|
-| `evaluation.yml` | Manual core/full evaluation for selected scenarios. |
+| `evaluation.yml` | Weekly Monday 08:00 UTC+08:00 (00:00 UTC) on `main`, plus manual core/full evaluation for selected scenarios. |
+
+Scheduled runs use the default core scope and all default scenarios, even when
+there have been no code changes.
+
+After all evaluation jobs finish, scheduled runs generate a Markdown report,
+publish it as the `evaluation-report` artifact, and email the report to
+AzureSDKQaBotProject <azuresdkqabotproject@service.microsoft.com>. This job also
+runs when evaluation jobs fail, but is skipped for manual runs and canceled
+pipelines. Missing scenario results are identified in the report.
+
+Configure the pipeline's secret `AzureSDKEmailerSasURL` variable with the existing
+Azure SDK email service URL. The report job uses `System.AccessToken` to read the
+current run's timeline and artifacts; the pipeline's build identity must have
+permission to view builds. Report-generation or email-delivery errors fail the
+report job. If email delivery fails, the generated report is still published.
+Because the report is generated inside the running pipeline, its overall build
+result is shown as pending rather than a final result.
+
+To create a Markdown report from a completed evaluation pipeline run, sign in with
+`az login` using an account that can read the Azure SDK internal project, then run:
+
+```bash
+python evaluation_report.py --build-id <build-id> --output evaluation-report.md
+```
+
+The report lists each case's raw evaluator verdict and the overall and per-scenario
+pass rates. A case fails if any recorded evaluator fails; missing required results
+are unknown. Suppressions are not applied, so the report may differ from the
+pipeline gate. Missing scenario artifacts are shown as unavailable and excluded
+from the pass rate.
 
 The evaluation pipeline uses the running pipeline's branch name via `EVAL_AGENT_BRANCH`.
 Branch deployments must already exist: targeting a branch does not build/deploy it.
@@ -143,6 +173,7 @@ Local runs without `EVAL_AGENT_BRANCH` retain environment defaults.
 
 ```bash
 python unit_tests/test_pure_logic.py     # offline: schema validation + output-items adapter
+python -m unittest discover -s unit_tests -p test_evaluation_report.py
 ```
 
 ## Pre-commit

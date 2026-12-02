@@ -69,7 +69,7 @@ describe('server CD job separation', () => {
         for (const [job, jobTarget, predecessors] of [
             [knowledge, 'knowledge-sync', ['DeployServer']],
             [wiki, 'wiki-index', ['DeployServer', 'DeployKnowledgeSync']],
-            [feedback, 'feedback-jobs', ['DeployServer', 'DeployKnowledgeSync', 'DeployWikiIndex']]
+            [feedback, 'feedback-jobs', ['DeployWikiIndex']]
         ] as const) {
             const condition = job.condition
                 .replace("${{ eq(parameters.deploymentTarget, 'all') }}", String(target === 'all'))
@@ -118,7 +118,7 @@ describe('server CD job separation', () => {
 
     it('deploys feedback jobs with their own schedule only in prod', () => {
         expect(prodWebjobGroup.map((job: any) => job.job)).toEqual(['DeployFeedbackJobs']);
-        expect(feedback.dependsOn).toEqual(['DeployServer', 'DeployKnowledgeSync', 'DeployWikiIndex']);
+        expect(feedback.dependsOn).toBe('DeployWikiIndex');
         expect(feedback.steps.at(-1)).toMatchObject({
             inputs: { inlineScript: 'node "$(syncWorkingDirectory)/scripts/deploy-webjob.mjs"' },
             env: {

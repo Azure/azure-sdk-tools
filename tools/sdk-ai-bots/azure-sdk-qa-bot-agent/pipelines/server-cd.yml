@@ -409,11 +409,9 @@ extends:
           - ${{ if eq(parameters.environment, 'prod') }}:
             - job: DeployFeedbackJobs
               displayName: 'Deploy Scheduled Feedback Jobs'
-              dependsOn:
-                - DeployServer
-                - DeployKnowledgeSync
-                - DeployWikiIndex
-              condition: and(not(canceled()), or(and(${{ eq(parameters.deploymentTarget, 'all') }}, eq(dependencies.DeployServer.result, 'Succeeded'), eq(dependencies.DeployKnowledgeSync.result, 'Succeeded'), eq(dependencies.DeployWikiIndex.result, 'Succeeded')), and(${{ eq(parameters.deploymentTarget, 'feedback-jobs') }}, eq(dependencies.DeployServer.result, 'Skipped'), eq(dependencies.DeployKnowledgeSync.result, 'Skipped'), eq(dependencies.DeployWikiIndex.result, 'Skipped'))))
+              # Wiki already gates on Server and Knowledge Sync.
+              dependsOn: DeployWikiIndex
+              condition: and(not(canceled()), or(and(${{ eq(parameters.deploymentTarget, 'all') }}, eq(dependencies.DeployWikiIndex.result, 'Succeeded')), and(${{ eq(parameters.deploymentTarget, 'feedback-jobs') }}, eq(dependencies.DeployWikiIndex.result, 'Skipped'))))
               pool:
                 name: $(LINUXPOOL)
                 image: $(LINUXVMIMAGE)

@@ -154,7 +154,7 @@ The agent derives `tenant_id` from `fetch_conversation`, then calls `fetch_chat_
 
 The daily poller treats the global `ADO_ISSUE_CLOSED_STATE` App Configuration value as terminal, defaulting to `Closed`.
 
-Trace lookup searches retained history rather than only the last 30 days. Partial batch failures are counted as failures, not skips, and mark Azure Pipelines scans `SucceededWithIssues` after all cases have been processed.
+Trace lookup searches retained history rather than only the last 30 days. The WebJob logs retryable per-item failures without failing the batch.
 
 The scan refreshes ongoing thread metadata after human-only replies as well as bot replies. Before processing enabled Agent jobs, it recovers `created`/`running` feedback inactive for at least 20 minutes into retryable `failed` state; conditional writes prevent overwriting concurrent updates.
 
@@ -162,7 +162,7 @@ Ongoing threads without an active feedback workflow are automatically marked `fi
 
 To exercise the loop locally:
 
-1. Run the daily scan against a small window: `python scripts/run_feedback_jobs.py --days 2` (ingests active threads and runs the hosted chatbot evolution agent in-process to analyze `ongoing` records and validate remediated failures). Use `--dry-run` to ingest records without invoking the agent. Set breakpoints in `services/chatbot_evolution_agent_service.py` to step through a run.
+1. Run `python scripts/run_feedback_jobs.py --days 2` for a wider lookback, or pass `--start` and `--end` for a specific UTC backfill window. The scheduled scan uses `FEEDBACK_JOB_DAYS` from Azure App Configuration (default: `1`); `--days` overrides it. `--dry-run` still writes QA records but skips agent processing and issue checks.
 2. Inspect outcomes in:
    - **Script logs** — the service logs a bounded preview of the Agent's structured result.
    - **Cosmos `qa-records` container** — partitioned by `/tenant_id`; each thread row carries `qa_status` (`ongoing → finished | failed`) and an embedded `feedback.status` for Agent work (`created → running → pending_validation → done | failed`).

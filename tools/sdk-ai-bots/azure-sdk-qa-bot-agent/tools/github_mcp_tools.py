@@ -41,6 +41,7 @@ from mcp import types as mcp_types
 from config.app_config import get as cfg
 from tools import _MCP_MAX_OUTPUT_CHARS, truncating_mcp_parser
 from utils.azure_credential import get_credential
+from utils.runtime_env import is_static_github_token_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -48,14 +49,6 @@ _GITHUB_API = "https://api.github.com"
 _GITHUB_MCP_URL = "https://api.githubcopilot.com/mcp/"
 _DEFAULT_INSTALLATION_OWNER = "Azure"
 _GITHUB_TOKEN_ENV = "GITHUB_TOKEN"
-_GITHUB_ALLOW_STATIC_TOKEN_ENV = "GITHUB_ALLOW_STATIC_TOKEN"
-_PRODUCTION_ENV_NAMES = frozenset({"prod", "production"})
-_TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
-_HOSTED_RUNTIME_ENV_VARS = (
-    "WEBSITE_SITE_NAME",
-    "FOUNDRY_AGENT_NAME",
-    "AGENT_SERVER_PORT",
-)
 # Refresh the token 5 minutes before it expires.
 _TOKEN_REFRESH_BUFFER_SECS = 5 * 60
 # Toolsets exposed by the GitHub MCP server (shared by every agent).
@@ -418,52 +411,6 @@ async def _get_github_app_token(
     return await _acquire_github_app_token(installation_owner)
 
 
-_EXPLICIT_NON_PROD_ENV_NAMES = frozenset({"dev", "development", "local", "test"})
-
-
-def _is_production_runtime() -> bool:
-    """Return True when explicitly running in a production environment."""
-    for key in ("ENVIRONMENT", "BOT_ENV"):
-        value = (os.environ.get(key) or "").strip().lower()
-        if value in _PRODUCTION_ENV_NAMES:
-            return True
-    return False
-
-
-def _is_explicitly_non_production_runtime() -> bool:
-    """Return True only when an explicit non-production environment is configured."""
-    values = [
-        (os.environ.get(key) or "").strip().lower()
-        for key in ("ENVIRONMENT", "BOT_ENV")
-        if (os.environ.get(key) or "").strip()
-    ]
-    return bool(values) and all(v in _EXPLICIT_NON_PROD_ENV_NAMES for v in values)
-
-
-def _is_hosted_runtime() -> bool:
-    """Return True when running on App Service or Foundry hosted containers."""
-    return any((os.environ.get(var) or "").strip() for var in _HOSTED_RUNTIME_ENV_VARS)
-
-
-def _static_token_is_allowed() -> bool:
-    """Return True only when static ``GITHUB_TOKEN`` fallback is permitted.
-
-    Static ``GITHUB_TOKEN`` is never allowed in production environments. In
-    hosted App Service or Foundry runtimes it is rejected unless
-    ``GITHUB_ALLOW_STATIC_TOKEN`` is explicitly opted in AND an explicit
-    non-production ``ENVIRONMENT`` / ``BOT_ENV`` is set (so hosted production
-    containers with an unset environment never honor the debug opt-in). Local
-    development and Azure Pipelines jobs using short-lived ``login-to-github``
-    tokens retain ``GITHUB_TOKEN`` support.
-    """
-    if _is_production_runtime():
-        return False
-    if _is_hosted_runtime():
-        opt_in = (os.environ.get(_GITHUB_ALLOW_STATIC_TOKEN_ENV) or "").strip().lower()
-        return opt_in in _TRUTHY_VALUES and _is_explicitly_non_production_runtime()
-    return True
-
-
 async def _get_github_token(
     installation_owner: str | None = None,
 ) -> tuple[str, datetime | None]:
@@ -476,7 +423,7 @@ async def _get_github_token(
     """
     static_token = (os.environ.get(_GITHUB_TOKEN_ENV) or "").strip()
     if static_token:
-        if not _static_token_is_allowed():
+        if not is_static_github_token_allowed():
             raise RuntimeError(
                 "Static GITHUB_TOKEN is prohibited in production/hosted runtimes. "
                 "Remove GITHUB_TOKEN and use Key Vault GitHub App credentials instead."

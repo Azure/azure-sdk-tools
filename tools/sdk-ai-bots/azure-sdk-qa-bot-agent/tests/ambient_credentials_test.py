@@ -138,3 +138,30 @@ async def test_static_github_token_allowed_in_explicit_non_prod_hosted_with_opt_
     monkeypatch.setenv("GITHUB_ALLOW_STATIC_TOKEN", "true")
 
     assert await github._get_github_token("Azure") == ("ghp_debug_token", None)
+
+
+@pytest.mark.asyncio
+async def test_scrub_preserves_explicit_non_prod_hosted_token_for_acquisition(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ENVIRONMENT", "dev")
+    monkeypatch.delenv("BOT_ENV", raising=False)
+    monkeypatch.setenv("WEBSITE_SITE_NAME", "azuresdkqabot-dev")
+    monkeypatch.setenv("SSH_PRIVATE_KEY", "c2VjcmV0")
+    monkeypatch.setenv("GITHUB_TOKEN", "ghp_debug_token")
+    monkeypatch.setenv("GITHUB_ALLOW_STATIC_TOKEN", "true")
+
+    removed = scrub_prohibited_runtime_env()
+    assert removed == ["SSH_PRIVATE_KEY"]
+    assert await github._get_github_token("Azure") == ("ghp_debug_token", None)
+
+
+def test_scrub_removes_github_token_in_production_even_with_opt_in() -> None:
+    env = {
+        "WEBSITE_SITE_NAME": "azuresdkqabot-prod",
+        "ENVIRONMENT": "production",
+        "GITHUB_ALLOW_STATIC_TOKEN": "true",
+        "GITHUB_TOKEN": "ghp_should_be_removed",
+    }
+    assert scrub_prohibited_runtime_env(env) == ["GITHUB_TOKEN"]
+    assert "GITHUB_TOKEN" not in env

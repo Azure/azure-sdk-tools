@@ -330,12 +330,65 @@ function Get-GitHubIssueComments {
     $AuthToken
 
   )
-  $uri = "$GithubAPIBaseURI/$RepoOwner/$RepoName/issues/$IssueNumber/comments"
-  return Invoke-RestMethod `
-          -Method GET `
-          -Uri $uri `
-          -Headers (Get-GitHubApiHeaders -token $AuthToken) `
-          -MaximumRetryCount 3
+  $headers = Get-GitHubApiHeaders -token $AuthToken
+  $page = 1
+  $comments = @()
+  do {
+    $uri = "$GithubAPIBaseURI/$RepoOwner/$RepoName/issues/$IssueNumber/comments?per_page=100&page=$page"
+    $response = @(Invoke-RestMethod `
+        -Method GET `
+        -Uri $uri `
+        -Headers $headers `
+        -MaximumRetryCount 3 | ForEach-Object { $_ })
+    $comments += $response
+    $page++
+  } while ($response.Count -eq 100)
+  return $comments
+}
+
+function Get-GitHubBotIssueCommentIds {
+  param (
+    [Parameter(Mandatory = $true)]
+    [string]$RepoOwner,
+    [Parameter(Mandatory = $true)]
+    [string]$RepoName,
+    [Parameter(Mandatory = $true)]
+    [int]$IssueNumber,
+    [Parameter(Mandatory = $true)]
+    [string]$CommentMarker,
+    [Parameter(Mandatory = $true)]
+    [ValidateNotNullOrEmpty()]
+    [string]$AuthToken
+  )
+
+  return Get-GitHubIssueComments -RepoOwner $RepoOwner -RepoName $RepoName -IssueNumber $IssueNumber -AuthToken $AuthToken |
+    Where-Object { $_.user.type -eq 'Bot' -and $_.body.StartsWith($CommentMarker, [StringComparison]::Ordinal) } |
+    Select-Object -ExpandProperty id
+}
+
+function Remove-GitHubIssueComment {
+  param (
+    [Parameter(Mandatory = $true)]
+    [string]$RepoOwner,
+    [Parameter(Mandatory = $true)]
+    [string]$RepoName,
+    [Parameter(Mandatory = $true)]
+    [string]$CommentId,
+    [Parameter(Mandatory = $true)]
+    [ValidateNotNullOrEmpty()]
+    [string]$AuthToken
+  )
+
+  $uri = "$GithubAPIBaseURI/$RepoOwner/$RepoName/issues/comments/$CommentId"
+  try {
+    return Invoke-RestMethod -Method DELETE -Uri $uri -Headers (Get-GitHubApiHeaders -token $AuthToken)
+  }
+  catch [Microsoft.PowerShell.Commands.HttpResponseException] {
+    if ($_.Exception.Response.StatusCode -eq [System.Net.HttpStatusCode]::NotFound) {
+      return
+    }
+    throw
+  }
 }
 
 function Update-GitHubIssueComment {

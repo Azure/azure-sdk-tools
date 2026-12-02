@@ -39,31 +39,9 @@ function Get-PullRequestState([string]$Repository, [int]$Number) {
   return Get-GitHubPullRequest -RepoOwner $owner -RepoName $name -PullRequestNumber $Number -AuthToken $authToken
 }
 
-function Get-ResultCommentIds([string]$Repository, [int]$Number) {
-  $query = '.[] | select(.user.type == "Bot" and (.body | startswith("{0}"))) | .id' -f $ServiceApiReadinessCommentMarker
-  $commentIds = gh api --paginate "repos/$Repository/issues/$Number/comments" --jq $query
-  if ($LASTEXITCODE -ne 0) { throw "Failed to list result comments for $Repository#$Number (gh exit code $LASTEXITCODE)." }
-  return $commentIds
-}
-
-function Remove-ResultComment([string]$Repository, [string]$CommentId) {
-  $output = gh api -X DELETE "repos/$Repository/issues/comments/$CommentId" 2>&1
-  $exitCode = $LASTEXITCODE
-  if ($exitCode -eq 0) {
-    return
-  }
-
-  if (($output -join "`n") -match 'HTTP 404') {
-    Write-Host "Duplicate result comment $CommentId was already removed."
-    return
-  }
-
-  throw "Failed to remove duplicate result comment $CommentId (gh api exit code $exitCode): $($output -join ' ')"
-}
-
 function Set-ResultComment([string]$Repository, [int]$Number, [string]$Body) {
   $owner, $name = $Repository.Split('/', 2)
-  $commentIds = @(Get-ResultCommentIds $Repository $Number)
+  $commentIds = @(Get-GitHubBotIssueCommentIds -RepoOwner $owner -RepoName $name -IssueNumber $Number -CommentMarker $ServiceApiReadinessCommentMarker -AuthToken $authToken)
   if ($commentIds.Count -gt 0) {
     $commentId = $commentIds[0]
     Update-GitHubIssueComment -RepoOwner $owner -RepoName $name -CommentId $commentId -Comment $Body -AuthToken $authToken | Out-Null
@@ -74,9 +52,9 @@ function Set-ResultComment([string]$Repository, [int]$Number, [string]$Body) {
     Write-Host 'Created result comment.'
   }
 
-  $commentIds = @(Get-ResultCommentIds $Repository $Number)
+  $commentIds = @(Get-GitHubBotIssueCommentIds -RepoOwner $owner -RepoName $name -IssueNumber $Number -CommentMarker $ServiceApiReadinessCommentMarker -AuthToken $authToken)
   foreach ($duplicateId in $commentIds | Select-Object -Skip 1) {
-    Remove-ResultComment $Repository $duplicateId
+    Remove-GitHubIssueComment -RepoOwner $owner -RepoName $name -CommentId $duplicateId -AuthToken $authToken | Out-Null
   }
 }
 

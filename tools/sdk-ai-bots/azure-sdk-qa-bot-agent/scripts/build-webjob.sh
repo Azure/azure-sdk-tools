@@ -21,14 +21,20 @@ RUNTIME="$STAGE/python-dist/python"
 export PATH="$RUNTIME/bin:$PATH"
 [[ "$("$RUNTIME/bin/python3" --version)" = "Python $PYTHON_VERSION" ]]
 mkdir -p "$STAGE/release/runtime" "$STAGE/release/site-packages" "$STAGE/release/scripts"
-cp -R "$RUNTIME/bin" "$RUNTIME/lib" "$STAGE/release/runtime/"
-"$RUNTIME/bin/python3" -m pip install --pre --no-cache-dir --target "$STAGE/release/site-packages" -r requirements.txt
+PYTHON_LIB="lib/python${PYTHON_VERSION%.*}"
+tar -C "$RUNTIME" --exclude='bin/pip*' --exclude="$PYTHON_LIB/ensurepip" \
+  --exclude="$PYTHON_LIB/site-packages/pip" --exclude="$PYTHON_LIB/site-packages/pip-*.dist-info" \
+  -cf - bin lib | tar -xf - -C "$STAGE/release/runtime"
+"$RUNTIME/bin/python3" -m pip install --pre --no-cache-dir --retries 5 --timeout 60 \
+  --target "$STAGE/release/site-packages" -r requirements.txt
 cp -R config models prompts services tools utils skills "$STAGE/release/"
 cp _version.py "$STAGE/release/"
 cp scripts/run_feedback_jobs.py "$STAGE/release/scripts/"
+find "$STAGE/release/"{config,models,prompts,services,tools,utils,skills} -type f -name '*.py[co]' -delete
 cp webjob/run.sh webjob/settings.job "$STAGE/release/"
 sed -i 's/\r$//' "$STAGE/release/run.sh"
 chmod 755 "$STAGE/release/run.sh" "$STAGE/release/runtime/bin/python3"
+# Kudu extracts ZIP symlink entries as plain text files.
 (cd "$STAGE/release" && zip -q -r "$STAGE/webjob.zip" .)
 unzip -tq "$STAGE/webjob.zip"
 mv "$STAGE/webjob.zip" "$OUTPUT"

@@ -1,0 +1,47 @@
+{
+  "skills": [
+    {
+      "source": "azsdk-common-apiview-feedback-resolution",
+      "destination": "apiview-feedback-resolution",
+      "nameOverride": "apiview-feedback-resolution",
+      "copyPaths": ["SKILL.md", "references"]
+    },
+    {
+      "source": "azure-typespec-author",
+      "destination": "azure-typespec-author",
+      "nameOverride": "azure-typespec-author",
+      "copyPaths": ["SKILL.md", "references"]
+    },
+    {
+      "source": "azsdk-common-generate-sdk-locally",
+      "destination": "generate-sdk-locally",
+      "nameOverride": "generate-sdk-locally",
+      "copyPaths": ["SKILL.md", "references"]
+    },
+    {
+      "source": "markdown-token-optimizer",
+      "destination": "markdown-token-optimizer",
+      "nameOverride": "markdown-token-optimizer",
+      "copyPaths": ["SKILL.md", "references"]
+    },
+    {
+      "source": "azsdk-common-prepare-release-plan",
+      "destination": "prepare-release-plan",
+      "nameOverride": "azsdk-common-prepare-release-plan",
+      "copyPaths": ["SKILL.md", "references"]
+    },
+    {
+      "source": "azsdk-common-sdk-release",
+      "destination": "sdk-release",
+      "nameOverride": "azsdk-common-sdk-release",
+      "copyPaths": ["SKILL.md"]
+    },
+    {
+      "source": "skill-authoring",
+      "destination": "skill-authoring",
+      "nameOverride": "skill-authoring",
+      "copyPaths": ["SKILL.md", "references"]
+    }
+  ],
+  "pluginOnly": ["live-and-recorded-tests", "pipeline-troubleshooting"]
+}

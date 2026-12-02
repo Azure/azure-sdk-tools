@@ -53,7 +53,7 @@ from utils.tool_security import ToolOutputSecurityMiddleware
 logger = logging.getLogger(__name__)
 
 # -- Agent configuration constants ----------------------------------------
-MAX_TOOL_CALL_ITERATIONS = 5
+MAX_TOOL_CALL_ITERATIONS = 8
 MAX_TOOL_CALLS_PER_TURN = 10
 
 # Strong refs to fire-and-forget startup tasks so they aren't GC'd mid-flight.

@@ -50,6 +50,9 @@ jobs:
       - name: ArtifactOutputDirectory
         value: $(Build.ArtifactStagingDirectory)/${{ parameters.kind }}
     steps:
+      - script: echo ARH_WORK_START
+        displayName: ARH_WORK_START
+
       - checkout: none
 
       - bash: |
@@ -215,3 +218,7 @@ jobs:
           ARTIFACT_NAME: ${{ parameters.kind }}-$(System.JobAttempt)
           BUILD_ID: $(Build.BuildId)
           PROJECT: $(System.TeamProject)
+
+      - script: echo ARH_WORK_END
+        displayName: ARH_WORK_END
+        condition: succeededOrFailed()

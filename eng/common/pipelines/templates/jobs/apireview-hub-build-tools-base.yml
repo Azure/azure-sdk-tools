@@ -31,6 +31,9 @@ jobs:
       - name: BinOutputDirectory
         value: $(Build.ArtifactStagingDirectory)/bin
     steps:
+      - script: echo ARH_WORK_START
+        displayName: ARH_WORK_START
+
       - checkout: self
         path: tools
         fetchDepth: 1
@@ -94,3 +97,7 @@ jobs:
           kind: base
           ref: $(ApiReviewBaseRef)
           condition: and(failed(), ne(variables['ApiReviewBaseRef'], ''))
+
+      - script: echo ARH_WORK_END
+        displayName: ARH_WORK_END
+        condition: succeededOrFailed()

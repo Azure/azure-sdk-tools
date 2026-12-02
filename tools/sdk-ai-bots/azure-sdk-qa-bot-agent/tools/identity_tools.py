@@ -28,6 +28,7 @@ from utils.azure_credential import get_credential
 logger = logging.getLogger(__name__)
 
 _PORTAL_SCOPE = "api://2efaf292-00a0-426c-ba7d-f5d2b214b8fc/.default"
+_PORTAL_TIMEOUT_SECONDS = 8
 _LINKS_BASE_URL = "https://repos.opensource.microsoft.com/api/people/links"
 _LINKS_URL = f"{_LINKS_BASE_URL}/github"
 _AAD_LINKS_URL = f"{_LINKS_BASE_URL}/aad"
@@ -73,7 +74,7 @@ class IdentityTools:
             })
 
         async with httpx.AsyncClient(
-            timeout=8,
+            timeout=_PORTAL_TIMEOUT_SECONDS,
             follow_redirects=False,
             headers=_portal_headers(token.token),
         ) as client:
@@ -114,7 +115,7 @@ class IdentityTools:
             })
 
         async with httpx.AsyncClient(
-            timeout=8,
+            timeout=_PORTAL_TIMEOUT_SECONDS,
             follow_redirects=False,
             headers=_portal_headers(token.token),
         ) as client:

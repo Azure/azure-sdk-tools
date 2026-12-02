@@ -75,9 +75,10 @@ describe('server CD job separation', () => {
                 .replace("${{ eq(parameters.deploymentTarget, 'all') }}", String(target === 'all'))
                 .replace(`\${{ eq(parameters.deploymentTarget, '${jobTarget}') }}`, String(target === jobTarget));
             const results = ['Succeeded', 'SucceededWithIssues', 'Skipped', 'Failed', 'Canceled'];
-            const combinations = predecessors.reduce<string[][]>(
-                (combinations, _) => combinations.flatMap(combination => results.map(result => [...combination, result])), [[]]
-            );
+            let combinations: string[][] = [[]];
+            for (const _ of predecessors) {
+                combinations = combinations.flatMap(combination => results.map(result => [...combination, result]));
+            }
             for (const combination of combinations) {
                 const dependencies = Object.fromEntries(predecessors.map((name, index) => [name, { result: combination[index] }]));
                 for (const canceled of [false, true]) {

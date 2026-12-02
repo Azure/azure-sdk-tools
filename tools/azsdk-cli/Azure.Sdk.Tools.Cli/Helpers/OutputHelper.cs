@@ -76,6 +76,7 @@ public class OutputHelper : IOutputHelper, IRawOutputHelper
                 }
                 catch (JsonException)
                 {
+                    // Not valid JSON, so keep the result as a plain string.
                 }
             }
 

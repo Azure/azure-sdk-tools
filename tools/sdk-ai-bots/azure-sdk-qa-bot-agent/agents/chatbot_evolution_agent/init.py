@@ -45,11 +45,11 @@ from tools.github_mcp_tools import create_github_mcp_tool
 from tools.identity_tools import IdentityTools
 from tools.knowledge_tools import KnowledgeTools
 from tools.monitor_tools import MonitorTools
-from tools.web_tools import WebTools
 from services.chat_service import ChatService
 from utils.azure_ai_search import SearchClient
 from utils.azure_ai_foundry import (
     create_project_client,
+    create_web_search_tool,
     get_agent_client,
     get_project_client,
 )
@@ -125,7 +125,7 @@ async def main() -> None:
         blob_client=create_blob_service_client(candidate_config.get),
     )
     identity_tools = IdentityTools()
-    web_tools = WebTools()
+    web_search_tool = create_web_search_tool(agent_client)
 
     tools = [
         monitor_tools.fetch_chat_trace,
@@ -139,7 +139,7 @@ async def main() -> None:
         chatagent_tools.chat,
         identity_tools.resolve_microsoft_users,
         identity_tools.resolve_github_users,
-        web_tools.web_fetch,
+        web_search_tool,
         create_ado_issue,
     ]
 
@@ -192,6 +192,7 @@ async def main() -> None:
         default_options={
             "reasoning": {"effort": reasoning_effort},
             "max_tool_calls": MAX_TOOL_CALLS_PER_TURN,
+            "include": ["web_search_call.action.sources"],
         },
     )
 

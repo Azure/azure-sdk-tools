@@ -55,7 +55,7 @@ The Chatbot Evolution Agent is built on the `agent_framework` library and deploy
 | Component | Purpose |
 | --- | --- |
 | **Instruction** | System prompt that tells the agent how to act as a feedback analyst: what the root-cause categories are, how to back up findings with evidence, and how to propose a safely testable fix. |
-| **Tools** | Analysis: `fetch_chat_trace`, `fetch_conversation`, `search_knowledge_base` (reused), `web_fetch` (reused), `resolve_kb_source`, `resolve_microsoft_users`, and `resolve_github_users`. Validation: guarded `update_knowledge` and `validate_agent_response`, explicitly routed to `candidate` or `prod`. Issue lifecycle: GitHub MCP, ADO MCP, and provider-neutral state polling. |
+| **Tools** | Analysis: `fetch_chat_trace`, `fetch_conversation`, `search_knowledge_base` (reused), `web_search` (Foundry hosted Bing grounding with `config/web-search-domains.yaml` allowlist), `resolve_kb_source`, `resolve_microsoft_users`, and `resolve_github_users`. Validation: guarded `update_knowledge` and `validate_agent_response`, explicitly routed to `candidate` or `prod`. Issue lifecycle: GitHub MCP, ADO MCP, and provider-neutral state polling. |
 
 #### 2.2.1 Tools
 
@@ -64,7 +64,7 @@ The Chatbot Evolution Agent is built on the `agent_framework` library and deploy
 | `fetch_chat_trace` | `tools/monitor_tools.py` (new) | `FunctionTool` | Fetches the Chat Agent's App Insights trace by `trace_id` and returns the trace details: ordered tool calls (name, args summary, results summary, duration), retrieved chunks, final answer, prompt. |
 | `fetch_conversation` | `tools/conversation_tools.py` (new) | `FunctionTool` | Returns the full thread transcript for the conversation under analysis (Cosmos `conversation-messages`); each bot message includes its `trace_id`. |
 | `search_knowledge_base` | `tools/knowledge_tools.py` | `FunctionTool` | Re-runs targeted KB searches to confirm what is/isn't indexed today. Reused unchanged from the Chat Agent. |
-| `web_fetch` | `tools/web_tools.py` | `FunctionTool` | Fetches the source-of-truth doc URL to detect drift between KB content and upstream docs. Reused unchanged from the Chat Agent. |
+| `web_search` | `utils/azure_ai_foundry.py` | Built-in | Foundry-hosted Bing web search (with on-demand page opening) restricted by `config/web-search-domains.yaml` to check upstream public docs for drift. |
 | `resolve_kb_source` | `tools/knowledge_tools.py` (extend) | `FunctionTool` | Maps a chunk's `source` folder and optional exact `blob_path` to authoritative GitHub or ADO ownership plus the optional `issueTracker` configured in `knowledge-config.json`. The blob path disambiguates folders backed by different sources; missing-content cases may omit it when all configured paths share ownership. |
 | `resolve_microsoft_users`, `resolve_github_users` | `tools/identity_tools.py` | `FunctionTool` | Maps between Teams/Entra identities (`sender_id` AAD GUID, `<at>upn</at>`/email, or Microsoft alias) and verified GitHub logins via the Microsoft Open Source portal API (requires OSMP `links` permission on the Evolution Agent identity). |
 | `issue_write`, `search_issues`, `issue_read`, `add_issue_comment` | `tools/github_mcp_tools.py` | MCP Server | Creates, reuses, reads, and comments on GitHub issues in the configured source repository or the fallback repository. |
@@ -116,8 +116,8 @@ A JSON payload with `mode`, `tenant_id`, `conversation_id`,
    `fetch_chat_trace(trace_id)` using the failed bot turn from the
    transcript.
 4. **Reproduce the retrieval.** Call `search_knowledge_base` with the user's
-   intent to confirm what is indexed today. If a chunk looks stale, call
-   `web_fetch` on its source URL to check for drift.
+   intent to confirm what is indexed today. If a chunk looks stale, use
+   `web_search` on its public source URL to check for drift.
 5. **Classify** the case into exactly one root cause (see taxonomy below).
 6. **Select the owning source.** Extract every document or documentation
   issue linked by the expert. Prefer the official document named there,

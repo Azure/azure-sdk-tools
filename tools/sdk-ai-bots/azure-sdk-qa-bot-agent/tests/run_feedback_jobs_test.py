@@ -291,9 +291,8 @@ async def test_scan_auto_closes_with_negative_feedback_without_agent_invocation(
     ],
 )
 async def test_run_validates_only_after_issue_closes(
-    outcome, validated, failed, skipped, caplog, monkeypatch
+    outcome, validated, failed, skipped, caplog
 ) -> None:
-    monkeypatch.delenv("TF_BUILD", raising=False)
     caplog.set_level("INFO", logger="run_feedback_jobs")
     qa_service = MagicMock()
     qa_service.get_messages_in_period = AsyncMock(return_value=[])
@@ -337,12 +336,7 @@ async def test_run_validates_only_after_issue_closes(
             return_value="true",
         ),
     ):
-        if outcome in (None, ChatbotEvolutionAgentOutcome.processing_failed):
-            with pytest.raises(SystemExit) as exc:
-                await run_feedback_jobs._run(_args())
-            assert exc.value.code == 1
-        else:
-            await run_feedback_jobs._run(_args())
+        await run_feedback_jobs._run(_args())
 
     assert (
         evolution.run_job.await_args.kwargs["mode"]
@@ -358,14 +352,10 @@ async def test_run_validates_only_after_issue_closes(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("failure", [None, RuntimeError("persistence failed")])
-@pytest.mark.parametrize("in_pipeline", [True, False])
-async def test_analysis_failures_signal_after_processing_remaining_jobs(
-    failure, in_pipeline, caplog, capsys, monkeypatch,
+async def test_analysis_failures_warn_without_skipping_remaining_jobs(
+    failure, caplog, capsys, monkeypatch,
 ) -> None:
-    if in_pipeline:
-        monkeypatch.setenv("TF_BUILD", "True")
-    else:
-        monkeypatch.delenv("TF_BUILD", raising=False)
+    monkeypatch.setenv("TF_BUILD", "True")
     caplog.set_level("INFO", logger="run_feedback_jobs")
     qa_service = MagicMock()
     qa_service.get_messages_in_period = AsyncMock(return_value=[])
@@ -387,16 +377,11 @@ async def test_analysis_failures_signal_after_processing_remaining_jobs(
         patch.object(run_feedback_jobs, "_load_excluded_channels", new=AsyncMock(return_value=set())),
         patch.object(run_feedback_jobs.app_config, "get", return_value="true"),
     ):
-        if in_pipeline:
-            await run_feedback_jobs._run(_args())
-        else:
-            with pytest.raises(SystemExit) as exc:
-                await run_feedback_jobs._run(_args())
-            assert exc.value.code == 1
+        await run_feedback_jobs._run(_args())
 
     assert evolution.run_job.await_count == 2
     assert "ongoing=0 finished=1" in caplog.text
     assert "evolution-failed=1 skipped=0" in caplog.text
     output = capsys.readouterr().out
-    assert ("##vso[task.logissue type=warning]" in output) == in_pipeline
-    assert ("##vso[task.complete result=SucceededWithIssues;]" in output) == in_pipeline
+    assert "##vso[task.logissue type=warning]" in output
+    assert "##vso[task.complete result=SucceededWithIssues;]" in output

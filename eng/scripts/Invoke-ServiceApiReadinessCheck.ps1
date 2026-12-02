@@ -41,7 +41,8 @@ function Get-PullRequestState([string]$Repository, [int]$Number) {
 
 function Set-ResultComment([string]$Repository, [int]$Number, [string]$Body) {
   $owner, $name = $Repository.Split('/', 2)
-  $commentIds = @(Get-GitHubBotIssueCommentIds -RepoOwner $owner -RepoName $name -IssueNumber $Number -CommentMarker $ServiceApiReadinessCommentMarker -AuthToken $authToken)
+  $resultCommentFilter = { $_.user.type -eq 'Bot' -and $_.body.StartsWith($ServiceApiReadinessCommentMarker, [StringComparison]::Ordinal) }
+  $commentIds = @(Get-GitHubIssueComments -RepoOwner $owner -RepoName $name -IssueNumber $Number -AuthToken $authToken | Where-Object $resultCommentFilter | Select-Object -ExpandProperty id)
   if ($commentIds.Count -gt 0) {
     $commentId = $commentIds[0]
     Update-GitHubIssueComment -RepoOwner $owner -RepoName $name -CommentId $commentId -Comment $Body -AuthToken $authToken | Out-Null
@@ -52,7 +53,7 @@ function Set-ResultComment([string]$Repository, [int]$Number, [string]$Body) {
     Write-Host 'Created result comment.'
   }
 
-  $commentIds = @(Get-GitHubBotIssueCommentIds -RepoOwner $owner -RepoName $name -IssueNumber $Number -CommentMarker $ServiceApiReadinessCommentMarker -AuthToken $authToken)
+  $commentIds = @(Get-GitHubIssueComments -RepoOwner $owner -RepoName $name -IssueNumber $Number -AuthToken $authToken | Where-Object $resultCommentFilter | Select-Object -ExpandProperty id)
   foreach ($duplicateId in $commentIds | Select-Object -Skip 1) {
     Remove-GitHubIssueComment -RepoOwner $owner -RepoName $name -CommentId $duplicateId -AuthToken $authToken | Out-Null
   }

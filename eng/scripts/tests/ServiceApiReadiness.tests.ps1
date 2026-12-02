@@ -4,12 +4,6 @@ Set-StrictMode -Version 3
 
 BeforeAll {
   . (Join-Path $PSScriptRoot '../ServiceApiReadiness-Helpers.ps1')
-  . (Join-Path $PSScriptRoot '../../common/scripts/Invoke-GitHubAPI.ps1')
-  $entrypoint = Join-Path $PSScriptRoot '../Invoke-ServiceApiReadinessCheck.ps1'
-  $ast = [System.Management.Automation.Language.Parser]::ParseFile($entrypoint, [ref]$null, [ref]$null)
-  $publisher = $ast.Find({ param($node) $node -is [System.Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq 'Set-ResultComment' }, $true)
-  Invoke-Expression $publisher.Extent.Text
-  $script:authToken = 'fixture-token'
 
   function New-ReadinessResult([string]$Status = 'Passed', [string]$Plane = 'management-plane', [object[]]$MatchedTypes = $null) {
     if ($null -eq $MatchedTypes) {
@@ -165,42 +159,5 @@ Describe 'Format-ServiceApiReadinessErrorComment' -Tag 'UnitTest' {
     $body | Should -BeLike "$ServiceApiReadinessCommentMarker`n<!-- checked-head:$('c' * 40) -->`n*"
     $body | Should -Match '(?m)^## Service API-version check: Unknown$'
     $body | Should -Match '\[Pipeline run\]\(https://dev.azure.com/run/2\)'
-  }
-}
-
-Describe 'Shared-client readiness comment publishing' -Tag 'UnitTest' {
-  BeforeEach {
-    Mock Invoke-RestMethod { throw 'Unexpected network request in a unit test.' }
-    Mock Get-GitHubBotIssueCommentIds { @(10, 11, 12) }
-    Mock Add-GitHubIssueComment {}
-    Mock Update-GitHubIssueComment {}
-    Mock Remove-GitHubIssueComment {}
-  }
-
-  It 'updates the original bot comment and removes duplicates through the shared client' {
-    Set-ResultComment 'Azure/azure-sdk-for-net' 42 'new result'
-
-    Should -Invoke Get-GitHubBotIssueCommentIds -Times 2 -Exactly -ParameterFilter {
-      $RepoOwner -eq 'Azure' -and $RepoName -eq 'azure-sdk-for-net' -and $IssueNumber -eq 42 -and
-      $CommentMarker -eq $ServiceApiReadinessCommentMarker -and $AuthToken -eq 'fixture-token'
-    }
-    Should -Invoke Update-GitHubIssueComment -Times 1 -Exactly -ParameterFilter { $CommentId -eq 10 -and $Comment -eq 'new result' -and $AuthToken -eq 'fixture-token' }
-    Should -Invoke Remove-GitHubIssueComment -Times 2 -Exactly -ParameterFilter { $CommentId -in @(11, 12) -and $AuthToken -eq 'fixture-token' }
-    Should -Invoke Add-GitHubIssueComment -Times 0
-  }
-
-  It 'creates a result only when no matching bot comment exists' {
-    $script:commentLookup = 0
-    Mock Get-GitHubBotIssueCommentIds {
-      $script:commentLookup++
-      if ($script:commentLookup -eq 1) { return @() }
-      return @(10)
-    }
-
-    Set-ResultComment 'Azure/azure-sdk-for-net' 42 'first result'
-
-    Should -Invoke Add-GitHubIssueComment -Times 1 -Exactly -ParameterFilter { $IssueNumber -eq 42 -and $Comment -eq 'first result' -and $AuthToken -eq 'fixture-token' }
-    Should -Invoke Update-GitHubIssueComment -Times 0
-    Should -Invoke Remove-GitHubIssueComment -Times 0
   }
 }

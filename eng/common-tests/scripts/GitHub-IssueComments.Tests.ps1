@@ -31,21 +31,6 @@ Describe 'Shared GitHub issue comment client' -Tag 'UnitTest' {
         }
     }
 
-    It 'selects only bot comments whose bodies start with the supplied marker' {
-        Mock Get-GitHubIssueComments {
-            @(
-                [pscustomobject]@{ id = 1; user = @{ type = 'Bot' }; body = '<!-- marker --> result' },
-                [pscustomobject]@{ id = 2; user = @{ type = 'User' }; body = '<!-- marker --> copied' },
-                [pscustomobject]@{ id = 3; user = @{ type = 'Bot' }; body = 'other <!-- marker --> result' }
-            )
-        }
-
-        $ids = @(Get-GitHubBotIssueCommentIds -RepoOwner Azure -RepoName azure-sdk-for-net -IssueNumber 42 -CommentMarker '<!-- marker -->' -AuthToken fixture-token)
-
-        $ids | Should -Be @(1)
-        Should -Invoke Get-GitHubIssueComments -Times 1 -Exactly -ParameterFilter { $AuthToken -eq 'fixture-token' }
-    }
-
     It 'accepts an already deleted comment without hiding other HTTP failures' {
         Mock Invoke-RestMethod { throw [Microsoft.PowerShell.Commands.HttpResponseException]::new('Not found', [System.Net.Http.HttpResponseMessage]::new([System.Net.HttpStatusCode]::NotFound)) }
 

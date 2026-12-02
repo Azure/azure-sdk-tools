@@ -346,26 +346,6 @@ function Get-GitHubIssueComments {
   return $comments
 }
 
-function Get-GitHubBotIssueCommentIds {
-  param (
-    [Parameter(Mandatory = $true)]
-    [string]$RepoOwner,
-    [Parameter(Mandatory = $true)]
-    [string]$RepoName,
-    [Parameter(Mandatory = $true)]
-    [int]$IssueNumber,
-    [Parameter(Mandatory = $true)]
-    [string]$CommentMarker,
-    [Parameter(Mandatory = $true)]
-    [ValidateNotNullOrEmpty()]
-    [string]$AuthToken
-  )
-
-  return Get-GitHubIssueComments -RepoOwner $RepoOwner -RepoName $RepoName -IssueNumber $IssueNumber -AuthToken $AuthToken |
-    Where-Object { $_.user.type -eq 'Bot' -and $_.body.StartsWith($CommentMarker, [StringComparison]::Ordinal) } |
-    Select-Object -ExpandProperty id
-}
-
 function Remove-GitHubIssueComment {
   param (
     [Parameter(Mandatory = $true)]

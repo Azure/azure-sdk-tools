@@ -42,6 +42,7 @@ from tools.chatagent_tools import ChatAgentTools
 from tools.conversation_tools import ConversationTools
 from tools.ado_mcp_tools import create_ado_issue, create_evolution_ado_mcp_tool
 from tools.github_mcp_tools import create_github_mcp_tool
+from tools.identity_tools import IdentityTools
 from tools.knowledge_tools import KnowledgeTools
 from tools.monitor_tools import MonitorTools
 from tools.web_tools import WebTools
@@ -123,6 +124,7 @@ async def main() -> None:
         search_client=SearchClient(candidate_config.get),
         blob_client=create_blob_service_client(candidate_config.get),
     )
+    identity_tools = IdentityTools()
     web_tools = WebTools()
 
     tools = [
@@ -135,6 +137,8 @@ async def main() -> None:
         knowledge_tools.read_knowledge,
         knowledge_tools.update_knowledge,
         chatagent_tools.chat,
+        identity_tools.resolve_microsoft_users,
+        identity_tools.resolve_github_users,
         web_tools.web_fetch,
         create_ado_issue,
     ]

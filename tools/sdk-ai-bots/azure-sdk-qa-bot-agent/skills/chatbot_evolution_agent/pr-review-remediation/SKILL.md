@@ -33,5 +33,5 @@ Propose the smallest change under `### Suggested change` (filing the system issu
 
 ## Verification rules
 
-- **Verify GitHub logins:** Propose an exact `CODEOWNERS` handle only from authoritative evidence (linked PR `CODEOWNERS`/reviews/comments, or an explicit GitHub handle in the thread). If the thread gives only a display name or alias without a verified GitHub login, never guess one—record the recommended person/role and note that a maintainer must confirm the GitHub username.
+- **Verify GitHub logins:** Teams transcripts carry Microsoft UPNs (`<at>upn</at>`), Entra `sender_id` GUIDs, or aliases while `CODEOWNERS` stores GitHub logins; use `resolve_microsoft_users` (and `resolve_github_users` to check `CODEOWNERS` entries) to map verified accounts. Propose an exact `CODEOWNERS` handle only from verified lookup results, linked PR `CODEOWNERS`/reviews/comments, or an explicit GitHub handle in the thread. If lookup cannot verify a GitHub login, never guess one—record the recommended person/role and note that a maintainer must confirm the GitHub username.
 - **Marker scope:** Set `scope` to `<owner>/<repo>/.github/CODEOWNERS#<pattern>` (or matching `CODEOWNERS` / `docs/CODEOWNERS` path and matched pattern) for `CODEOWNERS` defects, or `tools/sdk-ai-bots/azure-sdk-qa-bot-agent/skills/chat_agent/pr-review/SKILL.md` for skill instruction updates.

@@ -55,7 +55,7 @@ The Chatbot Evolution Agent is built on the `agent_framework` library and deploy
 | Component | Purpose |
 | --- | --- |
 | **Instruction** | System prompt that tells the agent how to act as a feedback analyst: what the root-cause categories are, how to back up findings with evidence, and how to propose a safely testable fix. |
-| **Tools** | Analysis: `fetch_chat_trace`, `fetch_conversation`, `search_knowledge_base` (reused), `web_fetch` (reused), and `resolve_kb_source`. Validation: guarded `update_knowledge` and `validate_agent_response`, explicitly routed to `candidate` or `prod`. Issue lifecycle: GitHub MCP, ADO MCP, and provider-neutral state polling. |
+| **Tools** | Analysis: `fetch_chat_trace`, `fetch_conversation`, `search_knowledge_base` (reused), `web_fetch` (reused), `resolve_kb_source`, `resolve_microsoft_users`, and `resolve_github_users`. Validation: guarded `update_knowledge` and `validate_agent_response`, explicitly routed to `candidate` or `prod`. Issue lifecycle: GitHub MCP, ADO MCP, and provider-neutral state polling. |
 
 #### 2.2.1 Tools
 
@@ -66,6 +66,7 @@ The Chatbot Evolution Agent is built on the `agent_framework` library and deploy
 | `search_knowledge_base` | `tools/knowledge_tools.py` | `FunctionTool` | Re-runs targeted KB searches to confirm what is/isn't indexed today. Reused unchanged from the Chat Agent. |
 | `web_fetch` | `tools/web_tools.py` | `FunctionTool` | Fetches the source-of-truth doc URL to detect drift between KB content and upstream docs. Reused unchanged from the Chat Agent. |
 | `resolve_kb_source` | `tools/knowledge_tools.py` (extend) | `FunctionTool` | Maps a chunk's `source` folder and optional exact `blob_path` to authoritative GitHub or ADO ownership plus the optional `issueTracker` configured in `knowledge-config.json`. The blob path disambiguates folders backed by different sources; missing-content cases may omit it when all configured paths share ownership. |
+| `resolve_microsoft_users`, `resolve_github_users` | `tools/identity_tools.py` | `FunctionTool` | Maps between Teams/Entra identities (`sender_id` AAD GUID, `<at>upn</at>`/email, or Microsoft alias) and verified GitHub logins via the Microsoft Open Source portal API (requires OSMP `links` permission on the Evolution Agent identity). |
 | `issue_write`, `search_issues`, `issue_read`, `add_issue_comment` | `tools/github_mcp_tools.py` | MCP Server | Creates, reuses, reads, and comments on GitHub issues in the configured source repository or the fallback repository. |
 | `create_ado_issue` | `tools/ado_mcp_tools.py` | `FunctionTool` | Re-resolves the exact knowledge-source identity and URL, selects its configured ADO project, and creates only the `Issue` work-item type. |
 | `wit_query_by_wiql`, `wit_get_work_item`, `wit_list_work_item_comments`, `wit_add_work_item_comment` | `tools/ado_mcp_tools.py` | MCP Server | Searches, reads, and comments on Azure Boards work items. The raw create primitive is not exposed. |

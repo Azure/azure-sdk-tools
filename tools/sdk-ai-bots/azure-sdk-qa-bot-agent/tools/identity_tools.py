@@ -54,12 +54,9 @@ class IdentityTools:
     async def resolve_github_users(
         self,
         *,
-        usernames: Annotated[
-            list[str],
-            "1 to 10 GitHub usernames to resolve to verified Microsoft accounts.",
-        ],
+        usernames: list[str],
     ) -> ResolveGitHubUsersResult:
-        """Resolve verified Microsoft account details for GitHub usernames."""
+        """Resolve verified Microsoft account details for backend answer rendering."""
         if not 1 <= len(usernames) <= 10:
             raise ValueError("Provide between one and ten GitHub usernames.")
         logins = list(dict.fromkeys(normalize_github_username(name) for name in usernames))

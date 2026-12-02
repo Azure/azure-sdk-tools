@@ -138,7 +138,6 @@ async def main() -> None:
         knowledge_tools.update_knowledge,
         chatagent_tools.chat,
         identity_tools.resolve_microsoft_users,
-        identity_tools.resolve_github_users,
         web_search_tool,
         create_ado_issue,
     ]

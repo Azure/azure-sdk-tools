@@ -1341,13 +1341,14 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 }
 
                 // Fail create release plan for public preview and GA if TypeSpec metadata is not available. Private preview spec may not have emitter config.
-                if (typeSpecMetadata == null && parsedApiReleaseType != ApiReleaseType.PrivatePreview && !typeSpecHelper.IsUrl(typeSpecProjectPath))
+                // A failed emitter run returns a project with no packages instead of null, so check for packages too.
+                if ((typeSpecMetadata == null || typeSpecMetadata.Packages.Count == 0) && parsedApiReleaseType != ApiReleaseType.PrivatePreview && !typeSpecHelper.IsUrl(typeSpecProjectPath))
                 {
-                    var error = $"Failed to parse TypeSpec metadata for project path '{typeSpecProjectPath}'. Ensure the TypeSpec project is valid, contains a tspconfig.yaml and compile using tsp compile.";
+                    var error = $"Failed to get SDK packages from TypeSpec metadata for project path '{typeSpecProjectPath}'. No release plan was created. Run `pnpm ci` from the specs repository root to install the configured dependencies, including '@azure-tools/typespec-metadata'. Ensure the TypeSpec project is valid and contains a tspconfig.yaml, then compile using tsp compile.";
                     return new ReleasePlanResponse
                     {
                         ResponseError = error,
-                        NextSteps = ["Ensure the TypeSpec project is valid, contains a tspconfig.yaml and compile using tsp compile."],
+                        NextSteps = ["Run `pnpm ci` from the specs repository root, then ensure the TypeSpec project is valid, contains a tspconfig.yaml, and compiles using tsp compile."],
                         TypeSpecProject = typeSpecProjectPath,
                     };
                 }

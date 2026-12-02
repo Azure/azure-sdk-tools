@@ -1,7 +1,6 @@
-import { afterEach, beforeAll, beforeEach, describe, it } from "vitest";
+import { afterEach, assert, beforeAll, beforeEach, describe, it } from "vitest";
 import { createTspClientMetadata } from "../src/metadata.js";
 import { removeDirectory, ensureDirectory } from "../src/fs.js";
-import { assert } from "chai";
 import { cp, readFile, rm, stat, writeFile } from "fs/promises";
 import { joinPaths } from "@typespec/compiler";
 import * as yaml from "yaml";

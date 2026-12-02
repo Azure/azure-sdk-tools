@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import argparse
 from collections import Counter
+from datetime import datetime
 from email.utils import parseaddr
 from html import escape
 import io
@@ -131,8 +132,9 @@ def render_report(build: dict, scenarios: dict[tuple[str, str], list[tuple[str, 
     counts = Counter(status for cases in scenarios.values() if cases is not None for _, status, _ in cases)
     total = sum(counts.values())
     rate = f"{100 * counts['Pass'] / total:.1f}%" if total else "N/A"
+    run_date = datetime.fromisoformat(build["finishTime"].replace("Z", "+00:00")).date()
     lines = [
-        f"# Chatbot evaluation report: run {build['id']}",
+        f"# Weekly Chatbot evaluation report - {run_date.strftime('%B')} {run_date.day}, {run_date.year}",
         "",
         f"- [Pipeline run]({ORGANIZATION}/{PROJECT}/_build/results?buildId={build['id']})",
         f"- Build status: {build.get('status', 'unknown')}",
@@ -213,7 +215,7 @@ def send_report_email(report: str, build_id: int, recipient: str, sender: str) -
         "message": {
             "from": {"emailAddress": {"name": sender_name, "address": sender_address}},
             "toRecipients": [{"emailAddress": {"address": recipient}}],
-            "subject": f"Azure SDK QA Bot evaluation report - run {build_id}",
+            "subject": f"Azure SDK QA Bot evaluation report",
             "body": {
                 "contentType": "HTML",
                 "content": (

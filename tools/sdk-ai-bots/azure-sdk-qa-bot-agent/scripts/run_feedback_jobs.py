@@ -136,6 +136,8 @@ async def _run(args: argparse.Namespace) -> None:
         "skipped": 0,
     }
 
+    operational_validation_failures = 0
+
     # 2. Validate fixes first. Newly created issues from this run wait until
     # the next daily scan before their closure is checked.
     pending = await qa_service.list_pending_validation(tenant_id=args.tenant)
@@ -153,6 +155,7 @@ async def _run(args: argparse.Namespace) -> None:
         except Exception:
             logger.exception("Failed to read issue state for %s", record.id)
             counts["skipped"] += 1
+            operational_validation_failures += 1
             continue
         if issue_state != "closed":
             counts["waiting_validation"] += 1
@@ -167,9 +170,11 @@ async def _run(args: argparse.Namespace) -> None:
         except Exception:
             logger.exception("Validation persistence failed for %s", record.id)
             counts["validation_failed"] += 1
+            operational_validation_failures += 1
             continue
-        if result is None:
+        if result is None or result.outcome == ChatbotEvolutionAgentOutcome.processing_failed:
             counts["validation_failed"] += 1
+            operational_validation_failures += 1
         elif result.outcome == ChatbotEvolutionAgentOutcome.validation_passed:
             counts["validated"] += 1
         elif result.outcome == ChatbotEvolutionAgentOutcome.validation_skipped:
@@ -225,16 +230,21 @@ async def _run(args: argparse.Namespace) -> None:
         counts["evolution_failed"],
         counts["skipped"],
     )
-    failed_count = counts["evolution_failed"] + counts["validation_failed"]
+    in_pipeline = os.environ.get("TF_BUILD", "").lower() == "true"
+    failed_count = counts["evolution_failed"] + (
+        counts["validation_failed"] if in_pipeline else operational_validation_failures
+    )
     if failed_count:
         message = f"Evolution scan completed with {failed_count} failed job(s)."
         logger.warning(message)
-        if os.environ.get("TF_BUILD", "").lower() == "true":
+        if in_pipeline:
             print(f"##vso[task.logissue type=warning]{message}", flush=True)
             print(
                 f"##vso[task.complete result=SucceededWithIssues;]{message}",
                 flush=True,
             )
+        else:
+            raise SystemExit(1)
 
 
 async def main() -> None:

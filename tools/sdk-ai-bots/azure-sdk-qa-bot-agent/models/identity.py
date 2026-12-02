@@ -13,6 +13,9 @@ _LOGIN_RE = re.compile(r"[A-Za-z0-9]+(?:-[A-Za-z0-9]+)*")
 _AT_TAG_RE = re.compile(r"^<at>(.*)</at>$", re.IGNORECASE | re.DOTALL)
 _UPN_RE = re.compile(r"^[A-Za-z0-9._%+'&-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}$")
 _ALIAS_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+_INVALID_MICROSOFT_IDENTIFIER_ERROR = (
+    "Each identifier must be an Entra AAD object ID, UPN/email, or Microsoft alias."
+)
 
 MicrosoftIdentifierKind = Literal["aad_id", "upn", "alias"]
 
@@ -38,9 +41,7 @@ def normalize_microsoft_identifier(
         cleaned = html.unescape(match.group(1)).strip()
     cleaned = cleaned.removeprefix("@").strip()
     if not cleaned:
-        raise ValueError(
-            "Each identifier must be an Entra AAD object ID, UPN/email, or Microsoft alias."
-        )
+        raise ValueError(_INVALID_MICROSOFT_IDENTIFIER_ERROR)
 
     try:
         return "aad_id", str(UUID(cleaned))
@@ -50,16 +51,12 @@ def normalize_microsoft_identifier(
     if "@" in cleaned:
         if len(cleaned) <= 254 and ".." not in cleaned and _UPN_RE.fullmatch(cleaned):
             return "upn", cleaned.lower()
-        raise ValueError(
-            "Each identifier must be an Entra AAD object ID, UPN/email, or Microsoft alias."
-        )
+        raise ValueError(_INVALID_MICROSOFT_IDENTIFIER_ERROR)
 
     if ".." not in cleaned and _ALIAS_RE.fullmatch(cleaned):
         return "alias", cleaned.lower()
 
-    raise ValueError(
-        "Each identifier must be an Entra AAD object ID, UPN/email, or Microsoft alias."
-    )
+    raise ValueError(_INVALID_MICROSOFT_IDENTIFIER_ERROR)
 
 
 GitHubUsername = Annotated[str, AfterValidator(normalize_github_username)]

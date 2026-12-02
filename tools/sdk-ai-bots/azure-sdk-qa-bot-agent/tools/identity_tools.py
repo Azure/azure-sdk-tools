@@ -32,6 +32,13 @@ _PORTAL_TIMEOUT_SECONDS = 8
 _LINKS_BASE_URL = "https://repos.opensource.microsoft.com/api/people/links"
 _LINKS_URL = f"{_LINKS_BASE_URL}/github"
 _AAD_LINKS_URL = f"{_LINKS_BASE_URL}/aad"
+_PORTAL_AUTH_ERROR = "Unable to authenticate to the Microsoft Open Source portal."
+_PORTAL_UNREACHABLE_ERROR = (
+    "Microsoft account lookup failed because the portal could not be reached."
+)
+_PORTAL_INVALID_MAPPING_ERROR = (
+    "The portal returned an invalid Microsoft account mapping."
+)
 
 
 def _portal_headers(token: str) -> dict[str, str]:
@@ -66,7 +73,7 @@ class IdentityTools:
         except ClientAuthenticationError:
             logger.warning("Microsoft account lookup could not acquire a portal token")
             return ResolveGitHubUsersResult(errors={
-                login: "Unable to authenticate to the Microsoft Open Source portal."
+                login: _PORTAL_AUTH_ERROR
                 for login in logins
             })
 
@@ -107,7 +114,7 @@ class IdentityTools:
         except ClientAuthenticationError:
             logger.warning("Microsoft account lookup could not acquire a portal token")
             return ResolveMicrosoftUsersResult(errors={
-                value: "Unable to authenticate to the Microsoft Open Source portal."
+                value: _PORTAL_AUTH_ERROR
                 for _, value in normalized
             })
 
@@ -169,9 +176,9 @@ class IdentityTools:
         except httpx.HTTPStatusError as exc:
             error = _http_status_error_message(exc)
         except httpx.RequestError:
-            error = "Microsoft account lookup failed because the portal could not be reached."
+            error = _PORTAL_UNREACHABLE_ERROR
         except ValueError:
-            error = "The portal returned an invalid Microsoft account mapping."
+            error = _PORTAL_INVALID_MAPPING_ERROR
 
         logger.warning("%s", error)
         return error
@@ -286,9 +293,9 @@ class IdentityTools:
         except httpx.HTTPStatusError as exc:
             error = _http_status_error_message(exc)
         except httpx.RequestError:
-            error = "Microsoft account lookup failed because the portal could not be reached."
+            error = _PORTAL_UNREACHABLE_ERROR
         except ValueError:
-            error = "The portal returned an invalid Microsoft account mapping."
+            error = _PORTAL_INVALID_MAPPING_ERROR
 
         logger.warning("%s", error)
         return error

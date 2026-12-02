@@ -127,7 +127,10 @@ but are not scored by an evaluator.
 
 | Pipeline | Purpose |
 |---|---|
-| `evaluation.yml` | Manual core/full evaluation for selected scenarios. |
+| `evaluation.yml` | Monday and Thursday 08:00 UTC+08:00 (00:00 UTC) on `main`, plus manual core/full evaluation for selected scenarios. |
+
+Scheduled runs use the default core scope and all default scenarios, even when
+there have been no code changes.
 
 The evaluation pipeline uses the running pipeline's branch name via `EVAL_AGENT_BRANCH`.
 Branch deployments must already exist: targeting a branch does not build/deploy it.

@@ -104,4 +104,4 @@ Custom agents are markdown-defined agents that GitHub Copilot can invoke in VS C
 
 ## Related Documentation
 
-- [Skills](skills-guidelines.md) - Procedural instructions for GitHub Copilot
+- [Skills](https://github.com/Azure/azure-sdk-tools/blob/main/tools/azsdk-cli/docs/skills-guidelines.md) - Procedural instructions for GitHub Copilot

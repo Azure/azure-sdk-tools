@@ -227,6 +227,56 @@ namespace Azure.Sdk.Tools.GitHubEventProcessor.Tests.Static
             }
         }
 
+        /// <summary>
+        /// ResetApprovalsForUntrustedChanges must make its trust decision on the actor who pushed the
+        /// synchronize event (sender), not on the PR author. The payload used here has
+        /// pull_request.user.login = FakeUser1 and sender.login = FakeUser2.
+        /// </summary>
+        /// <param name="authorHasPermission">Whether the PR author (FakeUser1) has write/admin permission</param>
+        /// <param name="senderHasPermission">Whether the pusher (FakeUser2) has write/admin permission</param>
+        /// <param name="expectReset">Whether approvals are expected to be dismissed</param>
+        [Category("static")]
+        [TestCase(true, false, true)]
+        [TestCase(false, true, false)]
+        [TestCase(true, true, false)]
+        [TestCase(false, false, true)]
+        public async Task TestResetApprovalsForUntrustedChangesUsesSender(bool authorHasPermission, bool senderHasPermission, bool expectReset)
+        {
+            const int approvedReviews = 2;
+            string rule = RulesConstants.ResetApprovalsForUntrustedChanges;
+            var mockGitHubEventClient = new MockGitHubEventClient(OrgConstants.ProductHeaderName);
+            mockGitHubEventClient.RulesConfiguration.Rules[rule] = RuleState.On;
+            var rawJson = TestHelpers.GetTestEventPayload("Tests.JsonEventPayloads/ResetApprovalsForUntrustedChanges_pr_synchronize_sender_not_author.json");
+            var pullRequestProcessing = CreatePullRequestProcessingInstance();
+            var prEventPayload = pullRequestProcessing.DeserializePullRequest(rawJson, SimpleJsonSerializer);
+
+            Assert.That(prEventPayload.Sender.Login, Is.Not.EqualTo(prEventPayload.PullRequest.User.Login), "Test payload must have a sender that differs from the PR author.");
+
+            mockGitHubEventClient.UsersWithPermissions = new HashSet<string>();
+            if (authorHasPermission)
+            {
+                mockGitHubEventClient.UsersWithPermissions.Add(prEventPayload.PullRequest.User.Login);
+            }
+            if (senderHasPermission)
+            {
+                mockGitHubEventClient.UsersWithPermissions.Add(prEventPayload.Sender.Login);
+            }
+            mockGitHubEventClient.CreateFakeReviewsForPullRequest(approvedReviews, 0);
+            await pullRequestProcessing.ResetApprovalsForUntrustedChanges(mockGitHubEventClient, prEventPayload);
+
+            var totalUpdates = await mockGitHubEventClient.ProcessPendingUpdates(prEventPayload.Repository.Id, prEventPayload.PullRequest.Number);
+            int numDismissedReviews = mockGitHubEventClient.GetReviewDismissals().Count;
+            if (expectReset)
+            {
+                Assert.That(numDismissedReviews, Is.EqualTo(approvedReviews), $"Approvals should have been dismissed because the sender is untrusted, but {numDismissedReviews} were dismissed.");
+                Assert.That(totalUpdates, Is.EqualTo(1 + approvedReviews), $"Expected 1 comment + {approvedReviews} dismissals but got {totalUpdates} updates.");
+            }
+            else
+            {
+                Assert.That(totalUpdates, Is.EqualTo(0), $"The sender is trusted, so no approvals should have been dismissed, but {totalUpdates} updates were produced.");
+            }
+        }
+
         private static PullRequestProcessing CreatePullRequestProcessingInstance()
         {
             var loggerFactory = LoggerFactory.Create(builder => builder.AddConsole());

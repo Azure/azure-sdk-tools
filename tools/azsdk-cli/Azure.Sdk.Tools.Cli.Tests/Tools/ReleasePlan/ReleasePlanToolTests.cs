@@ -203,6 +203,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 isTestReleasePlan: true);
 
             Assert.That(response.ResponseError, Does.Contain("Failed to get SDK packages from TypeSpec metadata"));
+            Assert.That(response.ResponseError, Does.Contain("pnpm ci").And.Contain("specs repository root"));
+            Assert.That(response.NextSteps, Has.Some.Contains("pnpm ci"));
             service.Verify(s => s.CreateReleasePlanWorkItemAsync(It.IsAny<ReleasePlanWorkItem>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 

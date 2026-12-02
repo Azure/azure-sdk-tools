@@ -1344,11 +1344,11 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 // A failed emitter run returns a project with no packages instead of null, so check for packages too.
                 if ((typeSpecMetadata == null || typeSpecMetadata.Packages.Count == 0) && parsedApiReleaseType != ApiReleaseType.PrivatePreview && !typeSpecHelper.IsUrl(typeSpecProjectPath))
                 {
-                    var error = $"Failed to get SDK packages from TypeSpec metadata for project path '{typeSpecProjectPath}'. No release plan was created. Ensure the TypeSpec project is valid, contains a tspconfig.yaml and that '@azure-tools/typespec-metadata' is installed, then compile using tsp compile.";
+                    var error = $"Failed to get SDK packages from TypeSpec metadata for project path '{typeSpecProjectPath}'. No release plan was created. Run `pnpm ci` from the specs repository root to install the configured dependencies, including '@azure-tools/typespec-metadata'. Ensure the TypeSpec project is valid and contains a tspconfig.yaml, then compile using tsp compile.";
                     return new ReleasePlanResponse
                     {
                         ResponseError = error,
-                        NextSteps = ["Ensure the TypeSpec project is valid, contains a tspconfig.yaml, '@azure-tools/typespec-metadata' is installed, and compile using tsp compile."],
+                        NextSteps = ["Run `pnpm ci` from the specs repository root, then ensure the TypeSpec project is valid, contains a tspconfig.yaml, and compiles using tsp compile."],
                         TypeSpecProject = typeSpecProjectPath,
                     };
                 }

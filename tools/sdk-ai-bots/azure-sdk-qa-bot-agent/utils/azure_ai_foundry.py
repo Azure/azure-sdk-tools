@@ -5,8 +5,10 @@ the process.
 """
 
 import logging
+from pathlib import Path
 import re
 
+import yaml
 from agent_framework.foundry import FoundryChatClient
 from azure.ai.projects.aio import AIProjectClient
 from azure.core.exceptions import ResourceNotFoundError
@@ -46,6 +48,66 @@ def create_openai_client(
     """Create a hosted-agent OpenAI client from an explicit config scope."""
     agent_name = settings("AI_FOUNDRY_AGENT_NAME", "azure-sdk-chat-agent")
     return project_client.get_openai_client(agent_name=agent_name)
+
+
+_WEB_SEARCH_DOMAINS_PATH = (
+    Path(__file__).resolve().parents[1] / "config" / "web-search-domains.yaml"
+)
+_MAX_WEB_SEARCH_DOMAINS = 100
+_DOMAIN_PATTERN = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+
+
+def get_web_search_allowed_domains() -> list[str]:
+    """Return validated, normalized allowed domains from ``config/web-search-domains.yaml``.
+
+    Fails closed if the allowlist file is missing, ``allowed_domains`` is empty,
+    any entry is not a valid bare hostname, or the count exceeds Foundry's 100-domain cap.
+    """
+    if not _WEB_SEARCH_DOMAINS_PATH.exists():
+        raise FileNotFoundError(
+            f"Web search allowlist config not found: {_WEB_SEARCH_DOMAINS_PATH}"
+        )
+    data = yaml.safe_load(_WEB_SEARCH_DOMAINS_PATH.read_text(encoding="utf-8")) or {}
+    allowed_domains = data.get("allowed_domains") if isinstance(data, dict) else None
+    if not isinstance(allowed_domains, list) or not allowed_domains:
+        raise ValueError(
+            f"Web search allowlist must define a non-empty 'allowed_domains' list: {_WEB_SEARCH_DOMAINS_PATH}"
+        )
+
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for entry in allowed_domains:
+        if not isinstance(entry, str):
+            raise ValueError(
+                f"Web search allowlist entry must be a string, got {type(entry).__name__}: {entry!r}"
+            )
+        domain = entry.strip().lower()
+        if not domain or not _DOMAIN_PATTERN.match(domain):
+            raise ValueError(
+                f"Invalid web search allowlist domain (expected bare hostname without scheme, path, or wildcard): {entry!r}"
+            )
+        if domain not in seen:
+            seen.add(domain)
+            normalized.append(domain)
+
+    if len(normalized) > _MAX_WEB_SEARCH_DOMAINS:
+        raise ValueError(
+            f"Web search allowlist exceeds Foundry's {_MAX_WEB_SEARCH_DOMAINS}-domain limit ({len(normalized)} configured)"
+        )
+
+    return normalized
+
+
+def create_web_search_tool(agent_client: FoundryChatClient):
+    """Create the Foundry hosted web_search tool with configured domain filters."""
+    allowed_domains = get_web_search_allowed_domains()
+    logger.info("Configuring web_search with %d allowed domains", len(allowed_domains))
+    return agent_client.get_web_search_tool(
+        search_context_size="medium",
+        allowed_domains=allowed_domains,
+    )
 
 
 def get_agent_client() -> FoundryChatClient:

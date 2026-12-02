@@ -4,14 +4,20 @@
 
 ### Features Added
 
+- `release-plan link-sdk-pr` and `azsdk_link_sdk_pull_request_to_release_plan` now add `auto-release` to eligible open, non-draft public Azure SDK PRs targeting `main` for management-only release plans, including manually generated PRs. Data-plane, test, Private Preview, and inactive plans are excluded. Existing labels are preserved, repeated linking is safe, and labeling failures report that linking succeeded but labeling needs a retry. CI and review requirements still apply before merge.
 - After the emailer accepts an overdue release-plan reminder, the CLI records the UTC send time in the release plan's `Custom.OverdueLastNotifiedDate` field. If the email is accepted but the date cannot be saved, the error is reported separately and the email is not resent. Each recorded reminder counts as plan activity for abandonment cleanup.
 
 ### Breaking Changes
 
 ### Bugs Fixed
 
+- Service API readiness checks ignore shared service-level build and CI files during package discovery. Unresolved package metadata remains Inconclusive without being reported as mixed API planes.
+- Explicit release-plan recording now returns an error when the validation environment is not configured.
+- Release-plan readiness checks no longer reuse cached `Error` observations, so transient ARM errors are checked again on the next run.
+- Service API readiness records PR-scoped evidence when the plan's API version or spec commit differs, and reports skipped recording without changing the readiness result.
 - Overdue release-plan logs now show plan IDs, cleanup and email outcomes, skip reasons, and summary counts. Successfully sent generic reminders no longer fail the command because of an assessment warning; cleanup and actual reminder-send failures remain errors.
 - `api-review create`, `package get-approval-status`, and `package mark-released` now accept the same language aliases and normalize them for API Review Hub and APIView. Both `js` and `javascript` are sent to API Review Hub as `javascript`, to APIView as `JavaScript`, and default to `azure-sdk-for-js` when creating a review.
+- Customize the `azsdk_typespec_retrieve_knowledge` response content specifically for telemetry to ensure it stays within the Application Insights custom-property size limit.
 
 ### Other Changes
 
@@ -19,6 +25,7 @@
 
 ### Features Added
 
+- SDK breaking-change classification now reports `suppressionStatus` as `none`, `partiallySuppressed`, or `suppressed` by matching each entry's original breaking changes against the language and package entries in the TypeSpec project's `sdk-suppressions.yaml`.
 - Automatic overdue release-plan cleanup now skips recently updated plans and SDK PRs with recent commits, submitted reviews, or human comments. The inactivity window defaults to 30 days and can be set with `--inactivity-days`. Routine bot comments and CI checks do not reset it. Missing or unreadable activity prevents abandonment and reports an error. Overdue reminders describe abandonment as conditional on those activity checks.
 
 ## 0.6.57 (2026-11-06)
@@ -31,7 +38,19 @@
 
 ### Features Added
 
+- Added CLI `pkg validate-service-api-readiness` and read-only MCP tool
+  `azsdk_validate_service_api_readiness` for SDK PRs or local packages. Check every
+  required provider/API-version pair against ARM metadata; any provider resource
+  advertising the exact version can pass, independently of spec resource types.
+  Reuse the same PackageInfo objects through metadata discovery, cache evaluation,
+  and ARM fallback. Explicit provider metadata skips Swagger inspection; scalar
+  metadata resolves all pinned providers without hiding unresolved requirements.
+  Keep v1 outcomes Passed, Not detected, Inconclusive, and Error with source and
+  matched-type/region evidence. Optional release-plan reuse preserves original
+  timestamps; only CLI `--record-release-plan` permits revision-checked writes to
+  the status/time and HTML details fields. This is not deployment or release approval.
 - `eng package-info` supports `--package-path` to inspect one local SDK package and return its information directly, or export it with `--out-dir`. Existing bulk export remains supported.
+	Optional `--include-resource-types` enriches that same `PackageInfo` from pinned project specifications using GitHub access only, without an ARM readiness check. Default inspection and bulk export retain local metadata-only behavior.
 - Package discovery now populates `PackageInfo.ApiVersions` from generated metadata for Java, JavaScript, Python, Go, and .NET. Output entries preserve `Namespace` and `Version` from the `apiVersions` map, falling back to an unnamed `apiVersion` when the map is absent or empty. Namespace/version pairs are deduplicated and sorted, with version strings trimmed. Missing metadata leaves the array empty; malformed or unreadable metadata logs a warning without failing package discovery.
 - After manual abandonment is saved, linked open unmerged SDK PRs are closed regardless of author, then receive a plan-specific notice. Already abandoned plans can finish cleanup of open PRs without rewriting ADO state. Cleanup failures return success with warnings and manual follow-up guidance. A failed notice may leave the PR closed; rerunning does not repair missing notices on closed PRs. Closed and merged PRs are never changed.
 
@@ -44,6 +63,10 @@
 - Manual release-plan abandonment now protects finished and partially completed releases using recorded SDK releases and live linked SDK PR merge states, rejects unverifiable or concurrently changed plans, and guards the state update with the existing work-item revision check. Already abandoned plans keep their ADO state; teams must request language-exclusion exceptions for unreleased languages and contact SDK Release Support channel on Teams instead of abandoning a partially completed release.
 - Simplified release-plan lookup and linked SDK PR validation for manual abandonment: only the expected public Azure SDK repository is accepted, and partial-release guidance identifies the SDK Release Support channel on Teams.
 - Corrected development-guide links and Coding Agent settings instructions to use valid absolute, locale-neutral URLs instead of relative or placeholder links.
+
+### Other Changes
+
+- Added release-plan lifecycle evals covering API review, SDK generation, pending SDK releases, and completed releases with consistent mock fixtures. Plan-status guidance keeps next-step questions read-only, and evals use the current serialized plan fields.
 
 ## 0.6.55 (2026-10-22)
 

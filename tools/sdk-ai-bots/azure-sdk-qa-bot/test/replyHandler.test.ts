@@ -178,9 +178,41 @@ describe('ReplyHandler', () => {
 
       const result = (replyHandler as any).generateAnswer(successResponse);
 
-      expect(result.answer).toContain('This is a test answer');
-      expect(result.answer).toContain('**References**');
-      expect(result.answer).toContain('[Test Reference | Test Source](https://example.com/test)');
+      expect(result.answer).toBe(
+        'This is a test answer\n\n<br>\n\n**References**\n- [Test Reference | Test Source](https://example.com/test)\n'
+      );
+      expect(result.isError).toBe(false);
+    });
+
+    it('should sanitize nested markdown links and brackets in reference titles', () => {
+      const successResponse: CompletionResponsePayload = {
+        id: 'test-id',
+        answer: 'Answer with complex reference titles',
+        has_result: true,
+        references: [
+          {
+            title: 'What is APIView? | API approvals | [Approve first release](#tab/firstrelease)',
+            source: 'azure-sdk-docs-eng',
+            link: 'https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview',
+            content: 'Test content',
+          },
+          {
+            title: '[Teams Chatbot] References with nested Markdown links',
+            source: '',
+            link: 'https://github.com/Azure/azure-sdk-pr/issues/3364',
+            content: '',
+          },
+        ],
+      };
+
+      const result = (replyHandler as any).generateAnswer(successResponse);
+
+      expect(result.answer).toContain(
+        '- [What is APIView? | API approvals | Approve first release | Azure-sdk-docs-eng](https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview)'
+      );
+      expect(result.answer).toContain(
+        '- [\\[Teams Chatbot\\] References with nested Markdown links](https://github.com/Azure/azure-sdk-pr/issues/3364)'
+      );
       expect(result.isError).toBe(false);
     });
 

@@ -53,7 +53,9 @@ from utils.azure_ai_foundry import (
     get_agent_client,
     get_project_client,
 )
+from middleware.tool_input_sanitization import ToolInputSanitizationMiddleware
 from utils.azure_storage import create_blob_service_client
+from utils.content_sanitization import install_log_sanitization
 from utils.tool_security import ToolOutputSecurityMiddleware
 
 logger = logging.getLogger(__name__)
@@ -187,7 +189,10 @@ async def main() -> None:
         instructions=instructions,
         tools=tools,
         context_providers=context_providers,
-        middleware=[ToolOutputSecurityMiddleware()],
+        middleware=[
+            ToolOutputSecurityMiddleware(),
+            ToolInputSanitizationMiddleware(),
+        ],
         default_options={
             "reasoning": {"effort": reasoning_effort},
             "max_tool_calls": MAX_TOOL_CALLS_PER_TURN,
@@ -196,7 +201,6 @@ async def main() -> None:
     )
 
     server = ResponsesHostServer(agent)
-
     await server.run_async()
 
 
@@ -214,6 +218,7 @@ if __name__ == "__main__":
         "uvicorn",
     ]:
         logging.getLogger(noisy_logger).setLevel(logging.WARNING)
+    install_log_sanitization()
 
     # Re-use the project_client init pattern so cold-start failures surface
     # before the server starts accepting traffic.

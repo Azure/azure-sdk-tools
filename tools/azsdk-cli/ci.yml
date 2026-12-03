@@ -19,6 +19,8 @@ pr:
 variables:
   - name: ToolDir
     value: tools/azsdk-cli/Azure.Sdk.Tools.Cli
+  - name: copilotCliVersion
+    value: '1.0.114'
 
 extends:
   template: /eng/pipelines/templates/stages/archetype-sdk-tool-dotnet.yml
@@ -49,7 +51,7 @@ extends:
         inputs:
           pwsh: true
           filePath: tools/azsdk-cli/install-copilot-cli.ps1
-          arguments: -Version '1.0.114'
+          arguments: -Version '$(copilotCliVersion)'
         env:
           NPM_CONFIG_USERCONFIG: $(resolvedNpmrcPath)
     StandaloneExeMatrix:

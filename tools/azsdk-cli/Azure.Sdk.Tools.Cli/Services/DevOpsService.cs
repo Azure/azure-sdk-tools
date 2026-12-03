@@ -151,8 +151,7 @@ namespace Azure.Sdk.Tools.Cli.Services
         public Task<ReleasePlanWorkItem?> ResolveReleasePlanByIdAsync(int id, CancellationToken ct);
         public Task<List<ReleasePlanWorkItem>> GetReleasePlansForPackageAsync(string packageName, string language, bool isTestReleasePlan = false, CancellationToken ct = default);
         public Task<List<ReleasePlanWorkItem>> GetReleasePlansForPackageAsync(string packageName, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct);
-        public Task<List<ReleasePlanWorkItem>> GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan = false, CancellationToken ct = default);
-        public Task<List<ReleasePlanWorkItem>> GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct);
+        public Task<List<ReleasePlanWorkItem>> GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan = false, bool isProvisioning = false, CancellationToken ct);
         public Task<(ReleasePlanWorkItem Plan, ApiSpecWorkItem Specification, List<WorkItemUpdate> PlanUpdates, List<WorkItemUpdate> SpecificationUpdates)?> GetReleasePlanReadinessAsync(string sdkPullRequest, string language, CancellationToken ct = default);
         public Task<List<ReleasePlanWorkItem>> GetReleasePlansByProductAndLifecycleAsync(string productTreeId, string releasePlanType, bool isTestReleasePlan = false, CancellationToken ct = default);
         public Task<WorkItem> CreateReleasePlanWorkItemAsync(ReleasePlanWorkItem releasePlan, CancellationToken ct);
@@ -444,18 +443,13 @@ namespace Azure.Sdk.Tools.Cli.Services
             }
         }
 
-        public Task<List<ReleasePlanWorkItem>> GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan = false, CancellationToken ct = default) =>
-            GetReleasePlansBySdkPullRequestAsync(sdkPullRequest, language, isTestReleasePlan, false, ct);
-
-        public async Task<List<ReleasePlanWorkItem>> GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct)
+        public async Task<List<ReleasePlanWorkItem>> GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan = false, bool isProvisioning = false, CancellationToken ct)
         {
-            var normalizedUrl = NormalizeSdkPullRequestUrl(sdkPullRequest, language);
-            var languageId = GetSdkFieldId(SdkLanguageHelpers.GetSdkLanguage(language).ToWorkItemString(), isProvisioning);
-            var query = $"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '{Constants.AZURE_SDK_DEVOPS_RELEASE_PROJECT}'";
-            query += " AND [System.WorkItemType] = 'Release Plan' AND [System.State] = 'In Progress'";
-            query += $" AND [Custom.SDKPullRequestFor{languageId}] = '{normalizedUrl}'";
-            query += $" AND [System.Tags] {(isTestReleasePlan ? "CONTAINS" : "NOT CONTAINS")} '{RELEASE_PLANNER_APP_TEST}'";
-            var workItems = await FetchWorkItemsAsync(query, ct);
+            if (IsAgentTesting)
+            {
+                isTestReleasePlan = true;
+            }
+            var workItems = await FindReleasePlansBySdkPullRequestAsync(sdkPullRequest, language, isTestReleasePlan, isProvisioning, ct);
             var plans = new List<ReleasePlanWorkItem>();
             foreach (var workItem in workItems)
             {
@@ -465,9 +459,9 @@ namespace Azure.Sdk.Tools.Cli.Services
         }
 
         public async Task<(ReleasePlanWorkItem Plan, ApiSpecWorkItem Specification, List<WorkItemUpdate> PlanUpdates, List<WorkItemUpdate> SpecificationUpdates)?> GetReleasePlanReadinessAsync(
-            string sdkPullRequest, string language, CancellationToken ct = default)
+            string sdkPullRequest, string language, bool isProvisioning = false, CancellationToken ct = default)
         {
-            var plans = await FindReleasePlansBySdkPullRequestAsync(sdkPullRequest, language, IsAgentTesting, ct);
+            var plans = await FindReleasePlansBySdkPullRequestAsync(sdkPullRequest, language, IsAgentTesting, isProvisioning, ct);
             if (plans.Count != 1)
             {
                 return null;
@@ -485,10 +479,10 @@ namespace Azure.Sdk.Tools.Cli.Services
             return (mappedPlan, mappedSpecification, planUpdates, specificationUpdates);
         }
 
-        private async Task<List<WorkItem>> FindReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan, CancellationToken ct)
-        {
+        private async Task<List<WorkItem>> FindReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan, bool isProvisioning = false, CancellationToken ct = default)
+        { 
             var normalizedUrl = NormalizeSdkPullRequestUrl(sdkPullRequest, language);
-            var languageId = MapLanguageToId(SdkLanguageHelpers.GetSdkLanguage(language).ToWorkItemString());
+            var languageId = GetSdkFieldId(SdkLanguageHelpers.GetSdkLanguage(language).ToWorkItemString(), isProvisioning);
             var query = $"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '{Constants.AZURE_SDK_DEVOPS_RELEASE_PROJECT}'";
             query += " AND [System.WorkItemType] = 'Release Plan' AND [System.State] = 'In Progress'";
             query += $" AND [Custom.SDKPullRequestFor{languageId}] = '{normalizedUrl}'";

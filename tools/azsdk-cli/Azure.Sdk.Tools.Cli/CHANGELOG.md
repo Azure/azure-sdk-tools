@@ -1,10 +1,14 @@
 # Release History
 
-## 0.6.60 (2026-12-03)
+## 0.6.60 (Unreleased)
 
 ### Features Added
 
-- Management-plane release plans support optional .NET and JavaScript provisioning SDK packages alongside normal packages. TypeSpec metadata preserves all emitter entries and identifies provisioning packages by emitter name. SDK generation, SDK PR retrieval/linking, and release-status updates accept an optional provisioning selector; normal SDK behavior remains the default. Linked provisioning SDK PRs require release before the plan finishes, while unlinked provisioning packages do not block completion. Publishing pipelines and shared release callbacks are not changed.
+### Breaking Changes
+
+### Bugs Fixed
+
+### Other Changes
 
 ## 0.6.59 (2026-12-02)
 

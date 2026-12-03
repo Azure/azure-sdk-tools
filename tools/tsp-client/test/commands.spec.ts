@@ -9,8 +9,7 @@ import {
   generateConfigFilesCommand,
   parseNpmArgs,
 } from "../src/commands.js";
-import { afterAll, afterEach, beforeAll, describe, it, expect } from "vitest";
-import { assert } from "chai";
+import { afterAll, afterEach, assert, beforeAll, describe, it, expect } from "vitest";
 import { getRepoRoot } from "../src/git.js";
 import { cwd } from "node:process";
 import { joinPaths } from "@typespec/compiler";

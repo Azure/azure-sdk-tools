@@ -311,6 +311,46 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var schema = ModelContextProtocol.Server.McpServerTool.Create(method, _ => releasePlanTool).ProtocolTool.InputSchema;
             Assert.That(schema.GetProperty("properties").GetProperty("isProvisioning").GetProperty("type").GetString(), Is.EqualTo("boolean"));
             Assert.That(schema.GetProperty("required").EnumerateArray().Any(property => property.GetString() == "isProvisioning"), Is.False);
+        [TestCase("GA")]
+        [TestCase("Public Preview")]
+        public async Task CreateReleasePlan_WhenEmitterReturnsNoPackages_FailsBeforeCreatingWorkItems(string apiReleaseType)
+        {
+            // A failed emitter run returns a project with no packages instead of null.
+            var emitterFailedProject = TypeSpecProject.ParseTypeSpecConfig("TypeSpecTestData/specification/testcontoso/Contoso.Management");
+            var typeSpecHelperMock = Mock.Get(typeSpecHelper);
+            typeSpecHelperMock.Setup(x => x.ParseTypeSpecProjectAsync(It.IsAny<string>(), It.IsAny<INpxHelper>(), It.IsAny<ILogger>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(emitterFailedProject);
+            var service = new Mock<IDevOpsService>();
+            var tool = new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
+
+            var response = await tool.CreateReleasePlan(null,
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "July 2025", apiReleaseType,
+                specPullRequestUrl: "https://github.com/Azure/azure-rest-api-specs/pull/35446",
+                isTestReleasePlan: true);
+
+            Assert.That(response.ResponseError, Does.Contain("Failed to get SDK packages from TypeSpec metadata"));
+            Assert.That(response.ResponseError, Does.Contain("pnpm ci").And.Contain("specs repository root"));
+            Assert.That(response.NextSteps, Has.Some.Contains("pnpm ci"));
+            service.Verify(s => s.CreateReleasePlanWorkItemAsync(It.IsAny<ReleasePlanWorkItem>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task CreateReleasePlan_PrivatePreviewWithoutEmitterPackages_StillCreatesPlan()
+        {
+            // Private Preview specs are not ready for package generation and may have no emitter config.
+            var noEmitterConfigProject = TypeSpecProject.ParseTypeSpecConfig("TypeSpecTestData/specification/testcontoso/Contoso.Management");
+            Mock.Get(typeSpecHelper).Setup(x => x.ParseTypeSpecProjectAsync(It.IsAny<string>(), It.IsAny<INpxHelper>(), It.IsAny<ILogger>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(noEmitterConfigProject);
+
+            var response = await releasePlanTool.CreateReleasePlan(null,
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "July 2025", "Private Preview",
+                specPullRequestUrl: "https://github.com/Azure/azure-rest-api-specs-pr/pull/35446",
+                isTestReleasePlan: true);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(response.ReleasePlanDetails, Is.Not.Null);
         }
 
         [TestCase("0123456789abcdef0123456789abcdef01234567")]

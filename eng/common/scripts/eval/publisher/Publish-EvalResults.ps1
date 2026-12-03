@@ -5,8 +5,7 @@ param(
     [Parameter(Mandatory)] [ValidatePattern('^[a-z0-9]{3,24}$')] [string] $StorageAccountName,
     [Parameter(Mandatory)] [string] $BundlePath,
     [string] $DashboardRefreshUrl = '',
-    [string] $DashboardResource = '',
-    [switch] $AzurePipelines
+    [string] $DashboardResource = ''
 )
 
 Set-StrictMode -Version 4
@@ -156,11 +155,9 @@ try {
         throw "Evaluation publication failed: $operation ($failureCode). $detail No raw Azure response was logged."
     }
 } finally {
-    if ($AzurePipelines) {
-        $archiveStatus = if ($stored) { 'stored' } else { 'failed' }
-        $importStatus = if (!$stored) { 'not_attempted' } elseif ($notificationSucceeded) { 'confirmed' }
-            elseif (!$notificationValid) { 'not_configured' } else { 'failed' }
-        Write-Host "##vso[task.setvariable variable=EvalArchiveStatus]$archiveStatus"
-        Write-Host "##vso[task.setvariable variable=EvalImportStatus]$importStatus"
-    }
+    $archiveStatus = if ($stored) { 'stored' } else { 'failed' }
+    $importStatus = if (!$stored) { 'not_attempted' } elseif ($notificationSucceeded) { 'confirmed' }
+        elseif (!$notificationValid) { 'not_configured' } else { 'failed' }
+    Write-Host "##vso[task.setvariable variable=EvalArchiveStatus]$archiveStatus"
+    Write-Host "##vso[task.setvariable variable=EvalImportStatus]$importStatus"
 }

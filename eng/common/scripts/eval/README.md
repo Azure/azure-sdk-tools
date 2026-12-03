@@ -117,12 +117,12 @@ the pending headline and unnecessary rerun instructions are omitted.
 Missing publisher output also leaves dashboard import **not confirmed**, not **not attempted**.
 Only a known publication skip or an explicit upload failure establishes that no import was attempted.
 
-With `-AzurePipelines`, the publisher emits fixed outcome variables for this final report.
+The publisher emits fixed outcome variables for the final delivery report.
 It does not read pipeline policy or write a local receipt. The report reuses the saved
 summary JSON, needs no token or network, and is retained with the existing Summary artifact.
 
-- Non-publishing runs show **Artifacts only**, result completeness and the retained ADO
-  artifacts, without skipped upload/import rows or a dashboard link.
+- The final delivery report runs only when dashboard publication is requested. Ineligible
+  publishing runs show **Artifacts only** and the retained ADO artifacts.
 - Successful uploads show **Available in dashboard** only after confirmed import;
   otherwise they retain the concise upload/import sentence and reported refresh outcome.
   Both keep the **Retained artifacts** download link.

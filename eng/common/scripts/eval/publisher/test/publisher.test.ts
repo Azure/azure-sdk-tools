@@ -417,7 +417,7 @@ test("pipeline separates token-bearing attempt verification from rendering and u
     assert.doesNotMatch(await readFile(resolve(import.meta.dirname, "../Publish-EvalResults.ps1"), "utf8"), /TF_BUILD|SYSTEM_|BUILD_|System\.DefinitionId/);
 });
 
-test("one checkbox gates trusted-run egress; owner configuration additionally gates runtime upload", async () => {
+test("one checkbox gates main-branch egress; owner configuration additionally gates runtime upload", async () => {
     const root = resolve(import.meta.dirname, "../../../..");
     const archetype = await readFile(join(root, "pipelines/templates/stages/archetype-eval.yml"), "utf8");
     const steps = await readFile(join(root, "pipelines/templates/steps/eval-publish-results.yml"), "utf8");
@@ -435,25 +435,25 @@ test("one checkbox gates trusted-run egress; owner configuration additionally ga
         ne: (a, b) => String(a ?? "").toLowerCase() !== String(b ?? "").toLowerCase(),
         oneOf: (value, ...items) => items.some(item => String(value ?? "").toLowerCase() === String(item).toLowerCase()),
     });
-    const base = { "System.CollectionUri": "https://dev.azure.com/azure-sdk/", "System.TeamProject": "internal", "Build.Repository.Name": "Azure/azure-sdk-tools",
+    const base = { "System.TeamProject": "internal", "Build.Repository.Name": "Azure/azure-sdk-tools",
         "Build.SourceBranch": "refs/heads/main", "Build.Reason": "Manual", "EvalSummaryComplete": "true", "EvalStorageAccountName": "evaltestsummary" };
     assert.equal(evaluate(networkGate, base), true); assert.equal(evaluate(runtime, base), true);
     assert.equal(evaluate(networkGate, base, false), false); assert.equal(evaluate(runtime, base, true, false), false);
     for (const account of [undefined, ""]) assert.equal(evaluate(runtime, { ...base, EvalStorageAccountName: account }), false);
     assert.equal(evaluate(runtime, { ...base, EvalSummaryComplete: "false" }), false);
-    for (const [key, value] of [["System.CollectionUri", "https://dev.azure.com/other/"], ["System.TeamProject", "public"],
-        ["Build.Repository.Name", "helen229/azure-sdk-tools"], ["Build.Repository.Name", "Azure/azure-rest-api-specs-pr"],
-        ["Build.Reason", "PullRequest"], ["Build.Reason", "ResourceTrigger"], ["Build.SourceBranch", "refs/pull/1/merge"]]) {
+    for (const [key, value] of [["System.TeamProject", "public"], ["Build.Repository.Name", "helen229/azure-sdk-tools"],
+        ["Build.Repository.Name", "Azure/azure-rest-api-specs-pr"], ["Build.Reason", "PullRequest"],
+        ["Build.Reason", "ResourceTrigger"], ["Build.SourceBranch", "refs/pull/1/merge"]]) {
         const variables = { ...base, [key]: value };
         assert.equal(evaluate(networkGate, variables), false); assert.equal(evaluate(runtime, variables), false);
     }
     for (const repository of ["Azure/azure-sdk-tools", "Azure/azure-rest-api-specs"]) {
-        for (const branch of ["refs/heads/main", "refs/heads/feature", "refs/tags/test"]) {
+        for (const branch of ["refs/heads/feature", "refs/tags/test"]) {
             const variables = { ...base, "Build.Repository.Name": repository, "Build.SourceBranch": branch };
-            assert.equal(evaluate(networkGate, variables), true); assert.equal(evaluate(runtime, variables), true);
+            assert.equal(evaluate(networkGate, variables), false); assert.equal(evaluate(runtime, variables), false);
         }
     }
-    for (const reason of ["IndividualCI", "BatchedCI", "Schedule"]) {
+    for (const reason of ["IndividualCI", "BatchedCI", "Schedule", "Manual"]) {
         assert.equal(evaluate(networkGate, { ...base, "Build.Reason": reason }), true);
         assert.equal(evaluate(runtime, { ...base, "Build.Reason": reason }), true);
         const variables = { ...base, "Build.Reason": reason, "Build.SourceBranch": "refs/heads/feature" };

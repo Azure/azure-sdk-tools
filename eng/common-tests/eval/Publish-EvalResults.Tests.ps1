@@ -82,13 +82,12 @@ Describe 'Azure CLI evaluation publication' -Tag 'UnitTest' {
         Mock Start-Sleep { }
     }
 
-    It 'emits explicit pipeline outcomes for <Case> only when requested' -ForEach @(
+    It 'emits explicit pipeline outcomes for <Case>' -ForEach @(
         @{ Case = 'confirmed import'; Archive = 'stored'; Import = 'confirmed'; UploadFails = $false; Status = 200; Configured = $true },
         @{ Case = 'failed refresh'; Archive = 'stored'; Import = 'failed'; UploadFails = $false; Status = 403; Configured = $true },
         @{ Case = 'missing refresh configuration'; Archive = 'stored'; Import = 'not_configured'; UploadFails = $false; Status = 200; Configured = $false },
         @{ Case = 'failed upload'; Archive = 'failed'; Import = 'not_attempted'; UploadFails = $true; Status = 200; Configured = $true }
     ) {
-        $f.arguments.AzurePipelines = $true
         $f.uploadFails = $UploadFails; $f.showFails = $UploadFails; $f.status = $Status
         if (!$Configured) { $f.arguments.DashboardRefreshUrl = '' }
         if ($UploadFails) { { & $script:publisher @script:publishArgs } | Should -Throw '*publication_failed*' }
@@ -116,7 +115,8 @@ Describe 'Azure CLI evaluation publication' -Tag 'UnitTest' {
         ($arguments | Where-Object { $_ -like 'storedat=*' }) | Should -Match 'Z$'
         $f.logs | Should -Contain "Result archive stored: $($f.name) (duplicate: False)."
         $f.logs | Should -Contain 'Dashboard refresh succeeded.'
-        ($f.logs -join ' ') | Should -Not -Match '##vso'
+        $f.logs | Should -Contain '##vso[task.setvariable variable=EvalArchiveStatus]stored'
+        $f.logs | Should -Contain '##vso[task.setvariable variable=EvalImportStatus]confirmed'
         Assert-MockCalled Invoke-WebRequest -Times 1 -Exactly
         (Get-FileHash $f.bundle).Hash.ToLowerInvariant() | Should -Be $f.hash
     }
@@ -167,7 +167,8 @@ Describe 'Azure CLI evaluation publication' -Tag 'UnitTest' {
         try { & $script:publisher @script:publishArgs } catch { $message = $_.Exception.Message }
         $message | Should -Match 'publication_failed'
         $message | Should -Not -Match 'PRIVATE_|SECRET_|Bearer'
-        $f.logs | Should -BeNullOrEmpty
+        $f.logs | Should -Contain '##vso[task.setvariable variable=EvalArchiveStatus]failed'
+        $f.logs | Should -Contain '##vso[task.setvariable variable=EvalImportStatus]not_attempted'
         Assert-MockCalled Invoke-WebRequest -Times 0 -Exactly
     }
 
@@ -500,20 +501,21 @@ setTimeout(()=>{server.closeAllConnections();server.close();},15000).unref();
 
 # These checks belong to Tools, not to the eng/common files copied into consumers.
 Describe 'Tools publisher CI integration' -Tag 'UnitTest' {
-    It 'always reports delivery after the grade gate while leaving publication policy in YAML' {
+    It 'reports delivery only when publication is requested and keeps eligibility in YAML' {
         $summary = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../common/pipelines/templates/jobs/eval-summarize.yml') -Raw
         $summary | Should -Match 'EvalArchiveStatus: not_started'
         $summary | Should -Match 'EvalImportStatus: not_attempted'
-        $summary | Should -Match '(?s)PublishTestResults@2.*--delivery --output-path.*eval-delivery\.md.*Report final evaluation result delivery.*condition: always\(\)'
-        foreach ($reason in @('disabled', 'ineligible_run')) {
-            $summary | Should -Match "EVAL_PUBLICATION_SKIP_REASON: $reason"
-        }
+        $summary | Should -Match '(?s)\$\{\{ if parameters\.publishDashboardResults \}\}:.*--delivery --output-path.*eval-delivery\.md.*Report final evaluation result delivery.*condition: always\(\)'
+        $summary | Should -Match 'EVAL_PUBLICATION_SKIP_REASON: ineligible_run'
+        $summary | Should -Not -Match 'EVAL_PUBLICATION_SKIP_REASON: disabled'
         $summary | Should -Not -Match 'EVAL_PUBLICATION_SKIP_REASON: feature_branch'
-        $summary | Should -Match "eq\(variables\['Build.Reason'\], 'Manual'\)"
+        $summary | Should -Match "eq\(variables\['Build.SourceBranch'\], 'refs/heads/main'\)"
+        $summary | Should -Not -Match 'System.CollectionUri'
         $summary | Should -Match 'EVAL_DASHBOARD_REFRESH_URL: \$\(EvalDashboardRefreshUrl\)'
         $summary | Should -Not -Match 'EVAL_.*TOKEN|azureSubscription:'
         $publish = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../common/pipelines/templates/steps/eval-publish-results.yml') -Raw
-        $publish | Should -Match '-AzurePipelines'
+        $publish | Should -Not -Match '-AzurePipelines'
+        $publish | Should -Not -Match "variables\['System\.CollectionUri'\]"
         $publish | Should -Match 'condition: and\(succeeded\(\), eq\(variables\[''EvalSummaryComplete''\], ''true''\)'
     }
 

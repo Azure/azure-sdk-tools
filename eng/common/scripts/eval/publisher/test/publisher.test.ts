@@ -421,11 +421,13 @@ test("one checkbox gates main-branch egress; owner configuration additionally ga
     const root = resolve(import.meta.dirname, "../../../..");
     const archetype = await readFile(join(root, "pipelines/templates/stages/archetype-eval.yml"), "utf8");
     const steps = await readFile(join(root, "pipelines/templates/steps/eval-publish-results.yml"), "utf8");
+    const summary = await readFile(join(root, "pipelines/templates/jobs/eval-summarize.yml"), "utf8");
     const gate = source => source.match(/\$\{\{ if (and\(parameters\.publishDashboardResults, .+\)) \}\}:/)?.[1];
     const networkGate = gate(archetype), uploadGate = gate(steps);
-    assert.ok(networkGate); assert.equal(networkGate, uploadGate);
+    assert.ok(networkGate); assert.equal(networkGate, uploadGate); assert.equal(networkGate, gate(summary));
     assert.doesNotMatch(networkGate, /System.DefinitionId|EvalStorageAccountName/);
     const runtime = steps.match(/      condition: (and\(.+\))/)?.[1]; assert.ok(runtime);
+    assert.doesNotMatch(runtime, /Build\.|System\.TeamProject/, "The task condition must not repeat the compile-time publication policy");
     const evaluate = (expression, variables, enabled = true, succeeds = true) => runInNewContext(expression.replace(/\bin\(/g, "oneOf("), {
         variables, parameters: { publishDashboardResults: enabled }, succeeded: () => succeeds,
         and: (...values) => values.every(Boolean), eq: (a, b) => String(a ?? "").toLowerCase() === String(b ?? "").toLowerCase(),
@@ -445,19 +447,18 @@ test("one checkbox gates main-branch egress; owner configuration additionally ga
         ["Build.Repository.Name", "Azure/azure-rest-api-specs-pr"], ["Build.Reason", "PullRequest"],
         ["Build.Reason", "ResourceTrigger"], ["Build.SourceBranch", "refs/pull/1/merge"]]) {
         const variables = { ...base, [key]: value };
-        assert.equal(evaluate(networkGate, variables), false); assert.equal(evaluate(runtime, variables), false);
+        assert.equal(evaluate(networkGate, variables), false);
     }
     for (const repository of ["Azure/azure-sdk-tools", "Azure/azure-rest-api-specs"]) {
         for (const branch of ["refs/heads/feature", "refs/tags/test"]) {
             const variables = { ...base, "Build.Repository.Name": repository, "Build.SourceBranch": branch };
-            assert.equal(evaluate(networkGate, variables), false); assert.equal(evaluate(runtime, variables), false);
+            assert.equal(evaluate(networkGate, variables), false);
         }
     }
     for (const reason of ["IndividualCI", "BatchedCI", "Schedule", "Manual"]) {
         assert.equal(evaluate(networkGate, { ...base, "Build.Reason": reason }), true);
-        assert.equal(evaluate(runtime, { ...base, "Build.Reason": reason }), true);
         const variables = { ...base, "Build.Reason": reason, "Build.SourceBranch": "refs/heads/feature" };
-        assert.equal(evaluate(networkGate, variables), false); assert.equal(evaluate(runtime, variables), false);
+        assert.equal(evaluate(networkGate, variables), false);
     }
     for (const id of ["8255", "9999"]) assert.equal(evaluate(networkGate, { ...base, "System.DefinitionId": id }), true, "Definition IDs are archive identity, not shared policy");
 });

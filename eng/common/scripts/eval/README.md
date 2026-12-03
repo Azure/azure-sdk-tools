@@ -121,8 +121,8 @@ The publisher emits fixed outcome variables for the final delivery report.
 It does not read pipeline policy or write a local receipt. The report reuses the saved
 summary JSON, needs no token or network, and is retained with the existing Summary artifact.
 
-- The final delivery report runs only when dashboard publication is requested. Ineligible
-  publishing runs show **Artifacts only** and the retained ADO artifacts.
+- The final delivery report runs only for runs eligible to publish to the dashboard.
+  Other runs keep their results in the retained ADO artifacts.
 - Successful uploads show **Available in dashboard** only after confirmed import;
   otherwise they retain the concise upload/import sentence and reported refresh outcome.
   Both keep the **Retained artifacts** download link.

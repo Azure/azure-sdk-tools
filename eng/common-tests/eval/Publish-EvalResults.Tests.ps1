@@ -505,10 +505,8 @@ Describe 'Tools publisher CI integration' -Tag 'UnitTest' {
         $summary = Get-Content -LiteralPath (Join-Path $PSScriptRoot '../../common/pipelines/templates/jobs/eval-summarize.yml') -Raw
         $summary | Should -Match 'EvalArchiveStatus: not_started'
         $summary | Should -Match 'EvalImportStatus: not_attempted'
-        $summary | Should -Match '(?s)\$\{\{ if parameters\.publishDashboardResults \}\}:.*--delivery --output-path.*eval-delivery\.md.*Report final evaluation result delivery.*condition: always\(\)'
-        $summary | Should -Match 'EVAL_PUBLICATION_SKIP_REASON: ineligible_run'
-        $summary | Should -Not -Match 'EVAL_PUBLICATION_SKIP_REASON: disabled'
-        $summary | Should -Not -Match 'EVAL_PUBLICATION_SKIP_REASON: feature_branch'
+        $summary | Should -Match '(?s)\$\{\{ if and\(parameters\.publishDashboardResults, .*\) \}\}:\s+- script: \|.*--delivery --output-path.*eval-delivery\.md.*Report final evaluation result delivery.*condition: always\(\)'
+        $summary | Should -Not -Match 'EVAL_PUBLICATION_SKIP_REASON'
         $summary | Should -Match "eq\(variables\['Build.SourceBranch'\], 'refs/heads/main'\)"
         $summary | Should -Not -Match 'System.CollectionUri'
         $summary | Should -Match 'EVAL_DASHBOARD_REFRESH_URL: \$\(EvalDashboardRefreshUrl\)'

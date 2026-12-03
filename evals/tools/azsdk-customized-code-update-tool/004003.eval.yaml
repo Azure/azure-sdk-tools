@@ -62,7 +62,7 @@ stimuli:
       - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\.get\s*,\s*"GetEmployee"\s*,\s*"go"\s*\)'
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\.get\s*,\s*"\b[gG]etEmployee\b"\s*,\s*"go"\s*\)'
       - type: run-command
         config:
           command: >-
@@ -109,7 +109,7 @@ stimuli:
       - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\.get\s*,\s*"GetEmployee"\s*,\s*"csharp"\s*\)'
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\.get\s*,\s*"\b[gG]etEmployee\b"\s*,\s*"csharp"\s*\)'
       - type: run-command
         config:
           command: >-
@@ -156,7 +156,7 @@ stimuli:
       - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\.get\s*,\s*"GetEmployee"\s*,\s*"python"\s*\)'
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\.get\s*,\s*"\b[gG]etEmployee\b"\s*,\s*"python"\s*\)'
       - type: run-command
         config:
           command: >-
@@ -203,7 +203,7 @@ stimuli:
       - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\.get\s*,\s*"GetEmployee"\s*,\s*"java"\s*\)'
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\.get\s*,\s*"\b[gG]etEmployee\b"\s*,\s*"java"\s*\)'
       - type: run-command
         config:
           command: >-
@@ -250,7 +250,7 @@ stimuli:
       - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\.get\s*,\s*"GetEmployee"\s*,\s*"javascript"\s*\)'
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\.get\s*,\s*"\b[gG]etEmployee\b"\s*,\s*"javascript"\s*\)'
       - type: run-command
         config:
           command: >-

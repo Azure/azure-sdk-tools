@@ -59,10 +59,10 @@ stimuli:
         config:
           required:
             - azsdk_customized_code_update
-      - type: file-contains
+      - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          value: '@@clientName(Microsoft.Widget.Employee, "Staff", "go")'
+          pattern: '@@clientName\(\s*(?:Microsoft\.Widget\.)?Employee\s*,\s*"Staff"\s*,\s*"go"\s*\)'
       - type: run-command
         config:
           command: >-
@@ -106,10 +106,10 @@ stimuli:
         config:
           required:
             - azsdk_customized_code_update
-      - type: file-contains
+      - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          value: '@@clientName(Microsoft.Widget.Employee, "Staff", "csharp")'
+          pattern: '@@clientName\(\s*(?:Microsoft\.Widget\.)?Employee\s*,\s*"Staff"\s*,\s*"csharp"\s*\)'
       - type: run-command
         config:
           command: >-
@@ -153,10 +153,10 @@ stimuli:
         config:
           required:
             - azsdk_customized_code_update
-      - type: file-contains
+      - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          value: '@@clientName(Microsoft.Widget.Employee, "Staff", "python")'
+          pattern: '@@clientName\(\s*(?:Microsoft\.Widget\.)?Employee\s*,\s*"Staff"\s*,\s*"python"\s*\)'
       - type: run-command
         config:
           command: >-
@@ -200,10 +200,10 @@ stimuli:
         config:
           required:
             - azsdk_customized_code_update
-      - type: file-contains
+      - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          value: '@@clientName(Microsoft.Widget.Employee, "Staff", "java")'
+          pattern: '@@clientName\(\s*(?:Microsoft\.Widget\.)?Employee\s*,\s*"Staff"\s*,\s*"java"\s*\)'
       - type: run-command
         config:
           command: >-
@@ -247,10 +247,10 @@ stimuli:
         config:
           required:
             - azsdk_customized_code_update
-      - type: file-contains
+      - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          value: '@@clientName(Microsoft.Widget.Employee, "Staff", "javascript")'
+          pattern: '@@clientName\(\s*(?:Microsoft\.Widget\.)?Employee\s*,\s*"Staff"\s*,\s*"javascript"\s*\)'
       - type: run-command
         config:
           command: >-

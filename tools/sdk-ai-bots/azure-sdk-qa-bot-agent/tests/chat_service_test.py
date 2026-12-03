@@ -679,6 +679,10 @@ def test_enrich_references_preserves_agent_title_and_strips_markdown_links() -> 
                 link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
             ),
             ChatAgentReference(
+                title="API Review Workflow | [](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call",
+                link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call",
+            ),
+            ChatAgentReference(
                 title="See [SDK guidelines](https://azure.github.io/azure-sdk/)",
                 link="https://azure.github.io/azure-sdk/",
             ),
@@ -691,6 +695,12 @@ def test_enrich_references_preserves_agent_title_and_strips_markdown_links() -> 
             title="API Review Workflow",
             source="static_arm_docs",
             link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
+            content="ARM on-call review guidance.",
+        ),
+        Reference(
+            title="API Review Workflow | API-Review On-Call",
+            source="static_arm_docs",
+            link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call",
             content="ARM on-call review guidance.",
         ),
         Reference(

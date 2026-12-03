@@ -4,7 +4,7 @@
 
 ### Bugs Fixed
 
-- Preserve agent-provided reference titles during `ChatService._enrich_references` while continuing to enrich `source` and `content` from retrieved knowledge results.
+- Preserve agent-provided reference titles during `ChatService._enrich_references` and strip empty-label Markdown anchors in `strip_markdown_links`.
 
 ## 0.2.3 (2026-11-30)
 

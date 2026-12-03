@@ -66,6 +66,23 @@ export async function generateSdk(
     console.log(`Generated SDK for ${sdkRepoName}: ${packageFile}`);
 }
 
+// CLI usage (runs only when invoked directly, not when imported):
+//   node evals\scripts\generage-sdk.ts [sdk-repo-name] [clone-repo]
+//
+// Optional arguments, in order:
+//   [sdk-repo-name] SDK repository name. Defaults to azure-sdk-for-js.
+//                   Supported: azure-sdk-for-js, azure-sdk-for-net, azure-sdk-for-python,
+//                   azure-sdk-for-java, azure-sdk-for-go.
+//   [clone-repo]    Pass "false" to reuse an existing checkout; otherwise clone the repository.
+//                   Omit this argument to clone. To pass it, also provide sdk-repo-name.
+//
+// Examples, from the workspace containing the eval fixtures and CLI:
+//   node evals\scripts\generage-sdk.ts
+//   node evals\scripts\generage-sdk.ts azure-sdk-for-python false
+//
+// The SDK checkout, specification, and .artifacts\mcp\cli executable are resolved from
+// the current working directory. Reusing a checkout still installs npm dependencies.
+// Failures are printed to stderr and produce exit code 1.
 if (process.argv[1] && import.meta.url === pathToFileURL(resolve(process.argv[1])).href) {
     generateSdk(process.argv[2], process.argv[3]!== "false").catch((error: unknown) => {
         console.error(error);

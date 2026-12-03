@@ -1,4 +1,4 @@
-name: azsdk-customized-code-update-tool-eval
+name: azsdk-customized-code-update-tool-eval-001001
 description: Evaluation for the azsdk_customized_code_update mcp tool
 version: "1.0"
 type: capability
@@ -47,8 +47,11 @@ stimuli:
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
         - src: ../../../eng/common/knowledge/customizing-client-tsp.md
           dest: eng/common/knowledge/customizing-client-tsp.md
+        - src: ../../scripts/link-node-modules.cjs
+          dest: evals/scripts/link-node-modules.cjs
       commands:
         - git init
+        - node evals/scripts/link-node-modules.cjs
     constraints:
       max_turns: 20
       max_tokens: 50000
@@ -94,8 +97,11 @@ stimuli:
           dest: evals/scripts/generage-sdk.ts
         - src: ../../../eng/common/scripts/eval/lib/exec.ts
           dest: eng/common/scripts/eval/lib/exec.ts
+        - src: ../../scripts/link-node-modules.cjs
+          dest: evals/scripts/link-node-modules.cjs
       commands:
         - git init
+        - node evals/scripts/link-node-modules.cjs
         - git remote add origin https://github.com/Azure/azure-rest-api-specs.git
         - node evals/scripts/generage-sdk.ts
     constraints:
@@ -139,10 +145,12 @@ stimuli:
           dest: evals/scripts/generage-sdk.ts
         - src: ../../../eng/common/scripts/eval/lib/exec.ts
           dest: eng/common/scripts/eval/lib/exec.ts
+        - src: ../../scripts/link-node-modules.cjs
+          dest: evals/scripts/link-node-modules.cjs
       commands:
         - git init
+        - node evals/scripts/link-node-modules.cjs
         - git remote add origin https://github.com/Azure/azure-rest-api-specs.git
-        # - node evals/scripts/sdk-environment-setup.ts "" Java
         - node evals/scripts/generage-sdk.ts azure-sdk-for-java
     constraints:
       max_turns: 20
@@ -187,8 +195,11 @@ stimuli:
           dest: evals/scripts/generage-sdk.ts
         - src: ../../../eng/common/scripts/eval/lib/exec.ts
           dest: eng/common/scripts/eval/lib/exec.ts
+        - src: ../../scripts/link-node-modules.cjs
+          dest: evals/scripts/link-node-modules.cjs
       commands:
         - git init
+        - node evals/scripts/link-node-modules.cjs
         - git remote add origin https://github.com/Azure/azure-rest-api-specs.git
         - node evals/scripts/generage-sdk.ts azure-sdk-for-java
     constraints:

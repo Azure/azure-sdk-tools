@@ -119,3 +119,56 @@ Describe "generate-service-level-readme" -Tag "UnitTest" {
         Reset-File $serviceReadme $backupServiceFile
     }
 }
+
+Describe "generate-markdown-table" -Tag "UnitTest" {
+    It "Links external packages to their RepoPath repository and in-repo packages to DirectoryPath" {
+        $packageInfos = @(
+            # External packages have no DirectoryPath; existing Functions entries were already linked to the language repo root
+            [PSCustomObject]@{ Package = "@azure/connectors"; DisplayName = "Connectors"; Type = "client"; RepoPath = "https://github.com/Azure/Connectors-NodeJS-SDK"; DirectoryPath = "" }
+            [PSCustomObject]@{ Package = "@azure/functions-extensions-connectors"; DisplayName = "Functions Extensions Connectors"; Type = "client"; RepoPath = "https://github.com/Azure/azure-functions-nodejs-extensions/" }
+            [PSCustomObject]@{ Package = "@azure/functions"; DisplayName = "Azure Functions"; Type = "client"; RepoPath = "https://github.com/Azure/azure-functions-nodejs-library"; DirectoryPath = "" }
+            [PSCustomObject]@{ Package = "durable-functions"; DisplayName = "Durable Functions"; Type = "client"; RepoPath = "https://github.com/Azure/azure-functions-durable-js"; DirectoryPath = "" }
+            [PSCustomObject]@{ Package = "@azure/microsoft-org"; DisplayName = "Microsoft Org"; Type = "client"; RepoPath = "https://github.com/microsoft/some-repo/tree/@scope/pkg_1.0.0+build/sub"; DirectoryPath = "" }
+            # In-repo packages keep the DirectoryPath link even when RepoPath is a valid monorepo URL
+            [PSCustomObject]@{ Package = "@azure/storage-blob"; DisplayName = "Storage Blob"; Type = "client"; RepoPath = "storage"; DirectoryPath = "sdk/storage/storage-blob" }
+            [PSCustomObject]@{ Package = "@azure/monorepo"; DisplayName = "Monorepo"; Type = "client"; RepoPath = "https://github.com/Azure/azure-sdk-for-js/tree/main/sdk/monorepo"; DirectoryPath = "sdk/other/monorepo" }
+            [PSCustomObject]@{ Package = "@azure/tag-ref"; DisplayName = "Tag Ref"; Type = "client"; RepoPath = "https://github.com/Azure/azure-sdk-for-js/tree/@azure-rest/ai-anomaly-detector_1.0.0-beta.1/sdk/x"; DirectoryPath = "sdk/other/tag-ref" }
+            [PSCustomObject]@{ Package = "@azure/no-directory"; DisplayName = "No Directory"; Type = "client"; RepoPath = "NA" }
+        )
+        # Untrusted or malformed RepoPath values must fall back to the DirectoryPath link
+        $fallbackRepoPaths = @{
+            "other-org" = "https://github.com/contoso/some-repo"
+            "lookalike-org" = "https://github.com/Azure1/repo"
+            "org-only" = "https://github.com/Azure/"
+            "markdown-injection" = "https://github.com/Azure/x)[a](https://evil.test)"
+            "table-break" = "https://github.com/Azure/x|extra"
+            "query" = "https://github.com/Azure/repo?x=1"
+            "fragment" = "https://github.com/Azure/repo#x"
+            "query-and-fragment" = "https://github.com/Azure/x?q=1#f"
+            "port" = "https://github.com:8443/Azure/repo"
+            "dot-segment" = "https://github.com/Azure/../evil/x"
+            "non-source-path" = "https://github.com/Azure/x/issues"
+        }
+        foreach ($name in $fallbackRepoPaths.Keys) {
+            $packageInfos += [PSCustomObject]@{ Package = "@azure/$name"; DisplayName = $name; Type = "client"; RepoPath = $fallbackRepoPaths[$name]; DirectoryPath = "sdk/fallback/$name" }
+            $packageInfos += [PSCustomObject]@{ Package = "@azure/$name-empty"; DisplayName = "$name-empty"; Type = "client"; RepoPath = $fallbackRepoPaths[$name]; DirectoryPath = "" }
+        }
+        generate-markdown-table -readmeFolder $TestDrive -readmeName "table.md" -packageInfos $packageInfos -moniker "latest"
+        $content = Get-Content (Join-Path $TestDrive "table.md") -Raw
+
+        $content | Should -Match ([regex]::Escape("[@azure/connectors](@azure/connectors/test)|[GitHub](https://github.com/Azure/Connectors-NodeJS-SDK)|"))
+        $content | Should -Match ([regex]::Escape("[@azure/functions-extensions-connectors](@azure/functions-extensions-connectors/test)|[GitHub](https://github.com/Azure/azure-functions-nodejs-extensions)|"))
+        $content | Should -Match ([regex]::Escape("[@azure/functions](@azure/functions/test)|[GitHub](https://github.com/Azure/azure-functions-nodejs-library)|"))
+        $content | Should -Match ([regex]::Escape("[durable-functions](durable-functions/test)|[GitHub](https://github.com/Azure/azure-functions-durable-js)|"))
+        $content | Should -Match ([regex]::Escape("[@azure/microsoft-org](@azure/microsoft-org/test)|[GitHub](https://github.com/microsoft/some-repo/tree/@scope/pkg_1.0.0+build/sub)|"))
+        $content | Should -Match ([regex]::Escape("[GitHub](github.com/blob/main/sdk/storage/storage-blob)|"))
+        $content | Should -Match ([regex]::Escape("[@azure/monorepo](@azure/monorepo/test)|[GitHub](github.com/blob/main/sdk/other/monorepo)|"))
+        $content | Should -Match ([regex]::Escape("[@azure/tag-ref](@azure/tag-ref/test)|[GitHub](github.com/blob/main/sdk/other/tag-ref)|"))
+        $content | Should -Match ([regex]::Escape("[@azure/no-directory](@azure/no-directory/test)|[GitHub](github.com)|"))
+        foreach ($name in $fallbackRepoPaths.Keys) {
+            $content | Should -Match ([regex]::Escape("[@azure/$name](@azure/$name/test)|[GitHub](github.com/blob/main/sdk/fallback/$name)|"))
+            $content | Should -Match ([regex]::Escape("[@azure/$name-empty](@azure/$name-empty/test)|[GitHub](github.com/blob/main/)|"))
+        }
+        $content | Should -Not -Match ([regex]::Escape("evil"))
+    }
+}

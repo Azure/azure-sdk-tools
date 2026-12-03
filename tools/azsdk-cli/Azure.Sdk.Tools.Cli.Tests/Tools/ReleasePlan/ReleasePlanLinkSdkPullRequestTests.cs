@@ -199,6 +199,23 @@ public class ReleasePlanLinkSdkPullRequestTests
     }
 
     [Test]
+    public async Task Link_UnrelatedEarlierPlanLink_IsNotReplaced()
+    {
+        var oldLink = ReleasePlanWorkItem.DashboardBaseUrl + "99";
+        var otherLink = ReleasePlanWorkItem.DashboardBaseUrl + "55";
+        var body = $"See also [another plan]({otherLink})\n## Release Plan Details\n- Release Plan: {oldLink}";
+        _github.Setup(s => s.GetPullRequestAsync("Azure", Repo, 42, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(Pr(body: body));
+
+        var response = await _tool.LinkSdkPullRequestToReleasePlan("Python", PrUrl, workItemId: 100);
+
+        Assert.That(response.ResponseError, Is.Null);
+        _github.Verify(s => s.UpdatePullRequestAsync("Azure", Repo, 42, "SDK changes",
+            body.Replace(oldLink, _plan.ReleasePlanLink, StringComparison.Ordinal), ItemState.Open,
+            It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
     public async Task Link_CurrentReleasePlanUrl_DoesNotRewriteTheDescription()
     {
         _github.Setup(s => s.GetPullRequestAsync("Azure", Repo, 42, It.IsAny<CancellationToken>()))

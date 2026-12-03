@@ -2274,8 +2274,10 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
 
             var header = "## Release Plan Details";
             var body = pr.Body ?? string.Empty;
-            var existingLink = Regex.Match(body,
-                $"(?:{Regex.Escape(ReleasePlanWorkItem.DashboardBaseUrl)}|{Regex.Escape(ReleasePlanWorkItem.DashboardBaseUrlTest)})[0-9]+");
+            var dashboardUrlPattern = $"(?:{Regex.Escape(ReleasePlanWorkItem.DashboardBaseUrl)}|{Regex.Escape(ReleasePlanWorkItem.DashboardBaseUrlTest)})[0-9]+";
+            // Prefer the link on the "Release Plan:" line so an unrelated earlier dashboard link is left alone.
+            var releasePlanLine = Regex.Match(body, $"(?im)^[^\\r\\n]*Release Plan:[^\\r\\n]*?(?<url>{dashboardUrlPattern})");
+            var existingLink = releasePlanLine.Success ? releasePlanLine.Groups["url"] : Regex.Match(body, dashboardUrlPattern);
             string updatedBody;
             if (existingLink.Success)
             {

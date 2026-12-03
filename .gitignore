@@ -502,11 +502,6 @@ local.settings.json
 .testruns
 .results
 
-# oav converter
-tools/oav-traffic-converter/input-example/
-tools/oav-traffic-converter/output-example/
-tools/oav-traffic-converter/build/
-
 # assets reporting
 tools/assets-automation/assets-reporting/generated/
 tools/assets-automation/assets-reporting/summary.md
@@ -524,8 +519,6 @@ src/swift/**/*.xcodeproj/xcuserdata/
 # TypeSpec APIView
 tools/apiview/emitters/cadl-apiview/cadl-output/
 tools/apiview/emitters/cadl-apiview/temp/
-tools/apiview/emitters/typespec-apiview/tsp-output/
-tools/apiview/emitters/typespec-apiview/temp/
 
 # ApiView Spa
 src/dotnet/APIView/APIViewWeb/wwwroot/spa

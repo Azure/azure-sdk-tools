@@ -97,7 +97,7 @@ The agent is configured with the following components:
 | Component | Purpose |
 | --- | --- |
 | **Instruction** | System prompt defining the agent's role, behavior, and response format. |
-| **Tools** | `KnowledgeTools.search_knowledge_base` and `KnowledgeTools.wiki_search` (AI Search), `WebTools.web_fetch`, `web_search` (Bing grounding), ADO MCP tool, Azure SDK MCP tool, GitHub MCP tool. |
+| **Tools** | `KnowledgeTools.search_knowledge_base` and `KnowledgeTools.wiki_search` (AI Search), `web_search` (Foundry hosted Bing grounding with `config/web-search-domains.yaml` allowlist), ADO MCP tool, Azure SDK MCP tool, GitHub MCP tool. |
 | **Skills** | Tenant-specific skills auto-generated from tenant config. Each tenant becomes a `Skill` with a description (for routing) and content (QA guideline + knowledge source names). The agent self-routes to the correct tenant. |
 | **Context Providers** | `SkillsProvider` (injects active skill context), `MemoryContextProvider` (injects user + expert memories), `CompactionProvider` (compacts tool-call history to manage context size). |
 
@@ -109,9 +109,8 @@ Tools are capabilities the agent can invoke during reasoning:
 | --- | --- | --- |
 | `search_knowledge_base` | `FunctionTool` | Retrieves raw source chunks with fused vector and BM25 search, plus agentic retrieval in deep mode. Automatically expands results by header hierarchy to return full section context. |
 | `wiki_search` | `FunctionTool` | Retrieves synthesized wiki pages and the bounded source chunks referenced by those pages. |
-| `web_fetch` | `FunctionTool` | Fetches and extracts content from a given URL. |
 | `azsdk_analyze_pipeline` | `FunctionTool` | Analyzes Azure SDK CI pipeline runs to diagnose failures. |
-| `web_search` | Built-in | Bing web search for grounding with real-time information. |
+| `web_search` | Built-in | Foundry-hosted Bing web search (with on-demand page opening on reasoning models) restricted by `config/web-search-domains.yaml`. |
 | ADO MCP | MCP Server | Read-only Azure DevOps pipeline and build lookup. |
 | GitHub MCP | MCP Server | GitHub integration for issue/PR lookup. |
 

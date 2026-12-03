@@ -1,11 +1,9 @@
 # Formatting helpers for Invoke-ServiceApiReadinessCheck.ps1. The comment marker
-# and label names match the azure-sdk-automation readiness action so both
-# writers update the same PR comment and label.
+# matches the azure-sdk-automation readiness action so both writers update the
+# same PR comment.
 
 Set-StrictMode -Version 4
 
-$ServiceApiReadinessRequestedLabel = 'service-api-version-check-requested'
-$ServiceApiReadinessPassedLabel = 'service-api-version-check-passed'
 $ServiceApiReadinessCommentMarker = '<!-- azsdk-service-api-version-check:v1 -->'
 
 # GitHub rejects issue comments longer than 65,536 characters.
@@ -19,10 +17,6 @@ function Get-SdkPullRequest([string]$PullRequestUrl) {
     Repository = "Azure/$($Matches[1])"
     Number = [int]$Matches[2]
   }
-}
-
-function Test-ServiceApiReadinessPassed($Result) {
-  return $Result.status -eq 'Passed' -and $Result.plane -eq 'management-plane'
 }
 
 function Get-ReadinessDisplayStatus([string]$Status, [string]$Plane) {
@@ -135,7 +129,7 @@ function Format-ServiceApiReadinessErrorComment([string]$HeadSha, [string]$Pipel
   $lines += @(
     "PR head: ``$HeadSha`` | [Pipeline run]($PipelineRunUrl)"
     ''
-    'The azsdk readiness command did not complete. See the pipeline run for details, then remove and re-add `service-api-version-check-requested` to retry.'
+    'The azsdk readiness command did not complete. See the pipeline run for details, then queue the pipeline again to retry.'
   )
   return $lines -join "`n"
 }

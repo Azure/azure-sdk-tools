@@ -8,12 +8,10 @@ The SDK pull request is read through the GitHub API; its code is never checked
 out or run. The script:
 1. Runs `azsdk pkg validate-service-api-readiness --record-release-plan`.
 2. Creates or updates one result comment on the pull request.
-3. Adds `service-api-version-check-passed` only when the result is Passed, and
-   removes it otherwise.
-Nothing is published when the pull request is closed, its head changed, or the
-request label was removed. The script fails when the CLI fails, after publishing an Unknown result.
+Nothing is published when the pull request is closed or its head changed during
+the check. The script fails when the CLI fails, after publishing an Unknown result.
 
-GITHUB_TOKEN must allow writing comments and labels on the SDK repository.
+GITHUB_TOKEN must allow writing comments on the SDK repository.
 #>
 [CmdletBinding()]
 param(
@@ -68,11 +66,6 @@ if ($before.state -ne 'open') {
   Write-Host "$PullRequestUrl is $($before.state). No check was run."
   return
 }
-if (@($before.labels | Where-Object name -EQ $ServiceApiReadinessRequestedLabel).Count -eq 0) {
-  Write-Host 'The readiness request label is absent. No check was run.'
-  return
-}
-
 Write-Host "Checking $PullRequestUrl at head $($before.head.sha)."
 if ([string]::IsNullOrWhiteSpace($env:AZSDK)) {
   throw 'AZSDK must be set by the shared azsdk CLI installer.'
@@ -86,33 +79,19 @@ if ($cliExitCode -eq 0) {
   Write-Host "Readiness details: $(ConvertTo-MarkdownText $result.detail)"
   $headSha = $result.headSha
   $body = Format-ServiceApiReadinessComment $result $PipelineRunUrl
-  $passed = Test-ServiceApiReadinessPassed $result
 }
 else {
   Write-Host "##vso[task.logissue type=error]The azsdk readiness command failed with exit code $cliExitCode."
   $headSha = $before.head.sha
   $body = Format-ServiceApiReadinessErrorComment $headSha $PipelineRunUrl
-  $passed = $false
 }
 
 $after = Get-PullRequestState $repository $number
-if ($after.state -ne 'open' -or $after.head.sha -ne $headSha -or
-    @($after.labels | Where-Object name -EQ $ServiceApiReadinessRequestedLabel).Count -eq 0) {
-  Write-Host 'The pull request closed, changed, or its readiness request was removed. The result was not published.'
+if ($after.state -ne 'open' -or $after.head.sha -ne $headSha) {
+  Write-Host "The pull request closed or changed during the check (checked $headSha, now $($after.head.sha)). The result was not published."
 }
 else {
   Set-ResultComment $repository $number $body
-
-  $hasPassedLabel = @($after.labels | Where-Object name -EQ $ServiceApiReadinessPassedLabel).Count -gt 0
-  $owner, $name = $repository.Split('/', 2)
-  if ($passed -and -not $hasPassedLabel) {
-    Add-GitHubIssueLabels -RepoOwner $owner -RepoName $name -IssueNumber $number -Labels $ServiceApiReadinessPassedLabel -AuthToken $authToken | Out-Null
-    Write-Host "Added $ServiceApiReadinessPassedLabel."
-  }
-  elseif (-not $passed -and $hasPassedLabel) {
-    Remove-GitHubIssueLabel -RepoOwner $owner -RepoName $name -IssueNumber $number -LabelName $ServiceApiReadinessPassedLabel -AuthToken $authToken | Out-Null
-    Write-Host "Removed $ServiceApiReadinessPassedLabel."
-  }
 }
 
 if ($cliExitCode -ne 0) {

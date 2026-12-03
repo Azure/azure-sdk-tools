@@ -1,13 +1,12 @@
 # Phase one of the service API-version readiness check
 # (https://github.com/Azure/azure-sdk-tools/issues/17122).
 #
-# The azure-sdk-automation app queues this pipeline from main when an SDK PR gets
-# the `service-api-version-check-requested` label, passing the PR URL.
+# The azure-sdk-automation app handles readiness labels and queues this pipeline
+# with the SDK PR URL.
 # The pipeline installs the released azsdk CLI through the shared template,
 # reads the SDK PR through the GitHub API, saves the result to the release plan,
-# posts one result comment, and adds `service-api-version-check-passed` only when
-# the result is Passed. It never checks out or runs code from the SDK PR, and it
-# does not poll, block merging, or merge.
+# and posts one result comment. It never checks out or runs code from the SDK PR,
+# and it does not poll, block merging, or merge.
 trigger: none
 pr: none
 

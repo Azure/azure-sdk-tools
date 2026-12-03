@@ -1,5 +1,12 @@
 # Release History
 
+## 0.2.4 (2026-12-03)
+
+### Bugs Fixed
+
+- Preserve agent-provided reference titles during `ChatService._enrich_references` while continuing to enrich `source` and `content` from retrieved knowledge results.
+- Harden reference title and URL sanitization against empty-label Markdown anchors (`[](url)`), image links, nested parentheses, and unescaped label characters.
+
 ## 0.2.3 (2026-11-30)
 
 ### Bugs Fixed

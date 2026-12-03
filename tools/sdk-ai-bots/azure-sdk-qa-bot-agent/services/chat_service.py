@@ -820,9 +820,10 @@ class ChatService:
             matched = link_title_lookup.get((link, title)) or link_lookup.get(link)
             if matched:
                 return matched
-            matched = title_lookup.get(title)
-            if matched:
-                return matched
+            if title:
+                matched = title_lookup.get(title)
+                if matched:
+                    return matched
             path = urlparse(link).path.rstrip("/")
             if path:
                 matched = path_lookup.get(path)
@@ -832,17 +833,17 @@ class ChatService:
 
         extracted: list[Reference] = []
         for item in raw_references:
-            title = strip_markdown_links(item.title)
             link = item.link.strip()
-            if not title or not link:
+            if not link:
                 continue
+            title = strip_markdown_links(item.title)
             matched = _match_reference(link, title)
+            if not title and matched and matched.title:
+                title = strip_markdown_links(matched.title)
+            if not title:
+                continue
             source = matched.source if matched else ""
             content = matched.content if matched else ""
-            # When the title from the knowledge base includes source info
-            # (e.g. "topic | source"), prefer that over the agent's title.
-            if matched and matched.title and matched.source:
-                title = strip_markdown_links(matched.title)
             extracted.append(
                 Reference(
                     title=title,

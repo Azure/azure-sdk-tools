@@ -197,9 +197,16 @@ describe('ReplyHandler', () => {
             content: 'Test content',
           },
           {
-            title: '[Teams Chatbot] References with nested Markdown links',
+            title: '[Teams Chatbot] References with `nested` Markdown links',
             source: '',
             link: 'https://github.com/Azure/azure-sdk-pr/issues/3364',
+            content: '',
+          },
+          {
+            title:
+              'API Review Workflow | [](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call',
+            source: 'static_arm_docs',
+            link: 'https://learn.microsoft.com/dotnet/api/system.string(v=vs.110)',
             content: '',
           },
         ],
@@ -211,7 +218,10 @@ describe('ReplyHandler', () => {
         '- [What is APIView? | API approvals | Approve first release | Azure-sdk-docs-eng](https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview)'
       );
       expect(result.answer).toContain(
-        '- [\\[Teams Chatbot\\] References with nested Markdown links](https://github.com/Azure/azure-sdk-pr/issues/3364)'
+        '- [\\[Teams Chatbot\\] References with \\`nested\\` Markdown links](https://github.com/Azure/azure-sdk-pr/issues/3364)'
+      );
+      expect(result.answer).toContain(
+        '- [API Review Workflow | API-Review On-Call | Static Arm Docs](https://learn.microsoft.com/dotnet/api/system.string%28v=vs.110%29)'
       );
       expect(result.isError).toBe(false);
     });

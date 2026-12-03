@@ -409,8 +409,8 @@ def test_references_and_full_context_use_all_search_calls(
         for ref in cited
     ]
     if searches == "last_empty":
-        # Keep link-only fallback when the cited section was not retrieved.
-        expected_references[3] = earlier
+        # Keep link-only fallback for source/content while preserving the agent's title.
+        expected_references[3] = earlier.model_copy(update={"title": "Later section"})
 
     result = service._postprocess(request, response, "conversation")
 
@@ -638,7 +638,7 @@ def test_postprocess_parses_structured_output_and_enriches_references() -> None:
     assert result.route_channel_name == "SDK release support"
     assert result.route_channel_link is not None
     assert result.references == [
-        kb_ref,
+        kb_ref.model_copy(update={"title": "Release Gate"}),
         Reference(
             title="GitHub Issue",
             source="",
@@ -665,8 +665,14 @@ def test_postprocess_handles_plain_text_output_without_extracting_references() -
     assert result.references is None
 
 
-def test_enrich_references_strips_inline_markdown_links() -> None:
+def test_enrich_references_preserves_agent_title_and_strips_markdown_links() -> None:
     kb_ref = Reference(
+        title="API Review Workflow | [](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call",
+        source="static_arm_docs",
+        link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
+        content="ARM on-call review guidance.",
+    )
+    fallback_kb_ref = Reference(
         title="What is APIView? | API approvals | [Approve first release](#tab/firstrelease)",
         source="azure-sdk-docs-eng",
         link="https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview",
@@ -675,7 +681,11 @@ def test_enrich_references_strips_inline_markdown_links() -> None:
     enriched = ChatService._enrich_references(
         [
             ChatAgentReference(
-                title="What is APIView? | API approvals | Approve first release",
+                title="API Review Workflow",
+                link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
+            ),
+            ChatAgentReference(
+                title="[](https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview)",
                 link="https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview",
             ),
             ChatAgentReference(
@@ -683,10 +693,16 @@ def test_enrich_references_strips_inline_markdown_links() -> None:
                 link="https://azure.github.io/azure-sdk/",
             ),
         ],
-        [kb_ref],
+        [kb_ref, fallback_kb_ref],
     )
 
     assert enriched == [
+        Reference(
+            title="API Review Workflow",
+            source="static_arm_docs",
+            link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
+            content="ARM on-call review guidance.",
+        ),
         Reference(
             title="What is APIView? | API approvals | Approve first release",
             source="azure-sdk-docs-eng",

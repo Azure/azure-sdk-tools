@@ -38,6 +38,7 @@ from utils.azure_ai_search import (
     SearchClient,
     get_search_client,
 )
+from utils.text_util import strip_markdown_links
 
 logger = logging.getLogger(__name__)
 
@@ -763,8 +764,12 @@ def _build_reference_title(
     header3: str | None,
 ) -> str:
     """Build a reference title from the deepest available header path."""
-    parts = [part for part in (header1, header2, header3) if part]
-    return " | ".join(parts) if parts else document_title
+    parts = [
+        cleaned
+        for part in (header1, header2, header3)
+        if part and (cleaned := strip_markdown_links(part))
+    ]
+    return " | ".join(parts) if parts else strip_markdown_links(document_title)
 
 
 def _refs_from_expanded(

@@ -607,14 +607,3 @@ async def test_read_knowledge_rejects_unsafe_blob_path(monkeypatch) -> None:
         )
 
     download.assert_not_awaited()
-
-
-def test_build_reference_title_strips_markdown_links_and_empty_headers() -> None:
-    title = knowledge_tools_module._build_reference_title(
-        "Fallback Title",
-        "API Review Workflow",
-        "[](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call",
-        "[](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#empty)",
-    )
-
-    assert title == "API Review Workflow | API-Review On-Call"

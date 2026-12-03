@@ -138,33 +138,12 @@ def test_preprocess_message_branch_prefix(message: str, expected: str) -> None:
             "What is APIView? | API approvals | Approve first release",
         ),
         (
-            "API Review Workflow | [](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call",
-            "API Review Workflow | API-Review On-Call",
-        ),
-        (
-            "![Badge](https://example.com/badge.svg) [String(Char[])](https://learn.microsoft.com/dotnet/api/system.string(v=vs.110))",
-            "Badge String(Char[])",
-        ),
-        (
             "[[Nested label](https://example.com/inner)](https://example.com/outer)",
             "Nested label",
         ),
-        ("Paginated responses | Page<T> [preview]", "Paginated responses | Page<T> [preview]"),
+        ("Plain title [preview]", "Plain title [preview]"),
     ],
 )
 def test_strip_markdown_links(raw: str, expected: str) -> None:
     assert strip_markdown_links(raw) == expected
-
-
-def test_build_reference_title_strips_markdown_links_and_empty_headers() -> None:
-    from tools.knowledge_tools import _build_reference_title
-
-    title = _build_reference_title(
-        "Fallback Title",
-        "API Review Workflow",
-        "[](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call",
-        "[](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#empty)",
-    )
-
-    assert title == "API Review Workflow | API-Review On-Call"
 

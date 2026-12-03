@@ -175,27 +175,21 @@ export class ReplyHandler {
         .join(' ');
     };
     const sanitizeReferenceLabel = (label: string) => {
-      let cleaned = label.replace(/\s+/g, ' ').trim();
+      let cleaned = label.replace(/\r?\n+/g, ' ').trim();
       let previous = '';
       while (cleaned !== previous) {
         previous = cleaned;
-        cleaned = cleaned
-          .replace(/<a\s+(?:[^>]*?\s+)?href=["'][^"']*["'][^>]*>(.*?)<\/a>/gi, '$1')
-          .replace(/!?\[((?:[^\[\]\n]|\[[^\[\]\n]*\])*)\]\((?:[^()\n]|\([^()\n]*\))*\)/g, '$1');
+        cleaned = cleaned.replace(/\[([^\[\]]+)\]\([^)\n]*\)/g, '$1');
       }
-      return cleaned
-        .replace(/\s+/g, ' ')
-        .trim()
-        .replace(/(?<!\\)([\[\]`])/g, '\\$1');
+      return cleaned.replace(/(?<!\\)([\[\]])/g, '\\$1');
     };
     reply += '\n\n<br>\n\n**References**\n';
     referencesMap.forEach((links, source) => {
       const sourceName = source ? prettierSource(source) : '';
       links.forEach((title, link) => {
-        const safeLink = link.replace(/\(/g, '%28').replace(/\)/g, '%29');
         const rawLabel = sourceName ? `${title} | ${sourceName}` : title;
-        const referenceLabel = sanitizeReferenceLabel(rawLabel) || sanitizeReferenceLabel(safeLink);
-        reply += `- [${referenceLabel}](${safeLink})\n`;
+        const referenceLabel = sanitizeReferenceLabel(rawLabel);
+        reply += `- [${referenceLabel}](${link})\n`;
       });
     });
     return reply;

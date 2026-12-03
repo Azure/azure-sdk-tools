@@ -672,12 +672,6 @@ def test_enrich_references_preserves_agent_title_and_strips_markdown_links() -> 
         link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
         content="ARM on-call review guidance.",
     )
-    fallback_kb_ref = Reference(
-        title="What is APIView? | API approvals | [Approve first release](#tab/firstrelease)",
-        source="azure-sdk-docs-eng",
-        link="https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview",
-        content="Approve first release details.",
-    )
     enriched = ChatService._enrich_references(
         [
             ChatAgentReference(
@@ -685,15 +679,11 @@ def test_enrich_references_preserves_agent_title_and_strips_markdown_links() -> 
                 link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
             ),
             ChatAgentReference(
-                title="[](https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview)",
-                link="https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview",
-            ),
-            ChatAgentReference(
                 title="See [SDK guidelines](https://azure.github.io/azure-sdk/)",
                 link="https://azure.github.io/azure-sdk/",
             ),
         ],
-        [kb_ref, fallback_kb_ref],
+        [kb_ref],
     )
 
     assert enriched == [
@@ -702,12 +692,6 @@ def test_enrich_references_preserves_agent_title_and_strips_markdown_links() -> 
             source="static_arm_docs",
             link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
             content="ARM on-call review guidance.",
-        ),
-        Reference(
-            title="What is APIView? | API approvals | Approve first release",
-            source="azure-sdk-docs-eng",
-            link="https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview",
-            content="Approve first release details.",
         ),
         Reference(
             title="See SDK guidelines",

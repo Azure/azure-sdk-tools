@@ -149,9 +149,11 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
             return Task.FromResult(releasePlan);
         }
 
-        Task<ReleasePlanWorkItem> IDevOpsService.GetReleasePlanAsync(string pullRequestUrl, ApiReleaseType apiReleaseType, CancellationToken ct)
+        Task<ReleasePlanWorkItem> IDevOpsService.GetReleasePlanAsync(string pullRequestUrl, ApiReleaseType apiReleaseType, CancellationToken ct, bool includeFinishedPlans, bool? isTestReleasePlan)
         {
-            if (ConfiguredReleasePlanForSpecPrUrl != null)
+            if (ConfiguredReleasePlanForSpecPrUrl != null
+                && (apiReleaseType == ApiReleaseType.Unknown || ConfiguredReleasePlanForSpecPrUrl.ApiReleaseType == apiReleaseType)
+                && (includeFinishedPlans || !ConfiguredReleasePlanForSpecPrUrl.Status.Equals("Finished", StringComparison.OrdinalIgnoreCase)))
             {
                 return Task.FromResult(ConfiguredReleasePlanForSpecPrUrl);
             }
@@ -380,7 +382,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
             return Task.FromResult(ConfiguredTriageProductInfo);
         }
 
-        Task<ReleasePlanWorkItem?> IDevOpsService.GetReleasePlanByTypeSpecProjectPathAsync(string typeSpecProjectPath, bool includeFinishedPlans, ApiReleaseType apiReleaseType, CancellationToken ct)
+        Task<ReleasePlanWorkItem?> IDevOpsService.GetReleasePlanByTypeSpecProjectPathAsync(string typeSpecProjectPath, bool includeFinishedPlans, ApiReleaseType apiReleaseType, CancellationToken ct, bool? isTestReleasePlan)
         {
             if (ConfiguredReleasePlanForTypeSpecPath != null && typeSpecProjectPath == ConfiguredReleasePlanForTypeSpecPathKey)
             {
@@ -406,12 +408,13 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
             return Task.FromResult(ConfiguredActiveReleasePlansForTypeSpecPath);
         }
 
-        Task<ReleasePlanWorkItem?> IDevOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(string typeSpecProjectPath, string apiVersion, ApiReleaseType apiReleaseType, CancellationToken ct)
+        Task<ReleasePlanWorkItem?> IDevOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(string typeSpecProjectPath, string apiVersion, ApiReleaseType apiReleaseType, CancellationToken ct, bool includeFinishedPlans, bool? isTestReleasePlan)
         {
             LastApiReleaseTypeForTypeSpecPathAndApiVersion = apiReleaseType;
             if (ConfiguredReleasePlanForTypeSpecPathAndApiVersion != null
                 && typeSpecProjectPath == ConfiguredReleasePlanForTypeSpecPathAndApiVersionKey
-                && apiVersion == ConfiguredApiVersionForTypeSpecPathAndApiVersion)
+                && apiVersion == ConfiguredApiVersionForTypeSpecPathAndApiVersion
+                && (includeFinishedPlans || !ConfiguredReleasePlanForTypeSpecPathAndApiVersion.Status.Equals("Finished", StringComparison.OrdinalIgnoreCase)))
             {
                 return Task.FromResult<ReleasePlanWorkItem?>(ConfiguredReleasePlanForTypeSpecPathAndApiVersion);
             }

@@ -96,7 +96,6 @@
 # APIView parsers
 ###########
 /tools/apiview/                                     @tjprescott @praveenkuttappan
-/tools/apiview/emitters/typespec-apiview/           @timotheeguerin
 /tools/apiview/parsers/cpp-api-parser/              @LarryOsterman
 /tools/apiview/parsers/csharp-api-parser/           @azure/azsdknet @JonathanGiles
 /tools/apiview/parsers/js-api-parser/               @jeremymeng @maorleger

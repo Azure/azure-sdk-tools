@@ -80,6 +80,25 @@ def _args() -> argparse.Namespace:
 
 
 @pytest.mark.parametrize(
+    ("days", "configured", "expected"), [(2, "3", 2), (None, "3", 3), (None, None, 1)]
+)
+def test_lookback_uses_cli_then_app_configuration(days, configured, expected) -> None:
+    args = _args()
+    args.start = None
+    args.days = days
+    with patch.object(
+        run_feedback_jobs.app_config, "get",
+        side_effect=lambda key, default: configured if configured is not None else default,
+    ) as config_get:
+        start, end = run_feedback_jobs._resolve_window(args)
+    assert end - start == timedelta(days=expected)
+    if days is None:
+        config_get.assert_called_once_with("FEEDBACK_JOB_DAYS", "1")
+    else:
+        config_get.assert_not_called()
+
+
+@pytest.mark.parametrize(
     "name",
     [
         "Stress (testing)",

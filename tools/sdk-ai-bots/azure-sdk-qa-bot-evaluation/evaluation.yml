@@ -1,7 +1,15 @@
 trigger: none
 pr: none
 
-# Evaluation pipeline: manually select core/full scope and one or more scenarios.
+schedules:
+  - cron: '0 0 * * 1,4'
+    displayName: 'Monday and Thursday 08:00 (UTC+08:00)'
+    branches:
+      include:
+        - main
+    always: true
+
+# Evaluation pipeline: scheduled with defaults, or manually select scope and scenarios.
 #
 # Evaluates via completion mode (concurrent /completion collection + inline grading)
 # against a local backend started with development configuration for the

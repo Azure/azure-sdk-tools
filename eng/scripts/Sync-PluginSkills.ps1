@@ -12,6 +12,9 @@ Set-StrictMode -Version 4
 $ErrorActionPreference = 'Stop'
 Import-Module powershell-yaml -ErrorAction Stop
 
+$RepositoryRoot = (Resolve-Path -LiteralPath $RepositoryRoot).ProviderPath
+$MapPath = (Resolve-Path -LiteralPath $MapPath).ProviderPath
+
 function ConvertTo-PluginSkill {
     param([string]$Content, [string]$Name)
 
@@ -48,8 +51,14 @@ foreach ($skill in $mapping.skills) {
         }
         $source = Join-Path $sourceRoot $copyPath
         $destination = Join-Path $destinationRoot $copyPath
-        $sourceItem = Get-Item -LiteralPath $source
-        $sourceFiles = if ($sourceItem.PSIsContainer) {
+        $sourceItem = if (Test-Path -LiteralPath $source) {
+            Get-Item -LiteralPath $source
+        } elseif ($copyPath -eq 'SKILL.md') {
+            throw "Required mapped file '$source' does not exist."
+        }
+        $sourceFiles = if ($null -eq $sourceItem) {
+            @()
+        } elseif ($sourceItem.PSIsContainer) {
             @(Get-ChildItem -LiteralPath $source -File -Recurse)
         } else {
             @($sourceItem)
@@ -77,7 +86,7 @@ foreach ($skill in $mapping.skills) {
                 }
             }
         }
-        if ($sourceItem.PSIsContainer -and (Test-Path -LiteralPath $destination)) {
+        if (($null -eq $sourceItem -or $sourceItem.PSIsContainer) -and (Test-Path -LiteralPath $destination)) {
             foreach ($file in Get-ChildItem -LiteralPath $destination -File -Recurse) {
                 $relativePath = [IO.Path]::GetRelativePath($destination, $file.FullName)
                 if (-not (Test-Path -LiteralPath (Join-Path $source $relativePath))) {

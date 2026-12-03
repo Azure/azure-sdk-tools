@@ -13,10 +13,22 @@
       "copyPaths": ["SKILL.md", "references"]
     },
     {
+      "source": "azure-typespec-sdk-naming",
+      "destination": "azure-typespec-sdk-naming",
+      "nameOverride": "azure-typespec-sdk-naming",
+      "copyPaths": ["SKILL.md", "references"]
+    },
+    {
       "source": "azsdk-common-generate-sdk-locally",
       "destination": "generate-sdk-locally",
       "nameOverride": "generate-sdk-locally",
       "copyPaths": ["SKILL.md", "references"]
+    },
+    {
+      "source": "azsdk-common-generate-sdk-pipeline",
+      "destination": "generate-sdk-pipeline",
+      "nameOverride": "azsdk-common-generate-sdk-pipeline",
+      "copyPaths": ["SKILL.md"]
     },
     {
       "source": "markdown-token-optimizer",

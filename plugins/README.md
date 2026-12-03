@@ -37,7 +37,7 @@ This directory contains agent plugins for Azure SDK development.
 
 A plugin for Azure SDK development workflows including SDK generation, build, test, release planning, and pipeline management. It bundles MCP server configurations and reusable skills for AI-assisted development agents.
 
-See [azure-sdk-tools/skills/README.md](https://github.com/Azure/azure-sdk-tools/blob/main/plugins/azure-sdk-tools/skills/README.md) for the full list of skills and development details.
+See the [plugin skills README](https://github.com/Azure/azure-sdk-tools/blob/main/plugins/azure-sdk-tools/skills/README.md) for the full list of skills and development details.
 
 ## Syncing Skill Content
 
@@ -49,7 +49,7 @@ From the repository root, preview the mapped plugin updates with:
 
 Run without `-WhatIf` to apply the updates locally. The script requires the
 `powershell-yaml` module. The mapping in
-`plugins/azure-sdk-tools/skill-sync-map.json` owns only its listed
+[The skill synchronization map](https://github.com/Azure/azure-sdk-tools/blob/main/plugins/azure-sdk-tools/skill-sync-map.json) owns only its listed
 content paths; plugin skill names, plugin-only skills, evals, and tasks are preserved.
 Only obsolete files inside mapped directories are removed.
 

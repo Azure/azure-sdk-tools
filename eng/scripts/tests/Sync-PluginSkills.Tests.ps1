@@ -41,6 +41,46 @@ Describe 'Mapped plugin skill synchronization' -Tag 'UnitTest' {
         (Get-Item -LiteralPath "$destination/SKILL.md").LastWriteTimeUtc | Should -Be $before
     }
 
+    It 'resolves a relative repository root independently of the process working directory' {
+        $otherDirectory = Join-Path $TestDrive 'other-directory'
+        $null = New-Item -ItemType Directory -Path $otherDirectory
+        $originalLocation = Get-Location
+        $originalDirectory = [Environment]::CurrentDirectory
+        try {
+            Set-Location -LiteralPath $root
+            [Environment]::CurrentDirectory = $otherDirectory
+            & $entrypoint -RepositoryRoot . -MapPath map.json
+        } finally {
+            [Environment]::CurrentDirectory = $originalDirectory
+            Set-Location -LiteralPath $originalLocation
+        }
+
+        Test-Path -LiteralPath "$destination/SKILL.md" | Should -BeTrue
+        Get-Content -LiteralPath "$destination/SKILL.md" -Raw | Should -Match '(?m)^name: plugin-example\r?$'
+    }
+
+    It 'treats a missing mapped directory as empty, removes stale files, and continues syncing skills' {
+        $secondSource = Join-Path $root '.github/skills/azsdk-common-second'
+        $secondDestination = Join-Path $root 'plugins/azure-sdk-tools/skills/second'
+        $null = New-Item -ItemType Directory -Path $secondSource
+        "---`nname: azsdk-common-second`ndescription: Second skill`n---`n# Second`n" |
+            Set-Content -LiteralPath "$secondSource/SKILL.md" -NoNewline
+        $map = Get-Content -LiteralPath $mapPath -Raw | ConvertFrom-Json
+        $map.skills += @{ source = 'azsdk-common-second'; destination = 'second'; nameOverride = 'plugin-second'; copyPaths = @('SKILL.md') }
+        $map | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $mapPath
+        Remove-Item -LiteralPath "$source/references" -Recurse -Force
+
+        & $entrypoint -RepositoryRoot $root -MapPath $mapPath
+
+        Test-Path -LiteralPath "$destination/references/obsolete.md" | Should -BeFalse
+        Get-Content -LiteralPath "$secondDestination/SKILL.md" -Raw | Should -Match '(?m)^name: plugin-second\r?$'
+    }
+
+    It 'rejects a missing required skill file' {
+        Remove-Item -LiteralPath "$source/SKILL.md" -Force
+        { & $entrypoint -RepositoryRoot $root -MapPath $mapPath } | Should -Throw '*Required mapped file*'
+    }
+
     It 'supports WhatIf without writing or removing files' {
         & $entrypoint -RepositoryRoot $root -MapPath $mapPath -WhatIf
         Test-Path -LiteralPath "$destination/SKILL.md" | Should -BeFalse

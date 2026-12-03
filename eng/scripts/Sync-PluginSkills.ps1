@@ -37,6 +37,9 @@ foreach ($skill in $mapping.skills) {
     if ($skill.source -notmatch '^[a-z0-9][a-z0-9-]*$' -or $skill.destination -notmatch '^[a-z0-9][a-z0-9-]*$') {
         throw 'Mapped skill directory names must be single relative directory names.'
     }
+    if ($skill.PSObject.Properties['nameOverride'] -isnot [psnoteproperty] -or [string]::IsNullOrWhiteSpace($skill.nameOverride)) {
+        throw "Mapped skill '$($skill.source)' must set nameOverride."
+    }
     $sourceRoot = Join-Path $RepositoryRoot ".github/skills/$($skill.source)"
     $destinationRoot = Join-Path $pluginRoot $skill.destination
     foreach ($copyPath in $skill.copyPaths) {

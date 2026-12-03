@@ -53,6 +53,14 @@ Describe 'Mapped plugin skill synchronization' -Tag 'UnitTest' {
         { & $entrypoint -RepositoryRoot $root -MapPath $mapPath } | Should -Throw '*neither mapped nor declared plugin-only*'
     }
 
+    It 'rejects a mapped skill without a plugin name' {
+        $map = Get-Content -LiteralPath $mapPath -Raw | ConvertFrom-Json
+        $map.skills[0].PSObject.Properties.Remove('nameOverride')
+        $map | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $mapPath
+        { & $entrypoint -RepositoryRoot $root -MapPath $mapPath } | Should -Throw '*must set nameOverride*'
+        Test-Path -LiteralPath "$destination/SKILL.md" | Should -BeFalse
+    }
+
     It 'rejects managed paths outside the skill directory' {
         $map = Get-Content -LiteralPath $mapPath -Raw | ConvertFrom-Json
         $map.skills[0].copyPaths = @('../outside.md')

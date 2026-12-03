@@ -311,6 +311,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var schema = ModelContextProtocol.Server.McpServerTool.Create(method, _ => releasePlanTool).ProtocolTool.InputSchema;
             Assert.That(schema.GetProperty("properties").GetProperty("isProvisioning").GetProperty("type").GetString(), Is.EqualTo("boolean"));
             Assert.That(schema.GetProperty("required").EnumerateArray().Any(property => property.GetString() == "isProvisioning"), Is.False);
+        }
+
         [TestCase("GA")]
         [TestCase("Public Preview")]
         public async Task CreateReleasePlan_WhenEmitterReturnsNoPackages_FailsBeforeCreatingWorkItems(string apiReleaseType)

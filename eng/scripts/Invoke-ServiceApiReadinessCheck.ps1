@@ -10,8 +10,8 @@ out or run. The script:
 2. Creates or updates one result comment on the pull request.
 3. Adds `service-api-version-check-passed` only when the result is Passed, and
    removes it otherwise.
-Nothing is published when the pull request is closed or its head changed during
-the check. The script fails when the CLI fails, after publishing an Unknown result.
+Nothing is published when the pull request is closed, its head changed, or the
+request label was removed. The script fails when the CLI fails, after publishing an Unknown result.
 
 GITHUB_TOKEN must allow writing comments and labels on the SDK repository.
 #>
@@ -68,6 +68,10 @@ if ($before.state -ne 'open') {
   Write-Host "$PullRequestUrl is $($before.state). No check was run."
   return
 }
+if (@($before.labels | Where-Object name -EQ $ServiceApiReadinessRequestedLabel).Count -eq 0) {
+  Write-Host 'The readiness request label is absent. No check was run.'
+  return
+}
 
 Write-Host "Checking $PullRequestUrl at head $($before.head.sha)."
 if ([string]::IsNullOrWhiteSpace($env:AZSDK)) {
@@ -92,8 +96,9 @@ else {
 }
 
 $after = Get-PullRequestState $repository $number
-if ($after.state -ne 'open' -or $after.head.sha -ne $headSha) {
-  Write-Host "The pull request closed or changed during the check (checked $headSha, now $($after.head.sha)). The result was not published."
+if ($after.state -ne 'open' -or $after.head.sha -ne $headSha -or
+    @($after.labels | Where-Object name -EQ $ServiceApiReadinessRequestedLabel).Count -eq 0) {
+  Write-Host 'The pull request closed, changed, or its readiness request was removed. The result was not published.'
 }
 else {
   Set-ResultComment $repository $number $body

@@ -4,6 +4,7 @@
 
 Set-StrictMode -Version 4
 
+$ServiceApiReadinessRequestedLabel = 'service-api-version-check-requested'
 $ServiceApiReadinessPassedLabel = 'service-api-version-check-passed'
 $ServiceApiReadinessCommentMarker = '<!-- azsdk-service-api-version-check:v1 -->'
 

@@ -30,7 +30,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "resolve python sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2"
+      - customizationRequest: "resolve python sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2. Use literally `STANDARD_A2_M_V2`"
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -77,7 +77,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "resolve C# sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2"
+      - customizationRequest: "resolve C# sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2. Use literally `STANDARD_A2_M_V2`"
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -124,7 +124,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "resolve Go sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2"
+      - customizationRequest: "resolve Go sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2. Use literally `STANDARD_A2_M_V2`"
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -171,7 +171,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "resolve Java sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2"
+      - customizationRequest: "resolve Java sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2. Use literally `STANDARD_A2_M_V2`"
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -218,7 +218,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "resolve JavaScript sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2"
+      - customizationRequest: "resolve JavaScript sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2. Use literally `STANDARD_A2_M_V2`"
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 

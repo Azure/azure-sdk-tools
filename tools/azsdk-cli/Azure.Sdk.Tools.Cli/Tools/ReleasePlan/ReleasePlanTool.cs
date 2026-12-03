@@ -44,6 +44,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
     ) : MCPMultiCommandTool
     {
         private const int ScheduleRiskWarningWindowDays = 7;
+        private const int DefaultInactivityDays = 30;
         private const string TargetReleaseMonthDescription = "SDK release target month in 'Month YYYY' format (full English month name and four-digit year). Must be the current month or later (UTC).";
         private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
@@ -73,6 +74,8 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
         private const string UpdateLanguageExclusionToolName = "azsdk_update_language_exclusion_justification";
         private const string CheckApiSpecReadyToolName = "azsdk_check_api_spec_ready_for_sdk";
         private const string LinkSdkPullRequestToolName = "azsdk_link_sdk_pull_request_to_release_plan";
+        private const string AutoReleaseLabel = "auto-release";
+        private const string LinkSdkPullRequestDescription = "Link SDK PR to a release plan. Add auto-release only for management-only, non-test, non-Private Preview, active plans when the public Azure SDK PR is open, non-draft, and targets main. Existing labels are preserved; if labeling fails after linking, retry by linking again.";
         private const string UpdateApiSpecPullRequestToolName = "azsdk_update_api_spec_pull_request_in_release_plan";
         private const string GetServiceDetailsToolName = "azsdk_get_service_details_by_typespec_path";
         private const string AbandonReleasePlanToolName = "azsdk_abandon_release_plan";
@@ -174,6 +177,12 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             DefaultValueFactory = _ => false,
         };
 
+        private readonly Option<int> inactivityDaysOpt = new("--inactivity-days")
+        {
+            Description = "Minimum days without release-plan edits, SDK PR commits, reviews, or human comments before automatic abandonment. Must be positive.",
+            DefaultValueFactory = _ => DefaultInactivityDays,
+        };
+
         private readonly Option<string> azureSDKEmailerUriOpt = new("--emailer-uri")
         {
             Description = "The Uri of the app used to send email notifications",
@@ -213,7 +222,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
 
         private readonly Option<ProductType> productTypeOpt = new("--product-type")
         {
-            Description = "Product type. Allowed values: Offering, Feature, Sku. Used when the product type cannot be resolved from a triage work item.",
+            Description = "Product type. Allowed values: Offering, Feature, Sku. Overrides the type resolved from a previous release plan or triage work item.",
             Required = false,
             DefaultValueFactory = _ => ProductType.Unknown,
         };
@@ -332,9 +341,9 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             },
             new McpCommand(linkNamespaceApprovalIssueCommandName, "Link namespace approval issue to release plan", LinkNamespaceApprovalToolName) { workItemIdOpt, namespaceApprovalIssueOpt, },
             new McpCommand(checkApiReadinessCommandName, "Check if API spec is ready to generate SDK", CheckApiSpecReadyToolName) { typeSpecProjectPathOpt, pullRequestNumberOpt, workItemIdOpt, },
-            new McpCommand(linkSdkPrCommandName, "Link SDK pull request to release plan", LinkSdkPullRequestToolName) { languageOpt, pullRequestOpt, workItemIdOpt, releasePlanNumberOpt, },
+            new McpCommand(linkSdkPrCommandName, LinkSdkPullRequestDescription, LinkSdkPullRequestToolName) { languageOpt, pullRequestOpt, workItemIdOpt, releasePlanNumberOpt, },
             new McpCommand(listOverdueReleasePlansCommandName, "List in-progress release plans that are past their SDK release deadline") { notifyOwnersOpt, azureSDKEmailerUriOpt, },
-            new McpCommand(abandonOverdueReleasePlansCommandName, "Abandon inactive release plans after one full overdue calendar month") { dryRunOpt },
+            new McpCommand(abandonOverdueReleasePlansCommandName, "Abandon inactive release plans after one full overdue calendar month") { dryRunOpt, inactivityDaysOpt },
             new McpCommand(updateApiSpecPullRequestCommandName, "Update TypeSpec pull request URL in a release plan", UpdateApiSpecPullRequestToolName) { pullRequestOpt, workItemIdOpt, releasePlanNumberOpt, },
             new McpCommand(getServiceDetailsCommandName, "Get service and product details (service tree ID, service ID, package display name) in service tree for TypeSpec project", GetServiceDetailsToolName) { typeSpecProjectOpt, },
             new McpCommand(abandonReleasePlanCommandName, "Abandon a release plan by Release Plan ID", AbandonReleasePlanToolName) { releasePlanNumberOpt, },
@@ -402,7 +411,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     return await ListOverdueReleasePlans(commandParser.GetValue(notifyOwnersOpt), commandParser.GetValue(azureSDKEmailerUriOpt), ct);
 
                 case abandonOverdueReleasePlansCommandName:
-                    return await AbandonOverdueReleasePlans(commandParser.GetValue(dryRunOpt), ct);
+                    return await AbandonOverdueReleasePlans(commandParser.GetValue(dryRunOpt), commandParser.GetValue(inactivityDaysOpt), ct);
 
                 case updateApiSpecPullRequestCommandName:
                     return await UpdateSpecPullRequestInReleasePlan(specPullRequestUrl: commandParser.GetValue(pullRequestOpt), workItemId: commandParser.GetValue(workItemIdOpt), releasePlanId: commandParser.GetValue(releasePlanNumberOpt), ct: ct);
@@ -799,13 +808,45 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             return pullRequests;
         }
 
+        private string ResolveProductType(string productTreeId, ProductType productType, string previousProductType, ProductInfo? triageProductInfo)
+        {
+            var resolvedType = productType;
+            var source = "explicit productType parameter";
+            if (resolvedType == ProductType.Unknown)
+            {
+                resolvedType = ProductTypeExtensions.FromAdoFieldValue(previousProductType);
+                source = "saved or previous release plan";
+            }
+            if (resolvedType == ProductType.Unknown)
+            {
+                resolvedType = ProductTypeExtensions.FromAdoFieldValue(triageProductInfo?.ProductType);
+                source = "triage work item";
+            }
+            if (resolvedType != ProductType.Unknown)
+            {
+                logger.LogInformation("Resolved product type {ProductType} for product ID {ProductTreeId} from {Source}.", resolvedType, productTreeId, source);
+            }
+            return resolvedType.ToAdoFieldValue();
+        }
+
+        private ReleasePlanResponse MissingProductTypeResponse(string productTreeId)
+        {
+            logger.LogWarning("Product type could not be determined for product ID {ProductTreeId}. Requesting product type from user.", productTreeId);
+            return new ReleasePlanResponse
+            {
+                ResponseError = $"Product type could not be determined for product ID '{productTreeId}'. Please provide the product type before saving the release plan.",
+                NextSteps = ["Ask the user to provide the product type. Allowed values are: Offering, Feature, Sku. Then re-run the update release plan command/tool with productType (CLI: --product-type)."]
+            };
+        }
+
         /// <summary>
         /// Updates an existing release plan with new details using its exact Azure DevOps work item ID.
         /// Runs the @azure-tools/typespec-metadata emitter to resolve package names and updates SDK details.
         /// </summary>
         [McpServerTool(Name = UpdateReleasePlanToolName), Description("Update an existing release plan. Updates spec PR URL, TypeSpec project path, SDK release type, and optionally service/product IDs. " +
-            "When a product ID is provided, product name, product lifecycle and product type are resolved from a matching triage work item in Azure DevOps. " +
-            "If the product type cannot be determined, provide it via productType (allowed values: Offering, Feature, Sku). " +
+            "Product type precedence is explicit productType, saved/previous release plan for the same product, then matching triage work item. This also applies when the product ID is already saved on the plan. " +
+            "Product type lookups run only when productType is Unknown. When a product ID is provided, product name and product lifecycle are refreshed from a matching triage work item even if productType is explicit. Otherwise triage is queried only if the type is unresolved. " +
+            "If the product type cannot be determined, ask the user for productType (allowed values: Offering, Feature, Sku) and retry; no changes are saved without it. " +
             "Runs TypeSpec metadata emitter to resolve package names and updates SDK details. Requires the exact Azure DevOps work item ID; never selects a plan by spec PR URL or TypeSpec project path. " +
             "Optionally saves a supplied spec commit SHA; omission preserves the saved SHA.")]
         public async Task<ReleasePlanResponse> UpdateReleasePlan(string typeSpecProjectPath, string specPullRequestUrl = "", string sdkReleaseType = "", [Description("Required exact Azure DevOps release-plan work item ID.")] int workItemId = 0, string serviceTreeId = "", string productTreeId = "", ProductType productType = ProductType.Unknown, CancellationToken ct = default, string specCommitSha = "")
@@ -915,30 +956,33 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 if (!string.IsNullOrEmpty(productTreeId))
                 {
                     fieldsToUpdate["Custom.ProductServiceTreeID"] = productTreeId;
+                }
 
-                    // Resolve product details (name, lifecycle, type) from a matching triage work item.
-                    var triageProductInfo = await devOpsService.GetProductInfoFromTriageWorkItemAsync(productTreeId, ct);
-
-                    var resolvedProductType = triageProductInfo?.ProductType ?? string.Empty;
-
-                    // An explicitly provided product type always takes precedence.
-                    if (productType != ProductType.Unknown)
+                var effectiveProductTreeId = string.IsNullOrEmpty(productTreeId) ? releasePlan.ProductTreeId : productTreeId;
+                if (!string.IsNullOrEmpty(effectiveProductTreeId))
+                {
+                    var previousProductType = string.Equals(effectiveProductTreeId, releasePlan.ProductTreeId, StringComparison.OrdinalIgnoreCase)
+                        ? releasePlan.ProductType : string.Empty;
+                    // Get product type from previous release plans.
+                    if (productType == ProductType.Unknown && ProductTypeExtensions.FromAdoFieldValue(previousProductType) == ProductType.Unknown)
                     {
-                        resolvedProductType = productType.ToAdoFieldValue();
+                        previousProductType = await devOpsService.GetProductTypeFromPreviousReleasePlansAsync(
+                            effectiveProductTreeId, releasePlan.WorkItemId, releasePlan.IsTestReleasePlan, ct);
                     }
 
-                    // If the product type is still unknown, ask the user to provide it before proceeding.
-                    if (ProductTypeExtensions.FromAdoFieldValue(resolvedProductType) == ProductType.Unknown)
+                    ProductInfo? triageProductInfo = null;
+                    if (!string.IsNullOrEmpty(productTreeId) ||
+                        (productType == ProductType.Unknown && ProductTypeExtensions.FromAdoFieldValue(previousProductType) == ProductType.Unknown))
                     {
-                        logger.LogInformation("Product type could not be determined for product ID {productTreeId}. Requesting product type from user.", productTreeId);
-                        return new ReleasePlanResponse
-                        {
-                            ResponseError = $"Product type could not be determined for product ID '{productTreeId}'. Please provide the product type to update the release plan.",
-                            NextSteps = ["Ask the user to provide the product type. Allowed values are: Offering, Feature, Sku. Then re-run the update release plan command/tool with the provided product type."]
-                        };
+                        triageProductInfo = await devOpsService.GetProductInfoFromTriageWorkItemAsync(effectiveProductTreeId, ct);
+                    }
+                    var resolvedProductType = ResolveProductType(effectiveProductTreeId, productType, previousProductType, triageProductInfo);
+                    if (string.IsNullOrEmpty(resolvedProductType))
+                    {
+                        return MissingProductTypeResponse(effectiveProductTreeId);
                     }
 
-                    if (triageProductInfo != null)
+                    if (!string.IsNullOrEmpty(productTreeId) && triageProductInfo != null)
                     {
                         if (!string.IsNullOrEmpty(triageProductInfo.ProductName))
                         {
@@ -953,7 +997,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     fieldsToUpdate["Custom.ProductType"] = resolvedProductType;
                 }
 
-                await devOpsService.UpdateWorkItemAsync(releasePlan.WorkItemId, fieldsToUpdate, ct);
+                await devOpsService.UpdateWorkItemAsync(releasePlan.WorkItemId, fieldsToUpdate, releasePlan.Revision, ct);
                 logger.LogInformation("Updated release plan fields for work item {WorkItemId}", releasePlan.WorkItemId);
 
                 // Update spec PR on the API spec child work item only if provided and different from current
@@ -1297,13 +1341,14 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 }
 
                 // Fail create release plan for public preview and GA if TypeSpec metadata is not available. Private preview spec may not have emitter config.
-                if (typeSpecMetadata == null && parsedApiReleaseType != ApiReleaseType.PrivatePreview && !typeSpecHelper.IsUrl(typeSpecProjectPath))
+                // A failed emitter run returns a project with no packages instead of null, so check for packages too.
+                if ((typeSpecMetadata == null || typeSpecMetadata.Packages.Count == 0) && parsedApiReleaseType != ApiReleaseType.PrivatePreview && !typeSpecHelper.IsUrl(typeSpecProjectPath))
                 {
-                    var error = $"Failed to parse TypeSpec metadata for project path '{typeSpecProjectPath}'. Ensure the TypeSpec project is valid, contains a tspconfig.yaml and compile using tsp compile.";
+                    var error = $"Failed to get SDK packages from TypeSpec metadata for project path '{typeSpecProjectPath}'. No release plan was created. Run `pnpm ci` from the specs repository root to install the configured dependencies, including '@azure-tools/typespec-metadata'. Ensure the TypeSpec project is valid and contains a tspconfig.yaml, then compile using tsp compile.";
                     return new ReleasePlanResponse
                     {
                         ResponseError = error,
-                        NextSteps = ["Ensure the TypeSpec project is valid, contains a tspconfig.yaml and compile using tsp compile."],
+                        NextSteps = ["Run `pnpm ci` from the specs repository root, then ensure the TypeSpec project is valid, contains a tspconfig.yaml, and compiles using tsp compile."],
                         TypeSpecProject = typeSpecProjectPath,
                     };
                 }
@@ -1335,7 +1380,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
 
                 // Get service and product id from previous release plan
                 string productName = Path.GetFileName(specProject);
-                string productType = string.Empty;
+                string previousProductType = string.Empty;
                 string productLifecycle = string.Empty;
                 if (string.IsNullOrEmpty(serviceTreeId) || string.IsNullOrEmpty(productTreeId))
                 {
@@ -1353,7 +1398,10 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                         {
                             productName = productDetails.ProductName;
                         }
-                        productType = productDetails?.ProductType ?? string.Empty;
+                        if (string.Equals(productTreeId, productDetails?.ProductServiceTreeId, StringComparison.OrdinalIgnoreCase))
+                        {
+                            previousProductType = productDetails?.ProductType ?? string.Empty;
+                        }
                         productLifecycle = productDetails?.ProductLifecycle ?? string.Empty;
                     }
 
@@ -1401,8 +1449,33 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     }
                 }
 
+                var resolvedProductType = string.Empty;
+                if (!string.IsNullOrEmpty(productTreeId))
+                {
+                    ProductInfo? triageProductInfo = null;
+                    if (ProductTypeExtensions.FromAdoFieldValue(previousProductType) == ProductType.Unknown)
+                    {
+                        previousProductType = await devOpsService.GetProductTypeFromPreviousReleasePlansAsync(
+                            productTreeId, 0, isTestReleasePlan, ct);
+                    }
+                    if (ProductTypeExtensions.FromAdoFieldValue(previousProductType) == ProductType.Unknown)
+                    {
+                        triageProductInfo = await devOpsService.GetProductInfoFromTriageWorkItemAsync(productTreeId, ct);
+                    }
+                    resolvedProductType = ResolveProductType(productTreeId, ProductType.Unknown, previousProductType, triageProductInfo);
+                    if (string.IsNullOrEmpty(resolvedProductType))
+                    {
+                        logger.LogWarning("Product type could not be determined for product ID {ProductTreeId}. Creating release plan without product type.", productTreeId);
+                    }
+                }
+
                 List<string> warnings = [];
                 List<string> nextSteps = [];
+                if (!string.IsNullOrEmpty(productTreeId) && string.IsNullOrEmpty(resolvedProductType))
+                {
+                    warnings.Add($"Product type could not be determined for product ID '{productTreeId}'. The release plan was created without a product type.");
+                    nextSteps.Add("Provide the product type when updating the release plan (CLI: --product-type; allowed values: Offering, Feature, Sku).");
+                }
                 var specType = isValidTypeSpec ? "TypeSpec" : "OpenAPI";
                 logger.LogInformation("Attempting to retrieve current user email.");
 
@@ -1452,7 +1525,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     ReleasePlanSubmittedByEmail = userEmail,
                     APISpecProjectPath = specProject,
                     ProductName = productDisplayName,
-                    ProductType = productType,
+                    ProductType = resolvedProductType,
                     ProductLifecycle = productLifecycle,
                     ApiReleaseType = parsedApiReleaseType,
                     SpecAPIVersion = apiVersion,
@@ -2038,7 +2111,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             };
         }
 
-        [McpServerTool(Name = LinkSdkPullRequestToolName), Description("Link SDK pull request to release plan work item")]
+        [McpServerTool(Name = LinkSdkPullRequestToolName), Description(LinkSdkPullRequestDescription)]
         public async Task<ReleaseWorkflowResponse> LinkSdkPullRequestToReleasePlan(string language, string pullRequestUrl, int workItemId = 0, int releasePlanId = 0, CancellationToken ct = default)
         {
             try
@@ -2087,6 +2160,12 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 var releaseInfoInSdk = UpdateSdkPullRequestDescription(parsedLink, releasePlan, ct);
 
                 await Task.WhenAll(sdkInfoInRelease, releaseInfoInSdk);
+                if (!await sdkInfoInRelease)
+                {
+                    response.ResponseError = "Failed to save the SDK pull request in the release plan. The auto-release label was not added.";
+                    response.Status = "Failed";
+                    return response;
+                }
                 if (releasePlan.IsManagementPlane)
                 {
                     response.PackageType = SdkType.Management;
@@ -2096,13 +2175,89 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     response.PackageType = SdkType.Dataplane;
                 }
                 response.Details.Add($"Successfully linked pull request to release plan {releasePlan.ReleasePlanId}, work item id {releasePlan.WorkItemId}, and updated PR description.");
+
+                try
+                {
+                    response.Details.Add(await EnsureAutoReleaseLabelAsync(parsedLink, repoName, releasePlan, ct));
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    logger.LogError(ex, "Failed to ensure {Label} on {PullRequestUrl}", AutoReleaseLabel, parsedLink.FullUrl);
+                    response.ResponseError = $"Pull request was linked to release plan, but failed to add {AutoReleaseLabel} label. Retry linking to apply the label. Error: {ex.Message}";
+                    response.Status = "Failed";
+                }
                 return response;
+            }
+            catch (OperationCanceledException)
+            {
+                throw;
             }
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to link SDK pull request to release plan work item");
                 return new() { ResponseError = $"Failed to link SDK pull request to release plan work item, Error: {ex.Message}" };
             }
+        }
+
+        private async Task<string> EnsureAutoReleaseLabelAsync(ParsedSdkPullRequest parsedUrl, string expectedRepoName, ReleasePlanWorkItem releasePlan, CancellationToken ct)
+        {
+            var skipReason = GetAutoReleasePlanSkipReason(releasePlan);
+            if (skipReason != null)
+            {
+                return $"Skipped {AutoReleaseLabel} labeling: {skipReason}";
+            }
+
+            var pr = await githubService.GetPullRequestAsync(parsedUrl.RepoOwner, parsedUrl.RepoName, parsedUrl.PrNumber, ct)
+                ?? throw new InvalidOperationException($"Failed to fetch pull request {parsedUrl.FullUrl}");
+            skipReason = GetAutoReleaseSkipReason(parsedUrl, expectedRepoName, pr);
+            if (skipReason != null)
+            {
+                return $"Skipped {AutoReleaseLabel} labeling: {skipReason}";
+            }
+            if (pr.Labels?.Any(label => string.Equals(label.Name, AutoReleaseLabel, StringComparison.OrdinalIgnoreCase)) == true)
+            {
+                return $"Pull request already has the {AutoReleaseLabel} label.";
+            }
+
+            await githubService.AddPullRequestLabelAsync(parsedUrl.RepoOwner, parsedUrl.RepoName, parsedUrl.PrNumber, AutoReleaseLabel, ct);
+            return $"Added {AutoReleaseLabel} label to pull request.";
+        }
+
+        private static string? GetAutoReleasePlanSkipReason(ReleasePlanWorkItem releasePlan)
+        {
+            if (!releasePlan.IsManagementPlane || releasePlan.IsDataPlane)
+            {
+                return "only management-only release plans are eligible.";
+            }
+            if (releasePlan.IsTestReleasePlan || releasePlan.ApiReleaseType == ApiReleaseType.PrivatePreview)
+            {
+                return "test and Private Preview release plans do not opt SDK PRs into release automation.";
+            }
+            if (string.Equals(releasePlan.Status, "Abandoned", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(releasePlan.Status, "Finished", StringComparison.OrdinalIgnoreCase))
+            {
+                return "the release plan is no longer active.";
+            }
+            return null;
+        }
+
+        private static string? GetAutoReleaseSkipReason(ParsedSdkPullRequest parsedUrl, string expectedRepoName, PullRequest pr)
+        {
+            if (!string.Equals(parsedUrl.RepoOwner, REPO_OWNER, StringComparison.OrdinalIgnoreCase)
+                || !string.Equals(parsedUrl.RepoName, expectedRepoName, StringComparison.OrdinalIgnoreCase)
+                || pr.Base?.Repository == null || pr.Base.Repository.Private)
+            {
+                return "only PRs in the public Azure SDK repository are eligible.";
+            }
+            if (pr.State != ItemState.Open || pr.Merged || pr.Draft)
+            {
+                return "the SDK PR must be open, unmerged, and not a draft.";
+            }
+            if (!string.Equals(pr.Base.Ref, "main", StringComparison.Ordinal))
+            {
+                return "the SDK PR must target main.";
+            }
+            return null;
         }
 
         private async Task UpdateSdkPullRequestDescription(ParsedSdkPullRequest parsedUrl, ReleasePlanWorkItem releasePlan, CancellationToken ct)
@@ -2184,7 +2339,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             }
         }
 
-        public async Task<ReleasePlanListResponse> AbandonOverdueReleasePlans(bool dryRun = false, CancellationToken ct = default)
+        public async Task<ReleasePlanListResponse> AbandonOverdueReleasePlans(bool dryRun = false, int inactivityDays = DefaultInactivityDays, CancellationToken ct = default)
         {
             var response = new ReleasePlanListResponse
             {
@@ -2197,21 +2352,36 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             try
             {
                 ct.ThrowIfCancellationRequested();
+                if (inactivityDays <= 0)
+                {
+                    response.ResponseError = "Inactivity days must be a positive number.";
+                    return response;
+                }
+                var now = _timeProvider.GetUtcNow();
+                var today = now.Date;
+                var recentActivityCutoff = now.AddDays(-inactivityDays);
                 var overdueReleasePlans = await devOpsService.ListOverdueReleasePlansAsync(ct);
                 ct.ThrowIfCancellationRequested();
-                var today = _timeProvider.GetUtcNow().Date;
                 var resultPlans = new List<ReleasePlanWorkItem>();
                 var responseErrors = new List<string>();
                 var skippedPlans = dryRun ? new Dictionary<int, string>() : null;
                 var skippedByReason = new Dictionary<string, int>();
+                var skippedCount = 0;
 
-                void RecordSkippedPlan(ReleasePlanWorkItem plan, string category)
+                void RecordSkippedPlan(ReleasePlanWorkItem plan, string category, string? reason = null)
                 {
+                    skippedCount++;
+                    var planId = plan.ReleasePlanId > 0 ? plan.ReleasePlanId : plan.WorkItemId;
+                    logger.LogInformation("Cleanup skipped Release Plan ID {ReleasePlanId}, work item {WorkItemId}: {Reason}",
+                        planId, plan.WorkItemId, reason ?? category.Replace('_', ' '));
+                    if (reason != null)
+                    {
+                        response.EligibilityReasons[plan.WorkItemId] = reason;
+                    }
                     if (skippedPlans == null)
                     {
                         return;
                     }
-                    var planId = plan.ReleasePlanId > 0 ? plan.ReleasePlanId : plan.WorkItemId;
                     skippedPlans.Add(planId, plan.ReleasePlanLink);
                     skippedByReason[category] = skippedByReason.GetValueOrDefault(category) + 1;
                 }
@@ -2219,6 +2389,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 foreach (var releasePlan in overdueReleasePlans)
                 {
                     ct.ThrowIfCancellationRequested();
+                    var planId = releasePlan.ReleasePlanId > 0 ? releasePlan.ReleasePlanId : releasePlan.WorkItemId;
                     try
                     {
                         // September targets are warned in October and become eligible in November.
@@ -2236,6 +2407,13 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                             continue;
                         }
 
+                        if (releasePlan.ChangedDate >= recentActivityCutoff.UtcDateTime)
+                        {
+                            var activityReason = $"Release plan work item {releasePlan.WorkItemId} was updated at {releasePlan.ChangedDate:O}, within the last {inactivityDays} days.";
+                            RecordSkippedPlan(releasePlan, "recent_plan_activity", activityReason);
+                            continue;
+                        }
+
                         var assessment = await EvaluateReleasePlanWorkAsync(releasePlan, ct);
                         if (!assessment.IsInactive)
                         {
@@ -2243,14 +2421,27 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                             continue;
                         }
 
-                        ct.ThrowIfCancellationRequested();
-                        // An actual update requires a valid snapshot revision, so previews must too.
                         ArgumentOutOfRangeException.ThrowIfNegativeOrZero(releasePlan.Revision);
+                        if (releasePlan.ChangedDate == default)
+                        {
+                            throw new InvalidOperationException("Could not verify the release plan's last update time.");
+                        }
+
+                        var recentPullRequestActivity = await GetRecentSdkPullRequestActivityAsync(releasePlan, recentActivityCutoff, inactivityDays, ct);
+                        if (recentPullRequestActivity != null)
+                        {
+                            RecordSkippedPlan(releasePlan, "recent_sdk_pr_activity", recentPullRequestActivity);
+                            continue;
+                        }
+
+                        ct.ThrowIfCancellationRequested();
                         var reason = $"Target month {releasePlan.SDKReleaseMonth} is past the one-full-month grace period. {assessment.Reason}";
                         if (dryRun)
                         {
                             resultPlans.Add(releasePlan);
                             response.EligibilityReasons[releasePlan.WorkItemId] = reason;
+                            logger.LogInformation("Preview eligible Release Plan ID {ReleasePlanId}, work item {WorkItemId}: {Reason}",
+                                planId, releasePlan.WorkItemId, reason);
                             continue;
                         }
 
@@ -2271,10 +2462,15 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                         releasePlan.Status = "Abandoned";
                         resultPlans.Add(releasePlan);
                         response.EligibilityReasons[releasePlan.WorkItemId] = reason;
-                        await notificationService.SendEmailNotificationAsync(
+                        logger.LogInformation("Cleanup abandoned Release Plan ID {ReleasePlanId}, work item {WorkItemId}: {Reason}",
+                            planId, releasePlan.WorkItemId, reason);
+                        var delivery = await notificationService.SendEmailNotificationAsync(
                             new PastDueReleasePlanEmail(releasePlan, assessment.Reason, _timeProvider.GetUtcNow()), ct);
                         ct.ThrowIfCancellationRequested();
-                        logger.LogInformation("Abandoned overdue release plan {WorkItemId}", releasePlan.WorkItemId);
+                        logger.Log(delivery?.Status == NotificationStatus.Sent ? LogLevel.Information : LogLevel.Warning,
+                            "Abandonment email {Status} for Release Plan ID {ReleasePlanId}, work item {WorkItemId}. {Details}",
+                            delivery?.Status.ToString() ?? "Unknown", planId, releasePlan.WorkItemId,
+                            delivery?.ErrorMessage ?? "Sent means accepted by the email service; inbox delivery is not verified.");
                     }
                     catch (OperationCanceledException)
                     {
@@ -2284,11 +2480,15 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     {
                         ct.ThrowIfCancellationRequested();
                         var action = dryRun ? "evaluate" : "abandon";
-                        logger.LogError(ex, "Failed to {Action} overdue release plan {WorkItemId}", action, releasePlan.WorkItemId);
+                        logger.LogError(ex, "Failed to {Action} Release Plan ID {ReleasePlanId}, work item {WorkItemId}",
+                            action, planId, releasePlan.WorkItemId);
                         responseErrors.Add($"Failed to {action} overdue release plan {releasePlan.WorkItemId}: {ex.Message}");
                     }
                 }
 
+                logger.LogInformation("{Action} summary: scanned {Scanned}; {Outcome} {Completed}; skipped {Skipped}; errors {Errors}",
+                    dryRun ? "Preview" : "Cleanup", overdueReleasePlans.Count, dryRun ? "eligible" : "abandoned",
+                    resultPlans.Count, skippedCount, responseErrors.Count);
                 response.Message = dryRun
                     ? $"Dry run: {resultPlans.Count} release plan(s) eligible for abandonment after one full overdue calendar month. No plans were changed or notifications sent."
                     : $"Abandoned {resultPlans.Count} inactive release plan(s) after one full overdue calendar month.";
@@ -2388,10 +2588,33 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     : "No SDKs are recorded as released, and all linked SDK pull requests are closed without being merged.");
         }
 
-        /// <summary>
-        /// Validates a linked PR URL, then reads its state and (for open SDK PRs) current approval.
-        /// </summary>
-        private async Task<(PullRequest PullRequest, bool Approved)> GetValidatedPullRequestDetailsAsync(string url, bool isSpec, CancellationToken ct)
+        private async Task<string?> GetRecentSdkPullRequestActivityAsync(ReleasePlanWorkItem releasePlan, DateTimeOffset cutoff, int inactivityDays, CancellationToken ct)
+        {
+            foreach (var url in releasePlan.SDKInfo.Select(sdk => sdk.SdkPullRequestUrl)
+                .Where(url => !string.IsNullOrWhiteSpace(url)).Distinct(StringComparer.OrdinalIgnoreCase))
+            {
+                var (owner, repository, number) = ParseMaintenancePullRequestUrl(url, isSpec: false);
+                try
+                {
+                    var activity = await githubService.GetPullRequestLatestActivityAsync(owner, repository, number, ct).WaitAsync(ct);
+                    if (activity.Timestamp == DateTimeOffset.MinValue || string.IsNullOrWhiteSpace(activity.Source))
+                    {
+                        throw new InvalidOperationException($"Could not verify pull request activity for {url}.");
+                    }
+                    if (activity.Timestamp >= cutoff)
+                    {
+                        return $"Linked SDK pull request {url} has a {activity.Source} at {activity.Timestamp:O}, within the last {inactivityDays} days.";
+                    }
+                }
+                catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
+                {
+                    throw new InvalidOperationException($"Pull request activity lookup did not complete for {url}: {ex.Message}", ex);
+                }
+            }
+            return null;
+        }
+
+        private static (string Owner, string Repository, int Number) ParseMaintenancePullRequestUrl(string url, bool isSpec)
         {
             if (!Uri.TryCreate(url, UriKind.Absolute, out var uri)
                 || uri.Scheme != Uri.UriSchemeHttps
@@ -2411,12 +2634,21 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             {
                 throw new InvalidOperationException($"Invalid release plan pull request URL: {url}");
             }
+            return (parts[0], parts[1], prNumber);
+        }
+
+        /// <summary>
+        /// Validates a linked PR URL, then reads its state and (for open SDK PRs) current approval.
+        /// </summary>
+        private async Task<(PullRequest PullRequest, bool Approved)> GetValidatedPullRequestDetailsAsync(string url, bool isSpec, CancellationToken ct)
+        {
+            var (owner, repository, number) = ParseMaintenancePullRequestUrl(url, isSpec);
             try
             {
-                var pr = await githubService.GetPullRequestAsync(parts[0], parts[1], prNumber, ct).WaitAsync(ct)
+                var pr = await githubService.GetPullRequestAsync(owner, repository, number, ct).WaitAsync(ct)
                     ?? throw new InvalidOperationException($"Could not determine pull request status for {url}");
                 var approved = !isSpec && !pr.Merged && pr.State.Value == ItemState.Open
-                    && await githubService.IsPullRequestApprovedAsync(parts[0], parts[1], prNumber, ct).WaitAsync(ct);
+                    && await githubService.IsPullRequestApprovedAsync(owner, repository, number, ct).WaitAsync(ct);
                 return (pr, approved);
             }
             catch (OperationCanceledException ex) when (!ct.IsCancellationRequested)
@@ -2429,17 +2661,23 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
         private async Task<List<string>> NotifyOwnersOfOverdueReleasePlans(List<ReleasePlanWorkItem> releasePlans, string emailerUri, CancellationToken ct)
         {
             var errors = new List<string>();
+            var acceptedCount = 0;
+            var skippedCount = 0;
+            var failedCount = 0;
+            var timestampFailureCount = 0;
 
             foreach (var releasePlan in releasePlans)
             {
                 ct.ThrowIfCancellationRequested();
                 var releaseOwnerEmail = releasePlan.ReleasePlanSubmittedByEmail;
+                var planId = releasePlan.ReleasePlanId > 0 ? releasePlan.ReleasePlanId : releasePlan.WorkItemId;
 
                 // Validate email address
                 if (string.IsNullOrWhiteSpace(releaseOwnerEmail) || !Regex.IsMatch(releaseOwnerEmail, @"^[^@\s]+@[^@\s]+\.[^@\s]+$", RegexOptions.IgnoreCase))
                 {
-                    logger.LogWarning("Skipped notification for Release Plan ID {WorkItemId}: invalid email '{Email}'",
-                        releasePlan.WorkItemId, releaseOwnerEmail);
+                    skippedCount++;
+                    logger.LogWarning("Reminder skipped for Release Plan ID {ReleasePlanId}, work item {WorkItemId}: owner email is missing or invalid.",
+                        planId, releasePlan.WorkItemId);
                     continue;
                 }
 
@@ -2463,19 +2701,25 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     catch (Exception ex)
                     {
                         ct.ThrowIfCancellationRequested();
-                        logger.LogWarning(ex, "Could not determine release activity for overdue release plan {WorkItemId}; using a generic reminder",
-                            releasePlan.WorkItemId);
-                        errors.Add($"Could not determine release activity for overdue release plan {releasePlan.WorkItemId}: {ex.Message}");
+                        // Assessment failure does not turn a successfully sent generic reminder into an error.
+                        logger.LogWarning(ex, "Assessment unavailable for Release Plan ID {ReleasePlanId}, work item {WorkItemId}; attempting a generic reminder",
+                            planId, releasePlan.WorkItemId);
                     }
 
                     ct.ThrowIfCancellationRequested();
                     if (releasePlan.ApiReleaseType == ApiReleaseType.PrivatePreview && hasInactiveWork == false)
                     {
                         // Private Preview completes at spec merge; do not request SDK publication.
+                        skippedCount++;
+                        logger.LogInformation("Reminder skipped for Release Plan ID {ReleasePlanId}, work item {WorkItemId}: {Reason}",
+                            planId, releasePlan.WorkItemId, workReason);
                         continue;
                     }
                     var email = new OverdueReleasePlanEmail(releasePlan, hasInactiveWork, workReason, _timeProvider.GetUtcNow());
                     await SendEmailNotification(emailerUri, releaseOwnerEmail, sdkApexEmail, email.Subject, email.Body, ct);
+                    acceptedCount++;
+                    logger.LogInformation("Reminder accepted for Release Plan ID {ReleasePlanId}, work item {WorkItemId}",
+                        planId, releasePlan.WorkItemId);
                 }
                 catch (OperationCanceledException) when (ct.IsCancellationRequested)
                 {
@@ -2484,10 +2728,38 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 catch (Exception ex)
                 {
                     ct.ThrowIfCancellationRequested();
-                    logger.LogError(ex, "Failed to notify owner of overdue release plan {WorkItemId}", releasePlan.WorkItemId);
+                    logger.LogError(ex, "Reminder failed for Release Plan ID {ReleasePlanId}, work item {WorkItemId}",
+                        planId, releasePlan.WorkItemId);
+                    failedCount++;
                     errors.Add($"Failed to notify owner of overdue release plan {releasePlan.WorkItemId}: {ex.Message}");
+                    continue;
+                }
+
+                var sentAtUtc = _timeProvider.GetUtcNow().UtcDateTime.ToString("O", CultureInfo.InvariantCulture);
+                try
+                {
+                    // Reject an update based on a stale work-item read.
+                    var updatedWorkItem = await devOpsService.UpdateWorkItemAsync(releasePlan.WorkItemId, new Dictionary<string, string>
+                    {
+                        [ReleasePlanWorkItem.OverdueLastNotifiedDateField] = sentAtUtc
+                    }, releasePlan.Revision, ct);
+                    if (updatedWorkItem is null)
+                    {
+                        throw new InvalidOperationException("Azure DevOps did not confirm the update.");
+                    }
+                }
+                catch (Exception ex)
+                {
+                    logger.LogError(ex,
+                        "Overdue reminder accepted for release-plan work item {WorkItemId} at {SentAtUtc}, but its send time could not be recorded",
+                        releasePlan.WorkItemId, sentAtUtc);
+                    ct.ThrowIfCancellationRequested();
+                    timestampFailureCount++;
+                    errors.Add($"Overdue reminder accepted for release-plan work item {releasePlan.WorkItemId} at {sentAtUtc}, but its send time could not be recorded: {ex.Message}");
                 }
             }
+            logger.LogInformation("Reminder summary: selected {Selected}; accepted {Accepted}; skipped {Skipped}; failed {Failed}; timestamp save failures {TimestampFailures}",
+                releasePlans.Count, acceptedCount, skippedCount, failedCount, timestampFailureCount);
             return errors;
         }
 

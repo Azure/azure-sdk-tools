@@ -25,20 +25,23 @@ os.environ.setdefault("ENABLE_SENSITIVE_DATA", "true")
 
 from agent_framework import Agent
 from agent_framework import CompactionProvider
+from agent_framework import FileSkillsSource
 from agent_framework import SkillsProvider
 from agent_framework import ToolResultCompactionStrategy
 from agent_framework_foundry_hosting import ResponsesHostServer
 
 import config.app_config as app_config
 from config.app_config import get as cfg
+from models.chat import ChatAgentOutput
+from skills import tenant_skills
+from skills.support_channels import create_support_channels_skill
+from skills.tenant_skills import create_tenant_skills
 from tools.knowledge_tools import KnowledgeTools
-from tools.identity_tools import IdentityTools
-from tools.web_tools import WebTools
 from tools.ado_mcp_tools import create_ado_mcp_tool
 from tools.azsdk_mcp_tools import create_azsdk_mcp_tool
 from tools.github_mcp_tools import create_github_mcp_tool
-from skills.tenant_skills import create_tenant_skills
 from utils.azure_ai_foundry import (
+    create_web_search_tool,
     get_agent_client,
     get_project_client,
 )
@@ -46,6 +49,7 @@ from utils.azure_memory_store import (
     ensure_user_memory_store,
 )
 from utils.memory_context_provider import MemoryContextProvider
+from utils.content_sanitization import install_log_sanitization
 from utils.tool_security import ToolOutputSecurityMiddleware
 
 logger = logging.getLogger(__name__)
@@ -56,6 +60,10 @@ MAX_TOOL_CALLS_PER_TURN = 10
 
 # Strong refs to fire-and-forget startup tasks so they aren't GC'd mid-flight.
 _background_tasks: set[asyncio.Task] = set()
+
+
+def _get_chat_skill_dir() -> Path:
+    return Path(tenant_skills.__file__).parent / "chat_agent"
 
 
 def _load_instructions(file_path: Path) -> str:
@@ -92,17 +100,11 @@ async def main() -> None:
 
     # Init Tools (synchronous / instant)
     knowledge_tools = KnowledgeTools()
-    identity_tools = IdentityTools()
-    web_tools = WebTools()
-    web_search_tool = agent_client.get_web_search_tool(
-        search_context_size="medium",
-    )
+    web_search_tool = create_web_search_tool(agent_client)
 
     tools = [
         knowledge_tools.search_knowledge_base,
         knowledge_tools.wiki_search,
-        identity_tools.resolve_github_users,
-        web_tools.web_fetch,
         web_search_tool,
     ]
 
@@ -149,6 +151,10 @@ async def main() -> None:
 
     # Init Skills
     skills = create_tenant_skills(agent_name)
+    skills_dir = _get_chat_skill_dir()
+    skills.extend(await FileSkillsSource(skills_dir).get_skills())
+    if support_channels_skill := create_support_channels_skill():
+        skills.append(support_channels_skill)
     skills_provider = SkillsProvider(skills)
 
     reasoning_effort = cfg("AI_FOUNDRY_AGENT_REASONING_EFFORT")
@@ -164,6 +170,7 @@ async def main() -> None:
             "reasoning": {"effort": reasoning_effort},
             "max_tool_calls": MAX_TOOL_CALLS_PER_TURN,
             "include": ["web_search_call.action.sources"],
+            "response_format": ChatAgentOutput,
         },
     )
 
@@ -189,6 +196,7 @@ if __name__ == "__main__":
         ("microsoft.opentelemetry._distro", logging.ERROR),  # benign "No module named 'agents'" (openai-agents SDK unused)
     ]:
         logging.getLogger(noisy_logger).setLevel(level)
+    install_log_sanitization()
 
     logger.info("Agent container starting...")
 

@@ -169,6 +169,84 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(result.ReleasePlanFinished, Is.EqualTo(expectedComplete));
         }
 
+        [TestCase(".NET", "Pending", false)]
+        [TestCase(".NET", "In progress", false)]
+        [TestCase("JavaScript", "IN PROGRESS", false)]
+        [TestCase("JavaScript", "pending", true)]
+        public async Task LastNormalSdk_DoesNotFinishWhileProvisioningGenerationIsActive(string language, string generationStatus, bool startsDuringRelease)
+        {
+            foreach (var sdk in _plan.SDKInfo.Where(sdk => sdk.Language != "Python")) sdk.ReleaseStatus = "Released";
+            var provisioning = new SDKInfo
+            {
+                Language = language,
+                IsProvisioning = true,
+                PackageName = "provisioning-package",
+                GenerationStatus = startsDuringRelease ? "" : generationStatus
+            };
+            _plan.SDKInfo.Add(provisioning);
+            _devOps.Setup(s => s.GetReleasePlanForWorkItemAsync(12345, It.IsAny<CancellationToken>()))
+                .Callback(() => provisioning.GenerationStatus = generationStatus)
+                .ReturnsAsync(() => _plan);
+
+            var result = await UpdateAsync();
+
+            Assert.That(result.ResponseError, Is.Null);
+            Assert.That(result.ReleaseStatus, Is.EqualTo("Released"));
+            Assert.That(result.ReleasePlanFinished, Is.False);
+            Assert.That(_plan.Status, Is.EqualTo("In Progress"));
+            Assert.That(_writes, Has.Count.EqualTo(1));
+            Assert.That(_writes[0].Fields, Contains.Key("Custom.ReleaseStatusForPython"));
+            _devOps.Verify(s => s.GetActiveReleasePlansByTypeSpecProjectPathAsync(
+                It.IsAny<string>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [TestCase("", "Pending", "", true)]
+        [TestCase("", "In progress", "", true)]
+        [TestCase("   ", "Pending", "", true)]
+        [TestCase("   ", "In progress", "", true)]
+        [TestCase("", "In progress", "provisioning-pr", false)]
+        public async Task Completion_IgnoresProvisioningGenerationWithoutPackageName(string packageName, string generationStatus, string sdkPr, bool expectedComplete)
+        {
+            foreach (var sdk in _plan.SDKInfo.Where(sdk => sdk.Language != "Python")) sdk.ReleaseStatus = "Released";
+            _plan.SDKInfo.Add(new SDKInfo
+            {
+                Language = ".NET",
+                IsProvisioning = true,
+                PackageName = packageName,
+                GenerationStatus = generationStatus,
+                SdkPullRequestUrl = sdkPr,
+                ReleaseStatus = "Pending"
+            });
+
+            var result = await UpdateAsync();
+
+            Assert.That(result.ResponseError, Is.Null);
+            Assert.That(result.ReleasePlanFinished, Is.EqualTo(expectedComplete));
+            Assert.That(_plan.Status, Is.EqualTo(expectedComplete ? "Finished" : "In Progress"));
+        }
+
+        [TestCase("")]
+        [TestCase("Completed")]
+        [TestCase("Failed")]
+        public async Task LastNormalSdk_CanFinishWithUnlinkedProvisioningWhenGenerationIsNotActive(string generationStatus)
+        {
+            foreach (var sdk in _plan.SDKInfo.Where(sdk => sdk.Language != "Python")) sdk.ReleaseStatus = "Released";
+            _plan.SDKInfo.Add(new SDKInfo
+            {
+                Language = ".NET",
+                IsProvisioning = true,
+                PackageName = "Azure.Provisioning.Test",
+                GenerationStatus = generationStatus,
+                ReleaseStatus = "Pending"
+            });
+
+            var result = await UpdateAsync();
+
+            Assert.That(result.ResponseError, Is.Null);
+            Assert.That(result.ReleasePlanFinished, Is.True);
+            Assert.That(_plan.Status, Is.EqualTo("Finished"));
+        }
+
         [TestCase(false)]
         [TestCase(true)]
         public async Task LastNormalSdk_DoesNotFinishUntilLinkedProvisioningSdkReleased(bool finishProvisioning)

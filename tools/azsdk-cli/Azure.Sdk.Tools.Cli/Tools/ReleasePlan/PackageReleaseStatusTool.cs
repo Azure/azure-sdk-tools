@@ -606,8 +606,12 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 && (string.Equals(info.ReleaseStatus, "Released", StringComparison.OrdinalIgnoreCase)
                     || string.Equals(info.ReleaseExclusionStatus, "Approved", StringComparison.OrdinalIgnoreCase)))
                 && (!releasePlan.IsManagementPlane || releasePlan.SDKInfo
-                    .Where(info => info.IsProvisioning && !string.IsNullOrWhiteSpace(info.SdkPullRequestUrl))
-                    .All(info => string.Equals(info.ReleaseStatus, "Released", StringComparison.OrdinalIgnoreCase)));
+                    .Where(info => info.IsProvisioning)
+                    .All(info => (string.IsNullOrWhiteSpace(info.PackageName)
+                            || (!string.Equals(info.GenerationStatus, "Pending", StringComparison.OrdinalIgnoreCase)
+                                && !string.Equals(info.GenerationStatus, "In progress", StringComparison.OrdinalIgnoreCase)))
+                        && (string.IsNullOrWhiteSpace(info.SdkPullRequestUrl)
+                            || string.Equals(info.ReleaseStatus, "Released", StringComparison.OrdinalIgnoreCase))));
         }
     }
 }

@@ -121,7 +121,7 @@ Use `--is-provisioning` with `spec-workflow generate-sdk`, `spec-workflow get-sd
 
 Build-based PR retrieval verifies that the pipeline definition matches the selected language and SDK kind. SDK generation and PR linking reject Finished plans; reading existing PR links remains supported.
 
-Provisioning package names, generation links/status, SDK PRs, and release status/version/pipeline links use the ADO language suffix `Provisioning`, such as `Custom.DotnetProvisioningPackageName` and `Custom.ReleaseStatusForDotnetProvisioning`. Provisioning metadata does not satisfy a missing normal-language emitter requirement. A provisioning package blocks release-plan completion only after its SDK PR is linked, and then requires `Released`; a package name alone does not block completion.
+Provisioning package names, generation links/status, SDK PRs, and release status/version/pipeline links use the ADO language suffix `Provisioning`, such as `Custom.DotnetProvisioningPackageName` and `Custom.ReleaseStatusForDotnetProvisioning`. Provisioning metadata does not satisfy a missing normal-language emitter requirement. A provisioning package with a nonblank package name blocks release-plan completion while generation is `Pending` or `In progress`, even before its SDK PR is linked. Once linked, it requires `Released`; a package name alone does not block completion.
 
 This is CLI-only support. Publishing pipelines and shared release callbacks are unchanged and must explicitly forward the provisioning selector in a separate rollout; `azsdk package release` does not forward it.
 

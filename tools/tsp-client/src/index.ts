@@ -1,3 +1,4 @@
+import { createInterface } from "node:readline/promises";
 import yargs from "yargs/yargs";
 import { hideBin } from "yargs/helpers";
 import { checkDebugLogging, Logger, printBanner, usageText } from "./log.js";
@@ -12,7 +13,7 @@ import {
   syncCommand,
   updateCommand,
 } from "./commands.js";
-import { promptOutputDir, type PromptOutputDirOptions } from "./prompt.js";
+import { normalizePath, resolvePath } from "@typespec/compiler";
 import { getPackageJson } from "./utils.js";
 
 const packageJson = await getPackageJson();
@@ -30,11 +31,28 @@ function commandPreamble(argv: any) {
 }
 
 /** Ensure the output directory exists and allow interactive users to confirm or override the value. */
-export async function resolveOutputDir(
-  argv: any,
-  options?: PromptOutputDirOptions,
-): Promise<string> {
-  const outputDir = await promptOutputDir(argv, options);
+export async function resolveOutputDir(argv: any): Promise<string> {
+  let outputDir = resolvePath(process.cwd(), argv["output-dir"]);
+  const usePrompt = argv["prompt"];
+
+  if (process.stdin.isTTY && usePrompt) {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    try {
+      const answer = await rl.question(`Use output directory '${outputDir}'? (y/n) `);
+      if ((answer.trim() || "y").toLowerCase() === "n") {
+        const newOutputDir = (await rl.question("Enter output directory: ")).trim();
+        if (!newOutputDir) {
+          Logger.error("Output directory is required");
+          process.exit(1);
+        }
+        outputDir = resolvePath(normalizePath(newOutputDir));
+      }
+    } finally {
+      rl.close();
+    }
+  }
+
+  Logger.info(`Using output directory '${outputDir}'`);
   commandPreamble(argv);
   return outputDir;
 }

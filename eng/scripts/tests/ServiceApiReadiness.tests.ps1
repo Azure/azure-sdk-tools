@@ -60,6 +60,17 @@ Describe 'Test-ServiceApiReadinessRequested' -Tag 'UnitTest' {
   }
 }
 
+Describe 'Test-ServiceApiReadinessPassed' -Tag 'UnitTest' {
+  It 'returns <Expected> for <Status> <Plane>' -ForEach @(
+    @{ Status = 'Passed'; Plane = 'management-plane'; Expected = $true }
+    @{ Status = 'Passed'; Plane = 'data-plane'; Expected = $false }
+    @{ Status = 'Not detected'; Plane = 'management-plane'; Expected = $false }
+    @{ Status = 'Inconclusive'; Plane = 'management-plane'; Expected = $false }
+  ) {
+    Test-ServiceApiReadinessPassed ([pscustomobject]@{ status = $Status; plane = $Plane }) | Should -Be $Expected
+  }
+}
+
 Describe 'Format-ServiceApiReadinessComment' -Tag 'UnitTest' {
   It 'starts with the shared marker and checked head' {
     $body = Format-ServiceApiReadinessComment (New-ReadinessResult) 'https://dev.azure.com/run/1'

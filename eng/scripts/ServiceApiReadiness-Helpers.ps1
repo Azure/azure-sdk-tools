@@ -4,6 +4,7 @@
 Set-StrictMode -Version 4
 
 $ServiceApiReadinessRequestedLabel = 'service-api-version-check-requested'
+$ServiceApiReadinessPassedLabel = 'service-api-version-check-passed'
 $ServiceApiReadinessCommentMarker = '<!-- azsdk-service-api-version-check:v1 -->'
 
 # GitHub rejects issue comments longer than 65,536 characters.
@@ -21,6 +22,10 @@ function Get-SdkPullRequest([string]$PullRequestUrl) {
 
 function Test-ServiceApiReadinessRequested($PullRequest) {
   return @($PullRequest.labels | Where-Object name -EQ $ServiceApiReadinessRequestedLabel).Count -gt 0
+}
+
+function Test-ServiceApiReadinessPassed($Result) {
+  return $Result.status -eq 'Passed' -and $Result.plane -eq 'management-plane'
 }
 
 function Get-ReadinessDisplayStatus([string]$Status, [string]$Plane) {

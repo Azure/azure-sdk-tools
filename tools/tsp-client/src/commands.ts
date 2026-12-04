@@ -1,4 +1,4 @@
-import { Logger } from "./log.js";
+import { Logger } from "./log.ts";
 import {
   joinPaths,
   NodeHost,
@@ -6,21 +6,21 @@ import {
   resolveCompilerOptions,
   resolvePath,
 } from "@typespec/compiler";
-import { addSpecFiles, checkoutCommit, cloneRepo, getRepoRoot, sparseCheckout } from "./git.js";
+import { addSpecFiles, checkoutCommit, cloneRepo, getRepoRoot, sparseCheckout } from "./git.ts";
 import {
   createTempDirectory,
   getEmitterFromRepoConfig,
   readTspLocation,
   removeDirectory,
-} from "./fs.js";
+} from "./fs.ts";
 import { cp, mkdir, readFile, stat, unlink, writeFile } from "fs/promises";
-import { npmCommand, npxCommand, npmViewPackageDevDependencies } from "./npm.js";
+import { npmCommand, npxCommand, npmViewPackageDevDependencies } from "./npm.ts";
 import {
   compileTsp,
   discoverEntrypointFile,
   resolveTspConfigUrl,
-  TspLocation,
-} from "./typespec.js";
+  type TspLocation,
+} from "./typespec.ts";
 import {
   writeTspLocationYaml,
   getAdditionalDirectoryName,
@@ -28,13 +28,13 @@ import {
   makeSparseSpecDir,
   updateExistingTspLocation,
   parseTspClientRepoConfig,
-  TspClientConfig,
-} from "./utils.js";
+  type TspClientConfig,
+} from "./utils.ts";
 import { parse as parseYaml } from "yaml";
 import { basename, dirname, extname, relative, resolve } from "node:path";
-import { doesFileExist } from "./network.js";
+import { doesFileExist } from "./network.ts";
 import { sortOpenAPIDocument } from "@azure-tools/typespec-autorest";
-import { createTspClientMetadata } from "./metadata.js";
+import { createTspClientMetadata } from "./metadata.ts";
 import { parse as parseShell } from "shell-quote";
 
 const defaultRelativeEmitterPackageJsonPath = joinPaths("eng", "emitter-package.json");

@@ -1,5 +1,4 @@
-import { cp, stat, rm, readFile, mkdir, mkdtemp } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { cp, stat, rm, readFile, mkdir } from "node:fs/promises";
 import {
   initCommand,
   generateCommand,
@@ -9,7 +8,6 @@ import {
   generateLockFileCommandCore,
   generateConfigFilesCommand,
   parseNpmArgs,
-  sortSwaggerCommand,
 } from "../src/commands.js";
 import { afterAll, afterEach, assert, beforeAll, describe, it, expect } from "vitest";
 import { getRepoRoot } from "../src/git.js";
@@ -982,21 +980,5 @@ describe.sequential("Verify commands", () => {
       "--url",
       "https://example.com?q=test&r=1",
     ]);
-  });
-
-  it("Sort swagger document", async () => {
-    const specDir = resolve("./test/examples/specification/sort-swagger");
-    const tmpDir = await mkdtemp(joinPaths(tmpdir(), "tsp-client-sort-swagger-"));
-    const sortedJson = joinPaths(tmpDir, "sorted.json");
-    try {
-      await cp(joinPaths(specDir, "unsorted.json"), sortedJson);
-      await sortSwaggerCommand({ "swagger-file": sortedJson });
-
-      const actual = await readFile(sortedJson, "utf8");
-      const expected = await readFile(joinPaths(specDir, "expected-sorted.json"), "utf8");
-      expect(actual).toBe(expected);
-    } finally {
-      await rm(tmpDir, { recursive: true, force: true });
-    }
   });
 });

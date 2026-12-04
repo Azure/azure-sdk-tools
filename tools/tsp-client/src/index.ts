@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline/promises";
 import yargs from "yargs/yargs";
 import { hideBin } from "yargs/helpers";
-import { checkDebugLogging, Logger, printBanner, usageText } from "./log.js";
+import { checkDebugLogging, Logger, printBanner, usageText } from "./log.ts";
 import {
   convertCommand,
   generateCommand,
@@ -12,9 +12,9 @@ import {
   sortSwaggerCommand,
   syncCommand,
   updateCommand,
-} from "./commands.js";
+} from "./commands.ts";
 import { normalizePath, resolvePath } from "@typespec/compiler";
-import { getPackageJson } from "./utils.js";
+import { getPackageJson } from "./utils.ts";
 
 const packageJson = await getPackageJson();
 

@@ -141,6 +141,10 @@ def test_preprocess_message_branch_prefix(message: str, expected: str) -> None:
             "[[Nested label](https://example.com/inner)](https://example.com/outer)",
             "Nested label",
         ),
+        (
+            "API Review Workflow | [](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call",
+            "API Review Workflow | API-Review On-Call",
+        ),
         ("Plain title [preview]", "Plain title [preview]"),
     ],
 )

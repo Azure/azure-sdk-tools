@@ -2,7 +2,7 @@
 # (https://github.com/Azure/azure-sdk-tools/issues/17122).
 #
 # The azure-sdk-automation app queues this pipeline with the SDK PR URL when the
-# PR gets the `service-api-version-check-requested` label. The pipeline posts one
+# PR gets the `service-readiness-check-requested` label. The pipeline posts one
 # result comment and adds
 # `service-readiness-check-passed` when the result is Ready.
 # The pipeline installs the released azsdk CLI through the shared template,

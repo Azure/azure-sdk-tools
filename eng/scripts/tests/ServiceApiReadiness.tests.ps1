@@ -171,6 +171,6 @@ Describe 'Format-ServiceApiReadinessErrorComment' -Tag 'UnitTest' {
     $body | Should -BeLike "$ServiceApiReadinessCommentMarker`n<!-- checked-head:$('c' * 40) -->`n*"
     $body | Should -Match '(?m)^## Service API-version check: Unknown$'
     $body | Should -Match '\[pipeline run\]\(https://dev.azure.com/run/2\)'
-    $body | Should -Match 'remove and re-add `service-api-version-check-requested` to retry'
+    $body | Should -Match 'remove and re-add `service-readiness-check-requested` to retry'
   }
 }

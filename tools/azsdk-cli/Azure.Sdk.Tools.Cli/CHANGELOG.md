@@ -4,6 +4,8 @@
 
 ### Features Added
 
+- When `update-release-status` marks a Public Preview or GA release plan Finished and `AZSDKTOOLS_NOTIFICATION_SERVICE_URL` is set, the CLI emails the release plan owner a summary of the plan and its released SDKs, including package registry links. Management-plane plans include a feedback survey link.
+
 ### Breaking Changes
 
 ### Bugs Fixed

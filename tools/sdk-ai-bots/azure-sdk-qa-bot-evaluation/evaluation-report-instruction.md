@@ -36,7 +36,6 @@ Build a line chart of weekly evaluation accuracy across all scheduled evaluation
 - Accuracy = [DEFINE, e.g. Passed / (Passed + Failed + Unknown) × 100], rounded to one decimal.
 - Use all the scheduled pipelines run for this week; ignore manual or ad-hoc runs.
 - If a row for the same `week_start` and `run_date` already exists, replace it (no duplicates).
-- If this week's run failed or produced no result, do not add a row;
 - Sort by `run_date` ascending and save the updated history file.
 
 ### 4.3 Draw the chart (matplotlib)
@@ -52,7 +51,11 @@ Build a line chart of weekly evaluation accuracy across all scheduled evaluation
 - Save with `plt.savefig("weekly_accuracy.png", dpi=150, bbox_inches="tight")`
 
 ## Step 5: Build HTML Report
-Build self-contained HTML with embedded base64 charts. Match this EXACT structure from previous reports:
+Build the email report in self-contained HTML with embedded base64 charts `weekly_evaluation_report.html` and a separate,
+self-contained case-details attachment in `weekly_evaluation_case_details.html`.
+Keep Question, Expected answer, and Actual answer text out of the email body;
+include the full text only in the case-details file. Keep embedded base64 charts
+in the email report. Match this structure from previous reports:
 
 ### Opening
 "Hi all,\n\nHere is the weekly status update for the Azure SDK Teams Chatbot Evaluation. Last week, the overall **accuracy was X% (N/M)**."
@@ -65,6 +68,14 @@ Finished: yyyy-mm-ddThh:mm:ss.ffffZ
 Cases: 67; passed: N; failed: M; unknown: U
 Pass rate: X% (passed / all reported cases, including unknown)
 
+### Accuracy chart
+
+- Insert the chart built in Step 4 as a base64 image directly in the HTML: `<img src="data:image/png;base64,{BASE64 of weekly_accuracy.png}" width="750" alt="Weekly evaluation accuracy">`
+- Always add an HTML trend table directly below it (so the data shows even if the image is blocked): Week | Accuracy (%) | Change vs. previous week, last 8 weeks.
+- If the base64 image cannot be added for any reason, send with the trend table only and add the line: "Chart image not included this week."
+
+### Scenario summary table
+
 Build an overall table of pass/fail counts and pass rate per scenario.
 
 **Columns**: Scenario | Scope | Passed | Failed | Unknown | Pass rate
@@ -76,12 +87,6 @@ Build an overall table of pass/fail counts and pass rate per scenario.
 - Rows: one per scenario, sorted by Pass rate ascending; add a final **Total** row in bold
 - Alignment: text columns left-aligned, number columns right-aligned
 - Pass rate format: one decimal with % (e.g. 92.5%), = Passed / (Passed + Failed + Unknown)
-
-### Accuracy chart
-
-- Insert the chart  built in Step 4 as a base64 image directly in the HTML: `<img src="data:image/png;base64,{BASE64 of weekly_accuracy.png}" width="750" alt="Weekly evaluation accuracy">`
-- Always add an HTML trend table directly below it (so the data shows even if the image is blocked):  Week | Accuracy (%) | Change vs. previous week, last 8 weeks.
-- If the base64 image cannot be added for any reason, send with the trend table only and add the line: "Chart image not included this week."
 
 ### Failed Cases tables (one table per scenario)
 Build tables for failed cases from step 3. 
@@ -98,12 +103,12 @@ For EACH failed or unknown case, write exactly ONE row with five cells.
 
 First column (Case):
 - First line: case ID/name.
-- Below the name, place three collapsible review sections in this order:
-  Question → the test question
-  Expected answer → the expected answer from the test case
-  Actual answer → the chatbot's actual answer from this run
-- Keep the name and all three blocks inside the same Case cell. Do NOT add a
-  separate details row or use colspan.
+- On the next line, add a "View case details" link to this case's section in the
+  saved web copy of `weekly_evaluation_case_details.html` only if a verified
+  browser-view URL is available. Otherwise, write "See attached case details"
+  as plain text, not a link.
+- Keep only the name and link or attachment reference in the Case cell. Do NOT embed Question, Expected
+  answer, or Actual answer text, add a separate details row, or use colspan.
 
 Remaining columns in the same row:
 - Result: Fail or Unknown
@@ -112,19 +117,45 @@ Remaining columns in the same row:
   small grey text: "Assessment ({high|medium|low} confidence); cause {confirmed|unconfirmed}."
 - Pull request: PR link (#number) if a causal PR is established, else "No causal PR established"
 
-Case detail formatting:
+### Separate case-details file
+- For every failed or unknown case listed in the email, include its full
+  Question, Expected answer, and Actual answer in
+  `weekly_evaluation_case_details.html`, grouped by scenario and scope.
+- Begin each case section with the case ID/name and give it a unique, stable
+  HTML id derived from the run ID, scenario, scope, and case identity. Handle
+  duplicate case names without duplicate ids. Use the same id in the table of
+  contents and, when available, its email link.
+- Add a table of contents linking to the case sections, and identify the pipeline
+  run in the file so the attachment is understandable on its own.
+- Use local fragment links (`href="#<case-section-id>"`) in the attachment's
+  table of contents so navigation works offline when the file is opened in a
+  browser. Verify that every link matches an existing case section.
+- Save this file using SaveFileToBlob before finalizing the email. If an
+  authorized browser-view HTTPS URL is available, verify that it renders the
+  HTML rather than only forcing a download. Email case links may then use that
+  URL followed by `#<case-section-id>`, with any query string before the fragment.
+  Do not invent URLs or use local filesystem paths.
+- A missing or unverified browser-view URL is not a sending blocker. Use the
+  plain-text attachment reference under each email case instead, and explain:
+  "Open the attached case-details HTML file in a browser and use its table of
+  contents to navigate to a case." Do not claim these email entries are clickable.
+- Attach this same finalized file to the email. Do not link directly into the
+  attachment using a filename or cid URL; Outlook does not reliably support
+  navigation to HTML anchors inside an attachment. The saved web copy provides
+  optional click-through navigation, while the attachment always provides
+  offline navigation through its table of contents.
+
+Case detail formatting (in the separate file only):
 - Wrap each section in its own <details> element with a <summary> labeled
   "Question", "Expected answer", or "Actual answer". Omit the open attribute so
   all three sections are collapsed by default; clicking a label reveals its
   content, and clicking again collapses it.
 - Put the content <div> directly after its <summary>, inside the same <details>.
-  Keep all three <details> elements inside the Case cell.
+  Keep all three <details> elements inside their case section.
 - Use native HTML disclosure controls only; do not use JavaScript.
-- Outlook does not reliably support <details>/<summary>. The interactive layout
-  is intended for the downloaded HTML report in a browser. For an Outlook email
-  version, render these sections expanded with visible labels and unrestricted
-  height, and include a link to the interactive HTML report; do not rely on
-  collapsible controls or scrollbars in Outlook.
+- The interactive layout is intended for a browser, including when opening the
+  saved attachment. Do not rely on Outlook's attachment preview supporting
+  collapsible controls or scrollbars.
 - Put each block's text in a <div> with a light grey background (#F5F5F5),
   padding 6px, font-size 12px, white-space: pre-wrap (to keep line breaks).
   In the interactive HTML report, give each content <div> a fixed height of
@@ -134,10 +165,7 @@ Case detail formatting:
   <details> or <summary>, so collapsed sections occupy only their label height.
 - HTML-escape the text (& < > ") so code samples and tags show as text and
   do not break the email layout.
-- Keep the full text in the interactive HTML report; do not truncate scrollable
-  content. For the Outlook email version only, if a block is longer than 1,500
-  characters, cut it at 1,500 and add
-  "… (truncated, see full text in interactive report [link])".
+- Keep the full text in the separate file; do not truncate scrollable content.
 - If a value is missing, write "Not available". Never leave it blank or skip the block.
 
 Layout:
@@ -152,17 +180,29 @@ Layout:
 "Best regards,\n[User Name]"
 
 ### 5.1 Finalize the report file
+- Finalize and save `weekly_evaluation_case_details.html` first. Use its case
+  anchors for offline navigation, and include email case links only if a
+  browser-view URL has been verified; otherwise use attachment references.
 - Build the COMPLETE email HTML in `weekly_evaluation_report.html`, in this order:
   1. `<p><b>Report for week of YYYY-MM-DD</b></p>` (Monday of this week)
-  2. All report sections (summary table, failed case table, all other tables)
+  2. Opening greeting, overall accuracy, and pipeline run information
   3. The chart as a base64 image:
      `<img src="data:image/png;base64,{BASE64}" width="750" alt="Weekly evaluation accuracy">`
   4. The trend table (Week | Accuracy (%) | Change vs. previous week, last 8 weeks)
+  5. Scenario summary table, including the Total row
+  6. Failed/unknown case tables grouped by scenario, with case-detail links or
+     plain-text attachment references
+  7. Attachment note and sign-off
+- Keep every failed/unknown case row, evaluator result, assessment, and PR link
+  in the email; only the Question, Expected answer, and Actual answer text moves
+  to the attachment. Add a note explaining how to open the attachment in a
+  browser and use its table of contents. Mention per-case email links only when
+  a browser-view URL has been verified.
 - `weekly_evaluation_report.html` is the final email body. Nothing is added or
   removed after this step.
 
 ## Step 5: Save and Share
-- Save the HTML report using SaveFileToBlob
+- Save both the HTML email report and the case-details HTML file using SaveFileToBlob
 - Save chart PNGs using SaveFileToBlob
 - Save accuracy_history.csv using SaveFileToBlob
 - Share download links
@@ -174,10 +214,11 @@ Recipient: chunyu@microsoft.com
 Thread subject: "Weekly Chatbot Evaluation Report" (fixed)
 State file: `email_thread.json` in [ADD LOCATION] with `message_id` of the first report email
 
-Sending the full finalized HTML unchanged is required when an authorized mail
-action supports it. The chart is best-effort: resolve chart fallbacks before
+Sending the finalized email HTML unchanged with the case-details attachment is
+required when an authorized mail action supports both. The chart is best-effort: resolve chart fallbacks before
 finalizing the HTML, and never block sending solely because a chart is unavailable.
 Do not substitute a summary, link-only email, or attachment for the full HTML body.
+The case-details attachment supplements the report body; it does not replace it.
 If no authorized action can send that body unchanged, preserve the saved report
 and report the blocker explicitly; do not claim the email was sent.
 
@@ -185,6 +226,17 @@ and report the blocker explicitly; do not claim the email was sent.
 - Verify that the available mail action accepts the complete finalized HTML as
   its body with content type HTML, without rewriting or truncating it. An action
   that only generates a summary or links to a file does not meet this requirement.
+- A literal HTML string body parameter meets this requirement. The action does
+  not need to accept a file path, file upload, variable reference, or file stream
+  as its body. Read the file and supply its complete contents as the string.
+- "Unchanged" applies to the submitted HTML string, not to the provider's MIME
+  encoding, transport serialization, or recipient-side rendering. Do not block
+  sending solely because the action cannot prove byte-for-byte delivery.
+- Verify that the same send or reply action supports attaching the finalized
+  case-details HTML file and that both the body and total encoded message fit its
+  documented size limits. Moving text into an attachment reduces body size, not
+  total message size. If HTML attachments are blocked or the message is too large,
+  report the blocker; do not silently omit the attachment or send duplicate mail.
 - Use only a mailbox identity authorized for this workflow. If it returns access
   denied, do not try other identities to bypass the denial; report that the
   mailbox owner or administrator must authorize sending.
@@ -201,10 +253,28 @@ and report the blocker explicitly; do not claim the email was sent.
 ### 6.2 Body = weekly_evaluation_report.html, unchanged
 - Load the body with code (Python): `body = open("weekly_evaluation_report.html", encoding="utf-8").read()`
 - Pass `body` as the email body with content type "HTML", exactly as read.
+- If the action accepts only a literal string, populate that parameter with the
+  entire value of `body`, not the filename, the text "body", a variable expression,
+  or a link. Use programmatic argument construction when available to avoid
+  transcription errors; do not reconstruct the report from memory.
+- Before submission, compare the actual HTML body argument to the file contents
+  as UTF-8 text. They must match exactly. Normal JSON escaping of quotes,
+  newlines, and backslashes is allowed because decoding restores the same string.
+  Do not HTML-escape the whole document or base64-encode the body.
+- If the complete matching string fits the authorized action and the required
+  attachment is supported, send it. Do not require a separate file-body feature
+  or a post-delivery integrity check. If the argument is truncated, cannot be
+  populated faithfully, or exceeds an actual action limit, report that specific
+  blocker instead of treating literal-string input itself as unsupported.
 - Do NOT retype, summarize, reformat, shorten, translate or regenerate the HTML.
   Do NOT remove any table or section, including the failed case table.
   Do NOT add anything; all content was finalized in Step 5.
-- No attachments of any kind.
+- Attach `weekly_evaluation_case_details.html` with content type
+  `text/html; charset=utf-8` using the mail action's file-attachment mechanism.
+  Supply the finalized file's bytes (base64-encoded only if required by that
+  mechanism); do not paste attachment content into the HTML body.
+- Use the same attachment for a new email or a reply. Do not send without it or
+  modify it after the email links have been finalized.
 
 ### 6.3 Confirm
 - Confirm the send succeeded, and record whether it was a reply or a new thread.

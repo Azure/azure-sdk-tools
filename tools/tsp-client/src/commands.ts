@@ -31,7 +31,6 @@ import {
   TspClientConfig,
 } from "./utils.js";
 import { parse as parseYaml } from "yaml";
-import { config as dotenvConfig } from "dotenv";
 import { basename, dirname, extname, relative, resolve } from "node:path";
 import { doesFileExist } from "./network.js";
 import { createTspClientMetadata } from "./metadata.js";
@@ -479,7 +478,7 @@ export async function generateCommand(argv: any) {
     }
     // NOTE: This environment variable should be used for developer testing only. A force
     // install may ignore any conflicting dependencies and result in unexpected behavior.
-    dotenvConfig({ path: resolve(repoRoot, ".env") });
+    loadRepoEnv(repoRoot);
     if (process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true") {
       args.push("--force");
     }
@@ -791,7 +790,7 @@ export async function installDependencies(argv: any) {
   }
   // NOTE: This environment variable should be used for developer testing only. A force
   // install may ignore any conflicting dependencies and result in unexpected behavior.
-  dotenvConfig({ path: resolve(repoRoot, ".env") });
+  loadRepoEnv(repoRoot);
   if (process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true") {
     args.push("--force");
   }
@@ -832,6 +831,20 @@ function resolveEmitterPathFromArgs(argv: any): string | undefined {
   }
 
   return undefined;
+}
+
+/**
+ * Loads environment variables from a `.env` file at the repository root without overwriting
+ * variables already set in `process.env`. Missing `.env` files are silently ignored.
+ */
+function loadRepoEnv(repoRoot: string): void {
+  try {
+    process.loadEnvFile(resolve(repoRoot, ".env"));
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException | null)?.code !== "ENOENT") {
+      throw err;
+    }
+  }
 }
 
 /**

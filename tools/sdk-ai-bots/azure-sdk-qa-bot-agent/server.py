@@ -54,6 +54,7 @@ from utils.azure_monitor import (
     record_chat_duration,
 )
 from utils.background_tasks import BackgroundTaskTracker
+from utils.content_sanitization import install_log_sanitization
 from utils.dashboard_identity import DashboardIdentity, get_dashboard_identity
 import config.app_config as app_config
 from config.tenant_config import TenantID
@@ -93,6 +94,8 @@ def _configure_logging() -> None:
         for handler in uvicorn_logger.handlers:
             handler.setFormatter(formatter)
             handler.addFilter(request_id_filter)
+
+    install_log_sanitization()
 
     # Suppress noisy Azure SDK HTTP / credential / telemetry loggers
     for noisy in (
@@ -247,11 +250,10 @@ async def handle_chat(req: ChatRequest):
         req.tenant_id = TenantID.TYPESPEC_CHANNEL_QA_BOT
     tenant = req.tenant_id.value
     logger.info(
-        "Chat request: tenant=%s, conversation=%s, user=%s, message=%s",
+        "Chat request: tenant=%s, conversation=%s, message_length=%d",
         tenant,
         req.conversation_id,
-        req.message.user_name or req.message.user_id,
-        req.message.content,
+        len(req.message.content or ""),
     )
     record_chat_request(tenant)
     start = time.perf_counter()
@@ -383,4 +385,7 @@ async def _update_thread_memory(message: ConversationMessage) -> None:
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8089)
+    # Configure uvicorn logging first so _configure_logging() wraps its handlers too.
+    config = uvicorn.Config(app, host="0.0.0.0", port=8089)
+    _configure_logging()
+    uvicorn.Server(config).run()

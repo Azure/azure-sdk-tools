@@ -157,7 +157,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Helpers
 
         [TestCase(false)]
         [TestCase(true)]
-        public void Metadata_PreservesNormalAndProvisioningEmittersInEitherOrder(bool provisioningFirst)
+        public void Metadata_ExcludesJavaScriptProvisioningAndPreservesDotNetProvisioningInEitherOrder(bool provisioningFirst)
         {
             var dotnetEntries = new[]
             {
@@ -193,12 +193,32 @@ namespace Azure.Sdk.Tools.Cli.Tests.Helpers
 
             var packages = TypeSpecHelper.ParsePackageNamesFromMetadata(yaml);
 
-            Assert.That(packages, Has.Count.EqualTo(4));
+            Assert.That(packages, Has.Count.EqualTo(3));
             Assert.That(packages!.Single(p => p.Language == SdkLanguage.DotNet && !p.IsProvisioning).PackageName, Is.EqualTo("Azure.ResourceManager.Contoso"));
             Assert.That(packages.Single(p => p.Language == SdkLanguage.DotNet && p.IsProvisioning).PackageName, Is.EqualTo("Azure.Provisioning.Contoso"));
             Assert.That(packages.Single(p => p.Language == SdkLanguage.JavaScript && !p.IsProvisioning).PackageName, Is.EqualTo("@azure/arm-contoso"));
-            Assert.That(packages.Single(p => p.Language == SdkLanguage.JavaScript && p.IsProvisioning).PackageName, Is.EqualTo("@azure/provisioning-contoso"));
+            Assert.That(packages.Any(p => p.Language == SdkLanguage.JavaScript && p.IsProvisioning), Is.False);
             Assert.That(packages.Where(p => !p.IsProvisioning).Select(p => p.ApiVersion), Is.All.EqualTo("2026-01-01"));
+        }
+
+        [TestCase("JavaScript")]
+        [TestCase("typescript")]
+        public void Metadata_WithSingleJavaScriptProvisioningEntry_ExcludesPackage(string language)
+        {
+            var packages = TypeSpecHelper.ParsePackageNamesFromMetadata($$"""
+                languages:
+                  {{language}}:
+                    emitterName: "@azure-tools/typespec-ts-provisioning"
+                    packageName: "@azure/provisioning-contoso"
+                  csharp:
+                    emitterName: "@azure-typespec/http-client-csharp-provisioning"
+                    packageName: Azure.Provisioning.Contoso
+                """);
+
+            Assert.That(packages, Has.Count.EqualTo(1));
+            Assert.That(packages![0].Language, Is.EqualTo(SdkLanguage.DotNet));
+            Assert.That(packages[0].IsProvisioning, Is.True);
+            Assert.That(packages[0].PackageName, Is.EqualTo("Azure.Provisioning.Contoso"));
         }
 
         [Test]

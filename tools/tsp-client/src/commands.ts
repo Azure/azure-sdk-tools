@@ -850,7 +850,7 @@ function resolveEmitterPathFromArgs(argv: any): string | undefined {
  * Loads environment variables from a `.env` file at the repository root without overwriting
  * variables already set in `process.env`. Missing `.env` files are silently ignored.
  */
-export function loadRepoEnv(repoRoot: string): void {
+function loadRepoEnv(repoRoot: string): void {
   try {
     process.loadEnvFile(resolve(repoRoot, ".env"));
   } catch (err) {

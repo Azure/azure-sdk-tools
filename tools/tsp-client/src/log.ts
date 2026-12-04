@@ -1,10 +1,10 @@
 import { styleText } from "node:util";
 
 const logSink = {
-  log: (...args: unknown[]) => console.log(...args),
-  info: (...args: unknown[]) => console.info(...args),
-  warn: (...args: unknown[]) => console.warn(...args),
-  error: (...args: unknown[]) => console.error(...args),
+  log: console.log,
+  info: console.info,
+  warn: console.warn,
+  error: console.error,
   debug: (..._args: unknown[]) => {
     /* no-op */
   },
@@ -40,7 +40,7 @@ function createLogger(): Logger {
 export function checkDebugLogging(argv: any): void {
   const debug = argv.debug;
   if (debug) {
-    logSink.debug = (...args: unknown[]) => console.debug(...args);
+    logSink.debug = console.debug;
   }
 }
 

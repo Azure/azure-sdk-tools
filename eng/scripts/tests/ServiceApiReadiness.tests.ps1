@@ -49,17 +49,6 @@ Describe 'Get-SdkPullRequest' -Tag 'UnitTest' {
   }
 }
 
-Describe 'Test-ServiceApiReadinessRequested' -Tag 'UnitTest' {
-  It 'returns <Expected> when labels are <Labels>' -ForEach @(
-    @{ Labels = @('service-api-version-check-requested'); Expected = $true }
-    @{ Labels = @('service-api-version-check-passed'); Expected = $false }
-    @{ Labels = @(); Expected = $false }
-  ) {
-    $pullRequest = [pscustomobject]@{ labels = @($Labels | ForEach-Object { [pscustomobject]@{ name = $_ } }) }
-    Test-ServiceApiReadinessRequested $pullRequest | Should -Be $Expected
-  }
-}
-
 Describe 'Test-ServiceApiReadinessPassed' -Tag 'UnitTest' {
   It 'returns <Expected> for <Status> <Plane>' -ForEach @(
     @{ Status = 'Passed'; Plane = 'management-plane'; Expected = $true }

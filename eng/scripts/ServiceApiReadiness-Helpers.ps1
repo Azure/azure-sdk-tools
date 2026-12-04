@@ -20,10 +20,6 @@ function Get-SdkPullRequest([string]$PullRequestUrl) {
   }
 }
 
-function Test-ServiceApiReadinessRequested($PullRequest) {
-  return @($PullRequest.labels | Where-Object name -EQ $ServiceApiReadinessRequestedLabel).Count -gt 0
-}
-
 function Test-ServiceApiReadinessPassed($Result) {
   return $Result.status -eq 'Passed' -and $Result.plane -eq 'management-plane'
 }

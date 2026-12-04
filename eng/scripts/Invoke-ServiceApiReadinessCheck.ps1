@@ -9,8 +9,7 @@ out or run. The script:
 1. Runs `azsdk pkg validate-service-api-readiness --record-release-plan`.
 2. Creates or updates one result comment on the pull request.
 3. Adds `service-api-version-check-passed` when the result is Ready.
-Nothing is checked or published when the pull request is closed or the
-`service-api-version-check-requested` label is absent. Nothing is published when
+Nothing is checked when the pull request is closed. Nothing is published when
 the head changed during the check. It fails when the CLI fails, after publishing
 an Unknown result.
 
@@ -69,11 +68,6 @@ if ($before.state -ne 'open') {
   Write-Host "$PullRequestUrl is $($before.state). No check was run."
   return
 }
-if (-not (Test-ServiceApiReadinessRequested $before)) {
-  Write-Host 'The readiness request label is absent. No check was run.'
-  return
-}
-
 Write-Host "Checking $PullRequestUrl at head $($before.head.sha)."
 if ([string]::IsNullOrWhiteSpace($env:AZSDK)) {
   throw 'AZSDK must be set by the shared azsdk CLI installer.'
@@ -97,8 +91,8 @@ else {
 }
 
 $after = Get-PullRequestState $repository $number
-if ($after.state -ne 'open' -or $after.head.sha -ne $headSha -or -not (Test-ServiceApiReadinessRequested $after)) {
-  Write-Host "The pull request closed, changed, or its readiness request was removed (checked $headSha, now $($after.head.sha)). The result was not published."
+if ($after.state -ne 'open' -or $after.head.sha -ne $headSha) {
+  Write-Host "The pull request closed or changed during the check (checked $headSha, now $($after.head.sha)). The result was not published."
 }
 else {
   Set-ResultComment $repository $number $body

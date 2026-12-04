@@ -278,6 +278,14 @@ The mirror calls these endpoints with the existing managed identity and
 backend audience configuration. Protect them with the same App Service
 Authentication used by the other backend APIs.
 
+Before deploying the backend, set `MIRROR_MAPPING_WRITER_OBJECT_IDS` in its
+Azure App Configuration to a comma-separated list of the Mirror managed
+identities' **principal (object) IDs**, not client IDs or resource IDs. Writes
+are denied if the setting is missing. App Service Authentication must validate
+requests and prevent direct access to the backend without EasyAuth; the backend
+uses its injected principal claims. The current mirrors share an identity, so
+other workflows using that identity can also write mappings.
+
 - `GET /channel-mirror/targets?source_channel_id=...` returns ordered targets.
 - `PUT /channel-mirror/thread-mapping` records the mirrored root post.
 - `POST /channel-mirror/thread-mapping/lookup` looks up a mirrored root post;

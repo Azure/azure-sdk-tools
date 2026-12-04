@@ -49,6 +49,17 @@ Describe 'Get-SdkPullRequest' -Tag 'UnitTest' {
   }
 }
 
+Describe 'Test-ServiceApiReadinessRequested' -Tag 'UnitTest' {
+  It 'returns <Expected> when labels are <Labels>' -ForEach @(
+    @{ Labels = @('service-api-version-check-requested'); Expected = $true }
+    @{ Labels = @('service-api-version-check-passed'); Expected = $false }
+    @{ Labels = @(); Expected = $false }
+  ) {
+    $pullRequest = [pscustomobject]@{ labels = @($Labels | ForEach-Object { [pscustomobject]@{ name = $_ } }) }
+    Test-ServiceApiReadinessRequested $pullRequest | Should -Be $Expected
+  }
+}
+
 Describe 'Format-ServiceApiReadinessComment' -Tag 'UnitTest' {
   It 'starts with the shared marker and checked head' {
     $body = Format-ServiceApiReadinessComment (New-ReadinessResult) 'https://dev.azure.com/run/1'
@@ -63,14 +74,26 @@ Describe 'Format-ServiceApiReadinessComment' -Tag 'UnitTest' {
   ) {
     $body = Format-ServiceApiReadinessComment (New-ReadinessResult $Status $Plane) 'https://dev.azure.com/run/1'
     $body | Should -Match "(?m)^## Service API-version check: $Display$"
-    $body | Should -Match "(?m)^- Result: \*\*$Display\*\*$"
+    $body | Should -Match "(?m)^\| sdk/cognitiveservices/Azure\.ResourceManager\.CognitiveServices \| 2026-11-15-preview \| Microsoft\.CognitiveServices \| \*\*$Display\*\* \|$"
+  }
+
+  It 'keeps the summary visible and the audit record in collapsed details' {
+    $body = Format-ServiceApiReadinessComment (New-ReadinessResult 'Not detected') 'https://dev.azure.com/run/1'
+    $visible, $details = $body -split '<details><summary>Check details</summary>', 2
+
+    $visible | Should -Match 'Ask the service owner to confirm the rollout'
+    $visible | Should -Not -Match 'Spec commit|metadata evidence|Pipeline run'
+    $details | Should -Match ([regex]::Escape("- PR head: ``$('a' * 40)``"))
+    $details | Should -Match "- Spec commit: $('b' * 40)"
+    $details | Should -Match '- CLI result: API versions were read from SDK metadata files\.'
+    $body | Should -Match '</details>$'
   }
 
   It 'lists matching resource types with regions and links the pipeline run' {
     $body = Format-ServiceApiReadinessComment (New-ReadinessResult) 'https://dev.azure.com/run/1'
     $body | Should -Match '\| accounts \| East US, West US \|'
-    $body | Should -Match '<details><summary>Matching resource types \(1\)</summary>'
-    $body | Should -Match '\[Pipeline run\]\(https://dev.azure.com/run/1\)'
+    $body | Should -Match 'Matching resource types \(1\):'
+    $body | Should -Match '- Pipeline run: \[link\]\(https://dev.azure.com/run/1\)'
   }
 
   It 'links metadata evidence files at the checked SDK head' {
@@ -80,7 +103,7 @@ Describe 'Format-ServiceApiReadinessComment' -Tag 'UnitTest' {
 
   It 'omits the resource-type section when nothing matched' {
     $body = Format-ServiceApiReadinessComment (New-ReadinessResult 'Not detected' -MatchedTypes @()) 'https://dev.azure.com/run/1'
-    $body | Should -Not -Match '<details>'
+    $body | Should -Not -Match 'Matching resource types'
   }
 
   It 'escapes markdown and HTML in CLI text' {
@@ -147,6 +170,7 @@ Describe 'Format-ServiceApiReadinessErrorComment' -Tag 'UnitTest' {
     $body = Format-ServiceApiReadinessErrorComment ('c' * 40) 'https://dev.azure.com/run/2'
     $body | Should -BeLike "$ServiceApiReadinessCommentMarker`n<!-- checked-head:$('c' * 40) -->`n*"
     $body | Should -Match '(?m)^## Service API-version check: Unknown$'
-    $body | Should -Match '\[Pipeline run\]\(https://dev.azure.com/run/2\)'
+    $body | Should -Match '\[pipeline run\]\(https://dev.azure.com/run/2\)'
+    $body | Should -Match 'remove and re-add `service-api-version-check-requested` to retry'
   }
 }

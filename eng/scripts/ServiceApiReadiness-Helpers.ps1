@@ -4,7 +4,7 @@
 Set-StrictMode -Version 4
 
 $ServiceApiReadinessRequestedLabel = 'service-api-version-check-requested'
-$ServiceApiReadinessPassedLabel = 'service-api-version-check-passed'
+$ServiceApiReadinessPassedLabel = 'service-readiness-check-passed'
 $ServiceApiReadinessCommentMarker = '<!-- azsdk-service-api-version-check:v1 -->'
 
 # GitHub rejects issue comments longer than 65,536 characters.

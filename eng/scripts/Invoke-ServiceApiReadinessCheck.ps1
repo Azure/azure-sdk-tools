@@ -8,7 +8,7 @@ The SDK pull request is read through the GitHub API; its code is never checked
 out or run. The script:
 1. Runs `azsdk pkg validate-service-api-readiness --record-release-plan`.
 2. Creates or updates one result comment on the pull request.
-3. Adds `service-api-version-check-passed` when the result is Ready.
+3. Adds `service-readiness-check-passed` when the result is Ready.
 Nothing is checked when the pull request is closed. Nothing is published when
 the head changed during the check. It fails when the CLI fails, after publishing
 an Unknown result.

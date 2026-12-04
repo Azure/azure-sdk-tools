@@ -7,7 +7,7 @@ using Azure.Sdk.Tools.Cli.Models;
 using Azure.Sdk.Tools.Cli.Services;
 using Azure.Sdk.Tools.Cli.Services.Languages;
 using Azure.Sdk.Tools.Cli.Tests.TestHelpers;
-using GitHub.Copilot;
+using Microsoft.Copilot;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
@@ -75,7 +75,8 @@ public class PythonLanguageServiceTests
 
         var copilotClient = new CopilotClient(new CopilotClientOptions
         {
-            Connection = RuntimeConnection.ForStdio()
+            Mode = CopilotClientMode.CodingAgent,
+            Runtime = RuntimeConnection.ForSpawnedStdio()
         });
         var wrapper = new CopilotClientWrapper(copilotClient);
         var tokenUsage = new TokenUsageHelper(rawOutput);

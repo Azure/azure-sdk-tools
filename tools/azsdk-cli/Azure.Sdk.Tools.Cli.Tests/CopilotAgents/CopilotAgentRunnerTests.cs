@@ -1,7 +1,7 @@
 using Azure.Sdk.Tools.Cli.CopilotAgents;
 using Azure.Sdk.Tools.Cli.Helpers;
 using Azure.Sdk.Tools.Cli.Tests.TestHelpers;
-using GitHub.Copilot;
+using Microsoft.Copilot;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 using Moq;
@@ -42,11 +42,11 @@ internal class CopilotAgentRunnerTests
         clientMock.Setup(c => c.GetAuthStatusAsync(It.IsAny<CancellationToken>()))
             .ReturnsAsync(new CopilotAuthStatus(IsAuthenticated: true));
         clientMock.Setup(c => c.CreateSessionAsync(
-                It.IsAny<SessionConfig>(),
+                It.IsAny<CreateSessionOptions>(),
                 It.IsAny<CancellationToken>()))
-            .Callback<SessionConfig?, CancellationToken>((config, ct) =>
+            .Callback<CreateSessionOptions, CancellationToken>((options, ct) =>
             {
-                capturedTools = config?.Tools?.OfType<AIFunction>().ToList();
+                capturedTools = options.Tools.Definitions?.OfType<AIFunction>().ToList();
             })
             .ReturnsAsync(sessionMock.Object);
     }
@@ -313,7 +313,7 @@ internal class CopilotAgentRunnerTests
         Assert.That(prompts, Has.Count.EqualTo(omitFirstExit ? 4 : 3));
         Assert.That(prompts[^2], Does.Contain("First awaited build: missing member Alpha."));
         Assert.That(prompts[^1], Does.Contain("Second awaited build: missing member Beta."));
-        clientMock.Verify(c => c.CreateSessionAsync(It.IsAny<SessionConfig>(), It.IsAny<CancellationToken>()), Times.Once);
+        clientMock.Verify(c => c.CreateSessionAsync(It.IsAny<CreateSessionOptions>(), It.IsAny<CancellationToken>()), Times.Once);
         sessionMock.Verify(s => s.DisposeAsync(), Times.Once);
     }
 
@@ -547,15 +547,15 @@ internal class CopilotAgentRunnerTests
     [Test]
     public async Task RunAsync_SessionConfigured_WithCorrectModelAndInstructions()
     {
-        SessionConfig? capturedConfig = null;
+        CreateSessionOptions? capturedOptions = null;
 
         clientMock.Setup(c => c.CreateSessionAsync(
-                It.IsAny<SessionConfig>(),
+                It.IsAny<CreateSessionOptions>(),
                 It.IsAny<CancellationToken>()))
-            .Callback<SessionConfig?, CancellationToken>((config, ct) =>
+            .Callback<CreateSessionOptions, CancellationToken>((options, ct) =>
             {
-                capturedConfig = config;
-                capturedTools = config?.Tools?.OfType<AIFunction>().ToList();
+                capturedOptions = options;
+                capturedTools = options.Tools.Definitions?.OfType<AIFunction>().ToList();
             })
             .ReturnsAsync(sessionMock.Object);
 
@@ -579,12 +579,13 @@ internal class CopilotAgentRunnerTests
 
         await runner.RunAsync(agent);
 
-        Assert.That(capturedConfig, Is.Not.Null);
+        Assert.That(capturedOptions, Is.Not.Null);
         Assert.Multiple(() =>
         {
-            Assert.That(capturedConfig!.Model, Is.EqualTo("custom-model"));
-            Assert.That(capturedConfig.SystemMessage?.Content, Is.EqualTo("Custom instructions for testing"));
-            Assert.That(capturedConfig.SystemMessage?.Mode, Is.EqualTo(SystemMessageMode.Append));
+            Assert.That(capturedOptions!.Model, Is.EqualTo("custom-model"));
+            Assert.That(capturedOptions.SystemMessage?.Content, Is.EqualTo("Custom instructions for testing"));
+            Assert.That(capturedOptions.SystemMessage?.Mode, Is.EqualTo(SystemMessageMode.Append));
+            Assert.That(capturedOptions.Tools.AvailableTools, Is.EqualTo(new[] { "Exit" }));
         });
 
     }
@@ -592,14 +593,14 @@ internal class CopilotAgentRunnerTests
     [Test]
     public async Task RunAsync_WithoutModel_LetsCopilotSelectDefault()
     {
-        SessionConfig? capturedConfig = null;
+        CreateSessionOptions? capturedOptions = null;
         clientMock.Setup(c => c.CreateSessionAsync(
-                It.IsAny<SessionConfig>(),
+                It.IsAny<CreateSessionOptions>(),
                 It.IsAny<CancellationToken>()))
-            .Callback<SessionConfig?, CancellationToken>((config, _) =>
+            .Callback<CreateSessionOptions, CancellationToken>((options, _) =>
             {
-                capturedConfig = config;
-                capturedTools = config?.Tools?.OfType<AIFunction>().ToList();
+                capturedOptions = options;
+                capturedTools = options.Tools.Definitions?.OfType<AIFunction>().ToList();
             })
             .ReturnsAsync(sessionMock.Object);
         sessionMock.Setup(s => s.SendAsync(It.IsAny<MessageOptions>(), It.IsAny<CancellationToken>()))
@@ -610,7 +611,7 @@ internal class CopilotAgentRunnerTests
 
         await runner.RunAsync(new CopilotAgent<string> { Instructions = "Test" });
 
-        Assert.That(capturedConfig?.Model, Is.Null);
+        Assert.That(capturedOptions?.Model, Is.Null);
     }
 
     [Test]
@@ -664,8 +665,9 @@ internal class CopilotAgentRunnerTests
         // Arrange - Use a fake CLI path that doesn't exist
         var copilotClient = new CopilotClient(new CopilotClientOptions
         {
-            Connection = RuntimeConnection.ForStdio("/nonexistent/path/to/copilot-cli"),
-            UseLoggedInUser = false,
+            Mode = CopilotClientMode.CodingAgent,
+            Runtime = RuntimeConnection.ForSpawnedStdio("/nonexistent/path/to/copilot-cli"),
+            GitHub = new ClientGitHubOptions { UseLoggedInUser = false }
         });
         var copilotClientWrapper = new CopilotClientWrapper(copilotClient);
         var localTokenUsageHelper = new TokenUsageHelper(Mock.Of<IRawOutputHelper>());
@@ -699,9 +701,13 @@ internal class CopilotAgentRunnerTests
         // Arrange - Use an invalid GitHub token
         var copilotClient = new CopilotClient(new CopilotClientOptions
         {
-            Connection = RuntimeConnection.ForStdio(),
-            UseLoggedInUser = false,
-            GitHubToken = "invalid_token_that_will_not_work"
+            Mode = CopilotClientMode.CodingAgent,
+            Runtime = RuntimeConnection.ForSpawnedStdio(),
+            GitHub = new ClientGitHubOptions
+            {
+                UseLoggedInUser = false,
+                Token = "invalid_token_that_will_not_work"
+            }
         });
         var copilotClientWrapper = new CopilotClientWrapper(copilotClient);
         var localTokenUsageHelper = new TokenUsageHelper(Mock.Of<IRawOutputHelper>());

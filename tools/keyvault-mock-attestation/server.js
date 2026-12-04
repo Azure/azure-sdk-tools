@@ -4,10 +4,12 @@
 // single CommonJS script that only requires Node.js built-in modules.
 const crypto = require("node:crypto");
 const http = require("node:http");
+const { promisify } = require("node:util");
 
 const PORT = process.env.PORT || 5000;
 
 const base64url = (value) => Buffer.from(value).toString("base64url");
+const generateKeyPair = promisify(crypto.generateKeyPair);
 
 // Key used to sign the test tokens, generated every time the service starts.
 const { publicKey, privateKey } = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 });
@@ -33,9 +35,10 @@ function sendJson(res, statusCode, data) {
   res.end(JSON.stringify(data));
 }
 
-function generateTestToken(baseUrl) {
+async function generateTestToken(baseUrl) {
   // Key Vault wraps the released key with this key. Tests don't decrypt the result, so the private key is discarded.
-  const releaseKey = crypto.generateKeyPairSync("rsa", { modulusLength: 2048 }).publicKey.export({ format: "jwk" });
+  // Generate it asynchronously so it doesn't block the requests Key Vault makes to verify tokens.
+  const releaseKey = (await generateKeyPair("rsa", { modulusLength: 2048 })).publicKey.export({ format: "jwk" });
   const now = Math.floor(Date.now() / 1000);
 
   return createJwt(
@@ -52,7 +55,7 @@ function generateTestToken(baseUrl) {
   );
 }
 
-const server = http.createServer((req, res) => {
+const server = http.createServer(async (req, res) => {
   const baseUrl = `https://${req.headers.host || `localhost:${PORT}`}`;
 
   if (req.method !== "GET") {
@@ -72,7 +75,7 @@ const server = http.createServer((req, res) => {
 
   if (req.url.startsWith("/generate-test-token")) {
     try {
-      sendJson(res, 200, { token: generateTestToken(baseUrl) });
+      sendJson(res, 200, { token: await generateTestToken(baseUrl) });
     } catch (error) {
       console.error("Error generating token:", error);
       sendJson(res, 500, { error: "Internal server error" });

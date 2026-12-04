@@ -12,6 +12,9 @@ on:
       - .github/workflows/tsp-client-tests.yml
       - tools/tsp-client/**
 
+permissions:
+  contents: read
+
 jobs:
   tsp-client:
     strategy:
@@ -39,6 +42,18 @@ jobs:
         uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
           node-version: ${{ matrix.node-version }}.x
+
+      - name: Provision pnpm for emitter tests
+        shell: pwsh
+        env:
+          COREPACK_ENABLE_NETWORK: "0"
+        run: |
+          npm install --global pnpm@12.6.0
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $version = pnpm --version
+          if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne "12.6.0") {
+            throw "Expected provisioned pnpm 12.6.0; got $version"
+          }
 
       - run: npm ci
         shell: pwsh

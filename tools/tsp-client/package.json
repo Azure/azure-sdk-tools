@@ -50,7 +50,6 @@
     "vitest": "^4.1.0"
   },
   "dependencies": {
-    "@azure-tools/typespec-autorest": ">=0.53.0 <1.0.0",
     "shell-quote": "^1.12.0",
     "simple-git": "^4.0.2",
     "yaml": "^2.3.1",

@@ -18,7 +18,7 @@ For each pipeline build, do step 2 - step 6
 - For each scenario, count passed, failed, and unknown cases. Calculate pass rate as `passed / all reported cases × 100`. Calculate the overall rate from all available scenario cases. Mark scenarios without a result artifact as unavailable; don’t count them as passing.
 
 ## Step 3: Analyze the failed cases
-Analyze the failed case root cause, the recent Pull request which is related with this failure
+Analyze the failed case root cause, the recent Pull requests which are related with this failure
 
 ## Step 4: Generate weekly evaluation accuracy Chart (Python via RunInTerminal)
 
@@ -83,17 +83,70 @@ Build an overall table of pass/fail counts and pass rate per scenario.
 - Always add an HTML trend table directly below it (so the data shows even if the image is blocked):  Week | Accuracy (%) | Change vs. previous week, last 8 weeks.
 - If the base64 image cannot be added for any reason, send with the trend table only and add the line: "Chart image not included this week."
 
-### Failed Cases (if any)
+### Failed Cases tables (one table per scenario)
 Build tables for failed cases from step 3. 
 Group failed cases by scenarios. one scenario one table with scenario as title
 **Columns**: case, result, Failed or missing evaluators, root cause, pull request
 
-**Size & layout**:
-- Table width: 100% of the page (max 900px)
-- Column widths: case 20%, result 20%, Failed or missing evaluators 10%, root cause 40%, pull request 10%
-- Font size: 12px; row height: ~24px (padding 4px 8px)
-- Rows: one per case; add a final **Total** row in bold
-- Alignment: text columns left-aligned, number columns right-aligned
+Heading per scenario: `<h3>{scenario} ({N} failed, {M} unknown)</h3>`
+Skip a scenario if it has 0 failed and 0 unknown cases.
+
+Columns (header row, blue background #0078D4, white bold text):
+Case | Result | Failed or missing evaluators | Root cause / evidence-based assessment | Pull request
+
+For EACH failed or unknown case, write exactly ONE row with five cells.
+
+First column (Case):
+- First line: case ID/name.
+- Below the name, place three collapsible review sections in this order:
+  Question → the test question
+  Expected answer → the expected answer from the test case
+  Actual answer → the chatbot's actual answer from this run
+- Keep the name and all three blocks inside the same Case cell. Do NOT add a
+  separate details row or use colspan.
+
+Remaining columns in the same row:
+- Result: Fail or Unknown
+- Failed or missing evaluators: comma-separated evaluator names
+- Root cause / evidence-based assessment: assessment text, then on a new line in
+  small grey text: "Assessment ({high|medium|low} confidence); cause {confirmed|unconfirmed}."
+- Pull request: PR link (#number) if a causal PR is established, else "No causal PR established"
+
+Case detail formatting:
+- Wrap each section in its own <details> element with a <summary> labeled
+  "Question", "Expected answer", or "Actual answer". Omit the open attribute so
+  all three sections are collapsed by default; clicking a label reveals its
+  content, and clicking again collapses it.
+- Put the content <div> directly after its <summary>, inside the same <details>.
+  Keep all three <details> elements inside the Case cell.
+- Use native HTML disclosure controls only; do not use JavaScript.
+- Outlook does not reliably support <details>/<summary>. The interactive layout
+  is intended for the downloaded HTML report in a browser. For an Outlook email
+  version, render these sections expanded with visible labels and unrestricted
+  height, and include a link to the interactive HTML report; do not rely on
+  collapsible controls or scrollbars in Outlook.
+- Put each block's text in a <div> with a light grey background (#F5F5F5),
+  padding 6px, font-size 12px, white-space: pre-wrap (to keep line breaks).
+  In the interactive HTML report, give each content <div> a fixed height of
+  160px with box-sizing: border-box, overflow-y: auto, and overflow-wrap: anywhere.
+  When expanded, long content scrolls vertically within its section instead of
+  increasing the row height. Apply this height to the content <div>, not the
+  <details> or <summary>, so collapsed sections occupy only their label height.
+- HTML-escape the text (& < > ") so code samples and tags show as text and
+  do not break the email layout.
+- Keep the full text in the interactive HTML report; do not truncate scrollable
+  content. For the Outlook email version only, if a block is longer than 1,500
+  characters, cut it at 1,500 and add
+  "… (truncated, see full text in interactive report [link])".
+- If a value is missing, write "Not available". Never leave it blank or skip the block.
+
+Layout:
+- Table width 100%; column widths: Case 20%, Result 8%, Evaluators 15%,
+  Root cause 42%, Pull request 15%
+- Alternate background (#FFFFFF / #F7F7F7) per case row
+- Top-align all cells so the other columns line up with the case name
+- Use inline CSS only (style="..."), no <style> block, because Outlook strips some CSS
+- Long evaluator names: allow wrapping (word-break: break-all)
 
 ### Sign-off
 "Best regards,\n[User Name]"
@@ -105,7 +158,8 @@ Group failed cases by scenarios. one scenario one table with scenario as title
   3. The chart as a base64 image:
      `<img src="data:image/png;base64,{BASE64}" width="750" alt="Weekly evaluation accuracy">`
   4. The trend table (Week | Accuracy (%) | Change vs. previous week, last 8 weeks)
-- `report.html` is the final email body. Nothing is added or removed after this step.
+- `weekly_evaluation_report.html` is the final email body. Nothing is added or
+  removed after this step.
 
 ## Step 5: Save and Share
 - Save the HTML report using SaveFileToBlob
@@ -120,14 +174,31 @@ Recipient: chunyu@microsoft.com
 Thread subject: "Weekly Chatbot Evaluation Report" (fixed)
 State file: `email_thread.json` in [ADD LOCATION] with `message_id` of the first report email
 
-SENDING IS MANDATORY. The chart is best-effort. Never skip, delay or stop sending
-because of how the chart is displayed. If a chart method fails, use the next one and send.
+Sending the full finalized HTML unchanged is required when an authorized mail
+action supports it. The chart is best-effort: resolve chart fallbacks before
+finalizing the HTML, and never block sending solely because a chart is unavailable.
+Do not substitute a summary, link-only email, or attachment for the full HTML body.
+If no authorized action can send that body unchanged, preserve the saved report
+and report the blocker explicitly; do not claim the email was sent.
+
+### 6.0 Verify mail capability and authorization
+- Verify that the available mail action accepts the complete finalized HTML as
+  its body with content type HTML, without rewriting or truncating it. An action
+  that only generates a summary or links to a file does not meet this requirement.
+- Use only a mailbox identity authorized for this workflow. If it returns access
+  denied, do not try other identities to bypass the denial; report that the
+  mailbox owner or administrator must authorize sending.
+- If no suitable authorized action is available, stop the email step, not the
+  report save/share steps. State which capability or permission is missing and
+  provide the saved report's download link.
 
 ### 6.1 Reply or new
 - If `email_thread.json` has `message_id`: REPLY to that message. Do not send a new email.
 - If not (first report): send a NEW email, then save its `message_id` to `email_thread.json`.
+- No prior thread message ID is not a sending blocker; start a new thread when
+  the authorized action can send the full HTML unchanged.
 
-### 6.2 Body = report.html, byte-for-byte
+### 6.2 Body = weekly_evaluation_report.html, unchanged
 - Load the body with code (Python): `body = open("weekly_evaluation_report.html", encoding="utf-8").read()`
 - Pass `body` as the email body with content type "HTML", exactly as read.
 - Do NOT retype, summarize, reformat, shorten, translate or regenerate the HTML.
@@ -137,4 +208,10 @@ because of how the chart is displayed. If a chart method fails, use the next one
 
 ### 6.3 Confirm
 - Confirm the send succeeded, and record whether it was a reply or a new thread.
-
+- Claim success only when the mail action confirms submission. Do not equate
+  submission with confirmed delivery.
+- Save only a message ID actually returned or verified by the mail action. If
+  submission succeeds but no message ID is available, report that thread tracking
+  could not be saved; do not invent an ID or resend the email to obtain one.
+- On failure, state "Email was not sent", identify the capability or authorization
+  blocker, and include the saved report link. Leave thread state unchanged.

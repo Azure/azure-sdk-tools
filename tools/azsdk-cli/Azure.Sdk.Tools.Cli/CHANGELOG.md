@@ -14,11 +14,17 @@
 
 ### Features Added
 
+- Release-plan get/create JSON and MCP responses report explicit `existing`, `created`, or `not_found` outcomes. Creation supports `--expected-api-version` / `expectedApiVersion` as a metadata assertion before selecting or writing a plan.
 - `release-plan link-sdk-pr` and `azsdk_link_sdk_pull_request_to_release_plan` now add `auto-release` to eligible open, non-draft public Azure SDK PRs targeting `main` for management-only release plans, including manually generated PRs. Data-plane, test, Private Preview, and inactive plans are excluded. Existing labels are preserved, repeated linking is safe, and labeling failures report that linking succeeded but labeling needs a retry. CI and review requirements still apply before merge.
 - After the emailer accepts an overdue release-plan reminder, the CLI records the UTC send time in the release plan's `Custom.OverdueLastNotifiedDate` field. If the email is accepted but the date cannot be saved, the error is reported separately and the email is not resent. Each recorded reminder counts as plan activity for abandonment cleanup.
 
+### Breaking Changes
+
 ### Bugs Fixed
 
+- Concrete-version release-plan lookup uses exact project/version matching without PR or unversioned path fallback. Different-version plans cannot be reused or block a valid no-match result. Version-specific lookups accept only `In Progress` or `Finished` plans.
+- Multi-version aliases, differing versions, and missing versions use the supported empty-version flow: reuse an applicable PR-linked plan, then a matching project/release-type plan, or create an empty-version plan. Empty versions do not act as wildcards for concrete requests.
+- Version-specific lookups propagate API Spec child-read failures for every release type instead of reporting missing plans and allowing duplicate creation.
 - `release-plan create` now fails before creating work items when the TypeSpec metadata emitter returns no SDK packages for a Public Preview or GA plan, for example when `@azure-tools/typespec-metadata` is not installed. The error and next steps suggest running `pnpm ci` from the specs repository root before compiling again. Previously it created a plan with an empty API version and then failed while saving SDK details, leaving the plan behind.
 - Service API readiness checks ignore shared service-level build and CI files during package discovery. Unresolved package metadata remains Inconclusive without being reported as mixed API planes.
 - Explicit release-plan recording now returns an error when the validation environment is not configured.

@@ -6,11 +6,14 @@ the process.
 
 import asyncio
 import logging
+from pathlib import Path
 import re
 
+import yaml
 from agent_framework import TruncationStrategy
 from agent_framework.foundry import FoundryChatClient
 from azure.ai.projects.aio import AIProjectClient
+from azure.core.exceptions import ResourceNotFoundError
 from openai import AsyncAzureOpenAI, AsyncOpenAI
 
 from config.app_config import Settings, get as cfg
@@ -53,6 +56,66 @@ def create_openai_client(
     return project_client.get_openai_client(agent_name=agent_name)
 
 
+_WEB_SEARCH_DOMAINS_PATH = (
+    Path(__file__).resolve().parents[1] / "config" / "web-search-domains.yaml"
+)
+_MAX_WEB_SEARCH_DOMAINS = 100
+_DOMAIN_PATTERN = re.compile(
+    r"^[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?)+$"
+)
+
+
+def get_web_search_allowed_domains() -> list[str]:
+    """Return validated, normalized allowed domains from ``config/web-search-domains.yaml``.
+
+    Fails closed if the allowlist file is missing, ``allowed_domains`` is empty,
+    any entry is not a valid bare hostname, or the count exceeds Foundry's 100-domain cap.
+    """
+    if not _WEB_SEARCH_DOMAINS_PATH.exists():
+        raise FileNotFoundError(
+            f"Web search allowlist config not found: {_WEB_SEARCH_DOMAINS_PATH}"
+        )
+    data = yaml.safe_load(_WEB_SEARCH_DOMAINS_PATH.read_text(encoding="utf-8")) or {}
+    allowed_domains = data.get("allowed_domains") if isinstance(data, dict) else None
+    if not isinstance(allowed_domains, list) or not allowed_domains:
+        raise ValueError(
+            f"Web search allowlist must define a non-empty 'allowed_domains' list: {_WEB_SEARCH_DOMAINS_PATH}"
+        )
+
+    normalized: list[str] = []
+    seen: set[str] = set()
+    for entry in allowed_domains:
+        if not isinstance(entry, str):
+            raise ValueError(
+                f"Web search allowlist entry must be a string, got {type(entry).__name__}: {entry!r}"
+            )
+        domain = entry.strip().lower()
+        if not domain or not _DOMAIN_PATTERN.match(domain):
+            raise ValueError(
+                f"Invalid web search allowlist domain (expected bare hostname without scheme, path, or wildcard): {entry!r}"
+            )
+        if domain not in seen:
+            seen.add(domain)
+            normalized.append(domain)
+
+    if len(normalized) > _MAX_WEB_SEARCH_DOMAINS:
+        raise ValueError(
+            f"Web search allowlist exceeds Foundry's {_MAX_WEB_SEARCH_DOMAINS}-domain limit ({len(normalized)} configured)"
+        )
+
+    return normalized
+
+
+def create_web_search_tool(agent_client: FoundryChatClient):
+    """Create the Foundry hosted web_search tool with configured domain filters."""
+    allowed_domains = get_web_search_allowed_domains()
+    logger.info("Configuring web_search with %d allowed domains", len(allowed_domains))
+    return agent_client.get_web_search_tool(
+        search_context_size="medium",
+        allowed_domains=allowed_domains,
+    )
+
+
 def get_agent_client() -> FoundryChatClient:
     """Return the shared FoundryChatClient (created once on first call)."""
     global _agent_client
@@ -86,6 +149,53 @@ def get_openai_client(agent_name: str | None = None) -> AsyncOpenAI:
             agent_name=resolved_name
         )
     return _openai_clients[resolved_name]
+
+
+async def get_branch_agent_version(
+    project_client: AIProjectClient, agent_name: str, branch: str
+) -> str | None:
+    """Find the newest active version tagged with the requested branch."""
+    logger.info("Looking up Foundry agent=%s branch=%s newest-first.", agent_name, branch)
+    try:
+        async for candidate in project_client.agents.list_versions(agent_name, order="desc"):
+            if (candidate.metadata or {}).get("branchname") != branch:
+                continue
+            # List responses may omit readiness; check details before selecting.
+            if candidate.status is None:
+                logger.info(
+                    "Checking readiness for agent=%s version=%s branch=%s.",
+                    agent_name, candidate.version, branch,
+                )
+                try:
+                    candidate = await project_client.agents.get_version(agent_name, candidate.version)
+                except ResourceNotFoundError:
+                    logger.info(
+                        "Skipping deleted agent=%s version=%s branch=%s.",
+                        agent_name, candidate.version, branch,
+                    )
+                    continue
+            status = str(candidate.status or "").lower().rsplit(".", 1)[-1]
+            if status in ("active", "succeeded"):
+                logger.info(
+                    "Selected Foundry agent=%s version=%s branch=%s status=%s.",
+                    agent_name, candidate.version, branch, status,
+                )
+                return candidate.version
+            if status:
+                logger.info(
+                    "Skipping inactive agent=%s version=%s branch=%s status=%s.",
+                    agent_name, candidate.version, branch, status,
+                )
+            if not status:
+                logger.warning(
+                    "Skipping agent %s v%s: Foundry did not return readiness status.",
+                    agent_name, candidate.version,
+                )
+    except ResourceNotFoundError:
+        logger.info("Foundry agent=%s was not found for branch=%s.", agent_name, branch)
+        return None
+    logger.info("No active Foundry version found for agent=%s branch=%s.", agent_name, branch)
+    return None
 
 
 def get_embedding_client() -> AsyncAzureOpenAI:
@@ -140,6 +250,7 @@ async def close_clients() -> None:
     for client in _openai_clients.values():
         await client.close()
     _openai_clients.clear()
+    _stateless_session_ids.clear()
     if _agent_client is not None:
         _agent_client = None
     if _project_client is not None:
@@ -149,19 +260,21 @@ async def close_clients() -> None:
 
 # -- Stateless warm-session cache ------------------------------------------
 # Stateless requests (no customer conversation_id) share one warm sandbox per
-# agent via a stable agent_session_id captured from the first stateless response.
+# agent version via an agent_session_id captured from a stateless response.
 # No `conversation` is threaded, so history is never shared across callers.
-_stateless_session_ids: dict[str, str] = {}
+_stateless_session_ids: dict[tuple[str, str], str] = {}
 
 
-def get_stateless_session_id(agent_name: str) -> str | None:
+def get_stateless_session_id(agent_name: str, agent_version: str) -> str | None:
     """Return the cached warm sandbox id for stateless requests, if any."""
-    return _stateless_session_ids.get(agent_name)
+    return _stateless_session_ids.get((agent_name, agent_version))
 
 
-def set_stateless_session_id(agent_name: str, session_id: str | None) -> None:
+def set_stateless_session_id(
+    agent_name: str, agent_version: str, session_id: str | None
+) -> None:
     """Cache (or clear) the warm sandbox id reused by stateless requests."""
     if session_id is None:
-        _stateless_session_ids.pop(agent_name, None)
+        _stateless_session_ids.pop((agent_name, agent_version), None)
     else:
-        _stateless_session_ids[agent_name] = session_id
+        _stateless_session_ids[(agent_name, agent_version)] = session_id

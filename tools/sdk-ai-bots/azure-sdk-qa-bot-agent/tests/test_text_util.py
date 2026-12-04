@@ -5,11 +5,13 @@ from __future__ import annotations
 import sys
 from pathlib import Path
 
+import pytest
+
 _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from utils.text_util import clean_html_tags, preprocess_message
+from utils.text_util import clean_html_tags, preprocess_message, strip_markdown_links
 
 # ---------------------------------------------------------------------------
 # Fixtures: realistic Teams HTML payloads
@@ -103,3 +105,49 @@ def test_preprocess_message_plain_text_passthrough() -> None:
     """Plain text without HTML markers should pass through unchanged (except keywords/lowercase)."""
     result = preprocess_message(PLAIN_TEXT)
     assert "plain text message" in result
+
+
+@pytest.mark.parametrize("message,expected", [
+    ("[branch:feature/foo] question", "question"),
+    ("[branch:feature/foo]question", "question"),
+    ("[branch:feature/foo]问题", "问题"),
+    ("title: [branch:feature/foo]question", "title: question"),
+    ("<p>[branch:feature/foo] question</p>", "question"),
+    ("<p>[branch:feature/foo]</p><p>question</p>", "question"),
+    ("[branch:feature/foo]<br />question", "question"),
+    ("<div>[branch:feature/foo]</div><div>question</div>", "question"),
+    ("<p><span>[branch:feature/</span><b>foo]</b></p><p>question</p>", "question"),
+    (
+        'title: [branch:jiaqizhang-dev-api-stewardship-chatbot] test message\n\n<p>test</p>"',
+        'title: test message test"',
+    ),
+    ("title: [branch:feature/foo] question", "title: question"),
+    ("title: question\n\n<p>test</p>", "title: question test"),
+    ("Explain [branch:feature/foo] in this example", "Explain [branch:feature/foo] in this example"),
+    ("[agent:v42] question", "[agent:v42] question"),
+])
+def test_preprocess_message_branch_prefix(message: str, expected: str) -> None:
+    assert preprocess_message(message) == expected
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (
+            "What is APIView? | API approvals | [Approve first release](#tab/firstrelease)",
+            "What is APIView? | API approvals | Approve first release",
+        ),
+        (
+            "[[Nested label](https://example.com/inner)](https://example.com/outer)",
+            "Nested label",
+        ),
+        (
+            "API Review Workflow | [](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call",
+            "API Review Workflow | API-Review On-Call",
+        ),
+        ("Plain title [preview]", "Plain title [preview]"),
+    ],
+)
+def test_strip_markdown_links(raw: str, expected: str) -> None:
+    assert strip_markdown_links(raw) == expected
+

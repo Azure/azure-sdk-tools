@@ -13,6 +13,7 @@ from contextvars import ContextVar
 from contextlib import asynccontextmanager
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 from uuid import uuid4
 from dotenv import load_dotenv
 
@@ -33,8 +34,9 @@ from models.qa_dashboard import (
     QAOverview,
 )
 from models.qa_record import QAStatus
+from services.activity_converter_service import ActivityConverterService
 from services.bot_config_service import BotConfigService
-from services.chat_service import ChatService
+from services.chat_service import ChatService, AgentRoutingError
 from services.conversation_service import ConversationService
 from services.feedback_service import FeedbackService
 from services.intention_service import IntentionService
@@ -52,6 +54,7 @@ from utils.azure_monitor import (
     record_chat_duration,
 )
 from utils.background_tasks import BackgroundTaskTracker
+from utils.content_sanitization import install_log_sanitization
 from utils.dashboard_identity import DashboardIdentity, get_dashboard_identity
 import config.app_config as app_config
 from config.tenant_config import TenantID
@@ -91,6 +94,8 @@ def _configure_logging() -> None:
         for handler in uvicorn_logger.handlers:
             handler.setFormatter(formatter)
             handler.addFilter(request_id_filter)
+
+    install_log_sanitization()
 
     # Suppress noisy Azure SDK HTTP / credential / telemetry loggers
     for noisy in (
@@ -146,6 +151,7 @@ async def request_id_middleware(request: Request, call_next):
 
 
 _chat_service = ChatService()
+_activity_converter_service = ActivityConverterService()
 _bot_config_service = BotConfigService()
 _conversation_service = ConversationService()
 _feedback_service = FeedbackService()
@@ -244,11 +250,10 @@ async def handle_chat(req: ChatRequest):
         req.tenant_id = TenantID.TYPESPEC_CHANNEL_QA_BOT
     tenant = req.tenant_id.value
     logger.info(
-        "Chat request: tenant=%s, conversation=%s, user=%s, message=%s",
+        "Chat request: tenant=%s, conversation=%s, message_length=%d",
         tenant,
         req.conversation_id,
-        req.message.user_name or req.message.user_id,
-        req.message.content[:200],
+        len(req.message.content or ""),
     )
     record_chat_request(tenant)
     start = time.perf_counter()
@@ -261,6 +266,11 @@ async def handle_chat(req: ChatRequest):
             resp.model_dump_json(exclude={"full_context"}),
         )
         return resp
+    except AgentRoutingError as exc:
+        elapsed = time.perf_counter() - start
+        record_chat_duration(tenant, elapsed, success=False)
+        logger.warning("Chat routing failed: tenant=%s error=%s", tenant, exc)
+        raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
     except Exception:
         elapsed = time.perf_counter() - start
         record_chat_duration(tenant, elapsed, success=False)
@@ -302,6 +312,17 @@ async def handle_intention(req: IntentionRequest):
     return await _intention_service.classify(req)
 
 
+@app.post("/activity/convert")
+async def convert_activity(req: dict[str, Any]):
+    """Convert a Microsoft Graph chatMessage into a Bot Framework Activity."""
+    logger.info(
+        "Activity conversion request: message=%s, channel=%s",
+        req.get("id"),
+        (req.get("channelIdentity") or {}).get("channelId"),
+    )
+    return _activity_converter_service.convert_to_activity(req)
+
+
 @app.post("/conversation/save", response_model=SaveConversationMessageResponse)
 async def save_conversation(req: ConversationMessage):
     """Save a conversation message and trigger background tenant memory update."""
@@ -324,7 +345,7 @@ async def retrieve_knowledge(req: KnowledgeRetrieveRequest):
     logger.info(
         "Retrieve knowledge request: tenant=%s, message=%s",
         req.tenant_id,
-        req.query[:200],
+        req.query,
     )
     try:
         resp = await _knowledge_service.retrieve(req)
@@ -364,4 +385,7 @@ async def _update_thread_memory(message: ConversationMessage) -> None:
 
 
 if __name__ == "__main__":
-    uvicorn.run(app, host="0.0.0.0", port=8089)
+    # Configure uvicorn logging first so _configure_logging() wraps its handlers too.
+    config = uvicorn.Config(app, host="0.0.0.0", port=8089)
+    _configure_logging()
+    uvicorn.Server(config).run()

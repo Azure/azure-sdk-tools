@@ -97,6 +97,77 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 _timeProvider);
         }
 
+        [TestCase("", "Offering", true, "Offering")]
+        [TestCase("", "Offering", false, "Offering")]
+        [TestCase(null, "Sku", true, "Sku")]
+        [TestCase("Feature", "Offering", false, "Feature")]
+        [TestCase("Feature", "Offering", true, "Feature")]
+        [TestCase("Feature", null, true, "Feature")]
+        [TestCase(null, null, true, "")]
+        [TestCase(" ", "Unknown", false, "")]
+        public async Task CreateReleasePlan_ResolvesProductTypeBeforeSaving(
+            string? previousType, string? triageType, bool supplyIds, string expectedType)
+        {
+            const string productId = "22222222-2222-2222-2222-222222222222";
+            var service = new Mock<IDevOpsService>();
+            service.Setup(s => s.GetProductInfoByTypeSpecProjectPathAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(previousType == null ? null : new ProductInfo
+                {
+                    ProductServiceTreeId = productId,
+                    ServiceId = "11111111-1111-1111-1111-111111111111",
+                    ProductType = previousType
+                });
+            service.Setup(s => s.GetProductInfoFromTriageWorkItemAsync(productId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(triageType == null ? null : new ProductInfo { ProductType = triageType });
+            service.Setup(s => s.GetProductTypeFromPreviousReleasePlansAsync(productId, 0, false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(previousType ?? string.Empty);
+            ReleasePlanWorkItem? savedPlan = null;
+            service.Setup(s => s.CreateReleasePlanWorkItemAsync(It.IsAny<ReleasePlanWorkItem>(), It.IsAny<CancellationToken>()))
+                .Callback<ReleasePlanWorkItem, CancellationToken>((plan, _) => savedPlan = plan)
+                .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem
+                {
+                    Id = 42,
+                    Fields = new Dictionary<string, object>()
+                });
+            service.Setup(s => s.GetReleasePlanForWorkItemAsync(42, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => savedPlan!);
+            service.Setup(s => s.UpdateReleasePlanSDKDetailsAsync(42, It.IsAny<List<SDKInfo>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            var tool = new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
+
+            var response = await tool.CreateReleasePlan(null,
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "July 2025", "GA",
+                serviceTreeId: supplyIds ? "11111111-1111-1111-1111-111111111111" : "",
+                productTreeId: supplyIds ? productId : "");
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(savedPlan, Is.Not.Null);
+            Assert.That(savedPlan!.ProductTreeId, Is.EqualTo(productId));
+            Assert.That(savedPlan.ProductType, Is.EqualTo(expectedType));
+            service.Verify(s => s.CreateReleasePlanWorkItemAsync(It.IsAny<ReleasePlanWorkItem>(), It.IsAny<CancellationToken>()), Times.Once);
+            if (!string.IsNullOrEmpty(expectedType))
+            {
+                Assert.That(savedPlan.GetPatchDocument().Single(p => p.Path == "/fields/Custom.ProductType").Value, Is.EqualTo(expectedType));
+            }
+
+            var needsTriage = ProductTypeExtensions.FromAdoFieldValue(previousType) == ProductType.Unknown;
+            service.Verify(s => s.GetProductInfoFromTriageWorkItemAsync(productId, It.IsAny<CancellationToken>()),
+                needsTriage ? Times.Once() : Times.Never());
+        }
+
+        [Test]
+        public void CreateReleasePlan_DoesNotAcceptProductTypeParameter()
+        {
+            var command = releasePlanTool.GetCommandInstances().Single(command => command.Name == "create");
+            var parsed = command.Parse("--typespec-path TypeSpecTestData/specification/testcontoso/Contoso.Management --release-month \"July 2025\" --api-release-type GA --product-type Sku --test-release");
+
+            Assert.That(parsed.Errors, Has.Some.Property("Message").Contains("--product-type"));
+            Assert.That(typeof(ReleasePlanTool).GetMethod(nameof(ReleasePlanTool.CreateReleasePlan))!.GetParameters(),
+                Has.None.Property("Name").EqualTo("productType"));
+        }
+
         [TestCase("0123456789abcdef0123456789abcdef01234567")]
         [TestCase("")]
         public async Task CreateReleasePlan_SavesOnlySuppliedSpecCommit(string sha)
@@ -112,19 +183,191 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(patch.Single(p => p.Path == "/fields/Custom.SpecCommitSHA").Value, Is.EqualTo(sha));
         }
 
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task CreateReleasePlan_ApiVersionComesFromNormalMetadata(bool includeProvisioning)
+        {
+            var project = CreateDummyTypeSpecProject();
+            if (includeProvisioning)
+            {
+                project.Packages.Insert(0, new PackageInfo
+                {
+                    Language = SdkLanguage.DotNet,
+                    IsProvisioning = true,
+                    PackageName = "Azure.Provisioning.WidgetService",
+                    ApiVersion = "all"
+                });
+            }
+            Mock.Get(typeSpecHelper).Setup(x => x.ParseTypeSpecProjectAsync(It.IsAny<string>(), It.IsAny<INpxHelper>(), It.IsAny<ILogger>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(project);
+
+            var response = await releasePlanTool.CreateReleasePlan(null,
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "July 2025", "Public Preview",
+                specPullRequestUrl: "https://github.com/Azure/azure-rest-api-specs/pull/35446",
+                isTestReleasePlan: true);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(response.ReleasePlanDetails!.SpecAPIVersion, Is.EqualTo("2026-05-02-preview"));
+        }
+
+        [Test]
+        public async Task UpdateSdkDetails_ProvisioningDoesNotSatisfyMissingNormalEmitter()
+        {
+            var path = "TypeSpecTestData/specification/testcontoso/Contoso.Management";
+            var project = TypeSpecProject.ParseTypeSpecConfig(path);
+            project.Packages =
+            [
+                new PackageInfo { Language = SdkLanguage.DotNet, IsProvisioning = true, PackageName = "Azure.Provisioning.Contoso" },
+                new PackageInfo { Language = SdkLanguage.JavaScript, PackageName = "@azure/arm-contoso" }
+            ];
+            var service = new Mock<IDevOpsService>();
+            service.Setup(x => x.ResolveReleasePlanByIdAsync(100, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ReleasePlanWorkItem { WorkItemId = 100, IsManagementPlane = true });
+            List<SDKInfo>? sdkInfos = null;
+            service.Setup(x => x.UpdateReleasePlanSDKDetailsAsync(100, It.IsAny<List<SDKInfo>>(), It.IsAny<CancellationToken>()))
+                .Callback<int, List<SDKInfo>, CancellationToken>((_, infos, _) => sdkInfos = infos)
+                .ReturnsAsync(true);
+            Dictionary<string, string>? fields = null;
+            service.Setup(x => x.UpdateWorkItemAsync(100, It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
+                .Callback<int, Dictionary<string, string>, CancellationToken>((_, values, _) => fields = values)
+                .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem { Id = 100 });
+            var metadata = new Mock<ITypeSpecHelper>();
+            metadata.Setup(x => x.IsValidTypeSpecProjectPath(path)).Returns(true);
+            metadata.Setup(x => x.ParseTypeSpecProjectAsync(path, It.IsAny<INpxHelper>(), It.IsAny<ILogger>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(project);
+            var tool = new ReleasePlanTool(service.Object, gitHelper, metadata.Object, logger, userHelper, gitHubService,
+                environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
+
+            var response = await tool.UpdateSDKDetailsInReleasePlan(100, path, CancellationToken.None);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(sdkInfos!.Single(sdk => sdk.Language == ".NET").IsProvisioning, Is.True);
+            Assert.That(fields!["Custom.ReleaseExclusionStatusForDotnet"], Is.EqualTo("MissingEmitterConfig"));
+            Assert.That(fields.Keys.Any(key => key.Contains("Provisioning")), Is.False);
+        }
+
+        [TestCase(".NET", "net")]
+        [TestCase("JavaScript", "js")]
+        public async Task LinkProvisioningSdkPr_ForwardsFlagWithoutSelectingNormalEntry(string language, string repo)
+        {
+            var service = new Mock<IDevOpsService>();
+            service.Setup(x => x.GetReleasePlanForWorkItemAsync(100, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ReleasePlanWorkItem
+                {
+                    WorkItemId = 100,
+                    ReleasePlanId = 100,
+                    IsManagementPlane = true,
+                    SDKInfo =
+                    [
+                        new SDKInfo { Language = language, PackageName = "normal-package" },
+                        new SDKInfo { Language = language, IsProvisioning = true, PackageName = "provisioning-package" }
+                    ]
+                });
+            var pr = $"https://github.com/Azure/azure-sdk-for-{repo}/pull/12345";
+            service.Setup(x => x.AddSdkInfoInReleasePlanAsync(100, language, "", pr, "Completed", true, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            var tool = new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper, gitHubService,
+                environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
+
+            var response = await tool.LinkSdkPullRequestToReleasePlan(language, pr, workItemId: 100, isProvisioning: true);
+
+            Assert.That(response.ResponseError, Is.Null);
+            service.Verify(x => x.AddSdkInfoInReleasePlanAsync(100, language, "", pr, "Completed", true, It.IsAny<CancellationToken>()), Times.Once);
+            service.Verify(x => x.AddSdkInfoInReleasePlanAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task LinkSdkPr_RejectsFinishedPlanWithoutUpdatingAdoOrGitHub(bool isProvisioning)
+        {
+            var service = new Mock<IDevOpsService>();
+            service.Setup(x => x.GetReleasePlanForWorkItemAsync(100, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ReleasePlanWorkItem
+                {
+                    WorkItemId = 100,
+                    Status = "finished",
+                    IsManagementPlane = true,
+                    SDKInfo = [new SDKInfo { Language = ".NET", IsProvisioning = isProvisioning, PackageName = "package" }]
+                });
+            var github = new Mock<IGitHubService>();
+            var tool = new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper, github.Object,
+                environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
+
+            var response = await tool.LinkSdkPullRequestToReleasePlan(".NET",
+                "https://github.com/Azure/azure-sdk-for-net/pull/12345", workItemId: 100, isProvisioning: isProvisioning);
+
+            Assert.That(response.ResponseError, Does.Contain("Finished"));
+            Assert.That(service.Invocations.Any(i => i.Method.Name == nameof(IDevOpsService.AddSdkInfoInReleasePlanAsync)), Is.False);
+            Assert.That(github.Invocations, Is.Empty);
+        }
+
+        [Test]
+        public void LinkSdkPr_ProvisioningSelectorIsOptionalInCliAndMcp()
+        {
+            var command = releasePlanTool.GetCommandInstances().Single(c => c.Name == "link-sdk-pr");
+            Assert.That(command.Parse("--language .NET --pull-request https://github.com/Azure/azure-sdk-for-net/pull/100 --work-item-id 100 --is-provisioning").Errors, Is.Empty);
+            var method = typeof(ReleasePlanTool).GetMethod(nameof(ReleasePlanTool.LinkSdkPullRequestToReleasePlan))!;
+            var schema = ModelContextProtocol.Server.McpServerTool.Create(method, _ => releasePlanTool).ProtocolTool.InputSchema;
+            Assert.That(schema.GetProperty("properties").GetProperty("isProvisioning").GetProperty("type").GetString(), Is.EqualTo("boolean"));
+            Assert.That(schema.GetProperty("required").EnumerateArray().Any(property => property.GetString() == "isProvisioning"), Is.False);
+        }
+
+        [TestCase("GA")]
+        [TestCase("Public Preview")]
+        public async Task CreateReleasePlan_WhenEmitterReturnsNoPackages_FailsBeforeCreatingWorkItems(string apiReleaseType)
+        {
+            // A failed emitter run returns a project with no packages instead of null.
+            var emitterFailedProject = TypeSpecProject.ParseTypeSpecConfig("TypeSpecTestData/specification/testcontoso/Contoso.Management");
+            var typeSpecHelperMock = Mock.Get(typeSpecHelper);
+            typeSpecHelperMock.Setup(x => x.ParseTypeSpecProjectAsync(It.IsAny<string>(), It.IsAny<INpxHelper>(), It.IsAny<ILogger>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(emitterFailedProject);
+            var service = new Mock<IDevOpsService>();
+            var tool = new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
+
+            var response = await tool.CreateReleasePlan(null,
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "July 2025", apiReleaseType,
+                specPullRequestUrl: "https://github.com/Azure/azure-rest-api-specs/pull/35446",
+                isTestReleasePlan: true);
+
+            Assert.That(response.ResponseError, Does.Contain("Failed to get SDK packages from TypeSpec metadata"));
+            Assert.That(response.ResponseError, Does.Contain("pnpm ci").And.Contain("specs repository root"));
+            Assert.That(response.NextSteps, Has.Some.Contains("pnpm ci"));
+            service.Verify(s => s.CreateReleasePlanWorkItemAsync(It.IsAny<ReleasePlanWorkItem>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task CreateReleasePlan_PrivatePreviewWithoutEmitterPackages_StillCreatesPlan()
+        {
+            // Private Preview specs are not ready for package generation and may have no emitter config.
+            var noEmitterConfigProject = TypeSpecProject.ParseTypeSpecConfig("TypeSpecTestData/specification/testcontoso/Contoso.Management");
+            Mock.Get(typeSpecHelper).Setup(x => x.ParseTypeSpecProjectAsync(It.IsAny<string>(), It.IsAny<INpxHelper>(), It.IsAny<ILogger>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(noEmitterConfigProject);
+
+            var response = await releasePlanTool.CreateReleasePlan(null,
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "July 2025", "Private Preview",
+                specPullRequestUrl: "https://github.com/Azure/azure-rest-api-specs-pr/pull/35446",
+                isTestReleasePlan: true);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(response.ReleasePlanDetails, Is.Not.Null);
+        }
+
         [TestCase("0123456789abcdef0123456789abcdef01234567")]
         [TestCase("")]
         public async Task UpdateReleasePlan_WritesSpecCommitOnlyWhenProvided(string sha)
         {
             const string previous = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
-            var plan = new ReleasePlanWorkItem { WorkItemId = 42, ReleasePlanId = 42, SpecCommitSHA = previous };
+            var plan = new ReleasePlanWorkItem { WorkItemId = 42, ReleasePlanId = 42, Revision = 7, SpecCommitSHA = previous };
             Dictionary<string, string>? writtenFields = null;
             var service = new Mock<IDevOpsService>();
             service.Setup(s => s.GetReleasePlanForWorkItemAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync(plan);
             service.Setup(s => s.ResolveReleasePlanByIdAsync(42, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new ReleasePlanWorkItem { WorkItemId = 99, ReleasePlanId = 42 });
-            service.Setup(s => s.UpdateWorkItemAsync(42, It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
-                .Callback<int, Dictionary<string, string>, CancellationToken>((_, fields, _) =>
+            service.Setup(s => s.UpdateWorkItemAsync(42, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()))
+                .Callback<int, Dictionary<string, string>, int, CancellationToken>((_, fields, _, _) =>
                 {
                     writtenFields = fields;
                     if (fields.TryGetValue(ReleasePlanWorkItem.SpecCommitSHAField, out var savedSha))
@@ -154,6 +397,34 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             service.Verify(s => s.GetReleasePlanForWorkItemAsync(42, It.IsAny<CancellationToken>()), Times.Exactly(2));
             service.Verify(s => s.ResolveReleasePlanByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
             service.Verify(s => s.GetReleasePlanByTypeSpecProjectPathAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task UpdateReleasePlan_ConcurrentChangeStopsBeforeUpdatingChildren()
+        {
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 42,
+                Revision = 7,
+                ProductTreeId = "22222222-2222-2222-2222-222222222222",
+                ProductType = "Feature"
+            };
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(s => s.GetReleasePlanForWorkItemAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync(plan);
+            service.Setup(s => s.UpdateWorkItemAsync(42, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("Work item revision changed."));
+            var tool = new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
+
+            var response = await tool.UpdateReleasePlan(
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", sdkReleaseType: "beta",
+                workItemId: 42, specPullRequestUrl: "https://github.com/Azure/azure-rest-api-specs/pull/35446");
+
+            Assert.That(response.ResponseError, Does.Contain("Work item revision changed"));
+            service.Verify(s => s.UpdateWorkItemAsync(42, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()), Times.Once);
+            service.Verify(s => s.UpdateSpecPullRequestAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+            service.Verify(s => s.UpdateReleasePlanSDKDetailsAsync(It.IsAny<int>(), It.IsAny<List<SDKInfo>>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [TestCase(0, "0123456789abcdef0123456789abcdef01234567")]
@@ -441,6 +712,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         [Test]
         public async Task Test_Create_releasePlan_with_valid_inputs(string typeSpecPath, string targetMonth, string prUrl, string apiType, string serviceId, string productId)
         {
+            ((MockDevOpsService)devOpsService).ConfiguredTriageProductInfo = new ProductInfo { ProductType = "Offering" };
             var result = await releasePlanTool.CreateReleasePlan(null, 
                 typeSpecPath, 
                 targetMonth,
@@ -655,6 +927,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         [Test]
         public async Task Test_Create_releasePlan_without_spec_pr_with_service_and_product_ids()
         {
+            ((MockDevOpsService)devOpsService).ConfiguredTriageProductInfo = new ProductInfo { ProductType = "Offering" };
             var testCodeFilePath = "TypeSpecTestData/specification/testcontoso/Contoso.Management";
             var releaseplan = await releasePlanTool.CreateReleasePlan(null, 
                 testCodeFilePath,
@@ -775,6 +1048,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         [Test]
         public async Task Test_Create_releasePlan_without_spec_pr_sets_empty_spec_pull_requests()
         {
+            ((MockDevOpsService)devOpsService).ConfiguredTriageProductInfo = new ProductInfo { ProductType = "Offering" };
             var testCodeFilePath = "TypeSpecTestData/specification/testcontoso/Contoso.Management";
             ((MockDevOpsService)devOpsService).ConfiguredActiveReleasePlansForTypeSpecPath =
             [
@@ -931,7 +1205,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             };
             var mockDevOps = new Mock<IDevOpsService>(MockBehavior.Strict);
             mockDevOps.Setup(x => x.GetReleasePlanForWorkItemAsync(777, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
-            mockDevOps.Setup(x => x.GetReleasePlanAsync(77, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
+            mockDevOps.Setup(x => x.GetReleasePlanAsync(77, It.IsAny<CancellationToken>(), false)).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.GetReleasePlanAsync(specPullRequestUrl, ApiReleaseType.Unknown, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), ApiReleaseType.Unknown, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath, apiVersion, ApiReleaseType.PublicPreview, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
@@ -982,7 +1256,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             };
             var mockGitHub = new Mock<IGitHubService>(MockBehavior.Strict);
             var mockDevOps = new Mock<IDevOpsService>(MockBehavior.Strict);
-            mockDevOps.Setup(x => x.GetReleasePlanAsync(77, It.IsAny<CancellationToken>()))
+            mockDevOps.Setup(x => x.GetReleasePlanAsync(77, It.IsAny<CancellationToken>(), false))
                 .ReturnsAsync(new ReleasePlanWorkItem { ReleasePlanId = 77, SDKInfo = [sdk] });
             var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper, mockGitHub.Object, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
 
@@ -996,7 +1270,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             using var document = JsonDocument.Parse(new OutputHelper(OutputHelper.OutputModes.Mcp).Format(response));
             Assert.That(document.RootElement.GetProperty("release_plan_details").GetProperty("SDKInfo")[0].TryGetProperty("PullRequestStatus", out _), Is.False);
             mockGitHub.VerifyNoOtherCalls();
-            mockDevOps.Verify(x => x.GetReleasePlanAsync(77, It.IsAny<CancellationToken>()), Times.Once);
+            mockDevOps.Verify(x => x.GetReleasePlanAsync(77, It.IsAny<CancellationToken>(), false), Times.Once);
             mockDevOps.VerifyNoOtherCalls();
         }
 
@@ -1183,7 +1457,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 SDKReleaseMonth = "August 2026"
             };
             mockDevOps.Setup(x => x.GetReleasePlanForWorkItemAsync(releasePlan.WorkItemId, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
-            mockDevOps.Setup(x => x.GetReleasePlanAsync(releasePlan.ReleasePlanId, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
+            mockDevOps.Setup(x => x.GetReleasePlanAsync(releasePlan.ReleasePlanId, It.IsAny<CancellationToken>(), false)).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.GetReleasePlanAsync(specPullRequestUrl, ApiReleaseType.Unknown, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(typeSpecProjectPath, ApiReleaseType.Unknown, It.IsAny<CancellationToken>())).ReturnsAsync([releasePlan]);
             var timeProvider = new FixedTimeProvider(new DateTimeOffset(2026, 9, 24, 0, 0, 0, TimeSpan.Zero));
@@ -1765,6 +2039,142 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(response.NextSteps, Has.Some.Contains("SDK generation should be triggered"));
         }
 
+        [TestCase(false, "", "closed", true)]
+        [TestCase(true, "", "closed", true)]
+        [TestCase(false, "https://github.com/Azure/azure-rest-api-specs-pr/pull/11111", "closed", true)]
+        [TestCase(false, "https://github.com/Azure/azure-rest-api-specs-pr/pull/11111", "open", false)]
+        [TestCase(false, "https://github.com/Azure/azure-rest-api-specs-pr/pull/11111", "closed", false)]
+        public async Task Test_update_spec_pull_request_private_preview_checks_new_link(bool useReleasePlanId, string previousPr, string prState, bool merged)
+        {
+            const string specPr = "https://github.com/Azure/azure-rest-api-specs-pr/pull/12345";
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 100,
+                ReleasePlanId = 1,
+                Status = "In Progress",
+                ApiReleaseType = ApiReleaseType.PrivatePreview,
+                ActiveSpecPullRequest = previousPr
+            };
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            if (useReleasePlanId)
+            {
+                service.Setup(s => s.GetReleasePlanAsync(1, It.IsAny<CancellationToken>(), false)).ReturnsAsync(plan);
+            }
+            else
+            {
+                service.Setup(s => s.GetReleasePlanForWorkItemAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(plan);
+            }
+            var linked = false;
+            service.Setup(s => s.UpdateSpecPullRequestAsync(100, specPr, It.IsAny<CancellationToken>()))
+                .Callback(() => linked = true)
+                .ReturnsAsync(true);
+            var github = new Mock<IGitHubService>(MockBehavior.Strict);
+            github.Setup(g => g.GetPullRequestAsync("Azure", "azure-rest-api-specs-pr", 12345, It.IsAny<CancellationToken>()))
+                .Callback(() => Assert.That(linked, Is.True, "Persist the new PR link before checking completion."))
+                .ReturnsAsync(CreateMaintenancePullRequest(prState, merged));
+            if (merged)
+            {
+                service.Setup(s => s.UpdateWorkItemAsync(100,
+                    It.Is<Dictionary<string, string>>(fields => fields.Count == 1 && fields["System.State"] == "Finished"),
+                    It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem { Id = 100 });
+            }
+            var tool = new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                github.Object, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
+
+            var response = await tool.UpdateSpecPullRequestInReleasePlan(specPr,
+                workItemId: useReleasePlanId ? 0 : 100, releasePlanId: useReleasePlanId ? 1 : 0);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(response.Status, Is.EqualTo("Success"));
+            Assert.That(plan.Status, Is.EqualTo(merged ? "Finished" : "In Progress"));
+            Assert.That(plan.ActiveSpecPullRequest, Is.EqualTo(specPr));
+            Assert.That(response.NextSteps ?? [], Has.None.Contains("SDK"));
+            if (merged)
+            {
+                Assert.That(response.Details, Has.Some.Contains("Finished"));
+                Assert.That(response.NextSteps ?? [], Is.Empty);
+            }
+            else
+            {
+                Assert.That(response.NextSteps, Has.Some.Contains("Merge the linked specification pull request"));
+            }
+            github.Verify(g => g.GetPullRequestAsync("Azure", "azure-rest-api-specs-pr", 12345, It.IsAny<CancellationToken>()), Times.Once);
+            service.Verify(s => s.UpdateWorkItemAsync(100, It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()),
+                merged ? Times.Once() : Times.Never());
+        }
+
+        [TestCase(ApiReleaseType.PublicPreview)]
+        [TestCase(ApiReleaseType.GA)]
+        public async Task Test_update_spec_pull_request_public_plan_preserves_sdk_next_steps(ApiReleaseType releaseType)
+        {
+            const string specPr = "https://github.com/Azure/azure-rest-api-specs/pull/12345";
+            var plan = new ReleasePlanWorkItem { WorkItemId = 100, ApiReleaseType = releaseType, Status = "In Progress" };
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(s => s.GetReleasePlanForWorkItemAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(plan);
+            service.Setup(s => s.UpdateSpecPullRequestAsync(100, specPr, It.IsAny<CancellationToken>())).ReturnsAsync(true);
+            var github = new Mock<IGitHubService>(MockBehavior.Strict);
+            var tool = new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                github.Object, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
+
+            var response = await tool.UpdateSpecPullRequestInReleasePlan(specPr, workItemId: 100);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(plan.Status, Is.EqualTo("In Progress"));
+            Assert.That(response.NextSteps, Has.Some.Contains("SDK generation should be triggered"));
+            service.Verify(s => s.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()), Times.Never);
+            github.VerifyNoOtherCalls();
+        }
+
+        [TestCase("link")]
+        [TestCase("lookup")]
+        [TestCase("completion")]
+        public async Task Test_update_spec_pull_request_private_preview_reports_failure_without_claiming_finished(string failure)
+        {
+            const string specPr = "https://github.com/Azure/azure-rest-api-specs-pr/pull/12345";
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 100,
+                ApiReleaseType = ApiReleaseType.PrivatePreview,
+                Status = "In Progress"
+            };
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(s => s.GetReleasePlanForWorkItemAsync(100, It.IsAny<CancellationToken>())).ReturnsAsync(plan);
+            service.Setup(s => s.UpdateSpecPullRequestAsync(100, specPr, It.IsAny<CancellationToken>())).ReturnsAsync(failure != "link");
+            var github = new Mock<IGitHubService>(MockBehavior.Strict);
+            if (failure == "lookup")
+            {
+                github.Setup(g => g.GetPullRequestAsync("Azure", "azure-rest-api-specs-pr", 12345, It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new InvalidOperationException("Cannot read specification PR."));
+            }
+            else if (failure == "completion")
+            {
+                github.Setup(g => g.GetPullRequestAsync("Azure", "azure-rest-api-specs-pr", 12345, It.IsAny<CancellationToken>()))
+                    .ReturnsAsync(CreateMaintenancePullRequest("closed", true));
+                service.Setup(s => s.UpdateWorkItemAsync(100, It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
+                    .ThrowsAsync(new InvalidOperationException("Cannot persist Finished state."));
+            }
+            var tool = new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                github.Object, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
+
+            var response = await tool.UpdateSpecPullRequestInReleasePlan(specPr, workItemId: 100);
+
+            Assert.That(response.ResponseError, Is.Not.Null);
+            Assert.That(response.Status, Is.Not.EqualTo("Success"));
+            Assert.That(plan.Status, Is.EqualTo("In Progress"));
+            if (failure != "completion")
+            {
+                service.Verify(s => s.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()), Times.Never);
+            }
+            if (failure == "link")
+            {
+                github.VerifyNoOtherCalls();
+            }
+        }
+
         [Test]
         public async Task Test_update_spec_pull_request_with_no_identifiers()
         {
@@ -1863,6 +2273,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 plan.ApiReleaseType = ApiReleaseType.GA;
                 plan.SDKReleaseMonth = "September 2026";
                 plan.Revision = 7;
+                plan.ChangedDate = _inactiveMaintenanceDate;
             }
             mockDevOps.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync(
                 plans);
@@ -1911,6 +2322,224 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             mockGitHub.Verify(x => x.GetPullRequestAsync("Azure", "azure-sdk-for-java", 8, It.IsAny<CancellationToken>()), Times.Never);
         }
 
+        [TestCase(0, true)]
+        [TestCase(43199, true)]
+        [TestCase(43200, true)]
+        [TestCase(43201, false)]
+        public async Task Test_abandon_overdue_release_plans_protects_recent_plan_activity(
+            int minutesSinceActivity, bool expectedProtection)
+        {
+            var now = new DateTimeOffset(2026, 11, 9, 12, 0, 0, TimeSpan.Zero);
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 700,
+                Revision = 7,
+                ApiReleaseType = ApiReleaseType.GA,
+                SDKReleaseMonth = "September 2026",
+                ChangedDate = now.AddMinutes(-minutesSinceActivity).UtcDateTime
+            };
+            var mockDevOps = new Mock<IDevOpsService>();
+            mockDevOps.Setup(service => service.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync([plan]);
+            mockDevOps.Setup(service => service.UpdateWorkItemAsync(plan.WorkItemId,
+                    It.IsAny<Dictionary<string, string>>(), plan.Revision, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem());
+            var notification = new Mock<INotificationService>();
+            var tool = CreateOverdueMaintenanceTool(mockDevOps.Object, notification: notification.Object, now: now);
+
+            var preview = await tool.AbandonOverdueReleasePlans(dryRun: true);
+
+            Assert.That(preview.ExitCode, Is.Zero);
+            Assert.That(preview.ReleasePlanDetailsList, Has.Count.EqualTo(expectedProtection ? 0 : 1));
+            AssertDryRunHasNoSideEffects(mockDevOps, notification);
+            if (expectedProtection)
+            {
+                Assert.That(preview.PreviewSummary!.SkippedByReason["recent_plan_activity"], Is.EqualTo(1));
+                Assert.That(preview.EligibilityReasons![plan.WorkItemId], Does.Contain("30 days"));
+            }
+
+            var actual = await tool.AbandonOverdueReleasePlans();
+
+            Assert.That(actual.ExitCode, Is.Zero);
+            Assert.That(actual.ReleasePlanDetailsList, Has.Count.EqualTo(expectedProtection ? 0 : 1));
+            mockDevOps.Verify(service => service.UpdateWorkItemAsync(plan.WorkItemId,
+                    It.IsAny<Dictionary<string, string>>(), plan.Revision, It.IsAny<CancellationToken>()),
+                Times.Exactly(expectedProtection ? 0 : 1));
+            notification.Verify(service => service.SendEmailNotificationAsync(
+                    It.IsAny<EmailPayload>(), It.IsAny<CancellationToken>()),
+                Times.Exactly(expectedProtection ? 0 : 1));
+            if (expectedProtection)
+            {
+                Assert.That(actual.EligibilityReasons![plan.WorkItemId], Does.Contain("30 days"));
+            }
+        }
+
+        [Test]
+        public async Task Test_each_recorded_reminder_delays_abandonment()
+        {
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 720,
+                Revision = 7,
+                ApiReleaseType = ApiReleaseType.GA,
+                SDKReleaseMonth = "January 2027",
+                ReleasePlanSubmittedByEmail = "owner@example.com",
+                ChangedDate = new DateTime(2027, 1, 15, 0, 0, 0, DateTimeKind.Utc)
+            };
+            var devOps = new Mock<IDevOpsService>();
+            devOps.Setup(service => service.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
+            devOps.Setup(service => service.UpdateWorkItemAsync(plan.WorkItemId,
+                    It.Is<Dictionary<string, string>>(fields => fields.ContainsKey(ReleasePlanWorkItem.OverdueLastNotifiedDateField)),
+                    It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback<int, Dictionary<string, string>, int, CancellationToken>((_, fields, expectedRevision, _) =>
+                {
+                    Assert.That(expectedRevision, Is.EqualTo(plan.Revision));
+                    plan.OverdueLastNotifiedDate = DateTime.Parse(fields[ReleasePlanWorkItem.OverdueLastNotifiedDateField],
+                        CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+                    plan.ChangedDate = plan.OverdueLastNotifiedDate.Value;
+                    plan.Revision++;
+                })
+                .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem { Id = plan.WorkItemId });
+            devOps.Setup(service => service.UpdateWorkItemAsync(plan.WorkItemId,
+                    It.Is<Dictionary<string, string>>(fields => fields.GetValueOrDefault("System.State") == "Abandoned"),
+                    It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem { Id = plan.WorkItemId });
+            var notification = new Mock<INotificationService>();
+            var clock = new MaintenanceTimeProvider(new DateTimeOffset(2027, 2, 1, 0, 0, 0, TimeSpan.Zero));
+            var sends = 0;
+            using var client = CreateReminderClient(() => { sends++; return System.Net.HttpStatusCode.OK; });
+            var tool = CreateOverdueMaintenanceTool(devOps.Object, notification: notification.Object, client: client, clock: clock);
+
+            var first = await tool.ListOverdueReleasePlans(true, "https://notifications.example.com/send");
+            Assert.That(first.ExitCode, Is.Zero);
+            Assert.That(plan.OverdueLastNotifiedDate, Is.EqualTo(new DateTime(2027, 2, 1, 0, 0, 0, DateTimeKind.Utc)));
+
+            clock.UtcNow = new DateTimeOffset(2027, 3, 1, 0, 0, 0, TimeSpan.Zero);
+            var protectedPlan = await tool.AbandonOverdueReleasePlans();
+            Assert.That(protectedPlan.ExitCode, Is.Zero);
+            Assert.That(protectedPlan.ReleasePlanDetailsList, Is.Empty);
+            Assert.That(protectedPlan.EligibilityReasons![plan.WorkItemId], Does.Contain("within the last 30 days"));
+
+            var laterReminder = await tool.ListOverdueReleasePlans(true, "https://notifications.example.com/send");
+            Assert.That(laterReminder.ExitCode, Is.Zero);
+            Assert.That(sends, Is.EqualTo(2));
+            Assert.That(plan.OverdueLastNotifiedDate, Is.EqualTo(new DateTime(2027, 3, 1, 0, 0, 0, DateTimeKind.Utc)));
+            devOps.Verify(service => service.UpdateWorkItemAsync(plan.WorkItemId,
+                It.Is<Dictionary<string, string>>(fields => fields.ContainsKey(ReleasePlanWorkItem.OverdueLastNotifiedDateField)),
+                It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+
+            clock.UtcNow = new DateTimeOffset(2027, 3, 4, 0, 0, 0, TimeSpan.Zero);
+            var stillProtected = await tool.AbandonOverdueReleasePlans();
+            Assert.That(stillProtected.ExitCode, Is.Zero);
+            Assert.That(stillProtected.ReleasePlanDetailsList, Is.Empty);
+            devOps.Verify(service => service.UpdateWorkItemAsync(plan.WorkItemId,
+                It.Is<Dictionary<string, string>>(fields => fields.GetValueOrDefault("System.State") == "Abandoned"),
+                It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+
+            clock.UtcNow = new DateTimeOffset(2027, 4, 1, 0, 0, 0, TimeSpan.Zero);
+            var cleanup = await tool.AbandonOverdueReleasePlans();
+            Assert.That(cleanup.ExitCode, Is.Zero);
+            Assert.That(cleanup.ReleasePlanDetailsList, Has.Count.EqualTo(1));
+            devOps.Verify(service => service.UpdateWorkItemAsync(plan.WorkItemId,
+                It.Is<Dictionary<string, string>>(fields => fields.GetValueOrDefault("System.State") == "Abandoned"),
+                plan.Revision, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [TestCase(0, true)]
+        [TestCase(43199, true)]
+        [TestCase(43200, true)]
+        [TestCase(43201, false)]
+        public async Task Test_abandon_overdue_release_plans_protects_recent_sdk_pr_activity(
+            int minutesSinceActivity, bool expectedProtection)
+        {
+            var now = new DateTimeOffset(2026, 11, 9, 12, 0, 0, TimeSpan.Zero);
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 701,
+                Revision = 7,
+                ApiReleaseType = ApiReleaseType.GA,
+                SDKReleaseMonth = "September 2026",
+                ChangedDate = now.AddDays(-90).UtcDateTime,
+                SDKInfo =
+                [
+                    new SDKInfo { SdkPullRequestUrl = "https://github.com/Azure/azure-sdk-for-python/pull/42" },
+                    new SDKInfo { SdkPullRequestUrl = "https://github.com/Azure/azure-sdk-for-python/pull/43" }
+                ]
+            };
+            var service = new Mock<IDevOpsService>();
+            service.Setup(item => item.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
+            service.Setup(item => item.UpdateWorkItemAsync(plan.WorkItemId,
+                    It.IsAny<Dictionary<string, string>>(), plan.Revision, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem());
+            var github = new Mock<IGitHubService>();
+            github.Setup(item => item.GetPullRequestAsync("Azure", "azure-sdk-for-python", It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CreateMaintenancePullRequest("open", merged: false));
+            var notification = new Mock<INotificationService>();
+            var tool = CreateOverdueMaintenanceTool(service.Object, github.Object, notification.Object, now: now);
+            github.Setup(item => item.GetPullRequestLatestActivityAsync("Azure", "azure-sdk-for-python", 42, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((now.AddDays(-90), "commit"));
+            github.Setup(item => item.GetPullRequestLatestActivityAsync("Azure", "azure-sdk-for-python", 43, It.IsAny<CancellationToken>()))
+                .ReturnsAsync((now.AddMinutes(-minutesSinceActivity), "review"));
+
+            var preview = await tool.AbandonOverdueReleasePlans(dryRun: true);
+
+            Assert.That(preview.ExitCode, Is.Zero);
+            Assert.That(preview.ReleasePlanDetailsList, Has.Count.EqualTo(expectedProtection ? 0 : 1));
+            AssertDryRunHasNoSideEffects(service, notification);
+            if (expectedProtection)
+            {
+                Assert.That(preview.PreviewSummary!.SkippedByReason["recent_sdk_pr_activity"], Is.EqualTo(1));
+                Assert.That(preview.EligibilityReasons![plan.WorkItemId], Does.Contain("/pull/43").And.Contain("review").And.Contain("30 days"));
+            }
+
+            var actual = await tool.AbandonOverdueReleasePlans();
+
+            Assert.That(actual.ExitCode, Is.Zero);
+            Assert.That(actual.ReleasePlanDetailsList, Has.Count.EqualTo(expectedProtection ? 0 : 1));
+            service.Verify(item => item.UpdateWorkItemAsync(plan.WorkItemId,
+                    It.IsAny<Dictionary<string, string>>(), plan.Revision, It.IsAny<CancellationToken>()),
+                Times.Exactly(expectedProtection ? 0 : 1));
+            notification.Verify(item => item.SendEmailNotificationAsync(It.IsAny<EmailPayload>(), It.IsAny<CancellationToken>()),
+                Times.Exactly(expectedProtection ? 0 : 1));
+            github.Verify(item => item.GetPullRequestLatestActivityAsync("Azure", "azure-sdk-for-python", 43, It.IsAny<CancellationToken>()), Times.Exactly(2));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task Test_abandon_overdue_release_plans_skips_unknown_activity(bool missingPlanTimestamp)
+        {
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 702,
+                Revision = 7,
+                ApiReleaseType = ApiReleaseType.GA,
+                SDKReleaseMonth = "September 2026",
+                ChangedDate = missingPlanTimestamp ? default : new DateTime(2026, 8, 25, 0, 0, 0, DateTimeKind.Utc),
+                SDKInfo = [new SDKInfo { SdkPullRequestUrl = "https://github.com/Azure/azure-sdk-for-python/pull/42" }]
+            };
+            var service = new Mock<IDevOpsService>();
+            service.Setup(item => item.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
+            var github = new Mock<IGitHubService>();
+            github.Setup(item => item.GetPullRequestAsync("Azure", "azure-sdk-for-python", 42, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CreateMaintenancePullRequest("open", merged: false));
+            var notification = new Mock<INotificationService>();
+            var tool = CreateOverdueMaintenanceTool(service.Object, github.Object, notification.Object);
+            github.Setup(item => item.GetPullRequestLatestActivityAsync("Azure", "azure-sdk-for-python", 42, It.IsAny<CancellationToken>()))
+                .ThrowsAsync(new InvalidOperationException("Activity history unavailable."));
+
+            var preview = await tool.AbandonOverdueReleasePlans(dryRun: true);
+            var actual = await tool.AbandonOverdueReleasePlans();
+
+            Assert.That(preview.ExitCode, Is.EqualTo(1));
+            Assert.That(actual.ExitCode, Is.EqualTo(1));
+            Assert.That(preview.PreviewSummary!.EvaluationErrors, Is.EqualTo(1));
+            Assert.That(preview.ReleasePlanDetailsList, Is.Empty);
+            Assert.That(actual.ReleasePlanDetailsList, Is.Empty);
+            service.Verify(item => item.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(),
+                It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+            notification.VerifyNoOtherCalls();
+        }
+
         [TestCase(ApiReleaseType.PublicPreview, "September 2026", "2026-10-01", false)]
         [TestCase(ApiReleaseType.PublicPreview, "September 2026", "2026-10-31", false)]
         [TestCase(ApiReleaseType.PublicPreview, "September 2026", "2026-11-01", true)]
@@ -1929,7 +2558,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         public async Task Test_abandon_overdue_release_plans_requires_calendar_month_grace_period(
             ApiReleaseType releaseType, string targetMonth, string today, bool expectedAbandonment)
         {
-            var plan = new ReleasePlanWorkItem { WorkItemId = 300, Revision = 7, ApiReleaseType = releaseType, SDKReleaseMonth = targetMonth };
+            var plan = new ReleasePlanWorkItem { WorkItemId = 300, Revision = 7, ApiReleaseType = releaseType, SDKReleaseMonth = targetMonth, ChangedDate = _inactiveMaintenanceDate };
             var mockDevOps = new Mock<IDevOpsService>();
             mockDevOps.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
             mockDevOps.Setup(x => x.UpdateWorkItemAsync(plan.WorkItemId, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()))
@@ -1961,6 +2590,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             {
                 WorkItemId = 301,
                 Revision = 7,
+                ChangedDate = _inactiveMaintenanceDate,
                 ApiReleaseType = ApiReleaseType.PrivatePreview,
                 SDKReleaseMonth = "September 2026",
                 ActiveSpecPullRequest = "https://github.com/Azure/azure-rest-api-specs-pr/pull/42",
@@ -2032,7 +2662,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 WorkItemId = 303, ApiReleaseType = ApiReleaseType.PrivatePreview, SDKReleaseMonth = "September 2026",
                 ActiveSpecPullRequest = "https://github.com/Azure/azure-rest-api-specs-pr/pull/42"
             };
-            var inactive = new ReleasePlanWorkItem { WorkItemId = 304, Revision = 7, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026" };
+            var inactive = new ReleasePlanWorkItem { WorkItemId = 304, Revision = 7, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026", ChangedDate = _inactiveMaintenanceDate };
             var mockDevOps = new Mock<IDevOpsService>();
             mockDevOps.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([unreadable, inactive]);
             mockDevOps.Setup(x => x.UpdateWorkItemAsync(inactive.WorkItemId, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()))
@@ -2062,8 +2692,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         [Test]
         public async Task Test_abandon_overdue_revision_conflict_skips_plan_without_notification_and_continues()
         {
-            var changed = new ReleasePlanWorkItem { WorkItemId = 320, Revision = 7, Status = "In Progress", ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026" };
-            var unchanged = new ReleasePlanWorkItem { WorkItemId = 321, Revision = 9, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026" };
+            var changed = new ReleasePlanWorkItem { WorkItemId = 320, Revision = 7, Status = "In Progress", ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026", ChangedDate = _inactiveMaintenanceDate };
+            var unchanged = new ReleasePlanWorkItem { WorkItemId = 321, Revision = 9, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026", ChangedDate = _inactiveMaintenanceDate };
             var mockDevOps = new Mock<IDevOpsService>();
             mockDevOps.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([changed, unchanged]);
             mockDevOps.Setup(x => x.UpdateWorkItemAsync(changed.WorkItemId, It.IsAny<Dictionary<string, string>>(), changed.Revision, It.IsAny<CancellationToken>()))
@@ -2112,7 +2742,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var tool = CreateOverdueMaintenanceTool(mockDevOps.Object, github.Object, notifications.Object, client: client);
             var operation = notifyOnly
                 ? tool.ListOverdueReleasePlans(notifyOwners: true, emailerUri: "https://notifications.example.com/send", ct: cts.Token)
-                : tool.AbandonOverdueReleasePlans(dryRun, cts.Token);
+                : tool.AbandonOverdueReleasePlans(dryRun, ct: cts.Token);
             try
             {
                 github.Verify(x => x.GetPullRequestAsync(It.IsAny<string>(), It.IsAny<string>(), 42, cts.Token), Times.Once);
@@ -2134,11 +2764,14 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         [TestCase("--dry-run true", true)]
         [TestCase("--dry-run false", false)]
         [TestCase("", false)]
+        [TestCase("--dry-run --inactivity-days 30", true)]
+        [TestCase("--inactivity-days 30", false)]
         public async Task Test_abandon_overdue_command_routes_dry_run_flag(string arguments, bool dryRun)
         {
             var plan = new ReleasePlanWorkItem
             {
                 WorkItemId = 350, Revision = 7, Status = "In Progress",
+                ChangedDate = _inactiveMaintenanceDate,
                 ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026"
             };
             var service = new Mock<IDevOpsService>(MockBehavior.Strict);
@@ -2180,6 +2813,50 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             }
         }
 
+        [TestCase(14, false)]
+        [TestCase(30, true)]
+        public async Task Test_abandon_overdue_command_routes_inactivity_window(int days, bool expectedProtection)
+        {
+            var now = new DateTimeOffset(2026, 11, 9, 12, 0, 0, TimeSpan.Zero);
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 703,
+                Revision = 7,
+                ApiReleaseType = ApiReleaseType.GA,
+                SDKReleaseMonth = "September 2026",
+                ChangedDate = now.AddDays(-20).UtcDateTime
+            };
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(item => item.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
+            var notification = new Mock<INotificationService>(MockBehavior.Strict);
+            var tool = CreateOverdueMaintenanceTool(service.Object, notification: notification.Object, now: now);
+            var parsed = tool.GetCommandInstances().Single(command => command.Name == "abandon-overdue")
+                .Parse($"--dry-run --inactivity-days {days}");
+
+            Assert.That(parsed.Errors, Is.Empty);
+            var response = (ReleasePlanListResponse)await tool.HandleCommand(parsed, CancellationToken.None);
+
+            Assert.That(response.ExitCode, Is.Zero);
+            Assert.That(response.ReleasePlanDetailsList, Has.Count.EqualTo(expectedProtection ? 0 : 1));
+            AssertDryRunHasNoSideEffects(service, notification);
+        }
+
+        [TestCase(0)]
+        [TestCase(-1)]
+        public async Task Test_abandon_overdue_rejects_nonpositive_inactivity_window_before_io(int days)
+        {
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            var notification = new Mock<INotificationService>(MockBehavior.Strict);
+
+            var response = await CreateOverdueMaintenanceTool(service.Object, notification: notification.Object)
+                .AbandonOverdueReleasePlans(inactivityDays: days);
+
+            Assert.That(response.ExitCode, Is.EqualTo(1));
+            Assert.That(response.ResponseError, Does.Contain("positive"));
+            service.VerifyNoOtherCalls();
+            notification.VerifyNoOtherCalls();
+        }
+
         [TestCase(ApiReleaseType.GA, "none", "no SDK pull requests are linked")]
         [TestCase(ApiReleaseType.PublicPreview, "none", "no SDK pull requests are linked")]
         [TestCase(ApiReleaseType.GA, "closed", "all linked SDK pull requests are closed without being merged")]
@@ -2193,6 +2870,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var plan = new ReleasePlanWorkItem
             {
                 WorkItemId = 351, ReleasePlanId = 35, Revision = 7, Status = "In Progress",
+                ChangedDate = _inactiveMaintenanceDate,
                 ApiReleaseType = releaseType, SDKReleaseMonth = "September 2026"
             };
             var github = new Mock<IGitHubService>(MockBehavior.Strict);
@@ -2355,6 +3033,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                     plan.ApiReleaseType = ApiReleaseType.GA;
                 }
                 plan.Revision = 7;
+                plan.ChangedDate = _inactiveMaintenanceDate;
                 plan.Status = "In Progress";
                 plan.SDKReleaseMonth = "September 2026";
             }
@@ -2542,6 +3221,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             foreach (var plan in plans)
             {
                 plan.Revision = 7;
+                plan.ChangedDate = _inactiveMaintenanceDate;
                 plan.Status = "In Progress";
                 plan.SDKReleaseMonth = "September 2026";
             }
@@ -2605,6 +3285,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var plan = new ReleasePlanWorkItem
             {
                 WorkItemId = 370, Revision = 7, Status = "In Progress", ApiReleaseType = ApiReleaseType.GA,
+                ChangedDate = _inactiveMaintenanceDate,
                 SDKReleaseMonth = "September 2026",
                 SDKInfo = [new SDKInfo { SdkPullRequestUrl = "https://github.com/Azure/azure-sdk-for-python/pull/42", PullRequestStatus = storedState }]
             };
@@ -2661,6 +3342,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var eligible = new ReleasePlanWorkItem
             {
                 WorkItemId = 372, Revision = 7, Status = "In Progress", ApiReleaseType = ApiReleaseType.GA,
+                ChangedDate = _inactiveMaintenanceDate,
                 SDKReleaseMonth = "September 2026"
             };
             var service = new Mock<IDevOpsService>(MockBehavior.Strict);
@@ -2715,13 +3397,16 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var captured = new List<JsonElement>();
             using var client = CreateMaintenanceEmailClient(captured);
 
+            AllowReminderTimestampUpdate(service, plan.WorkItemId);
             var response = await CreateOverdueMaintenanceTool(service.Object, notification: notification.Object, client: client)
                 .ListOverdueReleasePlans(notifyOwners: true, emailerUri: "https://notifications.example.com/send");
 
             Assert.That(response.ExitCode, Is.Zero);
             Assert.That(captured, Has.Count.EqualTo(1));
-            Assert.That(captured.Single().GetProperty("Body").GetString(), Does.Contain("Abandon Release Plan 380").And.Contain("eligible for automatic abandonment now"));
-            AssertDryRunHasNoSideEffects(service, notification);
+            var body = captured.Single().GetProperty("Body").GetString();
+            Assert.That(body, Does.Contain("Abandon Release Plan 380").And.Contain("the inactivity checks also pass"));
+            Assert.That(body, Does.Not.Contain("eligible for automatic abandonment now"));
+            notification.VerifyNoOtherCalls();
         }
 
         [TestCase(ApiReleaseType.GA, "error", false)]
@@ -2772,12 +3457,13 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var captured = new List<JsonElement>();
             using var client = CreateMaintenanceEmailClient(captured, failFirst: failFirstSend);
 
+            AllowReminderTimestampUpdate(service, unknown.WorkItemId);
+            AllowReminderTimestampUpdate(service, next.WorkItemId);
             var response = await CreateOverdueMaintenanceTool(service.Object, github.Object, notification.Object, client: client)
                 .ListOverdueReleasePlans(notifyOwners: true, emailerUri: "https://notifications.example.com/send");
 
-            Assert.That(response.ExitCode, Is.EqualTo(1), "The lookup failure must remain visible even when a reminder is sent.");
-            Assert.That(response.ResponseErrors, Has.Count.EqualTo(failFirstSend ? 2 : 1));
-            Assert.That(response.ResponseErrors, Has.Some.Contains("381"));
+            Assert.That(response.ExitCode, Is.EqualTo(failFirstSend ? 1 : 0));
+            Assert.That(response.ResponseErrors ?? [], Has.Count.EqualTo(failFirstSend ? 1 : 0));
             Assert.That(captured, Has.Count.EqualTo(2));
             var genericBody = captured[0].GetProperty("Body").GetString()!;
             Assert.That(genericBody, Does.Contain("This is a verification issue, not confirmation that your release is inactive"));
@@ -2787,7 +3473,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(genericBody, Does.Not.Contain("Complete remaining SDK release activities").And.Not.Contain("GitHub unavailable"));
             Assert.That(captured[1].GetProperty("EmailTo").GetString(), Is.EqualTo("next@microsoft.com"));
             Assert.That(JsonSerializer.Serialize(plans), Is.EqualTo(snapshot));
-            AssertDryRunHasNoSideEffects(service, notification);
+            notification.VerifyNoOtherCalls();
             github.Verify(x => x.GetPullRequestAsync(It.IsAny<string>(), It.IsAny<string>(), 42, It.IsAny<CancellationToken>()),
                 Times.Exactly(failure == "invalid" ? 0 : 1));
         }
@@ -2840,6 +3526,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             using var cts = new CancellationTokenSource();
             var service = new Mock<IDevOpsService>(MockBehavior.Strict);
             service.Setup(x => x.ListOverdueReleasePlansAsync(cts.Token)).ReturnsAsync([unknown, next]);
+            AllowReminderTimestampUpdate(service, next.WorkItemId);
             var github = new Mock<IGitHubService>(MockBehavior.Strict);
             github.Setup(x => x.GetPullRequestAsync("Azure", "azure-sdk-for-python", 42, cts.Token))
                 .ThrowsAsync(new HttpRequestException("GitHub unavailable"));
@@ -2876,14 +3563,20 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                     notifyOwners: true, emailerUri: "https://notifications.example.com/send", ct: cts.Token);
 
                 Assert.That(response.ExitCode, Is.EqualTo(1));
-                Assert.That(response.ResponseErrors, Has.Count.EqualTo(2));
-                Assert.That(response.ResponseErrors, Has.Some.Contains("384").And.Contains("GitHub unavailable"));
+                Assert.That(response.ResponseErrors, Has.Count.EqualTo(1));
                 Assert.That(response.ResponseErrors, Has.Some.Contains("384").And.Contains("Email request timed out"));
                 Assert.That(captured, Has.Count.EqualTo(2));
                 Assert.That(captured[1].GetProperty("EmailTo").GetString(), Is.EqualTo("next@microsoft.com"));
             }
             Assert.That(captured[0].GetProperty("Body").GetString(), Does.Contain("This is a verification issue, not confirmation that your release is inactive"));
-            AssertDryRunHasNoSideEffects(service, notification);
+            if (cancelCaller)
+            {
+                AssertDryRunHasNoSideEffects(service, notification);
+            }
+            else
+            {
+                notification.VerifyNoOtherCalls();
+            }
         }
 
         [TestCase("all_open", -1, -1, false, true)]
@@ -2907,6 +3600,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var plan = new ReleasePlanWorkItem
             {
                 WorkItemId = 600, ReleasePlanId = 60, Revision = 7, Status = "In Progress",
+                ChangedDate = _inactiveMaintenanceDate,
                 ApiReleaseType = ApiReleaseType.PublicPreview, SDKReleaseMonth = "September 2026",
                 ReleasePlanSubmittedByEmail = "owner@microsoft.com"
             };
@@ -2950,11 +3644,14 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 Assert.That(preview.PreviewSummary!.SkippedByReason[category], Is.EqualTo(1));
             }
 
+            AllowReminderTimestampUpdate(service, plan.WorkItemId);
             var reminder = await tool.ListOverdueReleasePlans(notifyOwners: true, emailerUri: "https://notifications.example.com/send");
 
             Assert.That(reminder.ExitCode, Is.Zero);
             var body = captured.Single().GetProperty("Body").GetString()!;
-            Assert.That(body.Contains("eligible for automatic abandonment now"), Is.EqualTo(eligible));
+            Assert.That(body, Does.Not.Contain("eligible for automatic abandonment now"));
+            Assert.That(body.Contains("the inactivity checks also pass"), Is.EqualTo(eligible));
+            Assert.That(body, Does.Contain("Automatic abandonment also requires verified inactivity for the configured window."));
             if (eligible)
             {
                 Assert.That(preview.EligibilityReasons![600], Does.Contain(scenario == "all_closed"
@@ -2968,8 +3665,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(actual.ExitCode, Is.Zero);
             Assert.That(actual.ReleasePlanDetailsList, Has.Count.EqualTo(eligible ? 1 : 0));
             Assert.That(actual.EligibilityReasons, Is.EquivalentTo(preview.EligibilityReasons));
-            service.Verify(x => x.UpdateWorkItemAsync(600, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()),
-                Times.Exactly(eligible ? 1 : 0));
+            service.Verify(x => x.UpdateWorkItemAsync(600, It.Is<Dictionary<string, string>>(fields => fields.ContainsKey("System.State")), 7,
+                It.IsAny<CancellationToken>()), Times.Exactly(eligible ? 1 : 0));
             notification.Verify(x => x.SendEmailNotificationAsync(It.Is<EmailPayload>(email =>
                 email.Subject == "Your Azure SDK Release Plan (60) has been abandoned"
                 && email.Body.Contains(scenario == "all_closed" ? "closed without being merged" : "awaiting approval")),
@@ -2996,7 +3693,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 SDKReleaseMonth = "September 2026", ReleasePlanSubmittedByEmail = "owner@microsoft.com",
                 SDKInfo = [new SDKInfo { SdkPullRequestUrl = "https://github.com/Azure/azure-sdk-for-python/pull/42" }]
             };
-            var next = new ReleasePlanWorkItem { WorkItemId = 602, Revision = 7, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026" };
+            var next = new ReleasePlanWorkItem { WorkItemId = 602, Revision = 7, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026", ChangedDate = _inactiveMaintenanceDate };
             var service = new Mock<IDevOpsService>(MockBehavior.Strict);
             service.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([blocked, next]);
             service.Setup(x => x.UpdateWorkItemAsync(602, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()))
@@ -3023,8 +3720,13 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(blocked.Status, Is.EqualTo("In Progress"));
             service.Verify(x => x.UpdateWorkItemAsync(601, It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
 
+            AllowReminderTimestampUpdate(service, blocked.WorkItemId);
             var reminder = await tool.ListOverdueReleasePlans(notifyOwners: true, emailerUri: "https://notifications.example.com/send");
-            Assert.That(reminder.ExitCode, Is.EqualTo(1));
+            Assert.That(reminder.ExitCode, Is.Zero);
+            Assert.That(reminder.ResponseErrors, Is.Null.Or.Empty);
+            service.Verify(x => x.UpdateWorkItemAsync(blocked.WorkItemId,
+                It.Is<Dictionary<string, string>>(fields => fields.ContainsKey(ReleasePlanWorkItem.OverdueLastNotifiedDateField)),
+                blocked.Revision, It.IsAny<CancellationToken>()), Times.Once);
             Assert.That(captured.Single().GetProperty("Body").GetString(), Does.Contain("verification issue").And.Not.Contain("eligible for automatic abandonment now"));
         }
 
@@ -3071,7 +3773,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         [Test]
         public async Task Test_confirmation_uses_successful_update_date_not_scan_start()
         {
-            var plan = new ReleasePlanWorkItem { WorkItemId = 604, Revision = 7, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "August 2026" };
+            var plan = new ReleasePlanWorkItem { WorkItemId = 604, Revision = 7, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "August 2026", ChangedDate = _inactiveMaintenanceDate };
             var clock = new Mock<TimeProvider>();
             clock.SetupSequence(x => x.GetUtcNow())
                 .Returns(new DateTimeOffset(2026, 10, 31, 23, 59, 59, TimeSpan.Zero))
@@ -3092,6 +3794,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 && !email.Body.Contains("during the October 31")), It.IsAny<CancellationToken>()), Times.Once);
         }
 
+        private static readonly DateTime _inactiveMaintenanceDate = new(2025, 1, 1, 0, 0, 0, DateTimeKind.Utc);
+
         private static void AssertDryRunHasNoSideEffects(Mock<IDevOpsService> service, Mock<INotificationService> notification)
         {
             service.Verify(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>()), Times.Once);
@@ -3100,16 +3804,24 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         }
 
         private ReleasePlanTool CreateOverdueMaintenanceTool(IDevOpsService service, IGitHubService? github = null,
-            INotificationService? notification = null, DateTimeOffset? now = null, HttpClient? client = null)
+            INotificationService? notification = null, DateTimeOffset? now = null, HttpClient? client = null, TimeProvider? clock = null)
         {
+            if (github is IMocked<IGitHubService> mockedGitHub)
+            {
+                mockedGitHub.Mock.Setup(service => service.GetPullRequestLatestActivityAsync(
+                        It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                    .ReturnsAsync((new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), "commit"))
+                    .Verifiable(Times.AtMost(int.MaxValue));
+            }
             return new ReleasePlanTool(service, gitHelper, typeSpecHelper, logger, userHelper, github ?? gitHubService,
                 environmentHelper, inputSanitizer, client ?? httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(),
-                notification ?? Mock.Of<INotificationService>(), new MaintenanceTimeProvider(now ?? new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero)));
+                notification ?? Mock.Of<INotificationService>(), clock ?? new MaintenanceTimeProvider(now ?? new DateTimeOffset(2026, 11, 1, 0, 0, 0, TimeSpan.Zero)));
         }
 
         private sealed class MaintenanceTimeProvider(DateTimeOffset now) : TimeProvider
         {
-            public override DateTimeOffset GetUtcNow() => now;
+            public DateTimeOffset UtcNow { get; set; } = now;
+            public override DateTimeOffset GetUtcNow() => UtcNow;
         }
 
         private static Octokit.PullRequest CreateMaintenancePullRequest(string state, bool merged, bool draft = false)
@@ -3159,6 +3871,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             }
             var mockDevOps = new Mock<IDevOpsService>();
             mockDevOps.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
+            AllowReminderTimestampUpdate(mockDevOps, plan.WorkItemId);
             var mockGitHub = new Mock<IGitHubService>();
             mockGitHub.Setup(x => x.GetPullRequestAsync(It.IsAny<string>(), It.IsAny<string>(), 42, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(CreateMaintenancePullRequest(state == "merged" ? "closed" : state, state == "merged"));
@@ -3173,7 +3886,9 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
 
             Assert.That(response.ExitCode, Is.Zero);
             Assert.That(captured, Has.Count.EqualTo(expectEmail ? 1 : 0));
-            mockDevOps.Verify(x => x.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()), Times.Never);
+            mockDevOps.Verify(x => x.UpdateWorkItemAsync(plan.WorkItemId,
+                It.Is<Dictionary<string, string>>(fields => fields.Count == 1 && fields.ContainsKey("Custom.OverdueLastNotifiedDate")),
+                It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Exactly(expectEmail ? 1 : 0));
             if (expectEmail)
             {
                 var body = captured.Single().GetProperty("Body").GetString()!;
@@ -3210,6 +3925,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             }).ToList();
             var mockDevOps = new Mock<IDevOpsService>();
             mockDevOps.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync(plans);
+            AllowReminderTimestampUpdate(mockDevOps, 312);
             var captured = new List<JsonElement>();
             using var client = CreateMaintenanceEmailClient(captured, failFirst: true);
 
@@ -3217,8 +3933,238 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 .ListOverdueReleasePlans(notifyOwners: true, emailerUri: "https://notifications.example.com/send");
 
             Assert.That(response.ExitCode, Is.EqualTo(1));
+            Assert.That(response.ResponseErrors, Has.Count.EqualTo(1));
             Assert.That(response.ResponseErrors, Has.Some.Contains("311"));
             Assert.That(captured, Has.Count.EqualTo(2));
+            Assert.That(logger.Logs.Select(log => log.ToString()), Has.Some.Contains(
+                "Reminder summary: selected 2; accepted 1; skipped 0; failed 1; timestamp save failures 0"));
+        }
+
+        private static void AllowReminderTimestampUpdate(Mock<IDevOpsService> service, int workItemId)
+        {
+            service.Setup(x => x.UpdateWorkItemAsync(workItemId,
+                    It.Is<Dictionary<string, string>>(fields => fields.Count == 1 && fields.ContainsKey("Custom.OverdueLastNotifiedDate")),
+                    It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem { Id = workItemId });
+        }
+
+        [Test]
+        public async Task Test_overdue_reminder_last_notified_date_is_updated_on_later_sends()
+        {
+            const string field = "Custom.OverdueLastNotifiedDate";
+            var plan = new ReleasePlanWorkItem { WorkItemId = 451, ReleasePlanId = 45, ReleasePlanSubmittedByEmail = "owner@example.com" };
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
+            var clock = new MaintenanceTimeProvider(new DateTimeOffset(2026, 11, 1, 7, 0, 0, TimeSpan.Zero));
+            var storedFields = new Dictionary<string, string>();
+            service.Setup(x => x.UpdateWorkItemAsync(plan.WorkItemId, It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .Callback<int, Dictionary<string, string>, int, CancellationToken>((_, fields, _, _) =>
+                {
+                    Assert.That(fields.Keys, Is.EqualTo(new[] { field }));
+                    storedFields[field] = fields[field];
+                    plan.OverdueLastNotifiedDate = DateTime.Parse(fields[field], CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind);
+                })
+                .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem { Id = plan.WorkItemId });
+            var sends = 0;
+            using var client = CreateReminderClient(() =>
+            {
+                sends++;
+                clock.UtcNow = clock.UtcNow.AddSeconds(3);
+                return sends == 1 ? System.Net.HttpStatusCode.Accepted : System.Net.HttpStatusCode.OK;
+            });
+            var tool = CreateOverdueMaintenanceTool(service.Object, client: client, clock: clock);
+
+            var first = await tool.ListOverdueReleasePlans(true, "https://notifications.example.com/send");
+            Assert.That(first.ExitCode, Is.Zero);
+            Assert.That(storedFields[field], Is.EqualTo("2026-11-01T07:00:03.0000000Z"));
+
+            clock.UtcNow = clock.UtcNow.AddDays(30);
+            var next = await tool.ListOverdueReleasePlans(true, "https://notifications.example.com/send");
+            Assert.That(next.ExitCode, Is.Zero);
+            Assert.That(next.ResponseErrors, Is.Null.Or.Empty);
+            Assert.That(storedFields[field], Is.EqualTo("2026-12-01T07:00:06.0000000Z"));
+            Assert.That(sends, Is.EqualTo(2));
+            service.Verify(x => x.UpdateWorkItemAsync(plan.WorkItemId, It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Exactly(2));
+        }
+
+        [Test]
+        public async Task Test_overdue_reminder_updates_existing_overdue_last_notified_date()
+        {
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 452,
+                ReleasePlanId = 46,
+                Revision = 7,
+                ReleasePlanSubmittedByEmail = "owner@example.com",
+                OverdueLastNotifiedDate = new DateTime(2026, 10, 1, 7, 0, 0, DateTimeKind.Utc)
+            };
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
+            string? recordedDate = null;
+            service.Setup(x => x.UpdateWorkItemAsync(plan.WorkItemId, It.IsAny<Dictionary<string, string>>(), plan.Revision, It.IsAny<CancellationToken>()))
+                .Callback<int, Dictionary<string, string>, int, CancellationToken>((_, fields, _, _) =>
+                {
+                    Assert.That(fields.Keys, Is.EqualTo(new[] { ReleasePlanWorkItem.OverdueLastNotifiedDateField }));
+                    recordedDate = fields[ReleasePlanWorkItem.OverdueLastNotifiedDateField];
+                })
+                .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem { Id = plan.WorkItemId });
+            var sends = 0;
+            using var client = CreateReminderClient(() =>
+            {
+                sends++;
+                return System.Net.HttpStatusCode.OK;
+            });
+            var tool = CreateOverdueMaintenanceTool(service.Object, client: client);
+
+            var result = await tool.ListOverdueReleasePlans(true, "https://notifications.example.com/send");
+
+            Assert.That(result.ExitCode, Is.Zero);
+            Assert.That(result.ResponseErrors, Is.Null.Or.Empty);
+            Assert.That(sends, Is.EqualTo(1));
+            Assert.That(recordedDate, Is.EqualTo("2026-11-01T00:00:00.0000000Z"));
+            service.Verify(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>()), Times.Once);
+            service.Verify(x => x.UpdateWorkItemAsync(plan.WorkItemId, It.IsAny<Dictionary<string, string>>(), plan.Revision, It.IsAny<CancellationToken>()), Times.Once);
+            service.VerifyNoOtherCalls();
+        }
+
+        [TestCase("rejected")]
+        [TestCase("timeout")]
+        [TestCase("invalid recipient")]
+        [TestCase("listing only")]
+        public async Task Test_overdue_reminder_timestamp_does_not_patch_blank_or_populated_fields_without_acceptance(string outcome)
+        {
+            // Both work items are in the batch; no PATCH means either existing field state is preserved.
+            var plans = new List<ReleasePlanWorkItem>
+            {
+                new() { WorkItemId = 451, ReleasePlanSubmittedByEmail = outcome == "invalid recipient" ? "invalid" : "one@example.com" },
+                new() { WorkItemId = 452, ReleasePlanSubmittedByEmail = outcome == "invalid recipient" ? "" : "two@example.com",
+                    OverdueLastNotifiedDate = new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc) }
+            };
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync(plans);
+            var sends = 0;
+            using var client = CreateReminderClient(() =>
+            {
+                sends++;
+                return outcome == "timeout" ? throw new TaskCanceledException("Unconfirmed acceptance") : System.Net.HttpStatusCode.ServiceUnavailable;
+            });
+            var tool = CreateOverdueMaintenanceTool(service.Object, client: client);
+
+            var response = await tool.ListOverdueReleasePlans(outcome != "listing only", "https://notifications.example.com/send");
+
+            var attempted = outcome is "rejected" or "timeout";
+            Assert.That(sends, Is.EqualTo(attempted ? 2 : 0));
+            Assert.That(response.ExitCode, Is.EqualTo(attempted ? 1 : 0));
+            if (attempted)
+            {
+                Assert.That(response.ResponseErrors, Has.Count.EqualTo(2).And.All.Contains("Failed to notify"));
+            }
+            Assert.That(plans[1].OverdueLastNotifiedDate, Is.EqualTo(new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc)));
+            service.Verify(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>()), Times.Once);
+            service.VerifyNoOtherCalls();
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task Test_overdue_reminder_timestamp_write_failure_is_distinct_and_does_not_resend(bool unconfirmedWrite, bool hasPreviousTimestamp)
+        {
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 451, ReleasePlanId = 45, ReleasePlanSubmittedByEmail = "owner@example.com",
+                OverdueLastNotifiedDate = hasPreviousTimestamp ? new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc) : null
+            };
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
+            var update = service.Setup(x => x.UpdateWorkItemAsync(plan.WorkItemId, It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()));
+            if (unconfirmedWrite)
+            {
+                update.ReturnsAsync((Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem)null!);
+            }
+            else
+            {
+                update.ThrowsAsync(new InvalidOperationException("Field unavailable"));
+            }
+            var sends = 0;
+            using var client = CreateReminderClient(() =>
+            {
+                sends++;
+                return System.Net.HttpStatusCode.Accepted;
+            });
+            var tool = CreateOverdueMaintenanceTool(service.Object, client: client);
+
+            var response = await tool.ListOverdueReleasePlans(true, "https://notifications.example.com/send");
+
+            Assert.That(sends, Is.EqualTo(1));
+            Assert.That(response.ExitCode, Is.EqualTo(1));
+            Assert.That(response.ResponseErrors!.Single(), Does.Contain("Overdue reminder accepted for release-plan work item 451")
+                .And.Contain("2026-11-01T00:00:00.0000000Z").And.Contain("could not be recorded")
+                .And.Contain(unconfirmedWrite ? "did not confirm the update" : "Field unavailable"));
+            Assert.That(logger.Logs.Select(log => log.ToString()), Has.Some.Contains(
+                "Reminder summary: selected 1; accepted 1; skipped 0; failed 0; timestamp save failures 1"));
+            service.Verify(x => x.UpdateWorkItemAsync(plan.WorkItemId, It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [Test]
+        public async Task Test_overdue_reminder_from_a_stale_read_keeps_the_saved_last_notified_date()
+        {
+            // Two overlapping runs both read the existing date at revision 7.
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync(() => new List<ReleasePlanWorkItem>
+                {
+                    new() { WorkItemId = 453, ReleasePlanId = 47, Revision = 7, ReleasePlanSubmittedByEmail = "owner@example.com",
+                        OverdueLastNotifiedDate = new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc) }
+                });
+            var storedRevision = 7;
+            string? storedDate = "2026-10-01T00:00:00.0000000Z";
+            Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem Save(Dictionary<string, string> fields, int? expectedRevision)
+            {
+                // Azure DevOps refuses a revision-checked save once the work item has moved past that revision.
+                if (expectedRevision != null && expectedRevision != storedRevision)
+                {
+                    throw new InvalidOperationException("The work item was changed after it was read.");
+                }
+                storedDate = fields[ReleasePlanWorkItem.OverdueLastNotifiedDateField];
+                storedRevision++;
+                return new() { Id = 453, Rev = storedRevision };
+            }
+            service.Setup(x => x.UpdateWorkItemAsync(453, It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((int _, Dictionary<string, string> fields, int expectedRevision, CancellationToken _) => Save(fields, expectedRevision));
+            // A save without a revision always lands, which is the overwrite this test guards against.
+            service.Setup(x => x.UpdateWorkItemAsync(453, It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync((int _, Dictionary<string, string> fields, CancellationToken _) => Save(fields, null));
+            var clock = new MaintenanceTimeProvider(new DateTimeOffset(2026, 11, 1, 7, 0, 0, TimeSpan.Zero));
+            var sends = 0;
+            using var client = CreateReminderClient(() =>
+            {
+                sends++;
+                return System.Net.HttpStatusCode.Accepted;
+            });
+            var tool = CreateOverdueMaintenanceTool(service.Object, client: client, clock: clock);
+
+            var first = await tool.ListOverdueReleasePlans(true, "https://notifications.example.com/send");
+            Assert.That(first.ExitCode, Is.Zero);
+            Assert.That(storedDate, Is.EqualTo("2026-11-01T07:00:00.0000000Z"));
+
+            clock.UtcNow = clock.UtcNow.AddMinutes(2);
+            var second = await tool.ListOverdueReleasePlans(true, "https://notifications.example.com/send");
+
+            Assert.That(storedDate, Is.EqualTo("2026-11-01T07:00:00.0000000Z"));
+            Assert.That(sends, Is.EqualTo(2));
+            Assert.That(second.ExitCode, Is.EqualTo(1));
+            Assert.That(second.ResponseErrors!.Single(), Does.Contain("Overdue reminder accepted for release-plan work item 453 at 2026-11-01T07:02:00.0000000Z")
+                .And.Contain("could not be recorded").And.Contain("changed after it was read"));
+        }
+
+        private static HttpClient CreateReminderClient(Func<System.Net.HttpStatusCode> send)
+        {
+            var handler = new Mock<HttpMessageHandler>(MockBehavior.Strict);
+            handler.Protected().Setup<Task<HttpResponseMessage>>("SendAsync", ItExpr.IsAny<HttpRequestMessage>(), ItExpr.IsAny<CancellationToken>())
+                .Returns(() => Task.FromResult(new HttpResponseMessage(send())));
+            handler.Protected().Setup("Dispose", ItExpr.IsAny<bool>());
+            return new HttpClient(handler.Object);
         }
 
         private static HttpClient CreateMaintenanceEmailClient(List<JsonElement> captured, bool failFirst = false)
@@ -3239,8 +4185,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         public async Task Test_abandon_overdue_release_plans_reports_partial_failures()
         {
             var mockDevOps = new Mock<IDevOpsService>();
-            var failedPlan = new ReleasePlanWorkItem { WorkItemId = 211, Revision = 7, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026" };
-            var abandonedPlan = new ReleasePlanWorkItem { WorkItemId = 212, Revision = 7, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026" };
+            var failedPlan = new ReleasePlanWorkItem { WorkItemId = 211, Revision = 7, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026", ChangedDate = _inactiveMaintenanceDate };
+            var abandonedPlan = new ReleasePlanWorkItem { WorkItemId = 212, Revision = 7, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026", ChangedDate = _inactiveMaintenanceDate };
             mockDevOps.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([failedPlan, abandonedPlan]);
             mockDevOps.Setup(x => x.UpdateWorkItemAsync(failedPlan.WorkItemId, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()))
                 .ReturnsAsync((Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem)null!);
@@ -3267,6 +4213,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var plan = new ReleasePlanWorkItem
             {
                 WorkItemId = 404, Revision = 7, Status = "In Progress", ApiReleaseType = ApiReleaseType.GA,
+                ChangedDate = _inactiveMaintenanceDate,
                 SDKReleaseMonth = "September 2026"
             };
             var service = new Mock<IDevOpsService>(MockBehavior.Strict);
@@ -3294,7 +4241,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         public void Test_abandon_overdue_release_plans_propagates_cancellation()
         {
             var mockDevOps = new Mock<IDevOpsService>();
-            var plan = new ReleasePlanWorkItem { WorkItemId = 213, Revision = 7, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026" };
+            var plan = new ReleasePlanWorkItem { WorkItemId = 213, Revision = 7, ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "September 2026", ChangedDate = _inactiveMaintenanceDate };
             mockDevOps.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
             mockDevOps.Setup(x => x.UpdateWorkItemAsync(plan.WorkItemId, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()))
                 .ThrowsAsync(new OperationCanceledException());
@@ -3593,23 +4540,32 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         }
 
         [Test]
-        public async Task Test_Abandon_ReleasePlan_With_WorkItemId_Success()
+        public void AbandonContract_OnlyAcceptsReleasePlanId()
         {
-            // Act
-            var result = await releasePlanTool.AbandonReleasePlan(workItemId: 100, releasePlanId: 0);
+            var command = releasePlanTool.GetCommandInstances().Single(c => c.Name == "abandon");
+            Assert.That(command.Parse("--release-plan-id 123").Errors, Is.Empty);
+            Assert.That(command.Parse("--work-item-id 100").Errors, Is.Not.Empty);
+            var parameters = typeof(ReleasePlanTool).GetMethod(nameof(ReleasePlanTool.AbandonReleasePlan))!.GetParameters();
+            Assert.That(parameters.Select(p => p.Name), Is.EqualTo(new[] { "releasePlanId", "ct" }));
+            var method = typeof(ReleasePlanTool).GetMethod(nameof(ReleasePlanTool.AbandonReleasePlan))!;
+            var schema = ModelContextProtocol.Server.McpServerTool.Create(method, _ => releasePlanTool).ProtocolTool.InputSchema;
+            Assert.That(schema.GetProperty("properties").EnumerateObject().Select(p => p.Name), Is.EqualTo(new[] { "releasePlanId" }));
+        }
 
-            // Assert
-            Assert.IsNull(result.ResponseError, $"Unexpected error: {result.ResponseError}");
-            Assert.IsNotNull(result.Details);
-            Assert.That(result.Details.Count, Is.GreaterThan(0));
-            Assert.That(result.Details[0], Does.Contain("abandoned"));
+        [Test]
+        public async Task Test_Abandon_ReleasePlan_With_WorkItemNumber_DoesNotFallBack()
+        {
+            releasePlanTool = CreateManualAbandonmentTool();
+            var result = await releasePlanTool.AbandonReleasePlan(100);
+            Assert.That(result.ResponseError, Is.Not.Null);
         }
 
         [Test]
         public async Task Test_Abandon_ReleasePlan_With_ReleasePlanId_Success()
         {
+            releasePlanTool = CreateManualAbandonmentTool();
             // Act
-            var result = await releasePlanTool.AbandonReleasePlan(workItemId: 0, releasePlanId: 123);
+            var result = await releasePlanTool.AbandonReleasePlan(releasePlanId: 123);
 
             // Assert
             Assert.IsNull(result.ResponseError, $"Unexpected error: {result.ResponseError}");
@@ -3622,24 +4578,43 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         public async Task Test_Abandon_ReleasePlan_Without_Ids_ReturnsError()
         {
             // Act
-            var result = await releasePlanTool.AbandonReleasePlan(workItemId: 0, releasePlanId: 0);
+            var result = await releasePlanTool.AbandonReleasePlan();
 
             // Assert
             Assert.IsNotNull(result.ResponseError);
-            Assert.That(result.ResponseError, Does.Contain("Either work item ID or release plan ID must be provided"));
+            Assert.That(result.ResponseError, Does.Contain("positive Release Plan ID"));
         }
 
         [Test]
-        public async Task Test_Abandon_ReleasePlan_With_Both_Ids_Success()
+        public async Task Test_Abandon_ReleasePlan_WriterOwnsSavedStatus()
         {
-            // Act - when both are provided, workItemId takes precedence
-            var result = await releasePlanTool.AbandonReleasePlan(workItemId: 100, releasePlanId: 123);
+            releasePlanTool = CreateManualAbandonmentTool();
+            var result = await releasePlanTool.AbandonReleasePlan(123);
 
             // Assert
             Assert.IsNull(result.ResponseError, $"Unexpected error: {result.ResponseError}");
             Assert.IsNotNull(result.Details);
             Assert.That(result.Details.Count, Is.GreaterThan(0));
             Assert.That(result.Details[0], Does.Contain("abandoned"));
+        }
+
+        private ReleasePlanTool CreateManualAbandonmentTool()
+        {
+            // Manual abandonment uses one snapshot and the revision-guarded writer.
+            // Keep these fixtures local rather than changing the shared mock's unrelated behavior.
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 100, ReleasePlanId = 123, Revision = 1, Status = "New", SDKInfo = []
+            };
+            service.Setup(s => s.GetReleasePlanAsync(123, It.IsAny<CancellationToken>(), true)).ReturnsAsync(plan);
+            service.Setup(s => s.UpdateWorkItemAsync(100, It.IsAny<Dictionary<string, string>>(), 1, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem
+                {
+                });
+            return new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
         }
 
         // ======================== UpdateReleasePlan Tests ========================
@@ -3784,6 +4759,86 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(result.Message, Does.Contain("Successfully updated release plan"));
         }
 
+        [TestCase("", null, "Offering", ProductType.Unknown, false, false, "Offering")]
+        [TestCase("", "Feature", "Offering", ProductType.Unknown, false, false, "Feature")]
+        [TestCase("Feature", null, "Offering", ProductType.Unknown, true, false, "Feature")]
+        [TestCase("Feature", null, "Offering", ProductType.Unknown, false, false, "Feature")]
+        [TestCase("Feature", null, "Offering", ProductType.Sku, true, false, "Sku")]
+        [TestCase("", null, null, ProductType.Unknown, false, false, null)]
+        [TestCase("", null, " ", ProductType.Unknown, true, false, null)]
+        [TestCase("Feature", "Feature", "Sku", ProductType.Unknown, true, true, "Sku")]
+        [TestCase("Feature", "Feature", null, ProductType.Unknown, true, true, null)]
+        [TestCase("", null, null, ProductType.Sku, false, false, "Sku")]
+        public async Task UpdateReleasePlan_ResolvesProductTypeBeforeSaving(
+            string savedType, string? previousType, string? triageType, ProductType explicitType,
+            bool supplyProductId, bool changeProduct, string? expectedType)
+        {
+            const string productId = "22222222-2222-2222-2222-222222222222";
+            const string oldProductId = "33333333-3333-3333-3333-333333333333";
+            var service = new Mock<IDevOpsService>();
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 42,
+                Revision = 7,
+                ProductTreeId = changeProduct ? oldProductId : productId,
+                ProductType = savedType
+            };
+            service.Setup(s => s.GetReleasePlanForWorkItemAsync(42, It.IsAny<CancellationToken>())).ReturnsAsync(plan);
+            service.Setup(s => s.GetProductTypeFromPreviousReleasePlansAsync(productId, 42, false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(changeProduct ? string.Empty : previousType ?? string.Empty);
+            service.Setup(s => s.GetProductInfoFromTriageWorkItemAsync(productId, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(triageType == null ? null : new ProductInfo
+                {
+                    ProductType = triageType,
+                    ProductName = "Updated product",
+                    ProductLifecycle = "GA"
+                });
+            Dictionary<string, string>? writtenFields = null;
+            service.Setup(s => s.UpdateWorkItemAsync(42, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()))
+                .Callback<int, Dictionary<string, string>, int, CancellationToken>((_, fields, _, _) => writtenFields = fields)
+                .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem { Id = 42 });
+            service.Setup(s => s.UpdateReleasePlanSDKDetailsAsync(42, It.IsAny<List<SDKInfo>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(true);
+            var tool = new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
+
+            var response = await tool.UpdateReleasePlan(
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", sdkReleaseType: "beta",
+                workItemId: 42, productTreeId: supplyProductId ? productId : "", productType: explicitType);
+
+            if (expectedType == null)
+            {
+                Assert.That(response.ResponseError, Does.Contain("Product type could not be determined"));
+                Assert.That(response.NextSteps, Has.Some.Contains("Ask the user"));
+                service.Verify(s => s.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+                service.Verify(s => s.UpdateReleasePlanSDKDetailsAsync(It.IsAny<int>(), It.IsAny<List<SDKInfo>>(), It.IsAny<CancellationToken>()), Times.Never);
+            }
+            else
+            {
+                Assert.That(response.ResponseError, Is.Null);
+                Assert.That(writtenFields, Is.Not.Null);
+                Assert.That(writtenFields!["Custom.ProductType"], Is.EqualTo(expectedType));
+                Assert.That(writtenFields.ContainsKey("Custom.ProductServiceTreeID"), Is.EqualTo(supplyProductId));
+                if (supplyProductId && triageType != null)
+                {
+                    Assert.That(writtenFields["Custom.ProductName"], Is.EqualTo("Updated product"));
+                    Assert.That(writtenFields["Custom.ProductLifecycle"], Is.EqualTo("GA"));
+                }
+            }
+
+            if (explicitType != ProductType.Unknown)
+            {
+                service.Verify(s => s.GetProductInfoByTypeSpecProjectPathAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+                service.Verify(s => s.GetProductTypeFromPreviousReleasePlansAsync(It.IsAny<string>(), It.IsAny<int>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+            }
+            var needsTriage = supplyProductId || (explicitType == ProductType.Unknown &&
+                ProductTypeExtensions.FromAdoFieldValue(savedType) == ProductType.Unknown &&
+                ProductTypeExtensions.FromAdoFieldValue(previousType) == ProductType.Unknown);
+            service.Verify(s => s.GetProductInfoFromTriageWorkItemAsync(productId, It.IsAny<CancellationToken>()),
+                needsTriage ? Times.Once() : Times.Never());
+        }
+
         [Test]
         public async Task Test_UpdateReleasePlan_with_optional_service_and_product_ids()
         {
@@ -3791,14 +4846,15 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var releasePlan = new ReleasePlanWorkItem
             {
                 WorkItemId = 200,
+                Revision = 7,
                 ReleasePlanId = 10,
                 IsManagementPlane = true,
                 IsDataPlane = false
             };
             mockDevOps.Setup(x => x.GetReleasePlanForWorkItemAsync(200, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.ResolveReleasePlanByIdAsync(200, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
-            mockDevOps.Setup(x => x.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
-                .Callback<int, Dictionary<string, string>, CancellationToken>((id, fields, _) =>
+            mockDevOps.Setup(x => x.UpdateWorkItemAsync(200, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()))
+                .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, _, _) =>
                 {
                     // Verify the service and product IDs are included
                     Assert.That(fields.ContainsKey("Custom.ServiceTreeID"));
@@ -3831,7 +4887,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.IsNull(result.ResponseError, $"Unexpected error: {result.ResponseError}");
             Assert.That(result.Message, Does.Contain("Successfully updated release plan"));
 
-            mockDevOps.Verify(x => x.UpdateWorkItemAsync(200, It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()), Times.Once);
+            mockDevOps.Verify(x => x.UpdateWorkItemAsync(200, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()), Times.Once);
             mockDevOps.Verify(x => x.UpdateSpecPullRequestAsync(200, "https://github.com/Azure/azure-rest-api-specs/pull/35446", It.IsAny<CancellationToken>()), Times.Once);
         }
 
@@ -3863,7 +4919,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.IsNotNull(result.ResponseError);
             Assert.That(result.ResponseError, Does.Contain("Product type could not be determined"));
             // The release plan should not be updated until the product type is provided
-            mockDevOps.Verify(x => x.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()), Times.Never);
+            mockDevOps.Verify(x => x.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Test]
@@ -3873,6 +4929,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var releasePlan = new ReleasePlanWorkItem
             {
                 WorkItemId = 220,
+                Revision = 7,
                 ReleasePlanId = 12,
                 IsManagementPlane = true,
                 IsDataPlane = false
@@ -3881,8 +4938,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             mockDevOps.Setup(x => x.GetReleasePlanForWorkItemAsync(220, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.GetProductInfoFromTriageWorkItemAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync((ProductInfo?)null);
-            mockDevOps.Setup(x => x.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
-                .Callback<int, Dictionary<string, string>, CancellationToken>((id, fields, _) =>
+            mockDevOps.Setup(x => x.UpdateWorkItemAsync(220, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()))
+                .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, _, _) =>
                 {
                     Assert.That(fields["Custom.ProductServiceTreeID"], Is.EqualTo("22222222-2222-2222-2222-222222222222"));
                     Assert.That(fields["Custom.ProductType"], Is.EqualTo("Feature"));
@@ -3901,7 +4958,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
 
             Assert.IsNull(result.ResponseError, $"Unexpected error: {result.ResponseError}");
             Assert.That(result.Message, Does.Contain("Successfully updated release plan"));
-            mockDevOps.Verify(x => x.UpdateWorkItemAsync(220, It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()), Times.Once);
+            mockDevOps.Verify(x => x.UpdateWorkItemAsync(220, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]
@@ -3911,13 +4968,14 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var releasePlan = new ReleasePlanWorkItem
             {
                 WorkItemId = 300,
+                Revision = 7,
                 ReleasePlanId = 10,
                 IsDataPlane = true
             };
             mockDevOps.Setup(x => x.GetReleasePlanForWorkItemAsync(300, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.ResolveReleasePlanByIdAsync(300, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
-            mockDevOps.Setup(x => x.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
-                .Callback<int, Dictionary<string, string>, CancellationToken>((id, fields, _) =>
+            mockDevOps.Setup(x => x.UpdateWorkItemAsync(300, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()))
+                .Callback<int, Dictionary<string, string>, int, CancellationToken>((id, fields, _, _) =>
                 {
                     Assert.That(fields.ContainsKey("Custom.ServiceTreeID"), Is.False);
                     Assert.That(fields.ContainsKey("Custom.ProductServiceTreeID"), Is.False);
@@ -3936,7 +4994,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 workItemId: 300);
 
             Assert.IsNull(result.ResponseError, $"Unexpected error: {result.ResponseError}");
-            mockDevOps.Verify(x => x.UpdateWorkItemAsync(300, It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()), Times.Once);
+            mockDevOps.Verify(x => x.UpdateWorkItemAsync(300, It.IsAny<Dictionary<string, string>>(), 7, It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [TestCase("")]

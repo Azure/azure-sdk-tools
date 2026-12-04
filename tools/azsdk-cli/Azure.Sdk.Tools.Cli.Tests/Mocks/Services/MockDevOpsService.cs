@@ -102,6 +102,26 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
 
         public Dictionary<string, string>? LastRunPipelineTemplateParams { get; private set; }
 
+        Task<bool> IDevOpsService.AddSdkInfoInReleasePlanAsync(int workItemId, string language, string sdkGenerationPipelineUrl, string sdkPullRequestUrl, string generationStatus, bool isProvisioning, CancellationToken ct) =>
+            ((IDevOpsService)this).AddSdkInfoInReleasePlanAsync(workItemId, language, sdkGenerationPipelineUrl, sdkPullRequestUrl, generationStatus, ct);
+
+        Task<List<ReleasePlanWorkItem>> IDevOpsService.GetReleasePlansForPackageAsync(string packageName, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct) =>
+            ((IDevOpsService)this).GetReleasePlansForPackageAsync(packageName, language, isTestReleasePlan, ct);
+
+        Task<List<ReleasePlanWorkItem>> IDevOpsService.GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct) =>
+            ((IDevOpsService)this).GetReleasePlansBySdkPullRequestAsync(sdkPullRequest, language, isTestReleasePlan, ct);
+
+        Task<string> IDevOpsService.GetSDKPullRequestFromPipelineRunAsync(int buildId, string language, int workItemId, bool isProvisioning, CancellationToken ct) =>
+            ((IDevOpsService)this).GetSDKPullRequestFromPipelineRunAsync(buildId, language, workItemId, ct);
+
+        Task<Build> IDevOpsService.RunSDKGenerationPipelineAsync(string apiSpecBranchRef, string typespecProjectRoot, string apiVersion, string sdkReleaseType, string language, int workItemId, string sdkRepoBranch, string? specCommitSha, bool isProvisioning, CancellationToken ct) =>
+            ((IDevOpsService)this).RunSDKGenerationPipelineAsync(apiSpecBranchRef, typespecProjectRoot, apiVersion, sdkReleaseType, language, workItemId, sdkRepoBranch, specCommitSha, ct);
+        public Task<(ReleasePlanWorkItem Plan, ApiSpecWorkItem Specification, List<WorkItemUpdate> PlanUpdates, List<WorkItemUpdate> SpecificationUpdates)?> GetReleasePlanReadinessAsync(
+            string sdkPullRequest, string language, CancellationToken ct = default)
+        {
+            return Task.FromResult<(ReleasePlanWorkItem Plan, ApiSpecWorkItem Specification, List<WorkItemUpdate> PlanUpdates, List<WorkItemUpdate> SpecificationUpdates)?>(null);
+        }
+
         Task<bool> IDevOpsService.AddSdkInfoInReleasePlanAsync(int workItemId, string language, string sdkGenerationPipelineUrl, string sdkPullRequestUrl, string generationStatus, CancellationToken ct)
         {
             return Task.FromResult(true);
@@ -129,8 +149,10 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
             return Task.FromResult(ConfiguredPipelineRun);
         }
 
-        Task<ReleasePlanWorkItem> IDevOpsService.GetReleasePlanAsync(int releasePlanId, CancellationToken ct)
+        Task<ReleasePlanWorkItem> IDevOpsService.GetReleasePlanAsync(int releasePlanId, CancellationToken ct, bool includeAbandoned)
         {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(releasePlanId);
+            ct.ThrowIfCancellationRequested();
             var releasePlan = new ReleasePlanWorkItem
             {
                 WorkItemId = 1,
@@ -161,8 +183,12 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
 
         Task<List<ReleasePlanWorkItem>> IDevOpsService.GetReleasePlansForPackageAsync(string packageName, string language, bool isTestReleasePlan, CancellationToken ct)
         {
-            var releasePlans = new List<ReleasePlanWorkItem>();
-            return Task.FromResult(releasePlans);
+            return Task.FromResult(new List<ReleasePlanWorkItem>());
+        }
+
+        Task<List<ReleasePlanWorkItem>> IDevOpsService.GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan, CancellationToken ct)
+        {
+            return Task.FromResult(new List<ReleasePlanWorkItem>());
         }
 
         Task<List<ReleasePlanWorkItem>> IDevOpsService.GetReleasePlansByProductAndLifecycleAsync(string productTreeId, string productLifecycle, bool isTestReleasePlan, CancellationToken ct)
@@ -188,6 +214,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
             var releasePlan = new ReleasePlanWorkItem
             {
                 WorkItemId = workItemId,
+                Revision = 1,
                 ReleasePlanId = 1,
                 Title = "Mock Release Plan",
                 Description = "This is a mock release plan for testing purposes."
@@ -357,6 +384,11 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
 
         public ProductInfo? ConfiguredTriageProductInfo { get; set; }
 
+        Task<string> IDevOpsService.GetProductTypeFromPreviousReleasePlansAsync(string productTreeId, int excludedWorkItemId, bool isTestReleasePlan, CancellationToken ct)
+        {
+            return Task.FromResult(productTreeId == "12345678-1234-5678-9012-123456789012" ? "Offering" : string.Empty);
+        }
+
         Task<ProductInfo?> IDevOpsService.GetProductInfoFromTriageWorkItemAsync(string productServiceTreeId, CancellationToken ct)
         {
             return Task.FromResult(ConfiguredTriageProductInfo);
@@ -391,7 +423,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
         Task<ReleasePlanWorkItem?> IDevOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(string typeSpecProjectPath, string apiVersion, ApiReleaseType apiReleaseType, CancellationToken ct)
         {
             LastApiReleaseTypeForTypeSpecPathAndApiVersion = apiReleaseType;
-            if (ConfiguredReleasePlanForTypeSpecPathAndApiVersion != null 
+            if (ConfiguredReleasePlanForTypeSpecPathAndApiVersion != null
                 && typeSpecProjectPath == ConfiguredReleasePlanForTypeSpecPathAndApiVersionKey
                 && apiVersion == ConfiguredApiVersionForTypeSpecPathAndApiVersion)
             {
@@ -414,6 +446,11 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
         public Task<List<WorkItem>> GetWorkItemsByIdsAsync(IEnumerable<int> ids, int batchSize = 200, WorkItemExpand expand = WorkItemExpand.All, CancellationToken ct = default)
         {
             return Task.FromResult(new List<WorkItem>());
+        }
+
+        public Task<List<WorkItemUpdate>> GetWorkItemUpdatesAsync(int workItemId, CancellationToken ct = default)
+        {
+            return Task.FromResult(new List<WorkItemUpdate>());
         }
 
         public Task<WorkItem> CreateWorkItemAsync(WorkItemBase workItem, string workItemType, string title, int? parentId = null, int? relatedId = null, CancellationToken ct = default)
@@ -440,34 +477,62 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
         }
 
         public async Task<ProductOnboardingWorkItem?> GetProductOnboardingAsync(Guid productId, Guid serviceId, CancellationToken ct, bool isTest)
-            => productId == serviceId
-                ? null
-                : await UpdateProductOnboardingAsync(
-                    123,
-                    new()
-                    {
-                        ProductId = productId,
-                        ProductName = "Product Name",
-                        ProductType = ProductType.Sku,
-                        ProductLifecycle = ProductLifecycle.InDev,
-                        ServiceId = serviceId,
-                        ServiceName = "Service Name",
-                        DataPlane = DataPlaneApplicability.Yes,
-                        ManagementPlane = ManagementPlaneApplicability.No,
-                        Submitter = "@handle",
-                    },
-                    ct,
-                    isTest);
-
-        public async Task<ProductOnboardingWorkItem> CreateProductOnboardingAsync(ProductOnboardingStatus status, CancellationToken ct, bool isTest)
-            => await UpdateProductOnboardingAsync(456, status, ct, isTest);
-
-        public async Task<ProductOnboardingWorkItem> UpdateProductOnboardingAsync(int workItemId, ProductOnboardingStatus status, CancellationToken ct, bool isTest)
         {
-            var wi = new ProductOnboardingWorkItem { WorkItemId = workItemId };
+            if (productId == serviceId)
+            {
+                return null;
+            }
+
+            var status = new ProductOnboardingStatus
+            {
+                ProductId = productId,
+                ProductName = "Product Name",
+                ProductType = ProductType.Sku,
+                ProductLifecycle = ProductLifecycle.InDev,
+                ServiceId = serviceId,
+                ServiceName = "Service Name",
+                DataPlane = DataPlaneApplicability.No,
+                ManagementPlane = ManagementPlaneApplicability.No,
+                Submitter = "@handle",
+            };
+
+            var wi = new ProductOnboardingWorkItem { WorkItemId = 456 };
             wi.SetFromProductOnboardingStatus(status);
             wi.IsTestProductOnboarding = isTest;
-            return await Task.FromResult(wi);
+            wi.DataPlaneAttestationStatus = "Not applicable";
+            wi.ManagementPlaneAttestationStatus = "Not applicable";
+            return wi;
+        }
+
+        public async Task<ProductOnboardingWorkItem> CreateProductOnboardingAsync(ProductOnboardingStatus status, CancellationToken ct, bool isTest)
+        {
+            var wi = new ProductOnboardingWorkItem { WorkItemId = 456 };
+            wi.SetFromProductOnboardingStatus(status);
+            wi.IsTestProductOnboarding = isTest;
+            wi.DataPlaneAttestationStatus = ProductOnboardingWorkItem.PendingAttestationValue;
+            wi.ManagementPlaneAttestationStatus = ProductOnboardingWorkItem.PendingAttestationValue;
+            return wi;
+        }
+
+        public async Task<ProductOnboardingWorkItem> UpdateProductOnboardingAsync(ProductOnboardingWorkItem existingWorkItem, ProductOnboardingStatus status, CancellationToken ct, bool isTest)
+        {
+            var wi = new ProductOnboardingWorkItem { WorkItemId = existingWorkItem.WorkItemId };
+            wi.SetFromProductOnboardingStatus(status);
+            wi.IsTestProductOnboarding = isTest;
+
+            wi.DataPlaneAttestationStatus
+                = (existingWorkItem.DataPlane == wi.DataPlane)
+                    ? existingWorkItem.DataPlaneAttestationStatus
+                    : ProductOnboardingWorkItem.PendingAttestationValue
+                ;
+
+            wi.ManagementPlaneAttestationStatus
+                = (existingWorkItem.ManagementPlane == wi.ManagementPlane)
+                    ? existingWorkItem.ManagementPlaneAttestationStatus
+                    : ProductOnboardingWorkItem.PendingAttestationValue
+                ;
+
+            return wi;
         }
 
         public Task<GitHubCommitRef?> ResolveBuildCommitRefAsync(int buildId, string? project, CancellationToken ct)

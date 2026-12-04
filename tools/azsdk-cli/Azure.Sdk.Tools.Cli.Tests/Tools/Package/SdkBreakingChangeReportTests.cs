@@ -41,7 +41,7 @@ public class SdkBreakingChangeReportTests
         _config = new Mock<ISpecGenSdkConfigHelper>(MockBehavior.Strict);
         var classifier = new Mock<ISdkBreakingChangeClassificationService>();
         classifier.Setup(c => c.ClassifySdkBreakingChangesAsync(It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
             .ReturnsAsync(new SdkBreakingChangeDetectionResult
             {
                 HasBreakingChange = true,
@@ -78,9 +78,6 @@ public class SdkBreakingChangeReportTests
         _language.Verify(s => s.DetectSdkBreakingChangeAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
-    [TestCase(null, false)]
-    [TestCase("", false)]
-    [TestCase("  \r\n\t", false)]
     [TestCase(null, true)]
     [TestCase("", true)]
     [TestCase("  \r\n\t", true)]

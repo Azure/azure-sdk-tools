@@ -37,20 +37,21 @@ import config.app_config as app_config
 from config.app_config import get as cfg
 from tools.chatagent_tools import ChatAgentTools
 from tools.conversation_tools import ConversationTools
+from tools.ado_mcp_tools import create_ado_issue, create_evolution_ado_mcp_tool
 from tools.github_mcp_tools import create_github_mcp_tool
 from tools.knowledge_tools import KnowledgeTools
 from tools.monitor_tools import MonitorTools
-from tools.web_tools import WebTools
 from services.chat_service import ChatService
 from utils.azure_ai_search import SearchClient
 from utils.azure_ai_foundry import (
-    create_openai_client,
     create_project_client,
+    create_web_search_tool,
     get_agent_client,
     get_project_client,
-    get_openai_client,
 )
+from middleware.tool_input_sanitization import ToolInputSanitizationMiddleware
 from utils.azure_storage import create_blob_service_client
+from utils.content_sanitization import install_log_sanitization
 from utils.tool_security import ToolOutputSecurityMiddleware
 
 logger = logging.getLogger(__name__)
@@ -61,7 +62,7 @@ logger = logging.getLogger(__name__)
 # sources, re-search (tenant-scoped and whole-KB), read chat-agent source
 # to diagnose system defects, fetch a source URL, and file an issue in one
 # turn.
-MAX_TOOL_CALLS_PER_TURN = 20
+MAX_TOOL_CALLS_PER_TURN = 40
 # Reserve a tool-free iteration for the final structured response.
 MAX_TOOL_CALL_ITERATIONS = MAX_TOOL_CALLS_PER_TURN + 1
 
@@ -100,17 +101,13 @@ async def main() -> None:
     monitor_tools = MonitorTools()
     conversation_tools = ConversationTools()
     candidate_project_client = create_project_client(candidate_config.get)
-    candidate_openai_client = create_openai_client(
-        candidate_project_client, candidate_config.get
-    )
     candidate_chat_service = ChatService(
         settings=candidate_config.get,
         project_client=candidate_project_client,
-        openai_client=candidate_openai_client,
     )
+    prod_project_client = get_project_client()
     prod_chat_service = ChatService(
-        project_client=get_project_client(),
-        openai_client=get_openai_client(),
+        project_client=prod_project_client,
     )
     chatagent_tools = ChatAgentTools(
         candidate_chat_service=candidate_chat_service,
@@ -121,7 +118,7 @@ async def main() -> None:
         search_client=SearchClient(candidate_config.get),
         blob_client=create_blob_service_client(candidate_config.get),
     )
-    web_tools = WebTools()
+    web_search_tool = create_web_search_tool(agent_client)
 
     tools = [
         monitor_tools.fetch_chat_trace,
@@ -133,10 +130,11 @@ async def main() -> None:
         knowledge_tools.read_knowledge,
         knowledge_tools.update_knowledge,
         chatagent_tools.chat,
-        web_tools.web_fetch,
+        web_search_tool,
+        create_ado_issue,
     ]
 
-    # GitHub MCP tool with write access so the agent can file KB-gap issues.
+    # GitHub MCP tool with write access for remediation issues and comments.
     try:
         github_mcp_tool = await create_github_mcp_tool(
             readonly=False,
@@ -145,6 +143,15 @@ async def main() -> None:
         tools.append(github_mcp_tool)
     except Exception:
         logger.exception("create_github_mcp_tool failed to initialize, skipped")
+
+    # ADO work-item tools.
+    try:
+        ado_mcp_tool = await create_evolution_ado_mcp_tool()
+        tools.append(ado_mcp_tool)
+    except Exception:
+        logger.exception(
+            "create_evolution_ado_mcp_tool failed to initialize, skipped"
+        )
 
     # Compaction provider — compact history before and after each turn.
     compaction_provider = CompactionProvider(
@@ -160,15 +167,18 @@ async def main() -> None:
         instructions=instructions,
         tools=tools,
         context_providers=[compaction_provider],
-        middleware=[ToolOutputSecurityMiddleware()],
+        middleware=[
+            ToolOutputSecurityMiddleware(),
+            ToolInputSanitizationMiddleware(),
+        ],
         default_options={
             "reasoning": {"effort": reasoning_effort},
             "max_tool_calls": MAX_TOOL_CALLS_PER_TURN,
+            "include": ["web_search_call.action.sources"],
         },
     )
 
     server = ResponsesHostServer(agent)
-
     await server.run_async()
 
 
@@ -186,6 +196,7 @@ if __name__ == "__main__":
         "uvicorn",
     ]:
         logging.getLogger(noisy_logger).setLevel(logging.WARNING)
+    install_log_sanitization()
 
     # Re-use the project_client init pattern so cold-start failures surface
     # before the server starts accepting traffic.

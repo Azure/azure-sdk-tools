@@ -483,8 +483,9 @@ tools/test-proxy/docker/docker_build
 # npm pack artifacts
 *.tgz
 
-# pnpm lockfiles (this repo does not use pnpm)
+# pnpm lockfiles outside explicitly managed projects
 pnpm-lock.yaml
+!eng/common/scripts/skill-eval-coverage/pnpm-lock.yaml
 
 # Visual Studio launch settings (frequently user-specific)
 launchSettings.json
@@ -500,11 +501,6 @@ local.settings.json
 .assets
 .testruns
 .results
-
-# oav converter
-tools/oav-traffic-converter/input-example/
-tools/oav-traffic-converter/output-example/
-tools/oav-traffic-converter/build/
 
 # assets reporting
 tools/assets-automation/assets-reporting/generated/
@@ -523,8 +519,6 @@ src/swift/**/*.xcodeproj/xcuserdata/
 # TypeSpec APIView
 tools/apiview/emitters/cadl-apiview/cadl-output/
 tools/apiview/emitters/cadl-apiview/temp/
-tools/apiview/emitters/typespec-apiview/tsp-output/
-tools/apiview/emitters/typespec-apiview/temp/
 
 # ApiView Spa
 src/dotnet/APIView/APIViewWeb/wwwroot/spa

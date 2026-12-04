@@ -29,7 +29,252 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             _devOpsService = new DevOpsService(_logger, _connection);
         }
 
-        [TestCase("0123456789abcdef0123456789abcdef01234567")]
+        [TestCase(0)]
+        [TestCase(199)]
+        [TestCase(200)]
+        [TestCase(999)]
+        [TestCase(1000)]
+        [TestCase(1001)]
+        public async Task GetWorkItemUpdatesAsync_ReturnsCompleteHistory(int updateCount)
+        {
+            var updates = Enumerable.Range(1, updateCount)
+                .Select(revision => new WorkItemUpdate { Rev = revision }).ToList();
+            _connection.SetWorkItemUpdates(123, updates);
+
+            var result = await _devOpsService.GetWorkItemUpdatesAsync(123);
+
+            Assert.That(result.Select(update => update.Rev), Is.EqualTo(Enumerable.Range(1, updateCount)));
+        }
+
+        [TestCase(null, false)]
+        [TestCase("false", false)]
+        [TestCase("true", true)]
+        [NonParallelizable]
+        public async Task GetReleasePlanReadinessAsync_UsesExistingAgentTestMode(string? mode, bool testing)
+        {
+            var original = Environment.GetEnvironmentVariable("AZSDKTOOLS_AGENT_TESTING");
+            try
+            {
+                Environment.SetEnvironmentVariable("AZSDKTOOLS_AGENT_TESTING", mode);
+
+                var result = await _devOpsService.GetReleasePlanReadinessAsync(
+                    "https://github.com/Azure/azure-sdk-for-java/pull/12", "Java");
+
+                Assert.That(result, Is.Null);
+                Assert.That(_connection.LastCapturedQuery, Does.Contain(testing
+                    ? "[System.Tags] CONTAINS 'Release Planner App Test'"
+                    : "[System.Tags] NOT CONTAINS 'Release Planner App Test'"));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("AZSDKTOOLS_AGENT_TESTING", original);
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task GetProductTypeFromPreviousReleasePlansAsync_FindsUsableOlderType(bool isTestReleasePlan)
+        {
+            const string productId = "22222222-2222-2222-2222-222222222222";
+            foreach (var (id, type) in new[] { (90, "Offering"), (100, "Sku"), (110, ""), (120, "Unknown") })
+            {
+                var plan = CreateReleasePlanWorkItem(id, "Finished");
+                plan.Fields["Custom.ProductServiceTreeID"] = productId;
+                plan.Fields["Custom.ProductType"] = type;
+                _connection.AddWorkItemToQuery(plan);
+            }
+
+            var result = await _devOpsService.GetProductTypeFromPreviousReleasePlansAsync(productId, 130, isTestReleasePlan, CancellationToken.None);
+
+            Assert.That(result, Is.EqualTo("Sku"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain($"[Custom.ProductServiceTreeID] = '{productId}'"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[System.Id] <> 130"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[Custom.ProductType] IN ('Offering','Feature','Sku')"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain(isTestReleasePlan
+                ? "[System.Tags] CONTAINS 'Release Planner App Test'"
+                : "[System.Tags] NOT CONTAINS 'Release Planner App Test'"));
+        }
+
+        [Test]
+        public async Task GetProductTypeFromPreviousReleasePlansAsync_NoUsableTypeReturnsEmpty()
+        {
+            var result = await _devOpsService.GetProductTypeFromPreviousReleasePlansAsync(
+                "22222222-2222-2222-2222-222222222222", 42, false, CancellationToken.None);
+
+            Assert.That(result, Is.Empty);
+        }
+
+        [TestCase(".NET", "Dotnet", "Azure.Provisioning.Contoso")]
+        [TestCase("JavaScript", "JavaScript", "@azure/provisioning-contoso")]
+        public async Task ProvisioningSdkDetails_RoundTripWithoutOverwritingNormalSdk(string language, string fieldId, string packageName)
+        {
+            var workItem = CreateReleasePlanWorkItem(100, "In Progress");
+            workItem.Fields["Custom.MgmtScope"] = "Yes";
+            workItem.Fields[$"Custom.{fieldId}PackageName"] = "normal-package";
+            workItem.Fields[$"Custom.SDKPullRequestFor{fieldId}"] = "normal-pr";
+            workItem.Fields[$"Custom.ReleaseStatusFor{fieldId}"] = "Released";
+            _connection.AddWorkItem(workItem);
+
+            await _devOpsService.UpdateReleasePlanSDKDetailsAsync(100,
+                [new SDKInfo { Language = language, IsProvisioning = true, PackageName = packageName }], CancellationToken.None);
+            await _devOpsService.AddSdkInfoInReleasePlanAsync(100, language, "provisioning-pipeline", "provisioning-pr", "Completed", true, CancellationToken.None);
+            await _devOpsService.UpdateWorkItemAsync(100, new Dictionary<string, string>
+            {
+                [$"Custom.ReleaseStatusFor{fieldId}Provisioning"] = "Pending",
+                [$"Custom.ReleasedVersionFor{fieldId}Provisioning"] = "1.0.0"
+            }, CancellationToken.None);
+            var plan = await _devOpsService.GetReleasePlanForWorkItemAsync(100, CancellationToken.None);
+
+            var normal = plan.SDKInfo.Single(sdk => sdk.Language == language && !sdk.IsProvisioning);
+            var provisioning = plan.SDKInfo.Single(sdk => sdk.Language == language && sdk.IsProvisioning);
+            Assert.That(normal.PackageName, Is.EqualTo("normal-package"));
+            Assert.That(normal.SdkPullRequestUrl, Is.EqualTo("normal-pr"));
+            Assert.That(normal.ReleaseStatus, Is.EqualTo("Released"));
+            Assert.That(provisioning.PackageName, Is.EqualTo(packageName));
+            Assert.That(provisioning.GenerationPipelineUrl, Is.EqualTo("provisioning-pipeline"));
+            Assert.That(provisioning.SdkPullRequestUrl, Is.EqualTo("provisioning-pr"));
+            Assert.That(provisioning.GenerationStatus, Is.EqualTo("Completed"));
+            Assert.That(provisioning.ReleaseStatus, Is.EqualTo("Pending"));
+            Assert.That(provisioning.ReleasedVersion, Is.EqualTo("1.0.0"));
+            Assert.That(plan.SDKInfo, Has.Count.EqualTo(6), "An absent optional SDK must not add a placeholder.");
+            Assert.That(workItem.Fields["Custom.SDKLanguages"].ToString(), Does.Not.Contain("Provisioning"));
+        }
+
+        [TestCase(".NET", "Dotnet", "net")]
+        [TestCase("JavaScript", "JavaScript", "js")]
+        public async Task ProvisioningLookup_UsesOnlyProvisioningPackageAndPrFields(string language, string fieldId, string repo)
+        {
+            await _devOpsService.GetReleasePlansForPackageAsync("provisioning-package", language, false, true, CancellationToken.None);
+            Assert.That(_connection.LastCapturedQuery, Does.Contain($"[Custom.{fieldId}ProvisioningPackageName] = 'provisioning-package'"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain($"[Custom.ReleaseStatusFor{fieldId}Provisioning] <> 'Released'"));
+
+            var pr = $"https://github.com/Azure/azure-sdk-for-{repo}/pull/100";
+            await _devOpsService.GetReleasePlansBySdkPullRequestAsync(pr, language, false, true, CancellationToken.None);
+            Assert.That(_connection.LastCapturedQuery, Does.Contain($"[Custom.SDKPullRequestFor{fieldId}Provisioning] = '{pr}'"));
+        }
+
+        [TestCase("Python", true)]
+        [TestCase(".NET", false)]
+        public void ProvisioningDetails_RejectUnsupportedLanguageOrDataPlaneBeforeWriting(string language, bool managementPlane)
+        {
+            var workItem = CreateReleasePlanWorkItem(100, "In Progress");
+            workItem.Fields["Custom.MgmtScope"] = managementPlane ? "Yes" : "No";
+            _connection.AddWorkItem(workItem);
+
+            Assert.ThrowsAsync<Exception>(() => _devOpsService.UpdateReleasePlanSDKDetailsAsync(100,
+                [new SDKInfo { Language = language, IsProvisioning = true, PackageName = "provisioning-package" }], CancellationToken.None));
+            Assert.That(_connection.WorkItemUpdateCount, Is.Zero);
+        }
+
+        [Test]
+        public void SdkDetails_RejectDuplicateIdentityBeforeWriting()
+        {
+            var workItem = CreateReleasePlanWorkItem(100, "In Progress");
+            workItem.Fields["Custom.MgmtScope"] = "Yes";
+            _connection.AddWorkItem(workItem);
+
+            Assert.ThrowsAsync<Exception>(() => _devOpsService.UpdateReleasePlanSDKDetailsAsync(100,
+            [
+                new SDKInfo { Language = ".NET", IsProvisioning = true, PackageName = "one" },
+                new SDKInfo { Language = "dotnet", IsProvisioning = true, PackageName = "two" }
+            ], CancellationToken.None));
+            Assert.That(_connection.WorkItemUpdateCount, Is.Zero);
+        }
+
+        [TestCase(".NET", 8473, "Dotnet")]
+        [TestCase("JavaScript", 8472, "JavaScript")]
+        public async Task ProvisioningGeneration_QueuesDedicatedPipelineAndSavesProvisioningLink(string language, int pipelineId, string fieldId)
+        {
+            var ct = CancellationToken.None;
+            var plan = CreateReleasePlanWorkItem(100, "In Progress");
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            plan.Fields[$"Custom.SDKGenerationPipelineFor{fieldId}"] = "normal-pipeline";
+            _connection.AddWorkItem(plan);
+            var buildClient = new Mock<BuildHttpClient>(new Uri("https://dev.azure.com/test"), new VssCredentials());
+            var projectClient = new Mock<ProjectHttpClient>(new Uri("https://dev.azure.com/test"), new VssCredentials());
+            var connection = new Mock<IDevOpsConnection>();
+            connection.Setup(x => x.GetWorkItemClient(ct)).Returns(_connection.GetWorkItemClient(ct));
+            connection.Setup(x => x.GetBuildClient(ct)).Returns(buildClient.Object);
+            connection.Setup(x => x.GetProjectClient(ct)).Returns(projectClient.Object);
+            buildClient.Setup(x => x.GetDefinitionAsync("internal", pipelineId, null, null, null, null, null, ct))
+                .ReturnsAsync(new BuildDefinition { Id = pipelineId });
+            projectClient.Setup(x => x.GetProject("internal", null, false, null))
+                .ReturnsAsync(new TeamProject { Id = Guid.NewGuid(), Name = "internal" });
+            Build? queuedBuild = null;
+            buildClient.Setup(x => x.QueueBuildAsync(It.IsAny<Build>(), null, null, null, null, null, ct))
+                .Callback(new InvocationAction(invocation => queuedBuild = (Build)invocation.Arguments[0]))
+                .ReturnsAsync(new Build { Id = 99 });
+
+            await new DevOpsService(_logger, connection.Object).RunSDKGenerationPipelineAsync(
+                "main", "specification/test/service", "2026-01-01", "stable", language, 100,
+                "provisioning-branch", "saved-commit", true, ct);
+
+            Assert.That(queuedBuild!.Definition.Id, Is.EqualTo(pipelineId));
+            Assert.That(queuedBuild.SourceVersion, Is.EqualTo("saved-commit"));
+            Assert.That(queuedBuild.TemplateParameters["SdkRepoBranch"], Is.EqualTo("provisioning-branch"));
+            Assert.That(plan.Fields[$"Custom.SDKGenerationPipelineFor{fieldId}"], Is.EqualTo("normal-pipeline"));
+            Assert.That(plan.Fields[$"Custom.SDKGenerationPipelineFor{fieldId}Provisioning"], Is.EqualTo(DevOpsService.GetPipelineUrl(99)));
+            Assert.That(plan.Fields[$"Custom.GenerationStatusFor{fieldId}Provisioning"], Is.EqualTo("In progress"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SdkGeneration_RejectsFinishedPlanBeforeQueueing(bool isProvisioning)
+        {
+            var ct = CancellationToken.None;
+            var plan = CreateReleasePlanWorkItem(100, "Finished");
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            _connection.AddWorkItem(plan);
+            var connection = new Mock<IDevOpsConnection>();
+            connection.Setup(x => x.GetWorkItemClient(ct)).Returns(_connection.GetWorkItemClient(ct));
+
+            var exception = Assert.ThrowsAsync<InvalidOperationException>(() => new DevOpsService(_logger, connection.Object)
+                .RunSDKGenerationPipelineAsync("main", "specification/test/service", "2026-01-01", "stable", ".NET", 100,
+                    "", null, isProvisioning, ct));
+
+            Assert.That(exception!.Message, Does.Contain("Finished"));
+            connection.Verify(x => x.GetBuildClient(It.IsAny<CancellationToken>()), Times.Never);
+            Assert.That(_connection.WorkItemUpdateCount, Is.Zero);
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task SdkLinks_RejectFinishedPlanBeforeWriting(bool isProvisioning, bool generationLink)
+        {
+            var plan = CreateReleasePlanWorkItem(100, "finished");
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            _connection.AddWorkItem(plan);
+
+            var result = await _devOpsService.AddSdkInfoInReleasePlanAsync(100, ".NET",
+                generationLink ? "pipeline-url" : "", generationLink ? "" : "sdk-pr", "Completed", isProvisioning, CancellationToken.None);
+
+            Assert.That(result, Is.False);
+            Assert.That(_connection.WorkItemUpdateCount, Is.Zero);
+        }
+
+        [Test]
+        public async Task SdkLinks_CompletionBetweenStateCheckAndWrite_IsRejectedByRevisionTest()
+        {
+            var plan = CreateReleasePlanWorkItem(100, "In Progress");
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            _connection.AddWorkItem(plan);
+            _connection.BeforeWorkItemUpdate = () =>
+            {
+                // Plan completion lands after the link path read "In Progress" but before its patch is applied.
+                _connection.BeforeWorkItemUpdate = null;
+                plan.Fields["System.State"] = "Finished";
+                plan.Rev++;
+            };
+
+            var result = await _devOpsService.AddSdkInfoInReleasePlanAsync(100, ".NET", "", "provisioning-pr", "", true, CancellationToken.None);
+
+            Assert.That(result, Is.False);
+            Assert.That(_connection.WorkItemUpdateCount, Is.EqualTo(1));
+            Assert.That(_connection.LastCapturedPatchDocument![0].Path, Is.EqualTo("/rev"));
+            Assert.That(plan.Fields.ContainsKey("Custom.SDKPullRequestForDotnetProvisioning"), Is.False);
+        }
         [TestCase("")]
         public async Task GetReleasePlanForWorkItemAsync_ReadsOptionalSavedCommit(string sha)
         {
@@ -44,6 +289,110 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             var result = await _devOpsService.GetReleasePlanForWorkItemAsync(100, CancellationToken.None);
 
             Assert.That(result.SpecCommitSHA, Is.EqualTo(sha));
+        }
+
+        [TestCase("missing")]
+        [TestCase("invalid")]
+        [TestCase("string")]
+        [TestCase("dateTime")]
+        [TestCase("offset")]
+        public async Task GetReleasePlanForWorkItemAsync_MapsReadinessWithoutGenericWrites(string timeKind)
+        {
+            const string details = "{&quot;schemaVersion&quot;:4,&quot;results&quot;:[]}";
+            var checkedAt = new DateTimeOffset(2026, 11, 19, 12, 34, 56, TimeSpan.Zero).AddMilliseconds(123);
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);
+            plan.Rev = 7;
+            plan.Fields[ReleasePlanWorkItem.ServiceReadinessStatusField] = "Ready";
+            plan.Fields[ReleasePlanWorkItem.ServiceReadinessDetailsField] = details;
+            if (timeKind != "missing")
+            {
+                plan.Fields[ReleasePlanWorkItem.ServiceReadinessCheckedAtField] = timeKind switch
+                {
+                    "string" => checkedAt.ToString("O"),
+                    "dateTime" => DateTime.SpecifyKind(checkedAt.UtcDateTime, DateTimeKind.Unspecified),
+                    "offset" => checkedAt,
+                    _ => "not a timestamp"
+                };
+            }
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(CreateApiSpecWorkItem(200, "https://github.com/Azure/azure-rest-api-specs/pull/42", "New"));
+
+            var result = await _devOpsService.GetReleasePlanForWorkItemAsync(100, CancellationToken.None);
+
+            Assert.That(result.ServiceReadinessStatus, Is.EqualTo("Ready"));
+            Assert.That(result.ServiceReadinessDetails, Is.EqualTo(details));
+            Assert.That(result.ServiceReadinessCheckedAt, Is.EqualTo(timeKind is "missing" or "invalid" ? (DateTimeOffset?)null : checkedAt));
+            Assert.That(result.Revision, Is.EqualTo(7));
+            var paths = result.GetPatchDocument().Select(operation => operation.Path).ToArray();
+            Assert.That(paths, Does.Not.Contain($"/fields/{ReleasePlanWorkItem.ServiceReadinessStatusField}"));
+            Assert.That(paths, Does.Not.Contain($"/fields/{ReleasePlanWorkItem.ServiceReadinessCheckedAtField}"));
+            Assert.That(paths, Does.Not.Contain($"/fields/{ReleasePlanWorkItem.ServiceReadinessDetailsField}"));
+        }
+
+        [TestCase("DotNet", "net", "Dotnet")]
+        [TestCase("Java", "java", "Java")]
+        [TestCase("JavaScript", "js", "JavaScript")]
+        [TestCase("Python", "python", "Python")]
+        [TestCase("Go", "go", "Go")]
+        public async Task GetReleasePlanReadinessAsync_ReusesMappedModelsWithoutRefetchingChild(string language, string repository, string fieldLanguage)
+        {
+            var url = $"https://github.com/Azure/azure-sdk-for-{repository}/pull/12";
+            var checkedAt = new DateTimeOffset(2026, 11, 19, 12, 0, 0, TimeSpan.Zero);
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);
+            plan.Rev = 7;
+            plan.Fields[$"Custom.SDKPullRequestFor{fieldLanguage}"] = url;
+            plan.Fields[ReleasePlanWorkItem.ServiceReadinessStatusField] = "Ready";
+            plan.Fields[ReleasePlanWorkItem.ServiceReadinessCheckedAtField] = checkedAt;
+            plan.Fields[ReleasePlanWorkItem.ServiceReadinessDetailsField] = "{&quot;schemaVersion&quot;:4,&quot;results&quot;:[]}";
+            var specification = CreateApiSpecWorkItemWithVersion(200, "https://github.com/Azure/azure-rest-api-specs/pull/42", "New", "2026-04-01");
+            specification.Rev = 3;
+            _connection.AddWorkItemToQuery(plan);
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(specification);
+            _connection.SetWorkItemUpdates(100, [new WorkItemUpdate { Rev = 7 }]);
+            _connection.SetWorkItemUpdates(200, [new WorkItemUpdate { Rev = 3 }]);
+
+            var result = await _devOpsService.GetReleasePlanReadinessAsync(url, language);
+
+            Assert.That(result.HasValue, Is.True);
+            var snapshot = result!.Value;
+            Assert.That(snapshot.Plan.WorkItemId, Is.EqualTo(100));
+            Assert.That(snapshot.Plan.Revision, Is.EqualTo(7));
+            Assert.That(snapshot.Plan.ServiceReadinessStatus, Is.EqualTo("Ready"));
+            Assert.That(snapshot.Plan.ServiceReadinessCheckedAt, Is.EqualTo(checkedAt));
+            Assert.That(snapshot.Plan.ApiSpecWorkItemId, Is.EqualTo(200));
+            Assert.That(snapshot.Specification.WorkItemId, Is.EqualTo(200));
+            Assert.That(snapshot.Specification.Revision, Is.EqualTo(3));
+            Assert.That(snapshot.Specification.SpecAPIVersion, Is.EqualTo("2026-04-01"));
+            Assert.That(snapshot.Plan.SDKInfo.Single(sdk => sdk.Language == DevOpsService.MapLanguageIdToName(language)).SdkPullRequestUrl, Is.EqualTo(url));
+            Assert.That(snapshot.PlanUpdates.Single().Rev, Is.EqualTo(7));
+            Assert.That(snapshot.SpecificationUpdates.Single().Rev, Is.EqualTo(3));
+            Assert.That(_connection.FetchedWorkItemIds, Is.EqualTo(new[] { 200 }));
+        }
+
+        [Test]
+        public async Task UpdateWorkItemAsync_ReadinessWritesOnlySelectedFields()
+        {
+            var plan = CreateReleasePlanWorkItem(100, "In Progress");
+            plan.Rev = 7;
+            plan.Fields["Custom.ProductName"] = "Existing product";
+            _connection.AddWorkItem(plan);
+            var fields = new Dictionary<string, string>
+            {
+                [ReleasePlanWorkItem.ServiceReadinessStatusField] = "Ready",
+                [ReleasePlanWorkItem.ServiceReadinessCheckedAtField] = "2026-11-19T12:00:00Z",
+                [ReleasePlanWorkItem.ServiceReadinessDetailsField] = "{&quot;schemaVersion&quot;:4,&quot;results&quot;:[]}"
+            };
+
+            await _devOpsService.UpdateWorkItemAsync(100, fields, 7, CancellationToken.None);
+
+            var patch = _connection.LastCapturedPatchDocument!;
+            Assert.That(patch, Has.Count.EqualTo(4));
+            Assert.That(patch[0].Path, Is.EqualTo("/rev"));
+            Assert.That(patch[0].Value, Is.EqualTo(7));
+            Assert.That(patch.Skip(1).Select(operation => operation.Path), Is.EquivalentTo(fields.Keys.Select(field => $"/fields/{field}")));
+            Assert.That(plan.Fields["System.State"], Is.EqualTo("In Progress"));
+            Assert.That(plan.Fields["Custom.ProductName"], Is.EqualTo("Existing product"));
         }
 
         [TestCase("January 2020")]
@@ -657,6 +1006,77 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             Assert.That(patch.All(op => Equals(op.Value, "Not applicable")), Is.True);
         }
 
+        [TestCase("Dotnet", "JavaScript", "", "Pending", "")]
+        [TestCase("JavaScript", "Dotnet", " \t", "In progress", " \t")]
+        public async Task UpdateSpecPullRequestAsync_ResetsOnlyConfiguredProvisioningStatus(
+            string language, string otherLanguage, string otherPackageName, string status, string pipelineUrl)
+        {
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            plan.Fields[$"Custom.{language}ProvisioningPackageName"] = "provisioning-package";
+            plan.Fields[$"Custom.GenerationStatusFor{language}Provisioning"] = status;
+            plan.Fields[$"Custom.SDKGenerationPipelineFor{language}Provisioning"] = pipelineUrl;
+            plan.Fields[$"Custom.{otherLanguage}ProvisioningPackageName"] = otherPackageName;
+            plan.Fields[$"Custom.GenerationStatusFor{otherLanguage}Provisioning"] = "Pending";
+            plan.Fields[$"Custom.GenerationStatusFor{language}"] = "In progress";
+            plan.Fields[$"Custom.SDKGenerationPipelineFor{language}"] = "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=99";
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(CreateApiSpecWorkItem(200, "https://github.com/Azure/azure-rest-api-specs/pull/123", "Active"));
+
+            var result = await _devOpsService.UpdateSpecPullRequestAsync(
+                100, "https://github.com/Azure/azure-rest-api-specs/pull/456", CancellationToken.None);
+
+            Assert.That(result, Is.True);
+            var patch = _connection.CapturedPatches.Single(p => p.WorkItemId == 100).Document;
+            Assert.That(patch.Single(op => op.Path == $"/fields/Custom.GenerationStatusFor{language}Provisioning").Value, Is.EqualTo("Not applicable"));
+            Assert.That(patch.Any(op => op.Path == $"/fields/Custom.GenerationStatusFor{otherLanguage}Provisioning"), Is.False);
+            Assert.That(patch.Any(op => op.Path == $"/fields/Custom.GenerationStatusFor{language}"), Is.False);
+            Assert.That(plan.Fields[$"Custom.GenerationStatusFor{otherLanguage}Provisioning"], Is.EqualTo("Pending"));
+        }
+
+        [Test]
+        public async Task UpdateSpecPullRequestAsync_InitializesBothConfiguredProvisioningStatuses()
+        {
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            plan.Fields["Custom.DotnetProvisioningPackageName"] = "dotnet-provisioning-package";
+            plan.Fields["Custom.JavaScriptProvisioningPackageName"] = "javascript-provisioning-package";
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(CreateApiSpecWorkItem(200, "https://github.com/Azure/azure-rest-api-specs/pull/123", "Active"));
+
+            var result = await _devOpsService.UpdateSpecPullRequestAsync(
+                100, "https://github.com/Azure/azure-rest-api-specs/pull/456", CancellationToken.None);
+
+            Assert.That(result, Is.True);
+            var patch = _connection.CapturedPatches.Single(p => p.WorkItemId == 100).Document;
+            Assert.That(patch, Has.Count.EqualTo(7));
+            Assert.That(patch.Single(op => op.Path == "/fields/Custom.GenerationStatusForDotnetProvisioning").Value, Is.EqualTo("Not applicable"));
+            Assert.That(patch.Single(op => op.Path == "/fields/Custom.GenerationStatusForJavaScriptProvisioning").Value, Is.EqualTo("Not applicable"));
+        }
+
+        [TestCase("Dotnet")]
+        [TestCase("JavaScript")]
+        public async Task UpdateSpecPullRequestAsync_PreservesRecordedProvisioningInProgressRun(string language)
+        {
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            plan.Fields[$"Custom.{language}ProvisioningPackageName"] = "provisioning-package";
+            plan.Fields[$"Custom.GenerationStatusFor{language}Provisioning"] = "IN PROGRESS";
+            plan.Fields[$"Custom.SDKGenerationPipelineFor{language}Provisioning"] = "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=99";
+            plan.Fields[$"Custom.GenerationStatusFor{language}"] = "Pending";
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(CreateApiSpecWorkItem(200, "https://github.com/Azure/azure-rest-api-specs/pull/123", "Active"));
+
+            var result = await _devOpsService.UpdateSpecPullRequestAsync(
+                100, "https://github.com/Azure/azure-rest-api-specs/pull/456", CancellationToken.None);
+
+            Assert.That(result, Is.True);
+            var patch = _connection.CapturedPatches.Single(p => p.WorkItemId == 100).Document;
+            Assert.That(patch.Single(op => op.Path == $"/fields/Custom.GenerationStatusFor{language}").Value, Is.EqualTo("Not applicable"));
+            Assert.That(patch.Any(op => op.Path == $"/fields/Custom.GenerationStatusFor{language}Provisioning"), Is.False);
+            Assert.That(plan.Fields[$"Custom.GenerationStatusFor{language}Provisioning"], Is.EqualTo("IN PROGRESS"));
+        }
+
         [Test]
         public async Task UpdateSpecPullRequestAsync_AllLanguagesHaveRecordedRuns_DoesNotSendEmptyStatusPatch()
         {
@@ -757,7 +1177,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
                     { "System.TeamProject", "internal" },
                     { "Custom.ReleasePlanID", id.ToString() }
                 },
-                Relations = new List<WorkItemRelation>()
+                Relations = new List<WorkItemRelation>(),
+                Rev = 1
             };
             return workItem;
         }
@@ -868,148 +1289,6 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
                 Assert.That(model.ReleasedVersions[0].Version, Is.EqualTo("1.2.1"));
                 Assert.That(model.ReleasedVersions[0].ReleaseDate, Is.EqualTo("07/07/2026"));
             });
-        }
-
-        #endregion
-
-        #region GetReleasePlansForPackageAsync Tests
-
-        [TestCase("python", "Python")]
-        [TestCase(".net", "Dotnet")]
-        [TestCase("csharp", "Dotnet")]
-        [TestCase("javascript", "JavaScript")]
-        [TestCase("java", "Java")]
-        [TestCase("go", "Go")]
-        public async Task GetReleasePlansForPackageAsync_QueryIncludesReleaseStatusFilter(string language, string expectedLanguageId)
-        {
-            // Arrange
-            var packageName = "azure-test-package";
-            var releasePlanWorkItem = CreateReleasePlanWorkItemForPackage(100, packageName, language);
-            _connection.AddWorkItemToQuery(releasePlanWorkItem);
-
-            // Act
-            await _devOpsService.GetReleasePlansForPackageAsync(packageName, language, false, CancellationToken.None);
-
-            // Assert - verify query includes the release status filter
-            var capturedQuery = _connection.LastCapturedQuery;
-            Assert.That(capturedQuery, Is.Not.Null, "Expected a WIQL query to be captured");
-            Assert.That(capturedQuery, Does.Contain($"[Custom.ReleaseStatusFor{expectedLanguageId}] <> 'Released'"),
-                $"Query should filter out already-released packages for language '{language}'");
-        }
-
-        [Test]
-        public async Task GetReleasePlansForPackageAsync_QueryIncludesPackageNameFilter()
-        {
-            // Arrange
-            var packageName = "azure-test-package";
-            var releasePlanWorkItem = CreateReleasePlanWorkItemForPackage(100, packageName, "python");
-            _connection.AddWorkItemToQuery(releasePlanWorkItem);
-
-            // Act
-            await _devOpsService.GetReleasePlansForPackageAsync(packageName, "python", false, CancellationToken.None);
-
-            // Assert
-            var capturedQuery = _connection.LastCapturedQuery;
-            Assert.That(capturedQuery, Does.Contain($"[Custom.PythonPackageName] = '{packageName}'"));
-        }
-
-        [Test]
-        public async Task GetReleasePlansForPackageAsync_QueryIncludesInProgressStateFilter()
-        {
-            // Arrange
-            var packageName = "azure-test-package";
-            var releasePlanWorkItem = CreateReleasePlanWorkItemForPackage(100, packageName, "python");
-            _connection.AddWorkItemToQuery(releasePlanWorkItem);
-
-            // Act
-            await _devOpsService.GetReleasePlansForPackageAsync(packageName, "python", false, CancellationToken.None);
-
-            // Assert
-            var capturedQuery = _connection.LastCapturedQuery;
-            Assert.That(capturedQuery, Does.Contain("[System.State] = 'In Progress'"));
-        }
-
-        [Test]
-        public async Task GetReleasePlansForPackageAsync_ReturnsEmptyList_WhenNoMatchingWorkItems()
-        {
-            // Arrange - no work items added to query results
-
-            // Act
-            var result = await _devOpsService.GetReleasePlansForPackageAsync("azure-test-package", "python", false, CancellationToken.None);
-
-            // Assert
-            Assert.That(result, Is.Empty);
-        }
-
-        [Test]
-        public async Task GetReleasePlansForPackageAsync_TestReleasePlan_QueryContainsTestTag()
-        {
-            // Arrange
-            var packageName = "azure-test-package";
-            var releasePlanWorkItem = CreateReleasePlanWorkItemForPackage(100, packageName, "python");
-            _connection.AddWorkItemToQuery(releasePlanWorkItem);
-
-            // Act
-            await _devOpsService.GetReleasePlansForPackageAsync(packageName, "python", isTestReleasePlan: true, CancellationToken.None);
-
-            // Assert
-            var capturedQuery = _connection.LastCapturedQuery;
-            Assert.That(capturedQuery, Does.Contain("[System.Tags] CONTAINS"));
-            Assert.That(capturedQuery, Does.Contain("Release Planner App Test"));
-        }
-
-        [Test]
-        public async Task GetReleasePlansForPackageAsync_NonTestReleasePlan_QueryExcludesTestTag()
-        {
-            // Arrange
-            var packageName = "azure-test-package";
-            var releasePlanWorkItem = CreateReleasePlanWorkItemForPackage(100, packageName, "python");
-            _connection.AddWorkItemToQuery(releasePlanWorkItem);
-
-            // Act
-            await _devOpsService.GetReleasePlansForPackageAsync(packageName, "python", isTestReleasePlan: false, CancellationToken.None);
-
-            // Assert
-            var capturedQuery = _connection.LastCapturedQuery;
-            Assert.That(capturedQuery, Does.Contain("[System.Tags] NOT CONTAINS"));
-            Assert.That(capturedQuery, Does.Contain("Release Planner App Test"));
-        }
-
-        [Test]
-        public async Task GetReleasePlansForPackageAsync_EscapesSingleQuoteInPackageName()
-        {
-            // Arrange
-            var packageName = "azure-test's-package";
-            var releasePlanWorkItem = CreateReleasePlanWorkItemForPackage(100, packageName, "python");
-            _connection.AddWorkItemToQuery(releasePlanWorkItem);
-
-            // Act
-            await _devOpsService.GetReleasePlansForPackageAsync(packageName, "python", false, CancellationToken.None);
-
-            // Assert
-            var capturedQuery = _connection.LastCapturedQuery;
-            Assert.That(capturedQuery, Does.Contain("azure-test''s-package"), "Single quotes should be escaped in WIQL query");
-        }
-
-        private WorkItem CreateReleasePlanWorkItemForPackage(int id, string packageName, string language)
-        {
-            var languageId = DevOpsService.MapLanguageToId(language);
-            var workItem = new WorkItem
-            {
-                Id = id,
-                Fields = new Dictionary<string, object>
-                {
-                    { "System.WorkItemType", "Release Plan" },
-                    { "System.State", "In Progress" },
-                    { "System.Title", $"Release Plan {id}" },
-                    { "System.TeamProject", "internal" },
-                    { "Custom.ReleasePlanID", id.ToString() },
-                    { $"Custom.{languageId}PackageName", packageName },
-                    { $"Custom.ReleaseStatusFor{languageId}", "" }
-                },
-                Relations = new List<WorkItemRelation>()
-            };
-            return workItem;
         }
 
         #endregion
@@ -1386,9 +1665,315 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
         }
 
         #endregion
+        #region Explicit release status correlation
+
+        [TestCase(".NET", "Dotnet", "net")]
+        [TestCase("Java", "Java", "java")]
+        [TestCase("JavaScript", "JavaScript", "js")]
+        [TestCase("Python", "Python", "python")]
+        [TestCase("Go", "Go", "go")]
+        public async Task GetReleasePlansBySdkPullRequestAsync_QueriesExactLanguagePrAndInProgressPlans(string language, string fieldId, string repoSuffix)
+        {
+            var sdkPr = $"https://github.com/Azure/azure-sdk-for-{repoSuffix}/pull/123";
+            var plan = CreateReleasePlanWorkItemWithReleasePlanId(35000, 100, "In Progress");
+            plan.Fields[$"Custom.SDKPullRequestFor{fieldId}"] = sdkPr;
+            _connection.AddWorkItemToQuery(plan);
+
+            var plans = await _devOpsService.GetReleasePlansBySdkPullRequestAsync(sdkPr, language);
+
+            Assert.That(_connection.LastCapturedQuery, Does.Contain($"[Custom.SDKPullRequestFor{fieldId}] = '{sdkPr}'"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[System.State] = 'In Progress'"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[System.WorkItemType] = 'Release Plan'"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[System.Tags] NOT CONTAINS 'Release Planner App Test'"));
+            Assert.That(_connection.LastCapturedQuery, Does.Not.Contain("PackageName").And.Not.Contain("APISpecversion"));
+            Assert.That(plans.Single().ReleasePlanId, Is.EqualTo(100));
+            Assert.That(plans.Single().WorkItemId, Is.EqualTo(35000));
+        }
+
+        [Test]
+        public async Task GetReleasePlansBySdkPullRequestAsync_ReturnsAllCandidatesInTestScope()
+        {
+            _connection.AddWorkItemToQuery(CreateReleasePlanWorkItemWithReleasePlanId(11111, 100, "In Progress"));
+            _connection.AddWorkItemToQuery(CreateReleasePlanWorkItemWithReleasePlanId(22222, 200, "In Progress"));
+
+            var plans = await _devOpsService.GetReleasePlansBySdkPullRequestAsync("https://github.com/azure/azure-sdk-for-python/pull/123/", "Python", true);
+
+            Assert.That(plans.Select(p => p.WorkItemId), Is.EquivalentTo(new[] { 11111, 22222 }));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[System.Tags] CONTAINS 'Release Planner App Test'"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("'https://github.com/Azure/azure-sdk-for-python/pull/123'"));
+        }
+
+        [Test]
+        public async Task GetReleasePlansBySdkPullRequestAsync_NoMatchesReturnsEmpty()
+        {
+            var plans = await _devOpsService.GetReleasePlansBySdkPullRequestAsync("https://github.com/Azure/azure-sdk-for-python/pull/123", "Python");
+            Assert.That(plans, Is.Empty);
+        }
+
+        [TestCase("https://github.com/Azure/azure-sdk-for-java/pull/123")]
+        [TestCase("https://github.com/Azure/azure-sdk-for-python/pull/123' OR '1'='1")]
+        [TestCase("https://github.com/Azure/azure-sdk-for-python/pull/2147483648")]
+        [TestCase("http://github.com/Azure/azure-sdk-for-python/pull/123")]
+        public void GetReleasePlansBySdkPullRequestAsync_InvalidIdentityDoesNotQuery(string sdkPr)
+        {
+            Assert.ThrowsAsync<ArgumentException>(() => _devOpsService.GetReleasePlansBySdkPullRequestAsync(sdkPr, "Python"));
+            Assert.That(_connection.LastCapturedQuery, Is.Null);
+        }
+
+        [Test]
+        public void GetReleasePlansBySdkPullRequestAsync_QueryCancellationPropagates()
+        {
+            _connection.CancelQuery();
+            Assert.CatchAsync<OperationCanceledException>(() => _devOpsService.GetReleasePlansBySdkPullRequestAsync("https://github.com/Azure/azure-sdk-for-python/pull/123", "Python"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task GetReleasePlanAsync_UsesDisplayIdAndMapsSnapshotAndEnvironment(bool isTest)
+        {
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(35000, "In Progress", 35001);
+            plan.Rev = 7;
+            plan.Fields["Custom.ReleasePlanID"] = "100";
+            plan.Fields["System.Tags"] = isTest ? "Release Planner App Test" : "";
+            plan.Fields["Custom.PythonPackageName"] = "azure-test";
+            plan.Fields["Custom.ReleasedVersionForPython"] = "1.2.3";
+            var apiSpec = CreateApiSpecWorkItemWithVersion(35001, "https://github.com/Azure/azure-rest-api-specs/pull/1", "Active", "2026-07-01", 35000);
+            _connection.AddWorkItemToQuery(plan);
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(apiSpec);
+
+            var result = await _devOpsService.GetReleasePlanAsync(100, CancellationToken.None);
+
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[Custom.ReleasePlanID] = '100'"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[System.WorkItemType] = 'Release Plan'"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[System.State] NOT IN ('Closed','Duplicate','Abandoned')"));
+            Assert.That(_connection.LastCapturedQuery, Does.Not.Contain("PackageName"));
+            Assert.That(result.ReleasePlanId, Is.EqualTo(100));
+            Assert.That(result.WorkItemId, Is.EqualTo(35000));
+            Assert.That(result.Revision, Is.EqualTo(7));
+            Assert.That(result.IsTestReleasePlan, Is.EqualTo(isTest));
+            Assert.That(result.SpecAPIVersion, Is.EqualTo("2026-07-01"));
+            Assert.That(result.SDKInfo.Single(s => s.Language == "Python").ReleasedVersion, Is.EqualTo("1.2.3"));
+        }
+
+        [Test]
+        public void GetReleasePlanAsync_DuplicateIdRejectsInsteadOfSelectingFirst()
+        {
+            var first = CreateReleasePlanWorkItemWithReleasePlanId(11111, 100, "In Progress");
+            var second = CreateReleasePlanWorkItemWithReleasePlanId(22222, 100, "Finished");
+            _connection.AddWorkItemToQuery(first);
+            _connection.AddWorkItemToQuery(second);
+
+            var error = Assert.ThrowsAsync<InvalidOperationException>(() => _devOpsService.GetReleasePlanAsync(100, CancellationToken.None));
+
+            Assert.That(error!.Message, Does.Contain("exactly one").And.Contain("11111").And.Contain("22222"));
+        }
+
+        [Test]
+        public void GetReleasePlanAsync_MissingDisplayId_DoesNotFallBackToWorkItemId()
+        {
+            _connection.AddWorkItem(CreateReleasePlanWorkItemWithReleasePlanId(100, 200, "In Progress"));
+            var error = Assert.ThrowsAsync<Exception>(() => _devOpsService.GetReleasePlanAsync(100, CancellationToken.None));
+            Assert.That(error!.Message, Does.Contain("Failed to find release plan"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task GetReleasePlanAsync_IncludeAbandonedControlsQueryAndPreservesMapping(bool includeAbandoned)
+        {
+            _connection.AddWorkItemToQuery(CreateReleasePlanWorkItemWithReleasePlanId(35000, 100, "Abandoned"));
+            var result = await _devOpsService.GetReleasePlanAsync(100, CancellationToken.None, includeAbandoned);
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[Custom.ReleasePlanID] = '100'"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain(includeAbandoned
+                ? "[System.State] NOT IN ('Closed','Duplicate')"
+                : "[System.State] NOT IN ('Closed','Duplicate','Abandoned')"));
+            Assert.That(result.WorkItemId, Is.EqualTo(35000));
+            Assert.That(result.ReleasePlanId, Is.EqualTo(100));
+            Assert.That(result.Status, Is.EqualTo("Abandoned"));
+            Assert.That(_connection.CapturedPatches, Is.Empty);
+        }
+
+        [Test]
+        public void GetReleasePlanAsync_IncludeAbandonedStillRejectsAmbiguousIdentity()
+        {
+            _connection.AddWorkItemToQuery(CreateReleasePlanWorkItemWithReleasePlanId(35000, 100, "Abandoned"));
+            _connection.AddWorkItemToQuery(CreateReleasePlanWorkItemWithReleasePlanId(35001, 100, "In Progress"));
+            Assert.ThrowsAsync<InvalidOperationException>(() => _devOpsService.GetReleasePlanAsync(100, CancellationToken.None, true));
+            Assert.That(_connection.CapturedPatches, Is.Empty);
+        }
+
+        [TestCase(0)]
+        [TestCase(-1)]
+        public void GetReleasePlanAsync_IncludeAbandonedInvalidIdDoesNotQuery(int id)
+        {
+            Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _devOpsService.GetReleasePlanAsync(id, CancellationToken.None, true));
+            Assert.That(_connection.LastCapturedQuery, Is.Null);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task GetReleasePlanAsync_RealClientTransportHonorsAbandonedFilter(bool includeAbandoned)
+        {
+            using var handler = new AbandonmentTransport();
+            using var client = new WorkItemTrackingHttpClient(new Uri("https://dev.azure.com/offline"), handler, disposeHandler: false);
+            var connection = new Mock<IDevOpsConnection>(MockBehavior.Strict);
+            connection.Setup(c => c.GetWorkItemClient(It.IsAny<CancellationToken>())).Returns(client);
+            var service = new DevOpsService(_logger, connection.Object);
+            if (includeAbandoned)
+            {
+                var result = await service.GetReleasePlanAsync(100, CancellationToken.None, true);
+                Assert.That(result.Status, Is.EqualTo("Abandoned"));
+                Assert.That(result.WorkItemId, Is.EqualTo(35000));
+                Assert.That(result.ReleasePlanId, Is.EqualTo(100));
+            }
+            else
+            {
+                Assert.ThrowsAsync<Exception>(() => service.GetReleasePlanAsync(100, CancellationToken.None));
+            }
+            Assert.That(handler.Query, Does.Contain("[Custom.ReleasePlanID] = '100'"));
+            Assert.That(handler.Query, Does.Contain(includeAbandoned
+                ? "NOT IN ('Closed','Duplicate')" : "NOT IN ('Closed','Duplicate','Abandoned')"));
+            Assert.That(handler.QueryCount, Is.EqualTo(1));
+            Assert.That(handler.Writes, Is.Zero);
+        }
+
+        [Test]
+        public void UpdateWorkItemAsync_RealClientRevisionConflictDoesNotRetryOrPost()
+        {
+            using var handler = new AbandonmentTransport();
+            using var client = new WorkItemTrackingHttpClient(new Uri("https://dev.azure.com/offline"), handler, disposeHandler: false);
+            var connection = new Mock<IDevOpsConnection>(MockBehavior.Strict);
+            connection.Setup(c => c.GetWorkItemClient(It.IsAny<CancellationToken>())).Returns(client);
+            var service = new DevOpsService(_logger, connection.Object);
+            Assert.CatchAsync<Exception>(() => service.UpdateWorkItemAsync(35000,
+                new Dictionary<string, string> { ["System.State"] = "Abandoned" }, 7, CancellationToken.None));
+            Assert.That(handler.Writes, Is.EqualTo(1));
+            Assert.That(handler.QueryCount, Is.Zero);
+            Assert.That(handler.Methods, Does.Not.Contain(HttpMethod.Post));
+            using var patch = System.Text.Json.JsonDocument.Parse(handler.Patch!);
+            Assert.That(patch.RootElement.GetArrayLength(), Is.EqualTo(2));
+            Assert.That(patch.RootElement[0].GetProperty("op").GetString(), Is.EqualTo("test"));
+            Assert.That(patch.RootElement[0].GetProperty("path").GetString(), Is.EqualTo("/rev"));
+            Assert.That(patch.RootElement[0].GetProperty("value").GetInt32(), Is.EqualTo(7));
+            Assert.That(patch.RootElement[1].GetProperty("path").GetString(), Is.EqualTo("/fields/System.State"));
+            Assert.That(patch.RootElement[1].GetProperty("value").GetString(), Is.EqualTo("Abandoned"));
+        }
+
+        private sealed class AbandonmentTransport : HttpMessageHandler
+        {
+            public string? Query { get; private set; }
+            public string? Patch { get; private set; }
+            public int QueryCount { get; private set; }
+            public int Writes { get; private set; }
+            public List<HttpMethod> Methods { get; } = [];
+
+            protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct)
+            {
+                Methods.Add(request.Method);
+                string json;
+                if (request.Method == HttpMethod.Options)
+                {
+                    json = System.Text.Json.JsonSerializer.Serialize(new
+                    {
+                        count = 2,
+                        value = new[]
+                        {
+                            new { id = "1a9c53f7-f243-4447-b110-35ef023636e4", area = "wit", resourceName = "wiql", routeTemplate = "{project}/_apis/wit/wiql/{id}", resourceVersion = 1, minVersion = "1.0", maxVersion = "7.1", releasedVersion = "7.0" },
+                            new { id = "72c7ddf8-2cdc-4f60-90cd-ab71c14a399b", area = "wit", resourceName = "workItems", routeTemplate = "{project}/_apis/wit/workitems/{id}", resourceVersion = 3, minVersion = "1.0", maxVersion = "7.1", releasedVersion = "7.0" }
+                        }
+                    });
+                }
+                else if (request.Method == HttpMethod.Post && request.RequestUri!.AbsolutePath.Contains("/wiql", StringComparison.Ordinal))
+                {
+                    QueryCount++;
+                    using var body = System.Text.Json.JsonDocument.Parse(await request.Content!.ReadAsStringAsync(ct));
+                    Query = body.RootElement.GetProperty("query").GetString();
+                    json = Query!.Contains("'Abandoned'", StringComparison.Ordinal)
+                        ? "{\"workItems\":[]}"
+                        : "{\"workItems\":[{\"id\":35000}]}";
+                }
+                else if (request.Method == HttpMethod.Patch && request.RequestUri!.AbsolutePath.Contains("/workitems", StringComparison.OrdinalIgnoreCase))
+                {
+                    Writes++;
+                    Patch = await request.Content!.ReadAsStringAsync(ct);
+                    return new HttpResponseMessage(System.Net.HttpStatusCode.PreconditionFailed)
+                    {
+                        RequestMessage = request,
+                        Content = new StringContent("{\"message\":\"revision conflict\"}", System.Text.Encoding.UTF8, "application/json")
+                    };
+                }
+                else if (request.Method == HttpMethod.Get && request.RequestUri!.AbsolutePath.Contains("/workitems", StringComparison.OrdinalIgnoreCase))
+                {
+                    var fields = new Dictionary<string, object>
+                    {
+                        ["System.WorkItemType"] = "Release Plan",
+                        ["System.State"] = "Abandoned",
+                        ["System.Title"] = "Offline abandonment transport fixture",
+                        ["Custom.ReleasePlanID"] = "100"
+                    };
+                    json = System.Text.Json.JsonSerializer.Serialize(new { count = 1, value = new[] { new { id = 35000, rev = 7, fields } } });
+                }
+                else
+                {
+                    Writes++;
+                    throw new InvalidOperationException($"Unexpected offline transport request: {request.Method} {request.RequestUri}");
+                }
+                return new HttpResponseMessage(System.Net.HttpStatusCode.OK)
+                {
+                    RequestMessage = request,
+                    Content = new StringContent(json, System.Text.Encoding.UTF8, "application/json")
+                };
+            }
+        }
+
+        [TestCase(0)]
+        [TestCase(-1)]
+        public void GetReleasePlanAsync_InvalidId_DoesNotQuery(int releasePlanId)
+        {
+            Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _devOpsService.GetReleasePlanAsync(releasePlanId, CancellationToken.None));
+            Assert.That(_connection.LastCapturedQuery, Is.Null);
+        }
+
+        [Test]
+        public void GetReleasePlanAsync_QueryCancellationPropagates()
+        {
+            _connection.CancelQuery();
+            Assert.CatchAsync<OperationCanceledException>(() => _devOpsService.GetReleasePlanAsync(100, CancellationToken.None));
+        }
+
+        [Test]
+        public async Task UpdateWorkItemAsync_ExpectedRevisionIsTestedBeforeAnyFieldWrite()
+        {
+            var plan = CreateReleasePlanWorkItem(12345, "In Progress");
+            plan.Rev = 7;
+            _connection.AddWorkItem(plan);
+
+            await _devOpsService.UpdateWorkItemAsync(12345,
+                new Dictionary<string, string> { ["Custom.ReleaseStatusForPython"] = "Released" }, 7, CancellationToken.None);
+
+            var patch = _connection.LastCapturedPatchDocument!;
+            Assert.That(patch, Has.Count.EqualTo(2));
+            Assert.That(patch[0].Operation, Is.EqualTo(Microsoft.VisualStudio.Services.WebApi.Patch.Operation.Test));
+            Assert.That(patch[0].Path, Is.EqualTo("/rev"));
+            Assert.That(patch[0].Value, Is.EqualTo(7));
+            Assert.That(patch[1].Path, Is.EqualTo("/fields/Custom.ReleaseStatusForPython"));
+            Assert.That(patch[1].Value, Is.EqualTo("Released"));
+        }
+
+        [TestCase(0)]
+        [TestCase(-1)]
+        public void UpdateWorkItemAsync_InvalidExpectedRevision_DoesNotWrite(int revision)
+        {
+            Assert.ThrowsAsync<ArgumentOutOfRangeException>(() => _devOpsService.UpdateWorkItemAsync(12345,
+                new Dictionary<string, string> { ["System.State"] = "Finished" }, revision, CancellationToken.None));
+            Assert.That(_connection.CapturedPatches, Is.Empty);
+        }
+
+        #endregion
+
         #region TestDevOpsConnection
 
-        private class TestDevOpsConnection : IDevOpsConnection
+        internal class TestDevOpsConnection : IDevOpsConnection
         {
             private readonly TestWorkItemClient _workItemClient = new();
 
@@ -1399,6 +1984,15 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             public int WorkItemUpdateCount => _workItemClient.UpdateCount;
 
             public List<(int WorkItemId, DevOpsJsonPatchDocument Document)> CapturedPatches => _workItemClient.CapturedPatches;
+
+            public Action? BeforeWorkItemUpdate
+            {
+                get => _workItemClient.BeforeUpdate;
+                set => _workItemClient.BeforeUpdate = value;
+            }
+            public List<int> FetchedWorkItemIds => _workItemClient.FetchedWorkItemIds;
+
+            public void SetWorkItemUpdates(int id, List<WorkItemUpdate> updates) => _workItemClient.SetWorkItemUpdates(id, updates);
 
             public BuildHttpClient GetBuildClient(CancellationToken ct = default)
             {
@@ -1456,6 +2050,11 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
         {
             private readonly List<WorkItem> _queryWorkItems = new();
             private readonly Dictionary<int, WorkItem> _workItems = new();
+            private readonly Dictionary<int, List<WorkItemUpdate>> _updates = new();
+
+            public List<int> FetchedWorkItemIds { get; } = [];
+
+            public void SetWorkItemUpdates(int id, List<WorkItemUpdate> updates) => _updates[id] = updates;
 
             public string? LastCapturedQuery { get; private set; }
 
@@ -1470,6 +2069,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             public bool AddRelationBeforeFailure { get; set; }
 
             public int UpdateCount { get; private set; }
+
+            public Action? BeforeUpdate { get; set; }
 
             public TestWorkItemClient() : base(new Uri("https://dev.azure.com/test"), null)
             {
@@ -1541,6 +2142,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
 
             public override Task<WorkItem> GetWorkItemAsync(string project, int id, IEnumerable<string>? fields = null, DateTime? asOf = null, WorkItemExpand? expand = null, object? userState = null, CancellationToken cancellationToken = default(CancellationToken))
             {
+                FetchedWorkItemIds.Add(id);
                 if (_workItems.TryGetValue(id, out var workItem))
                 {
                     return Task.FromResult(workItem);
@@ -1561,11 +2163,23 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
                 {
                     return Task.FromCanceled<WorkItem>(cancellationToken);
                 }
+                FetchedWorkItemIds.Add(id);
                 if (_workItems.TryGetValue(id, out var workItem))
                 {
                     return Task.FromResult(workItem);
                 }
                 throw new InvalidOperationException($"Work item {id} not found");
+            }
+
+            public override Task<List<WorkItemUpdate>> GetUpdatesAsync(int id, int? top = null, int? skip = null,
+                object? userState = null, CancellationToken cancellationToken = default)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                if (!_updates.TryGetValue(id, out var updates))
+                {
+                    return Task.FromResult(new List<WorkItemUpdate>());
+                }
+                return Task.FromResult(updates.Skip(skip.GetValueOrDefault()).Take(top ?? int.MaxValue).ToList());
             }
 
             public override Task<WorkItem> UpdateWorkItemAsync(
@@ -1579,6 +2193,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
                 CancellationToken cancellationToken = default)
             {
                 UpdateCount++;
+                BeforeUpdate?.Invoke();
                 LastCapturedPatchDocument = document;
                 CapturedPatches.Add((id, document));
                 _workItems.TryGetValue(id, out var workItem);
@@ -1590,6 +2205,9 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
                     {
                         throw new InvalidOperationException("Work item revision conflict.");
                     }
+                }
+                if (workItem != null)
+                {
                     foreach (var operation in document.Where(operation => operation.Operation == Microsoft.VisualStudio.Services.WebApi.Patch.Operation.Add
                         && operation.Path.StartsWith("/fields/", StringComparison.Ordinal)))
                     {

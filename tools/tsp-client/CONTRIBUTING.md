@@ -33,7 +33,7 @@ contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additio
 
 ### Prerequisites
 
-- [Node.js 18.19 LTS](https://nodejs.org/en/download/) or later (Node.js 20.6.0+ also supported)
+- [Node.js 22.13](https://nodejs.org/en/download/) or later
 - npm (comes with Node.js)
 - Git
 

@@ -41,7 +41,7 @@ _LINK_RE = re.compile(
 _HTML_TAG_RE = re.compile(r"<[^>]*>")
 _WHITESPACE_RE = re.compile(r"\s+")
 BRANCH_PREFIX_RE = re.compile(r"^\s*(title:\s*)?\[branch:([^\]]+)\]\s*")
-_INLINE_MARKDOWN_LINK_RE = re.compile(r"\[([^\[\]]+)\]\([^)\n]*\)")
+_INLINE_MARKDOWN_LINK_RE = re.compile(r"\[([^\[\]]*)\]\([^)\n]*\)")
 
 
 def strip_markdown_links(text: str) -> str:

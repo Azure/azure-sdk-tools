@@ -33,6 +33,10 @@ load_dotenv(_PROJECT_DIR / ".env", override=False)
 if str(_PROJECT_DIR) not in sys.path:
     sys.path.insert(0, str(_PROJECT_DIR))
 
+from utils.runtime_env import scrub_prohibited_runtime_env
+
+scrub_prohibited_runtime_env()
+
 import config.app_config as app_config
 from models.feedback import (
     ChatbotEvolutionAgentMode,

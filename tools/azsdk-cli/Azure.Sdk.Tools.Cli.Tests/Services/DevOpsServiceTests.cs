@@ -105,7 +105,6 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
         }
 
         [TestCase(".NET", "Dotnet", "Azure.Provisioning.Contoso")]
-        [TestCase("JavaScript", "JavaScript", "@azure/provisioning-contoso")]
         public async Task ProvisioningSdkDetails_RoundTripWithoutOverwritingNormalSdk(string language, string fieldId, string packageName)
         {
             var workItem = CreateReleasePlanWorkItem(100, "In Progress");
@@ -141,7 +140,6 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
         }
 
         [TestCase(".NET", "Dotnet", "net")]
-        [TestCase("JavaScript", "JavaScript", "js")]
         public async Task ProvisioningLookup_UsesOnlyProvisioningPackageAndPrFields(string language, string fieldId, string repo)
         {
             await _devOpsService.GetReleasePlansForPackageAsync("provisioning-package", language, false, true, CancellationToken.None);
@@ -154,6 +152,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
         }
 
         [TestCase("Python", true)]
+        [TestCase("JavaScript", true)]
         [TestCase(".NET", false)]
         public void ProvisioningDetails_RejectUnsupportedLanguageOrDataPlaneBeforeWriting(string language, bool managementPlane)
         {
@@ -182,7 +181,6 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
         }
 
         [TestCase(".NET", 8473, "Dotnet")]
-        [TestCase("JavaScript", 8472, "JavaScript")]
         public async Task ProvisioningGeneration_QueuesDedicatedPipelineAndSavesProvisioningLink(string language, int pipelineId, string fieldId)
         {
             var ct = CancellationToken.None;
@@ -1007,7 +1005,6 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
         }
 
         [TestCase("Dotnet", "JavaScript", "", "Pending", "")]
-        [TestCase("JavaScript", "Dotnet", " \t", "In progress", " \t")]
         public async Task UpdateSpecPullRequestAsync_ResetsOnlyConfiguredProvisioningStatus(
             string language, string otherLanguage, string otherPackageName, string status, string pipelineUrl)
         {
@@ -1035,7 +1032,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
         }
 
         [Test]
-        public async Task UpdateSpecPullRequestAsync_InitializesBothConfiguredProvisioningStatuses()
+        public async Task UpdateSpecPullRequestAsync_InitializesOnlyConfiguredDotNetProvisioningStatus()
         {
             var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);
             plan.Fields["Custom.MgmtScope"] = "Yes";
@@ -1049,13 +1046,12 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
 
             Assert.That(result, Is.True);
             var patch = _connection.CapturedPatches.Single(p => p.WorkItemId == 100).Document;
-            Assert.That(patch, Has.Count.EqualTo(7));
+            Assert.That(patch, Has.Count.EqualTo(6));
             Assert.That(patch.Single(op => op.Path == "/fields/Custom.GenerationStatusForDotnetProvisioning").Value, Is.EqualTo("Not applicable"));
-            Assert.That(patch.Single(op => op.Path == "/fields/Custom.GenerationStatusForJavaScriptProvisioning").Value, Is.EqualTo("Not applicable"));
+            Assert.That(patch.Any(op => op.Path == "/fields/Custom.GenerationStatusForJavaScriptProvisioning"), Is.False);
         }
 
         [TestCase("Dotnet")]
-        [TestCase("JavaScript")]
         public async Task UpdateSpecPullRequestAsync_PreservesRecordedProvisioningInProgressRun(string language)
         {
             var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);

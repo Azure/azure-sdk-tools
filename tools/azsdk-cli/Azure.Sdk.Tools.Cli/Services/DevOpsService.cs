@@ -215,7 +215,7 @@ namespace Azure.Sdk.Tools.Cli.Services
 
         // Azure DevOps field reference names require "Dotnet", not the CLI's "DotNet" casing.
         private static readonly string[] SUPPORTED_SDK_LANGUAGES = { "Dotnet", "JavaScript", "Python", "Java", "Go" };
-        private static readonly string[] SUPPORTED_PROVISIONING_SDK_LANGUAGES = { "Dotnet", "JavaScript" };
+        private static readonly string[] SUPPORTED_PROVISIONING_SDK_LANGUAGES = { "Dotnet" };
 
         private static bool IsAuthException(HttpStatusCode status) =>
             status is HttpStatusCode.Unauthorized            // 401
@@ -1039,9 +1039,9 @@ namespace Azure.Sdk.Tools.Cli.Services
         {
             var sdkLanguage = SdkLanguageHelpers.GetSdkLanguage(language.Trim());
             var languageId = MapLanguageToId(sdkLanguage == SdkLanguage.Unknown ? language : sdkLanguage.ToWorkItemString());
-            if (isProvisioning && languageId is not ("Dotnet" or "JavaScript"))
+            if (isProvisioning && languageId != "Dotnet")
             {
-                throw new ArgumentException("Provisioning SDKs are supported only for .NET and JavaScript.", nameof(language));
+                throw new ArgumentException("Provisioning SDKs are supported only for .NET.", nameof(language));
             }
             return isProvisioning ? $"{languageId}Provisioning" : languageId;
         }
@@ -1249,7 +1249,6 @@ namespace Azure.Sdk.Tools.Cli.Services
                 return GetSdkFieldId(language, true) switch
                 {
                     "DotnetProvisioning" => 8473,
-                    "JavaScriptProvisioning" => 8472,
                     _ => 0
                 };
             }

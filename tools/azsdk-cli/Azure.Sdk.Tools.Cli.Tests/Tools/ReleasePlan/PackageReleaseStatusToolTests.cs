@@ -67,8 +67,6 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
 
         [TestCase(".NET", "Azure.Test", "Azure.Provisioning.Test", "Dotnet", false)]
         [TestCase(".NET", "Azure.Test", "Azure.Provisioning.Test", "Dotnet", true)]
-        [TestCase("JavaScript", "@azure/test", "@azure/provisioning-test", "JavaScript", false)]
-        [TestCase("JavaScript", "@azure/test", "@azure/provisioning-test", "JavaScript", true)]
         public async Task SameLanguageWithTwoSdkKinds_UpdatesOnlySelectedEntry(string language, string normalPackage, string provisioningPackage, string fieldId, bool isProvisioning)
         {
             var provisioning = new SDKInfo
@@ -94,6 +92,18 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(provisioning.ReleaseStatus, Is.EqualTo(isProvisioning ? "Released" : "Pending"));
             Assert.That(_plan.SDKInfo.Single(sdk => sdk.Language == language && !sdk.IsProvisioning).ReleaseStatus,
                 Is.EqualTo(isProvisioning ? "Pending" : "Released"));
+        }
+
+        [Test]
+        public async Task ProvisioningStatus_RejectsJavaScript()
+        {
+            _plan.SDKInfo.Add(new SDKInfo { Language = "JavaScript", IsProvisioning = true, PackageName = "@azure/provisioning-test" });
+
+            var result = await _tool.UpdatePackageReleaseStatus("@azure/provisioning-test", "JavaScript", "Released",
+                null, releasePlanId: 100, isProvisioning: true);
+
+            Assert.That(result.ResponseError, Does.Contain("supported only for .NET"));
+            AssertNoWrites();
         }
 
         [TestCase(false)]
@@ -155,30 +165,19 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 SdkPullRequestUrl = sdkPr,
                 ReleaseStatus = status
             });
-            _plan.SDKInfo.Add(new SDKInfo
-            {
-                Language = "JavaScript",
-                IsProvisioning = true,
-                PackageName = "@azure/provisioning-test",
-                SdkPullRequestUrl = "another-pr",
-                ReleaseStatus = "Released"
-            });
-
             var result = await UpdateAsync();
             Assert.That(result.ResponseError, Is.Null);
             Assert.That(result.ReleasePlanFinished, Is.EqualTo(expectedComplete));
         }
 
-        [TestCase(".NET", "Pending", false)]
-        [TestCase(".NET", "In progress", false)]
-        [TestCase("JavaScript", "IN PROGRESS", false)]
-        [TestCase("JavaScript", "pending", true)]
-        public async Task LastNormalSdk_DoesNotFinishWhileProvisioningGenerationIsActive(string language, string generationStatus, bool startsDuringRelease)
+        [TestCase("Pending", false)]
+        [TestCase("In progress", false)]
+        public async Task LastNormalSdk_DoesNotFinishWhileProvisioningGenerationIsActive(string generationStatus, bool startsDuringRelease)
         {
             foreach (var sdk in _plan.SDKInfo.Where(sdk => sdk.Language != "Python")) sdk.ReleaseStatus = "Released";
             var provisioning = new SDKInfo
             {
-                Language = language,
+                Language = ".NET",
                 IsProvisioning = true,
                 PackageName = "provisioning-package",
                 GenerationStatus = startsDuringRelease ? "" : generationStatus

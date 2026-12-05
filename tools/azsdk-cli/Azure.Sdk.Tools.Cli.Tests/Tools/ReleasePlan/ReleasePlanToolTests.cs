@@ -247,7 +247,6 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         }
 
         [TestCase(".NET", "net")]
-        [TestCase("JavaScript", "js")]
         public async Task LinkProvisioningSdkPr_ForwardsFlagWithoutSelectingNormalEntry(string language, string repo)
         {
             var service = new Mock<IDevOpsService>();
@@ -275,6 +274,29 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             service.Verify(x => x.AddSdkInfoInReleasePlanAsync(100, language, "", pr, "Completed", true, It.IsAny<CancellationToken>()), Times.Once);
             service.Verify(x => x.AddSdkInfoInReleasePlanAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(),
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task LinkProvisioningSdkPr_RejectsJavaScript()
+        {
+            var service = new Mock<IDevOpsService>();
+            service.Setup(x => x.GetReleasePlanForWorkItemAsync(100, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new ReleasePlanWorkItem
+                {
+                    WorkItemId = 100,
+                    ReleasePlanId = 100,
+                    IsManagementPlane = true,
+                    SDKInfo = [new SDKInfo { Language = "JavaScript", IsProvisioning = true, PackageName = "provisioning-package" }]
+                });
+            var tool = new ReleasePlanTool(service.Object, gitHelper, typeSpecHelper, logger, userHelper, gitHubService,
+                environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
+
+            var response = await tool.LinkSdkPullRequestToReleasePlan("JavaScript",
+                "https://github.com/Azure/azure-sdk-for-js/pull/12345", workItemId: 100, isProvisioning: true);
+
+            Assert.That(response.ResponseError, Does.Contain("supported only for .NET"));
+            service.Verify(x => x.AddSdkInfoInReleasePlanAsync(It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), It.IsAny<string>(), true, It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [TestCase(false)]

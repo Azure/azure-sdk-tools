@@ -67,7 +67,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
 
         private readonly Option<bool> isProvisioningOpt = new("--is-provisioning")
         {
-            Description = "Select the optional .NET or JavaScript provisioning SDK in a management-plane release plan."
+            Description = "Select the optional .NET provisioning SDK in a management-plane release plan."
         };
 
         private readonly Option<int> workItemIdOpt = new("--workitem-id")
@@ -185,9 +185,9 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             }
         }
 
-        [McpServerTool(Name = RunGenerateSdkToolName), Description("Runs the SDK generation pipeline for a TypeSpec project and creates the generated SDK pull request(s). This is the correct tool for requests such as 'run SDK generation for all languages for release <id>', 'generate SDK for a release plan', or any pipeline-based / no-local-clone generation. Requires a release plan ID or work item ID, plus the TypeSpec project path, SDK release type (beta or stable), and language (all validated before the pipeline runs). It generates one SDK per call. For all SDKs, call once per configured language/provisioning entry in the plan. Pass isProvisioning=true for optional management-plane .NET or JavaScript provisioning packages; omit it for normal SDKs. Do NOT use azsdk_release_sdk (that releases an already-generated package) or azsdk_get_sdk_pull_request_link (that only retrieves links) to generate an SDK. Uses the plan's saved spec commit when present; plans without one retain existing branch/PR behavior.")]
+        [McpServerTool(Name = RunGenerateSdkToolName), Description("Runs the SDK generation pipeline for a TypeSpec project and creates the generated SDK pull request(s). This is the correct tool for requests such as 'run SDK generation for all languages for release <id>', 'generate SDK for a release plan', or any pipeline-based / no-local-clone generation. Requires a release plan ID or work item ID, plus the TypeSpec project path, SDK release type (beta or stable), and language (all validated before the pipeline runs). It generates one SDK per call. For all SDKs, call once per configured language/provisioning entry in the plan. Pass isProvisioning=true for the optional management-plane .NET provisioning package; omit it for normal SDKs. Do NOT use azsdk_release_sdk (that releases an already-generated package) or azsdk_get_sdk_pull_request_link (that only retrieves links) to generate an SDK. Uses the plan's saved spec commit when present; plans without one retain existing branch/PR behavior.")]
         public async Task<ReleaseWorkflowResponse> RunGenerateSdkAsync(string typespecProjectRoot, string sdkReleaseType, string language, int pullRequestNumber = 0, int workItemId = 0, string apiVersion = "", CancellationToken ct = default,
-            [Description("Generate the optional provisioning SDK. Supported only for management-plane .NET and JavaScript packages.")] bool isProvisioning = false)
+            [Description("Generate the optional provisioning SDK. Supported only for management-plane .NET packages.")] bool isProvisioning = false)
         {
             try
             {
@@ -462,7 +462,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
         /// <param name="buildId">Build ID for the pipeline run</param>
         /// <param name="workItemId">Work item ID for the release plan</param>
         /// <returns></returns>
-        [McpServerTool(Name = GetSdkPullRequestLinkToolName), Description("Get SDK pull request link from SDK generation pipeline run or from work item. Build ID of pipeline run is required to query pull request link from SDK generation pipeline. This tool can get SDK pull request details if present in a work item. Pass isProvisioning=true for the management-plane .NET or JavaScript provisioning SDK PR; omit it for the normal SDK PR.")]
+        [McpServerTool(Name = GetSdkPullRequestLinkToolName), Description("Get SDK pull request link from SDK generation pipeline run or from work item. Build ID of pipeline run is required to query pull request link from SDK generation pipeline. This tool can get SDK pull request details if present in a work item. Pass isProvisioning=true for the management-plane .NET provisioning SDK PR; omit it for the normal SDK PR.")]
         public async Task<ReleaseWorkflowResponse> GetSDKPullRequestDetails(string language, int workItemId, int buildId = 0, CancellationToken ct = default,
             [Description("Select the provisioning SDK PR instead of the normal SDK PR.")] bool isProvisioning = false)
         {

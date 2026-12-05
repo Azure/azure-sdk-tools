@@ -160,7 +160,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
 
         private readonly Option<bool> isProvisioningOpt = new("--is-provisioning")
         {
-            Description = "Link the optional .NET or JavaScript provisioning SDK PR in a management-plane release plan."
+            Description = "Link the optional .NET provisioning SDK PR in a management-plane release plan."
         };
 
         private readonly Option<int> pullRequestNumberOpt = new("--pr")
@@ -2122,7 +2122,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
 
         [McpServerTool(Name = LinkSdkPullRequestToolName), Description(LinkSdkPullRequestDescription)]
         public async Task<ReleaseWorkflowResponse> LinkSdkPullRequestToReleasePlan(string language, string pullRequestUrl, int workItemId = 0, int releasePlanId = 0, CancellationToken ct = default,
-            [Description("Link the optional provisioning SDK PR. Supported only for management-plane .NET and JavaScript packages.")] bool isProvisioning = false)
+            [Description("Link the optional provisioning SDK PR. Supported only for management-plane .NET packages.")] bool isProvisioning = false)
         {
             try
             {

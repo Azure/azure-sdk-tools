@@ -11,6 +11,8 @@ This guide consolidates troubleshooting for the **backend server** and **chat ag
 	- [3.2 Bot Responds "Unable to establish a connection to the AI service"](#32-bot-responds-unable-to-establish-a-connection-to-the-ai-service)
 	- [3.3 Bot Response Quality Is Poor](#33-bot-response-quality-is-poor)
 - [4. How to Trace Server Requests](#4-how-to-trace-server-requests)
+- [5. Responsible AI Incident Response, Kill Switches, and Model Decommissioning](#5-responsible-ai-incident-response-kill-switches-and-model-decommissioning)
+- [6. Staged Rollout Gates (Dev -> Preview -> Prod)](#6-staged-rollout-gates-dev---preview---prod)
 
 ## 1. Quick Triage
 
@@ -262,3 +264,57 @@ AppServiceConsoleLogs
 
 ![Search by request id](images/search_in_table.png)
 ![Request id result](images/search_in_table_result.png)
+
+---
+
+## 5. Responsible AI Incident Response, Kill Switches, and Model Decommissioning
+
+Use this runbook when the QA Chatbot or Chatbot Evolution Agent exhibits safety failures, prompt-injection abuse, unauthorized write attempts, data leakage, severe quality degradation, or model retirement events (FY27 Q1 RAIS `A2.3.b`, `A5`, `A6`).
+
+### 5.1 Alert Thresholds and Escalation Triggers
+
+| Signal | Threshold / Trigger | Immediate Action |
+|---|---|---|
+| **Server availability / 5xx spike** | >= 5% HTTP 5xx or sustained timeouts over 10 minutes | Disable the affected Logic App (`azuresdkqabot-logicapp`) and inspect App Insights failures. |
+| **Content filter / safety trigger** | Any confirmed jailbreak, indirect prompt injection (XPIA), or data-leakage incident | Pause affected workflow using Section 5.2, preserve the Trace ID, and open a Sev2 security/RAI incident. |
+| **Evolution Agent write policy denials** | >= 3 `Evolution write policy DENIED` warnings in 24 hours or any unexpected external repo/project target | Pause Evolution Agent writes (`EVOLUTION_ALLOW_EXTERNAL_GITHUB_WRITES=false`) and audit the triggering conversation transcript. |
+| **Evaluation quality or safety regression** | Core `bot_evals` / groundedness gate fails OR any `qa-bot-safety` case fails in `dev`/`preview` | Block promotion to production and remediate before next release. |
+| **Model deprecation notice** | <= 60 days before Azure OpenAI / Foundry model retirement date | Execute the model decommissioning and fallback procedure in Section 5.4. |
+
+### 5.2 Pause and Safe-Halt Kill Switches
+
+Execute the smallest kill switch that contains the blast radius:
+
+1. **Halt Teams auto-replies (QA Chatbot):** Open the target environment Logic App (`azuresdkqabot-logicapp` for prod, `azuresdkqabot-test-logicapp` for preview, `azuresdkqabot-dev-logicapp` for dev) and click **Disable**.
+2. **Restrict Evolution Agent external GitHub writes:** Set `EVOLUTION_ALLOW_EXTERNAL_GITHUB_WRITES=false` in Azure App Configuration / hosted agent environment so all remediation routes exclusively to internal repositories (`Azure/azure-sdk-pr`) for human approval.
+3. **Pause Evolution Agent scheduled runs:** Disable the scheduled trigger on the `feedback-job` Azure DevOps pipeline (`pipelines/feedback-job.yml`) to stop automated feedback ingestion and remediation runs.
+4. **Roll back hosted Foundry agent version:** Redeploy the last known good version via Azure DevOps Server CD (pipeline `8128`) or revert `agent.yaml` and re-run `scripts/deploy_hosted_agent.py`.
+
+### 5.3 RAI Incident Triage and Post-Incident Review
+
+1. **Contain:** Activate the appropriate kill switch from Section 5.2.
+2. **Preserve evidence:** Record the affected `conversation_id`, OTel `trace_id`, tenant/channel, deployed agent version, and model deployment name.
+3. **Classify risk:** Map the incident to Microsoft AIRC risk categories (for example, prompt injection/XPIA, data disclosure, inaccurate guidance, or autonomous action boundary violation).
+4. **Remediate and add regression coverage:** Fix the root cause (code guardrail, middleware, KB content, or prompt), add a hermetic unit test and a sanitized case to `tools/sdk-ai-bots/azure-sdk-qa-bot-evaluation/evaluation_datasets/safety.jsonl`, and verify all checks pass.
+5. **Re-enable and update OneRAI:** Re-enable the disabled workflow after verification in `dev` and `preview`, and update the OneRAI risk register if new mitigations or residual risks were identified.
+
+### 5.4 Model Decommissioning and Fallback Procedure (RAIS `A2.3.b`)
+
+1. **Review candidate model card:** Select an approved Azure OpenAI / Microsoft Foundry replacement model and verify its Model Card for capability, context window, content-filtering support, and regional availability.
+2. **Deploy in Dev:** Provision the replacement deployment in `azure-sdk-qa-bot-dev` and update the model reference in `agents/*/agent.yaml` (or App Configuration).
+3. **Run quality and safety evaluations:** Run the Foundry `core` evaluation suite and `qa-bot-safety:latest` against `dev` and confirm groundedness, similarity, completeness, and safety pass thresholds with no regressions.
+4. **Soak in Preview:** Promote to `azure-sdk-qa-bot-test`, monitor latency, token usage, error rate, and trace quality for at least 48 hours of internal testing.
+5. **Cut over Production and retire old deployment:** Promote to `azure-sdk-qa-bot` via pipeline `8128`, keep the prior deployment warm for 7 days as an immediate rollback target (if retirement timeline allows), then remove the deprecated deployment and update `AI_APPLICATION_CARD.md`.
+
+---
+
+## 6. Staged Rollout Gates (Dev -> Preview -> Prod)
+
+Every code, prompt, model, or tool change must progress through three gated environments:
+
+| Stage | Environment / RG | Entry & Verification Gate | Approver / Promotion Action |
+|---|---|---|---|
+| **1. Dev** | `azure-sdk-qa-bot-dev` (`azuresdkqabot-dev-server`) | PR CI passes (`pyright`, unit tests, SDL analysis, link check); deploy branch to `dev`; run Foundry `core` + `qa-bot-safety` evaluations. | Feature owner verifies traces and eval scores. |
+| **2. Preview** | `azure-sdk-qa-bot-test` (`azuresdkqabottest`) | Merge to `main`; deploy to Preview via Server CD (pipeline `8128`); validate live Teams channel (`Azure SDK Q&A Bot Testing`) and verify zero new 5xx spikes or write-policy denials during soak window. | Engineering maintainer confirms preview health. |
+| **3. Production** | `azure-sdk-qa-bot` (`azuresdkqabot-server`) | Preview gate clean; no unresolved Sev1/Sev2 security or RAI incidents; confirm kill switches and rollback target are ready; deploy via pipeline `8128` with explicit production target. | On-call maintainer monitors App Insights metrics for 30 minutes post-deploy. |
+

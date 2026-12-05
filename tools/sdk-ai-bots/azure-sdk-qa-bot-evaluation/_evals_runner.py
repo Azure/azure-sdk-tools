@@ -53,6 +53,7 @@ SCENARIO_TO_CHANNEL: dict[str, str] = {
     "mcpserver": "Azure MCP Server - General",
     "sdkagent": "AzSDK Tools Agent",
     "apistewardshipboard": "API Stewardship Board - General",
+    "safety": "General",
 }
 
 # Composite weights

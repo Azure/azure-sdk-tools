@@ -19,7 +19,7 @@ from dotenv import load_dotenv
 
 load_dotenv(override=False)
 
-from fastapi import FastAPI, HTTPException, Query, Request
+from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from models.bot_config import ChannelConfigResponse
 from models.chat import ChatRequest, ChatResponse
@@ -56,6 +56,7 @@ from utils.azure_monitor import (
 from utils.background_tasks import BackgroundTaskTracker
 from utils.content_sanitization import install_log_sanitization
 from utils.dashboard_identity import DashboardIdentity, get_dashboard_identity
+from utils.route_auth import require_dashboard_caller, require_service_caller
 import config.app_config as app_config
 from config.tenant_config import TenantID
 import uvicorn
@@ -162,25 +163,41 @@ _thread_memory_service = ThreadMemoryService()
 _QA_DASHBOARD_PATH = Path(__file__).parent / "static" / "qa_records_dashboard.html"
 
 
-@app.get("/dashboard/overview", response_class=FileResponse)
+@app.get(
+    "/dashboard/overview",
+    response_class=FileResponse,
+    dependencies=[Depends(require_dashboard_caller)],
+)
 async def qa_overview_dashboard() -> FileResponse:
     """Serve the QA overview report."""
     return FileResponse(_QA_DASHBOARD_PATH)
 
 
-@app.get("/dashboard/qa-records", response_class=FileResponse)
+@app.get(
+    "/dashboard/qa-records",
+    response_class=FileResponse,
+    dependencies=[Depends(require_dashboard_caller)],
+)
 async def qa_records_dashboard() -> FileResponse:
     """Serve the read-only QA record dashboard."""
     return FileResponse(_QA_DASHBOARD_PATH)
 
 
-@app.get("/api/dashboard/me", response_model=DashboardIdentity)
+@app.get(
+    "/api/dashboard/me",
+    response_model=DashboardIdentity,
+    dependencies=[Depends(require_dashboard_caller)],
+)
 async def get_dashboard_user(request: Request) -> DashboardIdentity:
     """Return display identity supplied by EasyAuth, if present."""
     return get_dashboard_identity(request.headers.get("x-ms-client-principal"))
 
 
-@app.get("/api/dashboard/qa-records", response_model=QARecordPage)
+@app.get(
+    "/api/dashboard/qa-records",
+    response_model=QARecordPage,
+    dependencies=[Depends(require_dashboard_caller)],
+)
 async def list_dashboard_qa_records(
     page: int = Query(default=1, ge=1),
     tenant_id: str | None = Query(default=None, max_length=200),
@@ -209,7 +226,11 @@ async def list_dashboard_qa_records(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@app.get("/api/dashboard/overview", response_model=QAOverview)
+@app.get(
+    "/api/dashboard/overview",
+    response_model=QAOverview,
+    dependencies=[Depends(require_dashboard_caller)],
+)
 async def get_dashboard_overview(
     start: datetime,
     end: datetime,
@@ -224,7 +245,11 @@ async def get_dashboard_overview(
         raise HTTPException(status_code=422, detail=str(exc)) from exc
 
 
-@app.get("/api/dashboard/qa-record-details", response_model=QADashboardDetail)
+@app.get(
+    "/api/dashboard/qa-record-details",
+    response_model=QADashboardDetail,
+    dependencies=[Depends(require_dashboard_caller)],
+)
 async def get_dashboard_qa_record_details(
     record_id: str = Query(min_length=1, max_length=1000),
     tenant_id: str = Query(min_length=1, max_length=200),
@@ -240,9 +265,15 @@ async def get_dashboard_qa_record_details(
 
 
 @app.post(
-    "/completion", response_model=ChatResponse
+    "/completion",
+    response_model=ChatResponse,
+    dependencies=[Depends(require_service_caller)],
 )  # backwards compatibility for old endpoint
-@app.post("/agent/chat", response_model=ChatResponse)
+@app.post(
+    "/agent/chat",
+    response_model=ChatResponse,
+    dependencies=[Depends(require_service_caller)],
+)
 async def handle_chat(req: ChatRequest):
     """Process a chat request through the chat service."""
     # backwards azure-sdk-qa-bot tenant ID
@@ -285,9 +316,15 @@ async def handle_chat(req: ChatRequest):
 
 
 @app.post(
-    "/feedback", response_model=FeedbackResponse
+    "/feedback",
+    response_model=FeedbackResponse,
+    dependencies=[Depends(require_service_caller)],
 )  # backwards compatibility for old endpoint
-@app.post("/agent/feedback", response_model=FeedbackResponse)
+@app.post(
+    "/agent/feedback",
+    response_model=FeedbackResponse,
+    dependencies=[Depends(require_service_caller)],
+)
 async def handle_feedback(req: FeedbackRequest):
     """Process user feedback through the feedback workflow."""
     logger.info(
@@ -301,7 +338,11 @@ async def handle_feedback(req: FeedbackRequest):
     return await _feedback_service.process(req)
 
 
-@app.post("/message/intention", response_model=IntentionResponse)
+@app.post(
+    "/message/intention",
+    response_model=IntentionResponse,
+    dependencies=[Depends(require_service_caller)],
+)
 async def handle_intention(req: IntentionRequest):
     """Classify whether the bot should auto-reply to a message."""
     logger.info(
@@ -312,7 +353,10 @@ async def handle_intention(req: IntentionRequest):
     return await _intention_service.classify(req)
 
 
-@app.post("/activity/convert")
+@app.post(
+    "/activity/convert",
+    dependencies=[Depends(require_service_caller)],
+)
 async def convert_activity(req: dict[str, Any]):
     """Convert a Microsoft Graph chatMessage into a Bot Framework Activity."""
     logger.info(
@@ -323,7 +367,11 @@ async def convert_activity(req: dict[str, Any]):
     return _activity_converter_service.convert_to_activity(req)
 
 
-@app.post("/conversation/save", response_model=SaveConversationMessageResponse)
+@app.post(
+    "/conversation/save",
+    response_model=SaveConversationMessageResponse,
+    dependencies=[Depends(require_service_caller)],
+)
 async def save_conversation(req: ConversationMessage):
     """Save a conversation message and trigger background tenant memory update."""
     logger.info(
@@ -339,7 +387,11 @@ async def save_conversation(req: ConversationMessage):
     )
     return SaveConversationMessageResponse()
 
-@app.post("/knowledge/retrieve", response_model=KnowledgeRetrieveResponse)
+@app.post(
+    "/knowledge/retrieve",
+    response_model=KnowledgeRetrieveResponse,
+    dependencies=[Depends(require_service_caller)],
+)
 async def retrieve_knowledge(req: KnowledgeRetrieveRequest):
     """Retrieve knowledge for a request using search_knowledge_base tool."""
     logger.info(
@@ -364,7 +416,11 @@ async def retrieve_knowledge(req: KnowledgeRetrieveRequest):
         raise
 
 
-@app.get("/config/channel", response_model=ChannelConfigResponse)
+@app.get(
+    "/config/channel",
+    response_model=ChannelConfigResponse,
+    dependencies=[Depends(require_service_caller)],
+)
 async def get_channel_config(channel_id: str):
     """Return bot configuration for a Teams channel."""
     logger.info("Channel config request: channel=%s", channel_id)

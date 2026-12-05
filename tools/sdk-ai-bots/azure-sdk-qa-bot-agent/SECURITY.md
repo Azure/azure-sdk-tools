@@ -132,6 +132,15 @@ The attached policy defines the enabled risk checks, the input/output and suppor
 
 In [GitHub App mode](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/github_mcp_tools.py), the signing key stays in Key Vault. A Key Vault signing operation creates the authentication JWT without exporting the key. The app uses short-lived installation tokens to access GitHub and refreshes them as needed.
 
+### C12 — Backend route-level caller authorization
+
+The backend FastAPI server ([server.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/server.py)) enforces application-level caller separation via [utils/route_auth.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/utils/route_auth.py) on top of Azure App Service EasyAuth:
+
+- **Service routes** (`/agent/chat`, `/completion`, `/agent/feedback`, `/feedback`, `/conversation/save`, `/message/intention`, `/activity/convert`, `/knowledge/retrieve`, `/config/channel`) require a non-interactive app-only Entra ID principal (`x-ms-client-principal`) matching `ALLOWED_SERVICE_CALLER_APP_IDS`, `ALLOWED_SERVICE_CALLER_OBJECT_IDS`, or `ALLOWED_SERVICE_CALLER_ROLES`. Interactive browser user tokens receive `403 Forbidden`.
+- **Dashboard routes** (`/dashboard/*`, `/api/dashboard/*`) stay read-only for authenticated Microsoft users (and optionally enforce `ALLOWED_DASHBOARD_ROLES` / `ALLOWED_DASHBOARD_GROUPS`) without granting access to backend write or compute routes.
+- **Health probe** (`/ping`) stays lightweight for App Service and deployment probes.
+- On Azure App Service (`WEBSITE_SITE_NAME` set), route authorization fails closed (`403 Forbidden`) if no service caller allowlist is configured.
+
 ## 6. References
 
 - [Azure AI Content Safety overview](https://learn.microsoft.com/azure/ai-services/content-safety/overview)

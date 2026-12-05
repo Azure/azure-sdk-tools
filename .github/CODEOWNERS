@@ -38,7 +38,6 @@
 /tools/fxlister/                        @KrzysztofCwalina
 /tools/github/                          @JonathanGiles @lmazuel
 /tools/github-event-processor/          @JonathanGiles
-/tools/github-team-user-store/          @danieljurek
 /tools/issue-labeler/                   @JonathanGiles
 /tools/keyvault-mock-attestation/       @maorleger
 /tools/perf-automation/                 @chidozieononiwu @raych1 

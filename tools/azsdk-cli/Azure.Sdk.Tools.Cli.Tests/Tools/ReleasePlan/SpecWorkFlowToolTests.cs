@@ -68,6 +68,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         }
 
         [TestCase(".NET")]
+        [TestCase("JavaScript")]
         public async Task ProvisioningGeneration_DoesNotUseNormalReleaseOrConflictState(string language)
         {
             var plan = new ReleasePlanWorkItem
@@ -105,7 +106,6 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
 
         [TestCase(".NET", false)]
         [TestCase("Python", true)]
-        [TestCase("JavaScript", true)]
         public async Task ProvisioningGeneration_RejectsDataPlaneAndUnsupportedLanguage(string language, bool managementPlane)
         {
             var service = SetupSdkGenerationTool(new ReleasePlanWorkItem
@@ -151,7 +151,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         [TestCase("Java", false, 7421, true)]
         [TestCase("Go", false, 7426, true)]
         [TestCase(".NET", true, 8473, true)]
-        [TestCase("JavaScript", true, 8472, false)]
+        [TestCase("JavaScript", true, 8472, true)]
         [TestCase(".NET", false, 8473, false)]
         [TestCase("JavaScript", false, 8472, false)]
         [TestCase(".NET", true, 7412, false)]

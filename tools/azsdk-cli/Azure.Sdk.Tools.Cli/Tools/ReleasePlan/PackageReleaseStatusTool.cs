@@ -52,7 +52,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
 
         private readonly Option<bool> isProvisioningOpt = new("--is-provisioning")
         {
-            Description = "Update the optional .NET provisioning SDK in a management-plane release plan."
+            Description = "Update the optional .NET or JavaScript provisioning SDK in a management-plane release plan."
         };
 
         private readonly Option<string?> sdkReleaseTypeOpt = new("--sdk-release-type")

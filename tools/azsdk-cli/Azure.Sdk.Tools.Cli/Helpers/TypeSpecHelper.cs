@@ -250,11 +250,8 @@ namespace Azure.Sdk.Tools.Cli.Helpers
                             var apiVersion = string.Empty;
                             var sdkType = string.Empty;
                             var emitterName = langDict.TryGetValue("emitterName", out var emitter) ? emitter?.ToString() : null;
-                            if (emitterName == "@azure-tools/typespec-ts-provisioning")
-                            {
-                                continue;
-                            }
-                            var isProvisioning = emitterName == "@azure-typespec/http-client-csharp-provisioning";
+                            var isProvisioning = emitterName is "@azure-typespec/http-client-csharp-provisioning"
+                                or "@azure-tools/typespec-ts-provisioning";
                             if (langDict.TryGetValue("packageName", out var pkgName))
                             {
                                 packageName = pkgName?.ToString() ?? string.Empty;

@@ -115,9 +115,9 @@ For automatic releases, the existing resolver already passes the selected SDK PR
 
 ## Provisioning SDKs in management-plane release plans
 
-Management-plane release plans can track an optional .NET provisioning package alongside the normal .NET and JavaScript packages. Metadata parsing identifies .NET provisioning packages by `@azure-typespec/http-client-csharp-provisioning`; API-version discovery uses normal SDK metadata and does not require provisioning emitters. SDK entries expose `IsProvisioning`, while their `Language` remains `.NET`.
+Release plans can track an optional provisioning package alongside the normal .NET and JavaScript packages. Metadata parsing identifies provisioning packages by `@azure-typespec/http-client-csharp-provisioning` and `@azure-tools/typespec-ts-provisioning`; API-version discovery uses normal SDK metadata and does not require provisioning emitters. SDK entries expose `IsProvisioning`, while their `Language` remains `.NET` or `JavaScript`.
 
-Use `--is-provisioning` with `spec-workflow generate-sdk`, `spec-workflow get-sdk-pr`, `release-plan link-sdk-pr`, and `release-plan update-release-status` to select the provisioning package. The generation and PR MCP tools accept the corresponding optional `isProvisioning` argument. Omitting it selects the normal SDK. Provisioning is supported only for .NET management-plane release plans and uses dedicated pipeline definition 8473.
+Use `--is-provisioning` with `spec-workflow generate-sdk`, `spec-workflow get-sdk-pr`, `release-plan link-sdk-pr`, and `release-plan update-release-status` to select the provisioning package. The generation and PR MCP tools accept the corresponding optional `isProvisioning` argument. Omitting it selects the normal SDK. Provisioning is supported only for .NET and JavaScript management-plane release plans; generation uses dedicated pipeline definitions 8473 and 8472 respectively.
 
 Build-based PR retrieval verifies that the pipeline definition matches the selected language and SDK kind. SDK generation and PR linking reject Finished plans; reading existing PR links remains supported.
 

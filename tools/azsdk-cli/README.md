@@ -513,6 +513,12 @@ dotnet test
 This tool can be run in test mode when the `AZSDKTOOLS_AGENT_TESTING` environment variable is set to `true`.
 When testing is enabled, release plans will be automatically generated in the test environment.
 
+### Creating release plans
+
+`azsdk release-plan create` reuses an unfinished plan for the same TypeSpec project, API version, and release type, or for the same spec PR and release type. Finished plans do not block a new plan. When the API version is unavailable, the project-path check uses the release type instead. Duplicate checks respect `--test-release` and agent test mode.
+
+Retrieve finished plans by release-plan ID or work-item ID. KPI attestation lookup by TypeSpec path checks the resolved product and release type's plan history, including finished plans. If either field is missing, it evaluates only the latest plan.
+
 ### Manual release-plan abandonment
 
 Use `azsdk release-plan abandon --release-plan-id <Release Plan ID>` or supply `releasePlanId` to `azsdk_abandon_release_plan`. Supply the user-facing Release Plan ID, not the Azure DevOps work item ID. Manual abandonment no longer accepts `--work-item-id` or `workItemId`; other commands retain their existing ID contracts.

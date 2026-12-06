@@ -1282,7 +1282,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             }
         }
 
-        [McpServerTool(Name = CreateReleasePlanToolName), Description("Create Release Plan for a TypeSpec project and API release type. API release types support Private Preview, Public Preview, and GA. Service ID and product ID are optional and will be resolved from existing release plans when available. Optionally saves a supplied spec commit SHA.")]
+        [McpServerTool(Name = CreateReleasePlanToolName), Description("Create a release plan for a TypeSpec project and API release type. Reuses unfinished matching plans; finished plans do not block creation. API release types support Private Preview, Public Preview, and GA. Service ID and product ID are optional and will be resolved from existing release plans when available. Optionally saves a supplied spec commit SHA.")]
         public async Task<ReleasePlanResponse> CreateReleasePlan(IProgress<ProgressNotificationValue>? progress, string typeSpecProjectPath, [Description(TargetReleaseMonthDescription)] string targetReleaseMonthYear, string apiReleaseType, string specPullRequestUrl = "", string serviceTreeId = "", string productTreeId = "", bool isTestReleasePlan = false, CancellationToken ct = default, string specCommitSha = "")
         {
             try
@@ -1365,7 +1365,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 if (!string.IsNullOrEmpty(apiVersion))
                 {
                     logger.LogInformation("Checking for existing release plan with TypeSpec project '{SpecProject}' and API version '{ApiVersion}'.", specProject, apiVersion);
-                    var existingReleasePlanWithSameVersion = await devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(specProject, apiVersion, parsedApiReleaseType, ct);
+                    var existingReleasePlanWithSameVersion = await devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(specProject, apiVersion, parsedApiReleaseType, ct, includeFinishedPlans: false, isTestReleasePlan: isTestReleasePlan);
                     if (existingReleasePlanWithSameVersion != null)
                     {
                         logger.LogInformation("Found existing release plan {ReleasePlanId} (work item {WorkItemId}) with the same TypeSpec project path and API version. Returning existing plan instead of creating a new one.",
@@ -1421,7 +1421,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 {
                     // This fallback is required for TypeSpec projects such as Compute that support multiple API versions. The metadata emitter does not provide an API version for these projects.
                     logger.LogInformation("API version is not available for the project. Checking for an existing in-progress release plan for TypeSpec project: {specProject} with API release type: {apiReleaseType}", specProject, parsedApiReleaseType.ToDisplayLabel());
-                    var existingReleasePlan = await devOpsService.GetReleasePlanByTypeSpecProjectPathAsync(specProject, apiReleaseType: parsedApiReleaseType, ct: ct);
+                    var existingReleasePlan = await devOpsService.GetReleasePlanByTypeSpecProjectPathAsync(specProject, apiReleaseType: parsedApiReleaseType, ct: ct, isTestReleasePlan: isTestReleasePlan);
                     if (existingReleasePlan != null)
                     {
                         return await AddCreateReleasePlanScheduleRiskGuidanceAsync(
@@ -1441,7 +1441,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 if (!string.IsNullOrEmpty(specPullRequestUrl))
                 {
                     logger.LogInformation("Checking for existing release plan for pull request URL: {specPullRequestUrl}", specPullRequestUrl);
-                    var existingReleasePlan = await devOpsService.GetReleasePlanAsync(specPullRequestUrl, parsedApiReleaseType, ct);
+                    var existingReleasePlan = await devOpsService.GetReleasePlanAsync(specPullRequestUrl, parsedApiReleaseType, ct, includeFinishedPlans: false, isTestReleasePlan: isTestReleasePlan);
                     if (existingReleasePlan != null && existingReleasePlan.WorkItemId > 0)
                     {
                         return await AddCreateReleasePlanScheduleRiskGuidanceAsync(
@@ -3032,7 +3032,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
 
                     logger.LogInformation("Resolving product ID and release plan type from TypeSpec project path: {typeSpecProjectPath}", typeSpecProjectPath);
 
-                    var releasePlan = await devOpsService.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, includeFinishedPlans: true, ct: ct);
+                    var releasePlan = await devOpsService.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, includeFinishedPlans: true, ct: ct, isTestReleasePlan: isTestReleasePlan);
                     if (releasePlan == null)
                     {
                         return new ReleasePlanListResponse
@@ -3041,10 +3041,13 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                         };
                     }
 
-                    // Fill these in for logging later on
                     productId = releasePlan.ProductTreeId;
                     apiReleaseType = ApiReleaseTypeExtensions.FromAdoFieldValue(releasePlan.ReleasePlanType);
-                    releasePlans.Add(releasePlan);
+                    // Without product and type, history can't be queried; fall back to the latest plan.
+                    if (string.IsNullOrWhiteSpace(productId) || apiReleaseType == ApiReleaseType.Unknown)
+                    {
+                        releasePlans = [releasePlan];
+                    }
                 }
                 else
                 {
@@ -3055,19 +3058,21 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                             ResponseError = $"Invalid release plan type value '{releasePlanType}'. Supported values are: Private Preview, Public Preview, GA."
                         };
                     }
+                }
 
-                    logger.LogInformation("Getting KPI attestation status for product {productId} with release plan type {releasePlanType}", productId, releasePlanType);
-
+                if (releasePlans.Count == 0)
+                {
+                    logger.LogInformation("Getting KPI attestation status for product {productId} with release plan type {releasePlanType}", productId, apiReleaseType);
                     releasePlans = await devOpsService.GetReleasePlansByProductAndLifecycleAsync(productId, apiReleaseType.ToAdoFieldValue(), isTestReleasePlan, ct);
+                }
 
-                    if (releasePlans.Count == 0)
+                if (releasePlans.Count == 0)
+                {
+                    return new ReleasePlanListResponse
                     {
-                        return new ReleasePlanListResponse
-                        {
-                            Message = $"No release plans found for product '{productId}' with release plan type '{releasePlanType}'. " +
-                                      "A release plan must be created and completed before KPI attestation can be fulfilled."
-                        };
-                    }
+                        Message = $"No release plans found for product '{productId}' with release plan type '{apiReleaseType.ToDisplayLabel()}'. " +
+                                  "A release plan must be created and completed before KPI attestation can be fulfilled."
+                    };
                 }
 
                 var finishedPlans = releasePlans.Where(rp => rp.Status.Equals("Finished", StringComparison.OrdinalIgnoreCase)).ToList();

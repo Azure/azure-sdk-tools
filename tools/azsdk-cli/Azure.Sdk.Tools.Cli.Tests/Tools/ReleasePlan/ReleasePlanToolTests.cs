@@ -396,7 +396,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(response.ReleasePlanDetails.WorkItemId, Is.EqualTo(42));
             service.Verify(s => s.GetReleasePlanForWorkItemAsync(42, It.IsAny<CancellationToken>()), Times.Exactly(2));
             service.Verify(s => s.ResolveReleasePlanByIdAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
-            service.Verify(s => s.GetReleasePlanByTypeSpecProjectPathAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>()), Times.Never);
+            service.Verify(s => s.GetReleasePlanByTypeSpecProjectPathAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>(), It.IsAny<bool?>()), Times.Never);
         }
 
         [Test]
@@ -1015,6 +1015,164 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         }
 
         [Test]
+        public async Task Test_Create_releasePlan_creates_new_plan_after_finished_plan_for_same_version_and_pr()
+        {
+            const string projectPath = "specification/testcontoso/Contoso.Management";
+            const string apiVersion = "2026-05-02-preview";
+            const string specPrUrl = "https://github.com/Azure/azure-rest-api-specs/pull/35446";
+            var finishedPlan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 999,
+                ReleasePlanId = 50001,
+                APISpecProjectPath = projectPath,
+                SpecAPIVersion = apiVersion,
+                ApiReleaseType = ApiReleaseType.GA,
+                Status = "Finished",
+                AttestationStatus = "Completed",
+                ActiveSpecPullRequest = specPrUrl,
+                SDKInfo = [new SDKInfo { Language = "Python", ReleaseStatus = "Released" }]
+            };
+            var mockDevOps = (MockDevOpsService)devOpsService;
+            mockDevOps.ConfiguredReleasePlanForTypeSpecPathAndApiVersion = finishedPlan;
+            mockDevOps.ConfiguredReleasePlanForTypeSpecPathAndApiVersionKey = projectPath;
+            mockDevOps.ConfiguredApiVersionForTypeSpecPathAndApiVersion = apiVersion;
+            mockDevOps.ConfiguredReleasePlanForSpecPrUrl = finishedPlan;
+
+            var response = await releasePlanTool.CreateReleasePlan(
+                null,
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management",
+                "July 2025",
+                "GA",
+                specPullRequestUrl: specPrUrl,
+                isTestReleasePlan: true);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(response.Message, Is.EqualTo("Created release plan."));
+            Assert.That(response.ReleasePlanDetails?.WorkItemId, Is.EqualTo(1));
+            Assert.That(response.ReleasePlanDetails?.SpecAPIVersion, Is.EqualTo(apiVersion));
+            Assert.That(response.ReleasePlanDetails!.SDKInfo.All(sdk => sdk.ReleaseStatus != "Released"), Is.True);
+        }
+
+        [Test]
+        public async Task Test_Create_releasePlan_reuses_unfinished_version_match_without_creating()
+        {
+            const string projectPath = "specification/testcontoso/Contoso.Management";
+            const string apiVersion = "2026-05-02-preview";
+            var existing = new ReleasePlanWorkItem
+            {
+                WorkItemId = 999,
+                ReleasePlanId = 50001,
+                APISpecProjectPath = projectPath,
+                SpecAPIVersion = apiVersion,
+                ApiReleaseType = ApiReleaseType.GA,
+                Status = "In Progress"
+            };
+            var mockDevOps = new Mock<IDevOpsService>();
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(
+                    projectPath, apiVersion, ApiReleaseType.GA, It.IsAny<CancellationToken>(), false, true))
+                .ReturnsAsync(existing);
+            mockDevOps.Setup(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(
+                    projectPath, ApiReleaseType.Unknown, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([existing]);
+            var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
+
+            var response = await tool.CreateReleasePlan(
+                null,
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management",
+                "July 2025",
+                "GA",
+                isTestReleasePlan: true);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(response.ReleasePlanDetails?.WorkItemId, Is.EqualTo(999));
+            Assert.That(response.Message, Does.Contain("No new release plan was created"));
+            mockDevOps.Verify(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(
+                projectPath, apiVersion, ApiReleaseType.GA, It.IsAny<CancellationToken>(), false, true), Times.Once);
+            mockDevOps.Verify(x => x.CreateReleasePlanWorkItemAsync(
+                It.IsAny<ReleasePlanWorkItem>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task Test_Create_releasePlan_without_api_version_reuses_unfinished_project_plan()
+        {
+            const string projectPath = "specification/testcontoso/Contoso.Management";
+            var metadata = CreateDummyTypeSpecProject();
+            metadata.Packages.ForEach(package => package.ApiVersion = "");
+            Mock.Get(typeSpecHelper).Setup(x => x.ParseTypeSpecProjectAsync(
+                    It.IsAny<string>(), It.IsAny<INpxHelper>(), It.IsAny<ILogger>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(metadata);
+            var existing = new ReleasePlanWorkItem
+            {
+                WorkItemId = 999,
+                APISpecProjectPath = projectPath,
+                ApiReleaseType = ApiReleaseType.GA,
+                Status = "In Progress"
+            };
+            var mockDevOps = new Mock<IDevOpsService>();
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(
+                    projectPath, false, ApiReleaseType.GA, It.IsAny<CancellationToken>(), true))
+                .ReturnsAsync(existing);
+            mockDevOps.Setup(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(
+                    projectPath, ApiReleaseType.Unknown, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([existing]);
+            var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
+
+            var response = await tool.CreateReleasePlan(
+                null,
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management",
+                "July 2025",
+                "GA",
+                isTestReleasePlan: true);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(response.ReleasePlanDetails?.WorkItemId, Is.EqualTo(999));
+            mockDevOps.Verify(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ApiReleaseType>(),
+                It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool?>()), Times.Never);
+            mockDevOps.Verify(x => x.CreateReleasePlanWorkItemAsync(
+                It.IsAny<ReleasePlanWorkItem>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task Test_Create_releasePlan_reuses_unfinished_spec_pr_plan_in_requested_test_mode()
+        {
+            const string projectPath = "specification/testcontoso/Contoso.Management";
+            const string specPrUrl = "https://github.com/Azure/azure-rest-api-specs/pull/35446";
+            var existing = new ReleasePlanWorkItem
+            {
+                WorkItemId = 999,
+                APISpecProjectPath = projectPath,
+                ApiReleaseType = ApiReleaseType.GA,
+                Status = "In Progress"
+            };
+            var mockDevOps = new Mock<IDevOpsService>();
+            mockDevOps.Setup(x => x.GetReleasePlanAsync(
+                    specPrUrl, ApiReleaseType.GA, It.IsAny<CancellationToken>(), false, true))
+                .ReturnsAsync(existing);
+            mockDevOps.Setup(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(
+                    projectPath, ApiReleaseType.Unknown, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([existing]);
+            var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), _timeProvider);
+
+            var response = await tool.CreateReleasePlan(
+                null, "TypeSpecTestData/specification/testcontoso/Contoso.Management",
+                "July 2025", "GA", specPullRequestUrl: specPrUrl, isTestReleasePlan: true);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(response.ReleasePlanDetails?.WorkItemId, Is.EqualTo(999));
+            mockDevOps.Verify(x => x.GetReleasePlanAsync(
+                specPrUrl, ApiReleaseType.GA, It.IsAny<CancellationToken>(), false, true), Times.Once);
+            mockDevOps.Verify(x => x.CreateReleasePlanWorkItemAsync(
+                It.IsAny<ReleasePlanWorkItem>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
         public async Task Test_Create_releasePlan_creates_new_plan_when_project_plan_has_different_api_version()
         {
             var testCodeFilePath = "TypeSpecTestData/specification/testcontoso/Contoso.Management";
@@ -1206,9 +1364,9 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var mockDevOps = new Mock<IDevOpsService>(MockBehavior.Strict);
             mockDevOps.Setup(x => x.GetReleasePlanForWorkItemAsync(777, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.GetReleasePlanAsync(77, It.IsAny<CancellationToken>(), false)).ReturnsAsync(releasePlan);
-            mockDevOps.Setup(x => x.GetReleasePlanAsync(specPullRequestUrl, ApiReleaseType.Unknown, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
-            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), ApiReleaseType.Unknown, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
-            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath, apiVersion, ApiReleaseType.PublicPreview, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
+            mockDevOps.Setup(x => x.GetReleasePlanAsync(specPullRequestUrl, ApiReleaseType.Unknown, It.IsAny<CancellationToken>(), true, null)).ReturnsAsync(releasePlan);
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), ApiReleaseType.Unknown, It.IsAny<CancellationToken>(), null)).ReturnsAsync(releasePlan);
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath, apiVersion, ApiReleaseType.PublicPreview, It.IsAny<CancellationToken>(), true, null)).ReturnsAsync(releasePlan);
             var mockGitHub = new Mock<IGitHubService>(MockBehavior.Strict);
             var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper, mockGitHub.Object, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
 
@@ -1284,7 +1442,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 ReleasePlanId = 77,
                 IsDataPlane = true
             };
-            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync("specification/testcontoso/Contoso.Management", It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>()))
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync("specification/testcontoso/Contoso.Management", It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>(), null))
                 .ReturnsAsync(expectedReleasePlan);
 
             var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper, gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
@@ -1308,7 +1466,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 ReleasePlanId = 78,
                 SpecAPIVersion = apiVersion
             };
-            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath, apiVersion, ApiReleaseType.GA, It.IsAny<CancellationToken>()))
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath, apiVersion, ApiReleaseType.GA, It.IsAny<CancellationToken>(), true, null))
                 .ReturnsAsync(expectedReleasePlan);
 
             var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper, gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
@@ -1317,8 +1475,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
 
             Assert.That(response.ResponseError, Is.Null);
             Assert.That(response.ReleasePlanDetails?.WorkItemId, Is.EqualTo(778));
-            mockDevOps.Verify(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath, apiVersion, ApiReleaseType.GA, It.IsAny<CancellationToken>()), Times.Once);
-            mockDevOps.Verify(x => x.GetReleasePlanByTypeSpecProjectPathAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>()), Times.Never);
+            mockDevOps.Verify(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath, apiVersion, ApiReleaseType.GA, It.IsAny<CancellationToken>(), true, null), Times.Once);
+            mockDevOps.Verify(x => x.GetReleasePlanByTypeSpecProjectPathAsync(It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>(), It.IsAny<bool?>()), Times.Never);
         }
 
         [Test]
@@ -1337,8 +1495,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             string? capturedTypeSpecProjectPath = null;
             string? capturedApiVersion = null;
             ApiReleaseType capturedApiReleaseType = ApiReleaseType.Unknown;
-            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>()))
-                .Callback((string path, string version, ApiReleaseType releaseType, CancellationToken _) =>
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>(), true, null))
+                .Callback((string path, string version, ApiReleaseType releaseType, CancellationToken _, bool _, bool? _) =>
                 {
                     capturedTypeSpecProjectPath = path;
                     capturedApiVersion = version;
@@ -1355,8 +1513,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(capturedTypeSpecProjectPath, Is.EqualTo(typeSpecProjectPath));
             Assert.That(capturedApiVersion, Is.EqualTo(apiVersion));
             Assert.That(capturedApiReleaseType, Is.EqualTo(ApiReleaseType.PublicPreview));
-            mockDevOps.Verify(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath, apiVersion, ApiReleaseType.PublicPreview, It.IsAny<CancellationToken>()), Times.Once);
-            mockDevOps.Verify(x => x.GetReleasePlanAsync(It.IsAny<string>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>()), Times.Never);
+            mockDevOps.Verify(x => x.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath, apiVersion, ApiReleaseType.PublicPreview, It.IsAny<CancellationToken>(), true, null), Times.Once);
+            mockDevOps.Verify(x => x.GetReleasePlanAsync(It.IsAny<string>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>(), It.IsAny<bool>(), It.IsAny<bool?>()), Times.Never);
         }
 
         [Test]
@@ -1425,7 +1583,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 APISpecProjectPath = typeSpecProjectPath,
                 SDKReleaseMonth = "September 2026"
             };
-            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>()))
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>(), null))
                 .ReturnsAsync(expectedReleasePlan);
             mockDevOps.Setup(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(typeSpecProjectPath, ApiReleaseType.Unknown, It.IsAny<CancellationToken>()))
                 .ReturnsAsync([pastDuePlan, dueSoonPlan, expectedReleasePlan]);
@@ -1458,7 +1616,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             };
             mockDevOps.Setup(x => x.GetReleasePlanForWorkItemAsync(releasePlan.WorkItemId, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.GetReleasePlanAsync(releasePlan.ReleasePlanId, It.IsAny<CancellationToken>(), false)).ReturnsAsync(releasePlan);
-            mockDevOps.Setup(x => x.GetReleasePlanAsync(specPullRequestUrl, ApiReleaseType.Unknown, It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
+            mockDevOps.Setup(x => x.GetReleasePlanAsync(specPullRequestUrl, ApiReleaseType.Unknown, It.IsAny<CancellationToken>(), true, null)).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(typeSpecProjectPath, ApiReleaseType.Unknown, It.IsAny<CancellationToken>())).ReturnsAsync([releasePlan]);
             var timeProvider = new FixedTimeProvider(new DateTimeOffset(2026, 9, 24, 0, 0, 0, TimeSpan.Zero));
             var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper, gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), timeProvider);
@@ -1494,7 +1652,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 APISpecProjectPath = typeSpecProjectPath,
                 SDKReleaseMonth = "September 2026"
             };
-            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>())).ReturnsAsync(requestedPlan);
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>(), null)).ReturnsAsync(requestedPlan);
             mockDevOps.Setup(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(typeSpecProjectPath, ApiReleaseType.Unknown, It.IsAny<CancellationToken>())).ReturnsAsync([requestedPlan, septemberPlan]);
             var timeProvider = new FixedTimeProvider(new DateTimeOffset(2026, 9, dayOfMonth, 0, 0, 0, TimeSpan.Zero));
             var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper, gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), timeProvider);
@@ -1510,7 +1668,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             const string typeSpecProjectPath = "specification/testcontoso/Contoso.Management";
             var mockDevOps = new Mock<IDevOpsService>();
             var releasePlan = new ReleasePlanWorkItem { WorkItemId = 777, APISpecProjectPath = typeSpecProjectPath };
-            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>(), null)).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(typeSpecProjectPath, ApiReleaseType.Unknown, It.IsAny<CancellationToken>())).ThrowsAsync(new InvalidOperationException("query failed"));
             var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper, gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
 
@@ -1526,7 +1684,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             const string typeSpecProjectPath = "specification/testcontoso/Contoso.Management";
             var mockDevOps = new Mock<IDevOpsService>();
             var releasePlan = new ReleasePlanWorkItem { WorkItemId = 777, APISpecProjectPath = typeSpecProjectPath };
-            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>())).ReturnsAsync(releasePlan);
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>(), null)).ReturnsAsync(releasePlan);
             mockDevOps.Setup(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(typeSpecProjectPath, ApiReleaseType.Unknown, It.IsAny<CancellationToken>())).ThrowsAsync(new OperationCanceledException());
             var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper, gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
 
@@ -1543,7 +1701,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 ReleasePlanId = 77,
                 IsDataPlane = true
             };
-            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync("specification/testcontoso/Contoso.Management", It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>()))
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync("specification/testcontoso/Contoso.Management", It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>(), null))
                 .ReturnsAsync(expectedReleasePlan);
 
             var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper, gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
@@ -5386,7 +5544,77 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(result.Message, Does.Contain("12345678-1234-5678-9012-123456789012"));
             Assert.That(result.Message, Does.Contain("GA"));
         }
-      
+
+        [Test]
+        public async Task Test_GetKPIAttestationStatus_WithTypeSpecPathFindsFinishedPlanAfterReplacement()
+        {
+            const string projectPath = "specification/testcontoso/Contoso.Management";
+            const string productId = "12345678-1234-5678-9012-123456789012";
+            var replacement = new ReleasePlanWorkItem
+            {
+                WorkItemId = 200,
+                ProductTreeId = productId,
+                ApiReleaseType = ApiReleaseType.GA,
+                Status = "In Progress"
+            };
+            var finishedPlan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 100,
+                ProductTreeId = productId,
+                ApiReleaseType = ApiReleaseType.GA,
+                Status = "Finished",
+                AttestationStatus = "Completed"
+            };
+            var mockDevOps = new Mock<IDevOpsService>();
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(
+                    projectPath, true, ApiReleaseType.Unknown, It.IsAny<CancellationToken>(), false))
+                .ReturnsAsync(replacement);
+            mockDevOps.Setup(x => x.GetReleasePlansByProductAndLifecycleAsync(
+                    productId, "GA", false, It.IsAny<CancellationToken>()))
+                .ReturnsAsync([replacement, finishedPlan]);
+            var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
+
+            var response = await tool.GetKPIAttestationStatus(typeSpecProjectPath: projectPath);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(response.Message, Does.Contain("attestation is completed"));
+            Assert.That(response.ReleasePlanDetailsList!.Select(plan => plan.WorkItemId), Does.Contain(100));
+            mockDevOps.Verify(x => x.GetReleasePlansByProductAndLifecycleAsync(
+                productId, "GA", false, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [TestCase("", "GA")]
+        [TestCase("12345678-1234-5678-9012-123456789012", "")]
+        public async Task Test_GetKPIAttestationStatus_WithTypeSpecPathFallsBackToLatestPlanWithoutProductOrType(string productId, string releasePlanType)
+        {
+            const string projectPath = "specification/testcontoso/Contoso.Management";
+            var finishedPlan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 100,
+                ProductTreeId = productId,
+                ReleasePlanType = releasePlanType,
+                Status = "Finished",
+                AttestationStatus = "Completed"
+            };
+            var mockDevOps = new Mock<IDevOpsService>();
+            mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(
+                    projectPath, true, ApiReleaseType.Unknown, It.IsAny<CancellationToken>(), false))
+                .ReturnsAsync(finishedPlan);
+            var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper,
+                gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(),
+                Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>());
+
+            var response = await tool.GetKPIAttestationStatus(typeSpecProjectPath: projectPath);
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(response.Message, Does.Contain("attestation is completed"));
+            Assert.That(response.ReleasePlanDetailsList, Is.EqualTo(new[] { finishedPlan }));
+            mockDevOps.Verify(x => x.GetReleasePlansByProductAndLifecycleAsync(
+                It.IsAny<string>(), It.IsAny<string>(), It.IsAny<bool>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
         private ReleasePlanTool CreateReleasePlanToolWithMockedTypeSpec(string typeSpecPath, TypeSpecProject typeSpecProject)
         {
             var mockTypeSpecHelper = new Mock<ITypeSpecHelper>();

@@ -52,9 +52,11 @@ Build a line chart of weekly evaluation accuracy across all scheduled evaluation
 
 ## Step 5: Build HTML Report
 Build the email report in self-contained HTML `weekly_evaluation_report.html` and a separate,
-self-contained case-details attachment in `weekly_evaluation_case_details.html`.
-Keep Question, Expected answer, and Actual answer text out of the email body;
-include the full text only in the case-details file. Embed the chart only when
+self-contained case-details attachment in `weekly_evaluation_failed_case_details.html`.
+Keep the failed/unknown case table, assessments, Question, Expected answer, and
+Actual answer text out of the email body; include them only in the case-details
+file. The report's "Failed Cases" section directs readers to that attachment.
+Embed the chart only when
 the chosen mail action can accept its full literal HTML body; otherwise use the
 chart fallback below. Match this structure from previous reports:
 
@@ -66,9 +68,9 @@ chart fallback below. Match this structure from previous reports:
   pretty-printing, duplicate hidden content, or unnecessary wrappers. Use inline
   CSS on parent tables/rows where inherited properties suffice, rather than
   repeating long style attributes on every cell. Preserve the required layout.
-- Retain every scenario row, failed/unknown case row, evaluator result,
-  assessment, confidence statement, and PR link. Do not truncate or summarize
-  these to reduce size. Case-detail text belongs only in the attachment.
+- Retain every scenario summary row in the email. Preserve every failed/unknown
+  case row, evaluator result, full assessment, confidence statement, PR link,
+  and case-detail text in the attachment; do not truncate them to reduce size.
 - If an embedded base64 chart would make the full literal body impractical to
   construct or exceed a documented action limit, omit the image before
   finalization, keep the trend table, and add "Chart image not included this week."
@@ -79,8 +81,9 @@ chart fallback below. Match this structure from previous reports:
   Do not finalize a large file first and make successful sending depend on
   copying its entire source back through a truncated file preview.
 - When resuming with an existing oversized report, rerun this preparation and
-  finalization from the report data before sending. Preserve all textual report
-  content; only compact markup and apply the optional-chart fallback. The
+  finalization from the report data before sending. Preserve all report content
+  across the email and attachment, moving the failed/unknown case table into
+  the attachment. Compact markup and apply the optional-chart fallback. The
   no-rewriting rule applies after this new finalization, not to this preparation.
 - If the complete body still cannot be supplied, use a programmatic file-reading
   sender only when one is available and authorized. Otherwise report the exact
@@ -118,54 +121,54 @@ Build an overall table of pass/fail counts and pass rate per scenario.
 - Alignment: text columns left-aligned, number columns right-aligned
 - Pass rate format: one decimal with % (e.g. 92.5%), = Passed / (Passed + Failed + Unknown)
 
-### Failed Cases tables (one table per scenario)
-Build tables for failed cases from step 3. 
-Group failed cases by scenarios. one scenario one table with scenario as title
-**Columns**: case, Failed or missing evaluators, root cause, pull request
+### Failed Cases section (email report only)
+- Add the heading `<h3>Failed Cases</h3>`.
+- State: "See the attached weekly_evaluation_failed_case_details.html for all failed
+  and unknown cases, evaluator results, root-cause assessments, and full case
+  details. Open the HTML attachment in a browser and use its table of contents
+  to navigate to a case."
+- Do not include individual case rows, assessments, or disclosure controls in
+  the email report. Keep the scenario summary and overall counts in the email.
+- If there are no failed or unknown cases, state that explicitly in this section.
 
-Heading per scenario: `<h3>{scenario} ({N} failed, {M} unknown)</h3>`
-Skip a scenario if it has 0 failed and 0 unknown cases.
-
-Columns (header row, blue background #0078D4, white bold text):
-Case | Failed or missing evaluators | Root cause / evidence-based assessment | Pull request
-
-For EACH failed or unknown case, write exactly ONE row with five cells.
-
-First column (Case): case ID/name.
-
-Remaining columns in the same row:
-- Failed or missing evaluators: comma-separated evaluator names
-- Root cause / evidence-based assessment: assessment text, then on a new line in
-  small yellow text: "Assessment ({high|medium|low} confidence); cause {confirmed|unconfirmed}."
-- Pull request: PR link (#number) if a causal PR is established, else "N/A"
-
-### Separate case-details file
-- For every failed or unknown case listed in the email, include its full
-  Question, Expected answer, and Actual answer in
-  `weekly_evaluation_case_details.html`, grouped by scenario and scope.
-- Begin each case section with the case ID/name and give it a unique, stable
+### Separate case-details file: one table per scenario
+- Save all failed and unknown cases from every scenario and scope in the
+  self-contained `weekly_evaluation_failed_case_details.html` attachment.
+- Group cases by scenario and build one table per scenario, sorted by scenario
+  name. Within each table, sort rows by scope and case identity.
+- Add the heading `<h3>{scenario} ({N} failed, {M} unknown)</h3>` above each
+  table. Skip scenarios with no failed or unknown cases.
+- Keep the same four-column format, disclosure controls, and styles below
+  for every scenario table.
+- Use exactly these four columns, with a blue (#0078D4) header and white bold text:
+  Case | Failed or missing evaluators | Root cause / evidence-based assessment | Pull request
+- For each failed or unknown case, write exactly one row with four cells:
+  - Case: case ID/name, scenario, scope, and Fail/Unknown status, followed by
+    the three collapsed Question, Expected answer, and Actual answer sections
+    described below. Keep their full text inside this cell.
+  - Failed or missing evaluators: comma-separated evaluator names.
+  - Root cause / evidence-based assessment: the full assessment, reasoning,
+    supporting evidence, and references. Then on a new line in small yellow
+    text: "Assessment ({high|medium|low} confidence); cause {confirmed|unconfirmed}."
+  - Pull request: PR link (#number) if a causal PR is established, else "N/A".
+- Give each case row a unique, stable
   HTML id derived from the run ID, scenario, scope, and case identity. Handle
   duplicate case names without duplicate ids. Use the same id in the table of
-  contents and, when available, its email link.
-- Add a table of contents linking to the case sections, and identify the pipeline
+  contents.
+- Add a table of contents linking to the case rows, and identify the pipeline
   run in the file so the attachment is understandable on its own.
 - Use local fragment links (`href="#<case-section-id>"`) in the attachment's
   table of contents so navigation works offline when the file is opened in a
-  browser. Verify that every link matches an existing case section.
-- Save this file using SaveFileToBlob before finalizing the email. If an
-  authorized browser-view HTTPS URL is available, verify that it renders the
-  HTML rather than only forcing a download. Email case links may then use that
-  URL followed by `#<case-section-id>`, with any query string before the fragment.
-  Do not invent URLs or use local filesystem paths.
-- A missing or unverified browser-view URL is not a sending blocker. Use the
-  plain-text attachment reference under each email case instead, and explain:
-  "Open the attached case-details HTML file in a browser and use its table of
-  contents to navigate to a case." Do not claim these email entries are clickable.
-- Attach this same finalized file to the email. Do not link directly into the
+  browser. Verify that every link matches an existing case row.
+- Save this file using SaveFileToBlob before finalizing the email and attach the
+  same finalized file. A missing or unverified browser-view URL is not a sending
+  blocker; the report directs readers to the attachment.
+- Do not link directly into the
   attachment using a filename or cid URL; Outlook does not reliably support
-  navigation to HTML anchors inside an attachment. The saved web copy provides
-  optional click-through navigation, while the attachment always provides
+  navigation to HTML anchors inside an attachment. The attachment provides
   offline navigation through its table of contents.
+- If there are no failed or unknown cases in any scenario, add a notice that
+  there are no failed or unknown cases; do not create empty scenario tables.
 
 Case detail formatting (in the separate file only):
 - Wrap each section in its own <details> element with a <summary> labeled
@@ -173,7 +176,7 @@ Case detail formatting (in the separate file only):
   all three sections are collapsed by default; clicking a label reveals its
   content, and clicking again collapses it.
 - Put the content <div> directly after its <summary>, inside the same <details>.
-  Keep all three <details> elements inside their case section.
+  Keep all three <details> elements inside the row's Case cell.
 - Use native HTML disclosure controls only; do not use JavaScript.
 - The interactive layout is intended for a browser, including when opening the
   saved attachment. Do not rely on Outlook's attachment preview supporting
@@ -190,9 +193,9 @@ Case detail formatting (in the separate file only):
 - Keep the full text in the separate file; do not truncate scrollable content.
 - If a value is missing, write "Not available". Never leave it blank or skip the block.
 
-Layout:
-- Table width 100%; column widths: Case 20%, Result 8%, Evaluators 15%,
-  Root cause 42%, Pull request 15%
+Attachment table layout:
+- Table width 100%; column widths: Case 30%, Evaluators 15%,
+  Root cause 40%, Pull request 15%
 - Alternate background (#FFFFFF / #F7F7F7) per case row
 - Top-align all cells so the other columns line up with the case name
 - Use inline CSS only (style="..."), no <style> block, because Outlook strips some CSS
@@ -202,9 +205,8 @@ Layout:
 "Best regards,\n[User Name]"
 
 ### 5.1 Finalize the report file
-- Finalize and save `weekly_evaluation_case_details.html` first. Use its case
-  anchors for offline navigation, and include email case links only if a
-  browser-view URL has been verified; otherwise use attachment references.
+- Finalize and save `weekly_evaluation_failed_case_details.html` first, with
+  one table per scenario and case-row anchors for offline navigation.
 - Build the COMPLETE email HTML in `weekly_evaluation_report.html`, in this order:
   1. `<p><b>Report for week of YYYY-MM-DD</b></p>` (Monday of this week)
   2. Opening greeting, overall accuracy, and pipeline run information
@@ -213,14 +215,13 @@ Layout:
      Otherwise, the chart-fallback notice.
   4. The trend table (Week | Accuracy (%) | Change vs. previous week, last 8 weeks)
   5. Scenario summary table, including the Total row
-  6. Failed/unknown case tables grouped by scenario, with case-detail links or
-     plain-text attachment references
+  6. "Failed Cases" heading and a notice directing readers to the attached HTML,
+     without individual case rows
   7. Attachment note and sign-off
-- Keep every failed/unknown case row, evaluator result, assessment, and PR link
-  in the email; only the Question, Expected answer, and Actual answer text moves
-  to the attachment. Add a note explaining how to open the attachment in a
-  browser and use its table of contents. Mention per-case email links only when
-  a browser-view URL has been verified.
+- Keep every failed/unknown case row, evaluator result, full assessment,
+  confidence statement, PR link, Question, Expected answer, and Actual answer
+  in the attachment, not the email. In the report's "Failed Cases" section,
+  explain how to open the attachment in a browser and use its table of contents.
 - `weekly_evaluation_report.html` is the final email body. Nothing is added or
   removed after this step.
 - Record its UTF-8 byte size and confirm the complete intended body is available
@@ -228,7 +229,7 @@ Layout:
   an exact-match verification requirement.
 
 ## Step 6: Save and Share
-- Save both the HTML email report `weekly_evaluation_report.html` and the case-details HTML file `weekly_evaluation_case_details.html` using SaveFileToBlob
+- Save both the HTML email report `weekly_evaluation_report.html` and the case-details HTML file `weekly_evaluation_failed_case_details.html` using SaveFileToBlob
 - Save chart PNGs using SaveFileToBlob
 - Save accuracy_history.csv using SaveFileToBlob
 - Share download links
@@ -258,7 +259,7 @@ and report the blocker explicitly; do not claim the email was sent.
 ### 7.2 Body = report.html, byte-for-byte
 - Load the body with code (Python): `body = open("weekly_evaluation_report.html", encoding="utf-8").read()`
 - Pass `body` as the email body with content type "HTML", exactly as read.
-- Attach `weekly_evaluation_case_details.html` with content type
+- Attach `weekly_evaluation_failed_case_details.html` with content type
   `text/html; charset=utf-8` using the mail action's file-attachment mechanism.
 
 ### 7.3 Confirm

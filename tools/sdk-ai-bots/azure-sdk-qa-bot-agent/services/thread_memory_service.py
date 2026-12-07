@@ -138,10 +138,6 @@ class ThreadMemoryService:
                 ]
             )
         )
-        channel_id = message.extra_info.channel_id if message.extra_info else None
-        message_link = message.extra_info.message_link if message.extra_info else None
-        source_message_ids = [m.id for m in thread_messages if m.id]
-
         # Build document with deterministic ID (upsert replaces previous)
         doc = EpisodeDocument.from_episode(
             episode,
@@ -149,9 +145,6 @@ class ThreadMemoryService:
             source_thread_id=source_thread_id,
             message_count=current_length,
             expert_ids=expert_ids,
-            channel_id=channel_id,
-            source_message_ids=source_message_ids,
-            message_link=message_link,
         )
 
         # Generate embedding

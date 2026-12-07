@@ -332,12 +332,10 @@ async def search_episodes_by_vector(
     query = (
         "SELECT TOP @top_k c.id, c.tenant_id, c.trigger, "
         "c.symptoms, c.reasoning_chain, c.resolution, c.key_insight, "
-        "c.confidence, c.status, c.expert_ids, c.channel_id, "
-        "c.source_thread_id, c.message_link, c.created_at, "
+        "c.confidence, c.expert_ids, c.source_thread_id, c.created_at, "
         "VectorDistance(c.embedding, @embedding) AS similarity_score "
         "FROM c "
         "WHERE c.tenant_id = @tenant_id "
-        "AND c.status = 'active' "
         "AND ARRAY_LENGTH(c.expert_ids) > 0 "
         "ORDER BY VectorDistance(c.embedding, @embedding)"
     )
@@ -374,9 +372,8 @@ async def query_episodes(
 
     fields = (
         "c.id, c.tenant_id, c.trigger, c.symptoms, c.reasoning_chain, "
-        "c.resolution, c.key_insight, c.confidence, c.status, c.expert_ids, "
-        "c.channel_id, c.source_thread_id, c.message_link, "
-        "c.message_count, c.created_at, c.updated_at"
+        "c.resolution, c.key_insight, c.confidence, c.expert_ids, "
+        "c.source_thread_id, c.message_count, c.created_at, c.updated_at"
     )
     conditions: list[str] = []
     parameters: list[dict] = []

@@ -110,22 +110,23 @@ class ThreadMemoryService:
 
         episode = self._sanitize_episode(episode)
 
-        expert_names = list(
-            dict.fromkeys(
-                [
-                    *(
-                        m.sender_name
-                        for m in thread_messages
-                        if m.is_trusted_team_member and m.sender_name
-                    ),
-                    *(
-                        [message.sender_name]
-                        if message.is_trusted_team_member and message.sender_name
-                        else []
-                    ),
-                ]
-            )
-        )
+        seen_experts: set[str] = set()
+        expert_names: list[str] = []
+        for candidate in (
+            *(
+                m.sender_name
+                for m in thread_messages
+                if m.is_trusted_team_member and m.sender_name
+            ),
+            *(
+                (message.sender_name,)
+                if message.is_trusted_team_member and message.sender_name
+                else ()
+            ),
+        ):
+            if candidate not in seen_experts:
+                seen_experts.add(candidate)
+                expert_names.append(candidate)
 
         # Build document with deterministic ID (upsert replaces previous)
         doc = EpisodeDocument.from_episode(

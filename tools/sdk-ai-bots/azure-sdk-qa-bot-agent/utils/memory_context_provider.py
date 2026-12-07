@@ -163,7 +163,12 @@ class MemoryContextProvider(ContextProvider):
 
         # --- User contextual search ---
         user_ctx_mems: list = []
-        if user_memory_enabled and user_scope and user_state is not None:
+        if (
+            self._user_store_name
+            and self._enable_user_memory_search
+            and user_scope
+            and user_state is not None
+        ):
             user_ctx_mems = await self._search_contextual(
                 self._user_store_name,
                 user_scope,

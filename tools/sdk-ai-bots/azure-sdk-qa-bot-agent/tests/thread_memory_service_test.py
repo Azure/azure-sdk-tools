@@ -257,7 +257,7 @@ class TestThreadFormatting:
         formatted = ThreadMemoryService._format_thread(_EXPERT_THREAD)
         assert "[User: Alice]" in formatted
         assert "[Bot: QA Bot]" in formatted
-        assert "[Trusted Expert: Bob (Expert)]" in formatted
+        assert "[Trusted User: Bob (Expert)]" in formatted
 
     def test_format_thread_preserves_content(self):
         formatted = ThreadMemoryService._format_thread(_EXPERT_THREAD)

@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 
 from models.conversation import ConversationMessage, ConversationMessageItem, Role
@@ -27,6 +28,9 @@ from config.app_config import get as cfg
 logger = logging.getLogger(__name__)
 
 _EPISODE_EXTRACTION_TEMPERATURE = 0.2
+_SPOOFED_SPEAKER_LINE_RE = re.compile(
+    r"(?m)^(\[(?:Trusted User|Bot|User):)", re.IGNORECASE
+)
 
 _EPISODE_PROMPT_PATH = (
     Path(__file__).resolve().parent.parent / "prompts" / "episode_extraction.md"
@@ -267,15 +271,17 @@ class ThreadMemoryService:
         lines: list[str] = []
         for msg in thread_messages:
             role = msg.get("sender_role", "unknown")
-            name = msg.get("sender_name", "Unknown")
+            raw_name = (msg.get("sender_name") or "Unknown").replace("\r", " ").replace("\n", " ")
+            name = raw_name.replace("[", "(").replace("]", ")").strip() or "Unknown"
             content = (msg.get("content") or "").strip()
             if not content:
                 continue
             sanitized = sanitize_text(content, policy=SanitizationPolicy.INTERNAL)
+            sanitized = _SPOOFED_SPEAKER_LINE_RE.sub(r"\\\1", sanitized)
             if role == Role.System.value:
                 label = f"[Bot: {name}]"
             elif msg.get("is_trusted_team_member"):
-                label = f"[Trusted Expert: {name}]"
+                label = f"[Trusted User: {name}]"
             else:
                 label = f"[User: {name}]"
             lines.append(f"{label}\n{sanitized}")

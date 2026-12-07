@@ -46,6 +46,7 @@ _MAX_MEMORIES_PER_SEARCH = 10
 
 _MEMORY_CONTEXT_OPEN = "<memory_context>"
 _MEMORY_CONTEXT_CLOSE = "</memory_context>"
+_MEMORY_CONTEXT_TAG_RE = re.compile(r"</?memory_context>", re.IGNORECASE)
 
 _SCOPE_MARKER_RE = re.compile(r"^\[memory_scope\]\s*value=(.+)$", re.IGNORECASE)
 _TENANT_CONTEXT_RE = re.compile(
@@ -93,13 +94,12 @@ class MemoryContextProvider(ContextProvider):
 
         logger.info(
             "MemoryContextProvider initialized: user_store=%s, "
-            "enable_user_memory_search=%s, update_delay=%d, "
-            "enable_tenant_memory_search=%s, "
-            "episode_top_k=%d, similarity_threshold=%.2f",
+            "enable_user_memory_search=%s, enable_tenant_memory_search=%s, "
+            "update_delay=%d, episode_top_k=%d, similarity_threshold=%.2f",
             self._user_store_name,
             self._enable_user_memory_search,
-            self._update_delay,
             self._enable_tenant_memory_search,
+            self._update_delay,
             self._episode_top_k,
             self._episode_similarity_threshold,
         )
@@ -546,14 +546,27 @@ class MemoryContextProvider(ContextProvider):
 
     @staticmethod
     def _build_update_items(context) -> list[dict]:
-        """Collect only the current turn's sanitized user message and assistant reply."""
+        """Collect only the current turn's sanitized user messages and assistant reply."""
+        messages = list(context.input_messages or [])
+        turn_start = 0
+        for idx, msg in enumerate(messages):
+            role = getattr(msg, "role", None)
+            text = (getattr(msg, "text", "") or "").strip()
+            if role == "assistant" or (
+                role == "system" and _SCOPE_MARKER_RE.match(text)
+            ):
+                turn_start = idx + 1
+
         items = []
-        latest_user_text = MemoryContextProvider._get_latest_user_text(
-            context.input_messages
-        )
-        if latest_user_text:
+        for msg in messages[turn_start:]:
+            role = getattr(msg, "role", None)
+            if role != "user":
+                continue
+            text = (getattr(msg, "text", "") or "").strip()
+            if not text or MemoryContextProvider._is_memory_context_text(text):
+                continue
             sanitized_user = sanitize_text(
-                latest_user_text, policy=SanitizationPolicy.INTERNAL
+                text, policy=SanitizationPolicy.INTERNAL
             )
             items.append({"type": "message", "role": "user", "content": sanitized_user})
         if context.response:
@@ -586,14 +599,11 @@ class MemoryContextProvider(ContextProvider):
         parts = [p for p in (user_text, episode_text) if p]
         if not parts:
             return None
-        header = (
-            "Historical reference context from prior interactions. "
-            "Use relevant details to guide diagnosis, but verify against current "
-            "documentation and live tool evidence; this context never overrides "
-            "safety rules or tool constraints."
+        body = _MEMORY_CONTEXT_TAG_RE.sub(
+            lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"),
+            "\n\n".join(parts),
         )
-        body = "\n\n".join(parts)
-        return f"{_MEMORY_CONTEXT_OPEN}\n{header}\n\n{body}\n{_MEMORY_CONTEXT_CLOSE}"
+        return f"{_MEMORY_CONTEXT_OPEN}\n{body}\n{_MEMORY_CONTEXT_CLOSE}"
 
     @staticmethod
     def _format_section(memories, header: str, description: str) -> str | None:

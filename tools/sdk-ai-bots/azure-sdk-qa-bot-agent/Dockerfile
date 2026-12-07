@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/azurelinux/base/python:3.12.9-9-azl3.0.20260304
+FROM mcr.microsoft.com/azurelinux/base/python:3.12
 
 WORKDIR /app
 

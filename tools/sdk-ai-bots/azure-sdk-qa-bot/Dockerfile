@@ -1,4 +1,4 @@
-FROM mcr.microsoft.com/azurelinux/base/nodejs:24.22.3-2-azl3.0.20261128
+FROM mcr.microsoft.com/azurelinux/base/nodejs:24
 
 ENV LANG=C.UTF-8
 ENV LC_ALL=C.UTF-8

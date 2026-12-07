@@ -1,3 +1,4 @@
+using System.CommandLine;
 using Azure.Sdk.Tools.Cli.Helpers;
 using Azure.Sdk.Tools.Cli.Models;
 using Azure.Sdk.Tools.Cli.Models.AzureDevOps;
@@ -15,6 +16,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
     [TestFixture]
     internal class SpecWorkflowToolTests
     {
+        private const string SpecCommit = "0123456789abcdef0123456789abcdef01234567";
         private const string PreviousGenerationPipelineUrl = "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=99";
         private MockDevOpsService mockDevOpsService;
         private Mock<IGitHubService> mockGitHubService;
@@ -44,6 +46,158 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 logger,
                 inputSanitizer
             );
+        }
+
+        [TestCase(nameof(SpecWorkflowTool.RunGenerateSdkAsync), "generate-sdk", "--typespec-project test --release-type stable --language .NET --workitem-id 456")]
+        [TestCase(nameof(SpecWorkflowTool.GetSDKPullRequestDetails), "get-sdk-pr", "--language .NET --workitem-id 456 --pipeline-run 100")]
+        public void ProvisioningSelector_IsOptionalInCliAndMcp(string methodName, string commandName, string arguments)
+        {
+            var command = specWorkflowTool.GetCommandInstances().Single(c => c.Name == commandName);
+            var option = command.Options.OfType<Option<bool>>().Single(o => o.Name == "--is-provisioning");
+            var normal = command.Parse(arguments);
+            var provisioning = command.Parse(arguments + " --is-provisioning");
+            Assert.That(normal.Errors, Is.Empty);
+            Assert.That(provisioning.Errors, Is.Empty);
+            Assert.That(normal.GetValue(option), Is.False);
+            Assert.That(provisioning.GetValue(option), Is.True);
+
+            var method = typeof(SpecWorkflowTool).GetMethod(methodName)!;
+            var schema = ModelContextProtocol.Server.McpServerTool.Create(method, _ => specWorkflowTool).ProtocolTool.InputSchema;
+            Assert.That(schema.GetProperty("properties").GetProperty("isProvisioning").GetProperty("type").GetString(), Is.EqualTo("boolean"));
+            Assert.That(schema.GetProperty("required").EnumerateArray().Any(property => property.GetString() == "isProvisioning"), Is.False);
+        }
+
+        [TestCase(".NET")]
+        [TestCase("JavaScript")]
+        public async Task ProvisioningGeneration_DoesNotUseNormalReleaseOrConflictState(string language)
+        {
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 456,
+                IsManagementPlane = true,
+                SDKInfo =
+                [
+                    new SDKInfo { Language = language, PackageName = "normal-package", ReleaseStatus = "Released", SdkPullRequestUrl = "normal-pr" },
+                    new SDKInfo { Language = language, IsProvisioning = true, PackageName = "provisioning-package" }
+                ]
+            };
+            var service = SetupSdkGenerationTool(plan);
+            service.Setup(x => x.RunSDKGenerationPipelineAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), language, 456, It.IsAny<string>(), It.IsAny<string?>(), true, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Build { Id = 100, Status = BuildStatus.InProgress });
+            service.Setup(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(
+                It.IsAny<string>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync([new ReleasePlanWorkItem
+                {
+                    WorkItemId = 999,
+                    SDKInfo = [new SDKInfo { Language = language, SdkPullRequestUrl = "other-normal-pr", ReleaseStatus = "Pending" }]
+                }]);
+
+            var result = await specWorkflowTool.RunGenerateSdkAsync(
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "stable", language,
+                workItemId: 456, isProvisioning: true);
+
+            Assert.That(result.ResponseError, Is.Null);
+            Assert.That(result.Status, Is.EqualTo("Success"));
+            service.Verify(x => x.RunSDKGenerationPipelineAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
+                It.IsAny<string>(), language, 456, "", null, true, It.IsAny<CancellationToken>()), Times.Once);
+            mockGitHubService.Verify(x => x.GetPullRequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [TestCase(".NET", false)]
+        [TestCase("Python", true)]
+        public async Task ProvisioningGeneration_RejectsDataPlaneAndUnsupportedLanguage(string language, bool managementPlane)
+        {
+            var service = SetupSdkGenerationTool(new ReleasePlanWorkItem
+            {
+                WorkItemId = 456,
+                IsManagementPlane = managementPlane,
+                SDKInfo = [new SDKInfo { Language = language, IsProvisioning = true, PackageName = "provisioning-package" }]
+            });
+
+            var result = await specWorkflowTool.RunGenerateSdkAsync(
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "stable", language,
+                workItemId: 456, isProvisioning: true);
+
+            Assert.That(result.ResponseError, Is.Not.Null);
+            Assert.That(service.Invocations.Any(i => i.Method.Name == nameof(IDevOpsService.RunSDKGenerationPipelineAsync)), Is.False);
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task GetSdkPr_SelectsNormalOrProvisioningEntry(bool isProvisioning)
+        {
+            SetupSdkGenerationTool(new ReleasePlanWorkItem
+            {
+                WorkItemId = 456,
+                Status = "Finished",
+                IsManagementPlane = true,
+                SDKInfo =
+                [
+                    new SDKInfo { Language = ".NET", IsProvisioning = true, SdkPullRequestUrl = "provisioning-pr" },
+                    new SDKInfo { Language = ".NET", SdkPullRequestUrl = "normal-pr" }
+                ]
+            });
+
+            var result = await specWorkflowTool.GetSDKPullRequestDetails(".NET", 456, isProvisioning: isProvisioning);
+
+            Assert.That(result.ResponseError, Is.Null);
+            Assert.That(result.Details, Has.Some.Contains(isProvisioning ? "provisioning-pr" : "normal-pr"));
+        }
+
+        [TestCase(".NET", false, 7412, true)]
+        [TestCase("JavaScript", false, 7422, true)]
+        [TestCase("Python", false, 7423, true)]
+        [TestCase("Java", false, 7421, true)]
+        [TestCase("Go", false, 7426, true)]
+        [TestCase(".NET", true, 8473, true)]
+        [TestCase("JavaScript", true, 8472, true)]
+        [TestCase(".NET", false, 8473, false)]
+        [TestCase("JavaScript", false, 8472, false)]
+        [TestCase(".NET", true, 7412, false)]
+        [TestCase(".NET", false, 7422, false)]
+        [TestCase(".NET", true, 8472, false)]
+        [TestCase(".NET", false, 0, false)]
+        public async Task GetSdkPr_VerifiesPipelineLanguageAndKindBeforeLinking(string language, bool isProvisioning, int pipelineId, bool expectedSuccess)
+        {
+            var service = SetupSdkGenerationTool(new ReleasePlanWorkItem { WorkItemId = 456, IsManagementPlane = true });
+            service.Setup(x => x.GetPipelineRunAsync(100, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Build { Id = 100, Definition = pipelineId == 0 ? null : new DefinitionReference { Id = pipelineId }, Status = BuildStatus.Completed, Result = BuildResult.Succeeded });
+            service.Setup(x => x.GetSDKPullRequestFromPipelineRunAsync(100, language, 456, It.IsAny<CancellationToken>()))
+                .ReturnsAsync("normal-pr");
+            service.Setup(x => x.GetSDKPullRequestFromPipelineRunAsync(100, language, 456, true, It.IsAny<CancellationToken>()))
+                .ReturnsAsync("provisioning-pr");
+
+            var result = await specWorkflowTool.GetSDKPullRequestDetails(language, 456, 100, isProvisioning: isProvisioning);
+
+            Assert.That(result.ResponseError == null, Is.EqualTo(expectedSuccess));
+            Assert.That(service.Invocations.Count(i => i.Method.Name == nameof(IDevOpsService.GetSDKPullRequestFromPipelineRunAsync)),
+                Is.EqualTo(expectedSuccess ? 1 : 0));
+            if (expectedSuccess)
+            {
+                Assert.That(result.Details, Has.Some.Contains(isProvisioning ? "provisioning-pr" : "normal-pr"));
+            }
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task GenerateSdk_RejectsFinishedPlanBeforeQueueing(bool isProvisioning)
+        {
+            var service = SetupSdkGenerationTool(new ReleasePlanWorkItem
+            {
+                WorkItemId = 456,
+                Status = "finished",
+                IsManagementPlane = true,
+                SDKInfo = [new SDKInfo { Language = ".NET", IsProvisioning = isProvisioning, PackageName = "package", ReleaseStatus = "Released" }]
+            });
+
+            var result = await specWorkflowTool.RunGenerateSdkAsync(
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "stable", ".NET",
+                workItemId: 456, isProvisioning: isProvisioning);
+
+            Assert.That(result.Status, Is.EqualTo("Failed"));
+            Assert.That(result.ResponseErrors, Has.Some.Contains("Finished"));
+            Assert.That(service.Invocations.Any(i => i.Method.Name == nameof(IDevOpsService.RunSDKGenerationPipelineAsync)), Is.False);
         }
 
         [Test]
@@ -253,7 +407,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             });
             devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
             devOpsService.Verify(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(
                 It.IsAny<string>(), It.IsAny<ApiReleaseType>(), It.IsAny<CancellationToken>()), Times.Never);
             devOpsService.Verify(x => x.GetPipelineRunAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
@@ -303,7 +457,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(result.Details, Has.Some.Contains("has been initiated to generate the SDK"));
             devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                 "main", "specification/testcontoso/Contoso.Management", "2023-01-01", "beta",
-                "Java", 456, "", It.IsAny<CancellationToken>()), Times.Once);
+                "Java", 456, "", null, It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test, Combinatorial]
@@ -323,7 +477,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             devOpsService.Verify(x => x.GetPipelineRunAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
             devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Test, Combinatorial]
@@ -349,7 +503,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             devOpsService.Verify(x => x.GetPipelineRunAsync(99, It.IsAny<CancellationToken>()), Times.Once);
             devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
             mockGitHubService.VerifyNoOtherCalls();
         }
 
@@ -373,7 +527,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             devOpsService.Verify(x => x.GetPipelineRunAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
             devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                 "main", "specification/testcontoso/Contoso.Management", "2023-01-01", "beta",
-                "Java", 456, "", It.IsAny<CancellationToken>()), Times.Once);
+                "Java", 456, "", null, It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test, Combinatorial]
@@ -394,7 +548,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             devOpsService.Verify(x => x.GetPipelineRunAsync(99, It.IsAny<CancellationToken>()), Times.Once);
             devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                 "main", "specification/testcontoso/Contoso.Management", "2023-01-01", "beta",
-                "Java", 456, "", It.IsAny<CancellationToken>()), Times.Once);
+                "Java", 456, "", null, It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [TestCase("https://dev.azure.com/azure-sdk/internal/_build/results?buildId=99&view=results")]
@@ -434,7 +588,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             devOpsService.Verify(x => x.GetPipelineRunAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
             devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                "Java", 456, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+                "Java", 456, It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [TestCase(null)]
@@ -456,7 +610,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             devOpsService.Verify(x => x.GetPipelineRunAsync(99, It.IsAny<CancellationToken>()), Times.Once);
             devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                "Java", 456, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+                "Java", 456, It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [TestCase(true)]
@@ -476,7 +630,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             devOpsService.Verify(x => x.GetPipelineRunAsync(99, It.IsAny<CancellationToken>()), Times.Once);
             devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                "Java", 456, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+                "Java", 456, It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [TestCase("archived")]
@@ -503,7 +657,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             devOpsService.Verify(x => x.GetPipelineRunAsync(99, It.IsAny<CancellationToken>()), Times.Once);
             devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                "Java", 456, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+                "Java", 456, It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [TestCase(null)]
@@ -525,7 +679,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             devOpsService.Verify(x => x.GetPipelineRunAsync(It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
             devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                "Java", 456, It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+                "Java", 456, It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]
@@ -547,7 +701,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 devOpsService.Verify(x => x.GetPipelineRunAsync(99, cancellation.Token), Times.Once);
                 devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                     It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                    It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+                    It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
             }
             finally
             {
@@ -582,7 +736,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 Assert.That(result.Details, Has.Some.Contains("has been initiated to generate the SDK"));
                 devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                     "main", "specification/testcontoso/Contoso.Management", "2023-01-01", "beta",
-                    language, 456, "", It.IsAny<CancellationToken>()), Times.Once);
+                    language, 456, "", null, It.IsAny<CancellationToken>()), Times.Once);
             }
         }
 
@@ -627,7 +781,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             devOpsService.Verify(x => x.GetPipelineRunAsync(99, It.IsAny<CancellationToken>()), Times.Once);
             devOpsService.Verify(x => x.RunSDKGenerationPipelineAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()), Times.Never);
         }
 
         [Test]
@@ -966,6 +1120,106 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(result.ToString(), Does.Contain("Azure DevOps pipeline https://dev.azure.com/azure-sdk/internal/_build/results?buildId=100 has been initiated to generate the SDK. Build ID is 100"));
         }
 
+        [TestCase(SpecCommit, "2023-01-01")]
+        [TestCase(SpecCommit, "")]
+        [TestCase(null, "2023-01-01")]
+        [TestCase(null, "")]
+        public async Task GenerateSdk_ForwardsOptionalSavedCommitAndPreservesApiVersion(string? commitSha, string apiVersion)
+        {
+            using var cancellation = new CancellationTokenSource();
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 456,
+                SpecCommitSHA = commitSha ?? "",
+                SDKInfo = [new SDKInfo { Language = "Java", PackageName = "azure-test" }]
+            };
+            var service = SetupSdkGenerationTool(plan);
+
+            var result = await specWorkflowTool.RunGenerateSdkAsync(
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "beta", "Java",
+                workItemId: 456, apiVersion: apiVersion, ct: cancellation.Token);
+
+            Assert.That(result.Status, Is.EqualTo("Success"));
+            service.Verify(s => s.RunSDKGenerationPipelineAsync(
+                "main", "specification/testcontoso/Contoso.Management", apiVersion, "beta", "Java", 456,
+                "", commitSha, cancellation.Token), Times.Once);
+            mockGitHubService.VerifyNoOtherCalls();
+        }
+
+        [TestCase(false, null, "refs/pull/123/merge")]
+        [TestCase(true, null, "release")]
+        [TestCase(false, SpecCommit, "refs/pull/123/merge")]
+        [TestCase(true, SpecCommit, "release")]
+        [TestCase(false, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "refs/pull/123/merge")]
+        [TestCase(true, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "release")]
+        public async Task GenerateSdk_PreservesRequestedPrBranchBehaviorWithOptionalSavedCommit(bool merged, string? commitSha, string expectedRef)
+        {
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 456,
+                SpecCommitSHA = commitSha ?? "",
+                SDKInfo = [new SDKInfo { Language = "Java", PackageName = "azure-test" }]
+            };
+            var service = SetupSdkGenerationTool(plan);
+            var pullRequest = new Octokit.Internal.SimpleJsonSerializer().Deserialize<Octokit.PullRequest>(
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    number = 123,
+                    merged_at = merged ? "2026-09-01T00:00:00Z" : null,
+                    merge_commit_sha = SpecCommit,
+                    @base = new { @ref = "release" }
+                }));
+            mockGitHubService.Setup(g => g.GetPullRequestAsync("Azure", "azure-rest-api-specs", 123, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(pullRequest);
+
+            var result = await specWorkflowTool.RunGenerateSdkAsync(
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "beta", "Java",
+                pullRequestNumber: 123, workItemId: 456, apiVersion: "2023-01-01");
+
+            Assert.That(result.Status, Is.EqualTo("Success"));
+            service.Verify(s => s.RunSDKGenerationPipelineAsync(
+                expectedRef, "specification/testcontoso/Contoso.Management", "2023-01-01", "beta", "Java", 456,
+                "", commitSha, It.IsAny<CancellationToken>()), Times.Once);
+            mockGitHubService.Verify(g => g.GetPullRequestAsync("Azure", "azure-rest-api-specs", 123, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
+        [TestCase(false, SpecCommit, "refs/pull/123/merge")]
+        [TestCase(true, SpecCommit, "main")]
+        [TestCase(false, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "refs/pull/123/merge")]
+        [TestCase(true, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "main")]
+        [TestCase(false, null, "refs/pull/123/merge")]
+        [TestCase(true, null, "main")]
+        public async Task GenerateSdk_UsesLinkedPrRefForSavedCommitWhenPrIsOmitted(bool merged, string? mergeCommitSha, string expectedRef)
+        {
+            var plan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 456,
+                SpecCommitSHA = SpecCommit,
+                ActiveSpecPullRequest = "https://github.com/Azure/azure-rest-api-specs/pull/123",
+                SDKInfo = [new SDKInfo { Language = "Java", PackageName = "azure-test" }]
+            };
+            var service = SetupSdkGenerationTool(plan);
+            var pullRequest = new Octokit.Internal.SimpleJsonSerializer().Deserialize<Octokit.PullRequest>(
+                System.Text.Json.JsonSerializer.Serialize(new
+                {
+                    number = 123,
+                    merged_at = merged ? "2026-09-01T00:00:00Z" : null,
+                    merge_commit_sha = mergeCommitSha,
+                    @base = new { @ref = "main" }
+                }));
+            mockGitHubService.Setup(g => g.GetPullRequestAsync("Azure", "azure-rest-api-specs", 123, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(pullRequest);
+
+            var result = await specWorkflowTool.RunGenerateSdkAsync(
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", "beta", "Java",
+                workItemId: 456, apiVersion: "2023-01-01");
+
+            Assert.That(result.Status, Is.EqualTo("Success"));
+            service.Verify(s => s.RunSDKGenerationPipelineAsync(
+                expectedRef, "specification/testcontoso/Contoso.Management", "2023-01-01", "beta", "Java", 456,
+                "", SpecCommit, It.IsAny<CancellationToken>()), Times.Once);
+        }
+
         [Test]
         public async Task GetSDKPullRequestDetails_WithInvalidLanguage_ReturnsError()
         {
@@ -1045,6 +1299,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var build = new Build
             {
                 Id = 456,
+                Definition = new DefinitionReference { Id = 7423 },
                 Status = BuildStatus.InProgress
             };
 
@@ -1064,6 +1319,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var build = new Build
             {
                 Id = 456,
+                Definition = new DefinitionReference { Id = 7423 },
                 Status = BuildStatus.Completed,
                 Result = BuildResult.Failed
             };
@@ -1084,6 +1340,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             var build = new Build
             {
                 Id = 456,
+                Definition = new DefinitionReference { Id = 7423 },
                 Status = BuildStatus.Completed,
                 Result = BuildResult.Succeeded
             };
@@ -1142,7 +1399,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 .ReturnsAsync(new List<ReleasePlanWorkItem>());
             devOpsService.Setup(x => x.RunSDKGenerationPipelineAsync(
                 It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(),
-                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<CancellationToken>()))
+                It.IsAny<string>(), It.IsAny<int>(), It.IsAny<string>(), It.IsAny<string?>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new Build { Id = 100, Status = BuildStatus.InProgress });
             mockTypeSpecHelper.Setup(x => x.GetTypeSpecProjectRelativePath(It.IsAny<string>()))
                 .Returns("specification/testcontoso/Contoso.Management");

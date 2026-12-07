@@ -141,17 +141,28 @@ namespace Azure.Sdk.Tools.Cli.Services
     public interface IDevOpsService
     {
         public Task<List<ReleasePlanWorkItem>> ListOverdueReleasePlansAsync(CancellationToken ct);
-        public Task<ReleasePlanWorkItem> GetReleasePlanAsync(int releasePlanId, CancellationToken ct);
+        /// <summary>
+        /// Resolves a unique positive Release Plan ID, optionally including Abandoned plans.
+        /// Closed and Duplicate plans remain excluded; Abandoned plans are excluded by default.
+        /// </summary>
+        public Task<ReleasePlanWorkItem> GetReleasePlanAsync(int releasePlanId, CancellationToken ct, bool includeAbandoned = false);
         public Task<ReleasePlanWorkItem> GetReleasePlanForWorkItemAsync(int workItemId, CancellationToken ct);
         public Task<ReleasePlanWorkItem> GetReleasePlanAsync(string pullRequestUrl, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, CancellationToken ct = default);
         public Task<ReleasePlanWorkItem?> ResolveReleasePlanByIdAsync(int id, CancellationToken ct);
         public Task<List<ReleasePlanWorkItem>> GetReleasePlansForPackageAsync(string packageName, string language, bool isTestReleasePlan = false, CancellationToken ct = default);
+        public Task<List<ReleasePlanWorkItem>> GetReleasePlansForPackageAsync(string packageName, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct);
+        public Task<List<ReleasePlanWorkItem>> GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan = false, CancellationToken ct = default);
+        public Task<List<ReleasePlanWorkItem>> GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct);
+        public Task<(ReleasePlanWorkItem Plan, ApiSpecWorkItem Specification, List<WorkItemUpdate> PlanUpdates, List<WorkItemUpdate> SpecificationUpdates)?> GetReleasePlanReadinessAsync(string sdkPullRequest, string language, CancellationToken ct = default);
         public Task<List<ReleasePlanWorkItem>> GetReleasePlansByProductAndLifecycleAsync(string productTreeId, string releasePlanType, bool isTestReleasePlan = false, CancellationToken ct = default);
         public Task<WorkItem> CreateReleasePlanWorkItemAsync(ReleasePlanWorkItem releasePlan, CancellationToken ct);
-        public Task<Build> RunSDKGenerationPipelineAsync(string apiSpecBranchRef, string typespecProjectRoot, string apiVersion, string sdkReleaseType, string language, int workItemId, string sdkRepoBranch = "", CancellationToken ct = default);
+        public Task<Build> RunSDKGenerationPipelineAsync(string apiSpecBranchRef, string typespecProjectRoot, string apiVersion, string sdkReleaseType, string language, int workItemId, string sdkRepoBranch = "", string? specCommitSha = null, CancellationToken ct = default);
+        public Task<Build> RunSDKGenerationPipelineAsync(string apiSpecBranchRef, string typespecProjectRoot, string apiVersion, string sdkReleaseType, string language, int workItemId, string sdkRepoBranch, string? specCommitSha, bool isProvisioning, CancellationToken ct);
         public Task<Build> GetPipelineRunAsync(int buildId, CancellationToken ct);
         public Task<string> GetSDKPullRequestFromPipelineRunAsync(int buildId, string language, int workItemId, CancellationToken ct);
+        public Task<string> GetSDKPullRequestFromPipelineRunAsync(int buildId, string language, int workItemId, bool isProvisioning, CancellationToken ct);
         public Task<bool> AddSdkInfoInReleasePlanAsync(int workItemId, string language, string sdkGenerationPipelineUrl, string sdkPullRequestUrl, string generationStatus = "", CancellationToken ct = default);
+        public Task<bool> AddSdkInfoInReleasePlanAsync(int workItemId, string language, string sdkGenerationPipelineUrl, string sdkPullRequestUrl, string generationStatus, bool isProvisioning, CancellationToken ct);
         public Task<bool> UpdateReleasePlanSDKDetailsAsync(int workItemId, List<SDKInfo> sdkLanguages, CancellationToken ct);
         public Task<bool> UpdateApiSpecStatusAsync(int workItemId, string status, CancellationToken ct);
         public Task<bool> UpdateSpecPullRequestAsync(int releasePlanWorkItemId, string specPullRequest, CancellationToken ct);
@@ -166,10 +177,12 @@ namespace Azure.Sdk.Tools.Cli.Services
         public Task<Timeline> GetBuildTimelineAsync(string project, int buildId, CancellationToken ct);
         public Task<List<string>> GetBuildLogLinesAsync(string project, int buildId, int logId, CancellationToken ct);
         public Task<WorkItem> UpdateWorkItemAsync(int workItemId, Dictionary<string, string> fields, CancellationToken ct);
+        public Task<WorkItem> UpdateWorkItemAsync(int workItemId, Dictionary<string, string> fields, int expectedRevision, CancellationToken ct);
         public Task<WorkItem> UpdateWorkItemAsync(int workItemId, Dictionary<string, string> fields, Dictionary<string, string> multilineFieldFormats, CancellationToken ct);
         public Task<List<GitHubLableWorkItem>> GetGitHubLableWorkItemsAsync(CancellationToken ct);
         public Task<GitHubLableWorkItem> CreateGitHubLableWorkItemAsync(string label, CancellationToken ct);
         public Task<ProductInfo?> GetProductInfoByTypeSpecProjectPathAsync(string typeSpecProjectPath, CancellationToken ct);
+        public Task<string> GetProductTypeFromPreviousReleasePlansAsync(string productTreeId, int excludedWorkItemId, bool isTestReleasePlan, CancellationToken ct);
         public Task<ProductInfo?> GetProductInfoFromTriageWorkItemAsync(string productServiceTreeId, CancellationToken ct);
         public Task<ReleasePlanWorkItem?> GetReleasePlanByTypeSpecProjectPathAsync(string typeSpecProjectPath, bool includeFinishedPlans = false, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, CancellationToken ct = default);
         public Task<List<ReleasePlanWorkItem>> GetActiveReleasePlansByTypeSpecProjectPathAsync(string typeSpecProjectPath, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, CancellationToken ct = default);
@@ -177,13 +190,15 @@ namespace Azure.Sdk.Tools.Cli.Services
         Task<List<WorkItem>> FetchWorkItemsPagedAsync(string query, int top = 100000, int batchSize = 200, WorkItemExpand expand = WorkItemExpand.All, CancellationToken ct = default);
         Task<List<WorkItem>> QueryWorkItemsByTypeAndFieldAsync(string workItemType, string fieldName, string fieldValue, WorkItemExpand expand = WorkItemExpand.Relations, CancellationToken ct = default);
         Task<List<WorkItem>> GetWorkItemsByIdsAsync(IEnumerable<int> ids, int batchSize = 200, WorkItemExpand expand = WorkItemExpand.All, CancellationToken ct = default);
+        Task<List<WorkItemUpdate>> GetWorkItemUpdatesAsync(int workItemId, CancellationToken ct = default);
         Task<WorkItem> CreateWorkItemAsync(WorkItemBase workItem, string workItemType, string title, int? parentId = null, int? relatedId = null, CancellationToken ct = default);
         Task<WorkItem> CreateWorkItemRelationAsync(int id, string relationType, int? targetId = null, string? targetUrl = null, CancellationToken ct = default);
+        Task EnsureReleasePlanAutomationRelationAsync(int releasePlanWorkItemId, int completedReleasePlanWorkItemId, CancellationToken ct);
         Task RemoveWorkItemRelationAsync(int id, string relationType, int targetId, CancellationToken ct);
         Task DeleteWorkItemAsync(int workItemId, CancellationToken ct);
         Task<ProductOnboardingWorkItem?> GetProductOnboardingAsync(Guid productId, Guid serviceId, CancellationToken ct, bool isTest);
         Task<ProductOnboardingWorkItem> CreateProductOnboardingAsync(ProductOnboardingStatus status, CancellationToken ct, bool isTest);
-        Task<ProductOnboardingWorkItem> UpdateProductOnboardingAsync(int workItemId, ProductOnboardingStatus status, CancellationToken ct, bool isTest);
+        Task<ProductOnboardingWorkItem> UpdateProductOnboardingAsync(ProductOnboardingWorkItem existingWorkItem, ProductOnboardingStatus status, CancellationToken ct, bool isTest);
         Task<GitHubCommitRef?> ResolveBuildCommitRefAsync(int buildId, string? project, CancellationToken ct);
     }
 
@@ -198,7 +213,9 @@ namespace Azure.Sdk.Tools.Cli.Services
 
         private List<WorkItemRelationType>? _cachedRelationTypes;
 
+        // Azure DevOps field reference names require "Dotnet", not the CLI's "DotNet" casing.
         private static readonly string[] SUPPORTED_SDK_LANGUAGES = { "Dotnet", "JavaScript", "Python", "Java", "Go" };
+        private static readonly string[] SUPPORTED_PROVISIONING_SDK_LANGUAGES = { "Dotnet", "JavaScript" };
 
         private static bool IsAuthException(HttpStatusCode status) =>
             status is HttpStatusCode.Unauthorized            // 401
@@ -217,6 +234,22 @@ namespace Azure.Sdk.Tools.Cli.Services
             return _cachedRelationTypes ??= await connection.GetWorkItemClient(ct).GetRelationTypesAsync(cancellationToken: ct);
         }
 
+        public async Task<List<WorkItemUpdate>> GetWorkItemUpdatesAsync(int workItemId, CancellationToken ct = default)
+        {
+            const int pageSize = 200;
+            var updates = new List<WorkItemUpdate>();
+            while (true)
+            {
+                var page = await connection.GetWorkItemClient(ct).GetUpdatesAsync(workItemId,
+                    top: pageSize, skip: updates.Count, cancellationToken: ct);
+                updates.AddRange(page);
+                if (page.Count < pageSize)
+                {
+                    return updates;
+                }
+            }
+        }
+
         private bool IsAgentTesting => Environment.GetEnvironmentVariable("AZSDKTOOLS_AGENT_TESTING") == "true";
 
         public async Task<List<ReleasePlanWorkItem>> ListOverdueReleasePlansAsync(CancellationToken ct)
@@ -230,12 +263,13 @@ namespace Azure.Sdk.Tools.Cli.Services
                 query += " AND [Custom.SDKReleasemonth] <> ''";
 
                 var releasePlanWorkItems = await FetchWorkItemsPagedAsync(query, ct: ct);
-                var releasePlans = await Task.WhenAll(releasePlanWorkItems.Select(workItem => MapWorkItemToReleasePlanAsync(workItem, ct)));
+                var releasePlans = await Task.WhenAll(releasePlanWorkItems.Select(workItem => MapWorkItemToReleasePlanAsync(workItem, ct, requireSpecDetails: true)));
 
-                var today = new DateTime(DateTime.Now.Year, DateTime.Now.Month, 1);
+                var utcNow = DateTime.UtcNow;
+                var today = new DateTime(utcNow.Year, utcNow.Month, 1);
                 var overduePlans = releasePlans.Where(releasePlan =>
                 {
-                    if (DateTime.TryParseExact(releasePlan.SDKReleaseMonth, "MMMM yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var releaseDate))
+                    if (DateTime.TryParseExact(releasePlan.SDKReleaseMonth, ["MMMM yyyy", "MMM yyyy"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var releaseDate))
                     {
                         var normalizedReleaseDate = new DateTime(releaseDate.Year, releaseDate.Month, 1);
                         return normalizedReleaseDate < today;
@@ -244,10 +278,14 @@ namespace Azure.Sdk.Tools.Cli.Services
                 }).ToList();
                 return overduePlans;
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to list overdue release plans");
-                throw new Exception("Failed to list overdue release plans. Error: {ex}", ex);
+                throw new Exception($"Failed to list overdue release plans. Error: {ex.Message}", ex);
             }
         }
 
@@ -276,14 +314,20 @@ namespace Azure.Sdk.Tools.Cli.Services
             return releasePlan;
         }
 
-        public async Task<ReleasePlanWorkItem> GetReleasePlanAsync(int releasePlanId, CancellationToken ct)
+        /// <inheritdoc cref="IDevOpsService.GetReleasePlanAsync(int, CancellationToken, bool)" />
+        public async Task<ReleasePlanWorkItem> GetReleasePlanAsync(int releasePlanId, CancellationToken ct, bool includeAbandoned = false)
         {
-            // First find the API spec work item
-            var query = $"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '{Constants.AZURE_SDK_DEVOPS_RELEASE_PROJECT}' AND [Custom.ReleasePlanID] = '{releasePlanId}' AND [System.WorkItemType] = 'Release Plan' AND [System.State] NOT IN ('Closed','Duplicate','Abandoned')";
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(releasePlanId);
+            var excludedStates = includeAbandoned ? "'Closed','Duplicate'" : "'Closed','Duplicate','Abandoned'";
+            var query = $"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '{Constants.AZURE_SDK_DEVOPS_RELEASE_PROJECT}' AND [Custom.ReleasePlanID] = '{releasePlanId}' AND [System.WorkItemType] = 'Release Plan' AND [System.State] NOT IN ({excludedStates})";
             var releasePlanWorkItems = await FetchWorkItemsAsync(query, ct);
             if (releasePlanWorkItems.Count == 0)
             {
                 throw new Exception($"Failed to find release plan work item with release plan Id {releasePlanId}");
+            }
+            if (releasePlanWorkItems.Count != 1)
+            {
+                throw new InvalidOperationException($"Expected exactly one release plan with ID {releasePlanId}; found {releasePlanWorkItems.Count}. Candidate work item IDs: {string.Join(", ", releasePlanWorkItems.Select(item => item.Id))}.");
             }
             return await MapWorkItemToReleasePlanAsync(releasePlanWorkItems[0], ct);
         }
@@ -361,11 +405,15 @@ namespace Azure.Sdk.Tools.Cli.Services
             }
         }
 
-        public async Task<List<ReleasePlanWorkItem>> GetReleasePlansForPackageAsync(string packageName, string language, bool isTestReleasePlan = false, CancellationToken ct = default)
+        // Transitional legacy lookup, used only when a release provides neither a plan ID nor an SDK PR.
+        public Task<List<ReleasePlanWorkItem>> GetReleasePlansForPackageAsync(string packageName, string language, bool isTestReleasePlan = false, CancellationToken ct = default) =>
+            GetReleasePlansForPackageAsync(packageName, language, isTestReleasePlan, false, ct);
+
+        public async Task<List<ReleasePlanWorkItem>> GetReleasePlansForPackageAsync(string packageName, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct)
         {
             try
             {
-                var languageId = MapLanguageToId(language);
+                var languageId = GetSdkFieldId(language, isProvisioning);
                 var escapedPackageName = packageName?.Replace("'", "''");
                 var query = $"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '{Constants.AZURE_SDK_DEVOPS_RELEASE_PROJECT}'";
                 query += $" AND [System.Tags] {(isTestReleasePlan ? "CONTAINS" : "NOT CONTAINS")} '{RELEASE_PLANNER_APP_TEST}'";
@@ -396,11 +444,81 @@ namespace Azure.Sdk.Tools.Cli.Services
             }
         }
 
-        private async Task<ReleasePlanWorkItem> MapWorkItemToReleasePlanAsync(WorkItem workItem, CancellationToken ct)
+        public Task<List<ReleasePlanWorkItem>> GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan = false, CancellationToken ct = default) =>
+            GetReleasePlansBySdkPullRequestAsync(sdkPullRequest, language, isTestReleasePlan, false, ct);
+
+        public async Task<List<ReleasePlanWorkItem>> GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct)
+        {
+            if (IsAgentTesting)
+            {
+                isTestReleasePlan = true;
+            }
+            var workItems = await FindReleasePlansBySdkPullRequestAsync(sdkPullRequest, language, isTestReleasePlan, isProvisioning, ct);
+            var plans = new List<ReleasePlanWorkItem>();
+            foreach (var workItem in workItems)
+            {
+                plans.Add(await MapWorkItemToReleasePlanAsync(workItem, ct));
+            }
+            return plans;
+        }
+
+        public async Task<(ReleasePlanWorkItem Plan, ApiSpecWorkItem Specification, List<WorkItemUpdate> PlanUpdates, List<WorkItemUpdate> SpecificationUpdates)?> GetReleasePlanReadinessAsync(
+            string sdkPullRequest, string language, CancellationToken ct = default)
+        {
+            var plans = await FindReleasePlansBySdkPullRequestAsync(sdkPullRequest, language, IsAgentTesting, false, ct);
+            if (plans.Count != 1)
+            {
+                return null;
+            }
+            var plan = plans[0];
+            if (!plan.Fields.TryGetValue("System.WorkItemType", out var workItemType) || !Equals(workItemType, "Release Plan"))
+            {
+                return null;
+            }
+            var specification = await GetApiSpecWorkItemAsync(plan, ct);
+            var planUpdates = await GetWorkItemUpdatesAsync(plan.Id!.Value, ct);
+            var specificationUpdates = await GetWorkItemUpdatesAsync(specification.Id!.Value, ct);
+            var mappedSpecification = MapWorkItemToApiSpec(specification)!;
+            var mappedPlan = await MapWorkItemToReleasePlanAsync(plan, ct, specification: mappedSpecification);
+            return (mappedPlan, mappedSpecification, planUpdates, specificationUpdates);
+        }
+
+        private async Task<List<WorkItem>> FindReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct)
+        {
+            var normalizedUrl = NormalizeSdkPullRequestUrl(sdkPullRequest, language);
+            var languageId = GetSdkFieldId(SdkLanguageHelpers.GetSdkLanguage(language).ToWorkItemString(), isProvisioning);
+            var query = $"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '{Constants.AZURE_SDK_DEVOPS_RELEASE_PROJECT}'";
+            query += " AND [System.WorkItemType] = 'Release Plan' AND [System.State] = 'In Progress'";
+            query += $" AND [Custom.SDKPullRequestFor{languageId}] = '{normalizedUrl}'";
+            query += $" AND [System.Tags] {(isTestReleasePlan ? "CONTAINS" : "NOT CONTAINS")} '{RELEASE_PLANNER_APP_TEST}'";
+            return await FetchWorkItemsAsync(query, ct);
+        }
+
+        internal static string NormalizeSdkPullRequestUrl(string sdkPullRequest, string language)
+        {
+            var repo = SdkLanguageHelpers.GetRepoName(SdkLanguageHelpers.GetSdkLanguage(language));
+            if (!string.IsNullOrWhiteSpace(sdkPullRequest) && Uri.TryCreate(sdkPullRequest, UriKind.Absolute, out var uri) &&
+                uri.Scheme == Uri.UriSchemeHttps && uri.Host.Equals("github.com", StringComparison.OrdinalIgnoreCase) &&
+                uri.IsDefaultPort && string.IsNullOrEmpty(uri.UserInfo) && string.IsNullOrEmpty(uri.Query) && string.IsNullOrEmpty(uri.Fragment))
+            {
+                var parts = uri.AbsolutePath.Trim('/').Split('/');
+                if (parts.Length == 4 && parts[0].Equals("Azure", StringComparison.OrdinalIgnoreCase) &&
+                    repo != null && parts[1].Equals(repo, StringComparison.OrdinalIgnoreCase) && parts[2] == "pull" &&
+                    int.TryParse(parts[3], NumberStyles.None, CultureInfo.InvariantCulture, out var number) && number > 0)
+                {
+                    return $"https://github.com/Azure/{repo}/pull/{number.ToString(CultureInfo.InvariantCulture)}";
+                }
+            }
+            throw new ArgumentException("SDK pull request must be a full HTTPS GitHub PR URL in the Azure SDK repository for the supplied language.", nameof(sdkPullRequest));
+        }
+
+        private async Task<ReleasePlanWorkItem> MapWorkItemToReleasePlanAsync(WorkItem workItem, CancellationToken ct,
+            bool requireSpecDetails = false, ApiSpecWorkItem? specification = null)
         {
             var releasePlan = new ReleasePlanWorkItem()
             {
                 WorkItemId = workItem.Id ?? 0,
+                Revision = workItem.Rev ?? 0,
                 WorkItemUrl = workItem.Url,
                 WorkItemHtmlUrl = workItem.Url?.Replace("_apis/wit/workItems", "_workitems/edit") ?? string.Empty,
                 Title = workItem.Fields.TryGetValue("System.Title", out object? value) ? value?.ToString() ?? string.Empty : string.Empty,
@@ -424,15 +542,27 @@ namespace Azure.Sdk.Tools.Cli.Services
                 IsSpecApproved = workItem.Fields.TryGetValue("Custom.APISpecApprovalStatus", out value) && "Approved".Equals(value?.ToString()),
                 LanguageExclusionRequesterNote = workItem.Fields.TryGetValue("Custom.ReleaseExclusionRequestNote", out value) ? value?.ToString() ?? string.Empty : string.Empty,
                 LanguageExclusionApproverNote = workItem.Fields.TryGetValue("Custom.ReleaseExclusionApprovalNote", out value) ? value?.ToString() ?? string.Empty : string.Empty,
-                APISpecProjectPath = workItem.Fields.TryGetValue("Custom.ApiSpecProjectPath", out value) ? value?.ToString() ?? string.Empty : string.Empty,
+                APISpecProjectPath = workItem.Fields.TryGetValue(ReleasePlanWorkItem.ApiSpecProjectPathField, out value) ? value?.ToString() ?? string.Empty : string.Empty,
+                OverdueLastNotifiedDate = workItem.Fields.TryGetValue(ReleasePlanWorkItem.OverdueLastNotifiedDateField, out value) && value is DateTime overdueLastNotifiedDate ? overdueLastNotifiedDate : null,
+                SpecCommitSHA = workItem.Fields.TryGetValue(ReleasePlanWorkItem.SpecCommitSHAField, out value) ? value?.ToString() ?? string.Empty : string.Empty,
+                ServiceReadinessStatus = workItem.Fields.TryGetValue(ReleasePlanWorkItem.ServiceReadinessStatusField, out value) ? value?.ToString() ?? string.Empty : string.Empty,
+                ServiceReadinessCheckedAt = workItem.Fields.TryGetValue(ReleasePlanWorkItem.ServiceReadinessCheckedAtField, out value)
+                    ? ReadWorkItemTimestamp(value) : null,
+                ServiceReadinessDetails = workItem.Fields.TryGetValue(ReleasePlanWorkItem.ServiceReadinessDetailsField, out value) ? value?.ToString() ?? string.Empty : string.Empty,
                 AttestationStatus = workItem.Fields.TryGetValue("Custom.AttestationStatus", out value) ? value?.ToString() ?? string.Empty : string.Empty,
                 ReleasePlanType = workItem.Fields.TryGetValue("Custom.ReleasePlanType", out value) ? value?.ToString() ?? string.Empty : string.Empty,
                 Owner = workItem.Fields.TryGetValue("Custom.PrimaryPM", out value) ? value?.ToString() ?? string.Empty : string.Empty,
                 IsTestReleasePlan = workItem.Fields.TryGetValue("System.Tags", out value) && value is String tags && tags.Contains(RELEASE_PLANNER_APP_TEST)
             };
 
-            foreach (var lang in SUPPORTED_SDK_LANGUAGES)
+            var sdkSlots = SUPPORTED_SDK_LANGUAGES.Select(language => (Language: language, IsProvisioning: false));
+            if (releasePlan.IsManagementPlane)
             {
+                sdkSlots = sdkSlots.Concat(SUPPORTED_PROVISIONING_SDK_LANGUAGES.Select(language => (Language: language, IsProvisioning: true)));
+            }
+            foreach (var slot in sdkSlots)
+            {
+                var lang = GetSdkFieldId(slot.Language, slot.IsProvisioning);
                 var sdkGenPipelineUrl = workItem.Fields.TryGetValue($"Custom.SDKGenerationPipelineFor{lang}", out value) ? value?.ToString() ?? string.Empty : string.Empty;
                 var sdkPullRequestUrl = workItem.Fields.TryGetValue($"Custom.SDKPullRequestFor{lang}", out value) ? value?.ToString() ?? string.Empty : string.Empty;
                 var packageName = workItem.Fields.TryGetValue($"Custom.{lang}PackageName", out value) ? value?.ToString() ?? string.Empty : string.Empty;
@@ -441,14 +571,22 @@ namespace Azure.Sdk.Tools.Cli.Services
                 var pullRequestStatus = workItem.Fields.TryGetValue($"Custom.SDKPullRequestStatusFor{lang}", out value) ? value?.ToString() ?? string.Empty : string.Empty;
                 var exclusionStatus = workItem.Fields.TryGetValue($"Custom.ReleaseExclusionStatusFor{lang}", out value) ? value?.ToString() ?? string.Empty : string.Empty;
 
+                if (slot.IsProvisioning && string.IsNullOrWhiteSpace(packageName)
+                    && string.IsNullOrWhiteSpace(sdkGenPipelineUrl) && string.IsNullOrWhiteSpace(sdkPullRequestUrl))
+                {
+                    continue;
+                }
+
                 releasePlan.SDKInfo.Add(
                     new SDKInfo()
                     {
-                        Language = MapLanguageIdToName(lang),
+                        Language = MapLanguageIdToName(slot.Language),
+                        IsProvisioning = slot.IsProvisioning,
                         GenerationPipelineUrl = sdkGenPipelineUrl,
                         SdkPullRequestUrl = sdkPullRequestUrl,
                         GenerationStatus = generationStatus,
                         ReleaseStatus = releaseStatus,
+                        ReleasedVersion = workItem.Fields.TryGetValue($"Custom.ReleasedVersionFor{lang}", out value) ? value?.ToString() ?? string.Empty : string.Empty,
                         PullRequestStatus = pullRequestStatus,
                         PackageName = packageName,
                         ReleaseExclusionStatus = exclusionStatus
@@ -456,15 +594,24 @@ namespace Azure.Sdk.Tools.Cli.Services
                 );
             }
 
+            // The overdue query expands relations, so no child link means there is no linked spec.
+            // Do not confuse an unreadable child with a missing spec when deciding abandonment.
+            if (requireSpecDetails && releasePlan.ApiReleaseType == ApiReleaseType.PrivatePreview
+                && workItem.Relations?.Any(relation => relation.Rel == "System.LinkTypes.Hierarchy-Forward") != true)
+            {
+                return releasePlan;
+            }
+
             // Get details from API spec work item
             try
             {
-                var apiSpecWorkItem = await GetApiSpecWorkItemAsync(releasePlan.WorkItemId, ct);
-                if (apiSpecWorkItem != null && apiSpecWorkItem.Fields != null)
+                var apiSpecWorkItem = specification ?? MapWorkItemToApiSpec(await GetApiSpecWorkItemAsync(releasePlan.WorkItemId, ct));
+                if (apiSpecWorkItem != null)
                 {
-                    releasePlan.ActiveSpecPullRequest = apiSpecWorkItem.Fields.TryGetValue("Custom.ActiveSpecPullRequestUrl", out Object? specPr) ? specPr?.ToString() ?? string.Empty : string.Empty;
-                    releasePlan.SpecAPIVersion = apiSpecWorkItem.Fields.TryGetValue("Custom.APISpecversion", out Object? apiVersion) ? apiVersion?.ToString() ?? string.Empty : string.Empty;
-                    releasePlan.SpecType = apiSpecWorkItem.Fields.TryGetValue("Custom.APISpecDefinitionType", out Object? specType) ? specType?.ToString() ?? string.Empty : string.Empty;
+                    releasePlan.ApiSpecWorkItemId = apiSpecWorkItem.WorkItemId;
+                    releasePlan.ActiveSpecPullRequest = apiSpecWorkItem.ActiveSpecPullRequest;
+                    releasePlan.SpecAPIVersion = apiSpecWorkItem.SpecAPIVersion;
+                    releasePlan.SpecType = apiSpecWorkItem.SpecType;
                 }
                 else
                 {
@@ -478,9 +625,42 @@ namespace Azure.Sdk.Tools.Cli.Services
             catch (Exception ex)
             {
                 logger.LogError(ex, "Failed to get API spec work item for release plan work item {WorkItemId}", releasePlan.WorkItemId);
+                if (requireSpecDetails && releasePlan.ApiReleaseType == ApiReleaseType.PrivatePreview)
+                {
+                    throw;
+                }
             }
 
             return releasePlan;
+        }
+
+        private static ApiSpecWorkItem? MapWorkItemToApiSpec(WorkItem? workItem)
+        {
+            if (workItem?.Fields is null)
+            {
+                return null;
+            }
+            return new ApiSpecWorkItem
+            {
+                WorkItemId = workItem.Id ?? 0,
+                Revision = workItem.Rev ?? 0,
+                WorkItemUrl = workItem.Url,
+                Status = workItem.Fields.TryGetValue("System.State", out var value) ? value?.ToString() ?? string.Empty : string.Empty,
+                SpecAPIVersion = workItem.Fields.TryGetValue(ApiSpecWorkItem.SpecAPIVersionField, out value) ? value?.ToString() ?? string.Empty : string.Empty,
+                SpecType = workItem.Fields.TryGetValue("Custom.APISpecDefinitionType", out value) ? value?.ToString() ?? string.Empty : string.Empty,
+                ActiveSpecPullRequest = workItem.Fields.TryGetValue("Custom.ActiveSpecPullRequestUrl", out value) ? value?.ToString() ?? string.Empty : string.Empty
+            };
+        }
+
+        internal static DateTimeOffset? ReadWorkItemTimestamp(object? value)
+        {
+            return value switch
+            {
+                DateTimeOffset time => time,
+                DateTime time => new DateTimeOffset(time.Kind == DateTimeKind.Unspecified ? DateTime.SpecifyKind(time, DateTimeKind.Utc) : time),
+                _ => DateTimeOffset.TryParse(Convert.ToString(value, CultureInfo.InvariantCulture), CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal, out var time) ? time : null
+            };
         }
 
         public async Task<ReleasePlanWorkItem> GetReleasePlanAsync(string pullRequestUrl, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, CancellationToken ct = default)
@@ -715,6 +895,57 @@ namespace Azure.Sdk.Tools.Cli.Services
             return await workItemClient.UpdateWorkItemAsync(patchDocument, id, cancellationToken: ct);
         }
 
+        public async Task EnsureReleasePlanAutomationRelationAsync(int releasePlanWorkItemId, int completedReleasePlanWorkItemId, CancellationToken ct)
+        {
+            const string relatedRelation = "System.LinkTypes.Related";
+            var client = connection.GetWorkItemClient(ct);
+            var completedPlan = await client.GetWorkItemAsync(completedReleasePlanWorkItemId, cancellationToken: ct);
+            var pendingPlan = await client.GetWorkItemAsync(releasePlanWorkItemId, expand: WorkItemExpand.Relations, cancellationToken: ct);
+
+            bool HasRelation(WorkItem plan) => plan.Relations?.Any(relation =>
+                relation.Rel == relatedRelation
+                && string.Equals(relation.Url, completedPlan.Url, StringComparison.OrdinalIgnoreCase)) == true;
+
+            if (HasRelation(pendingPlan))
+            {
+                return;
+            }
+
+            var patch = new Microsoft.VisualStudio.Services.WebApi.Patch.Json.JsonPatchDocument
+            {
+                new JsonPatchOperation
+                {
+                    Operation = Microsoft.VisualStudio.Services.WebApi.Patch.Operation.Add,
+                    Path = "/relations/-",
+                    Value = new WorkItemRelation
+                    {
+                        Rel = relatedRelation,
+                        Url = completedPlan.Url,
+                        Attributes = new Dictionary<string, object>
+                        {
+                            ["comment"] = "Automatic SDK generation requested after this related release plan completed."
+                        }
+                    }
+                }
+            };
+
+            try
+            {
+                await client.UpdateWorkItemAsync(patch, releasePlanWorkItemId, cancellationToken: ct);
+            }
+            catch (VssServiceException ex)
+            {
+                // Concurrent completion callbacks may have already added the same relation.
+                pendingPlan = await client.GetWorkItemAsync(releasePlanWorkItemId, expand: WorkItemExpand.Relations, cancellationToken: ct);
+                if (!HasRelation(pendingPlan))
+                {
+                    throw;
+                }
+                logger.LogInformation(ex, "Release plan {releasePlanWorkItemId} is already related to completed plan {completedReleasePlanWorkItemId}.",
+                    releasePlanWorkItemId, completedReleasePlanWorkItemId);
+            }
+        }
+
         public async Task RemoveWorkItemRelationAsync(int id, string relationType, int targetId, CancellationToken ct = default)
         {
             var workItemClient = connection.GetWorkItemClient(ct);
@@ -804,7 +1035,30 @@ namespace Azure.Sdk.Tools.Cli.Services
             };
         }
 
-        public async Task<bool> AddSdkInfoInReleasePlanAsync(int workItemId, string language, string sdkGenerationPipelineUrl, string sdkPullRequestUrl, string generationStatus = "", CancellationToken ct = default)
+        public static string GetSdkFieldId(string language, bool isProvisioning = false)
+        {
+            var sdkLanguage = SdkLanguageHelpers.GetSdkLanguage(language.Trim());
+            var languageId = MapLanguageToId(sdkLanguage == SdkLanguage.Unknown ? language : sdkLanguage.ToWorkItemString());
+            if (isProvisioning && languageId is not ("Dotnet" or "JavaScript"))
+            {
+                throw new ArgumentException("Provisioning SDKs are supported only for .NET and JavaScript.", nameof(language));
+            }
+            return isProvisioning ? $"{languageId}Provisioning" : languageId;
+        }
+
+        public static void ValidateProvisioningSdk(string language, bool isProvisioning, bool isManagementPlane)
+        {
+            _ = GetSdkFieldId(language, isProvisioning);
+            if (isProvisioning && !isManagementPlane)
+            {
+                throw new ArgumentException("Provisioning SDKs are supported only for management-plane release plans.");
+            }
+        }
+
+        public Task<bool> AddSdkInfoInReleasePlanAsync(int workItemId, string language, string sdkGenerationPipelineUrl, string sdkPullRequestUrl, string generationStatus = "", CancellationToken ct = default) =>
+            AddSdkInfoInReleasePlanAsync(workItemId, language, sdkGenerationPipelineUrl, sdkPullRequestUrl, generationStatus, false, ct);
+
+        public async Task<bool> AddSdkInfoInReleasePlanAsync(int workItemId, string language, string sdkGenerationPipelineUrl, string sdkPullRequestUrl, string generationStatus, bool isProvisioning, CancellationToken ct)
         {
             // Adds SDK generation and pull request link in release plan work item.
             try
@@ -821,35 +1075,37 @@ namespace Azure.Sdk.Tools.Cli.Services
                     throw new Exception($"Work item {workItemId} not found.");
                 }
 
-                var jsonLinkDocument = new Microsoft.VisualStudio.Services.WebApi.Patch.Json.JsonPatchDocument();
-                // Add work item as child of release plan work item
+                ValidateProvisioningSdk(language, isProvisioning,
+                    workItem.Fields.TryGetValue("Custom.MgmtScope", out var managementScope) && managementScope?.ToString() == "Yes");
+                var languageId = GetSdkFieldId(language, isProvisioning);
+                var fieldOperations = new List<JsonPatchOperation>();
                 if (!string.IsNullOrEmpty(sdkGenerationPipelineUrl))
                 {
-                    jsonLinkDocument.Add(
+                    fieldOperations.Add(
                         new JsonPatchOperation
                         {
                             Operation = Microsoft.VisualStudio.Services.WebApi.Patch.Operation.Add,
-                            Path = $"/fields/Custom.SDKGenerationPipelineFor{MapLanguageToId(language)}",
+                            Path = $"/fields/Custom.SDKGenerationPipelineFor{languageId}",
                             Value = sdkGenerationPipelineUrl
                         });
                 }
                 if (!string.IsNullOrEmpty(generationStatus))
                 {
-                    jsonLinkDocument.Add(
+                    fieldOperations.Add(
                         new JsonPatchOperation
                         {
                             Operation = Microsoft.VisualStudio.Services.WebApi.Patch.Operation.Add,
-                            Path = $"/fields/Custom.GenerationStatusFor{MapLanguageToId(language)}",
+                            Path = $"/fields/Custom.GenerationStatusFor{languageId}",
                             Value = generationStatus
                         });
                 }
                 if (!string.IsNullOrEmpty(sdkPullRequestUrl))
                 {
-                    jsonLinkDocument.Add(
+                    fieldOperations.Add(
                         new JsonPatchOperation
                         {
                             Operation = Microsoft.VisualStudio.Services.WebApi.Patch.Operation.Add,
-                            Path = $"/fields/Custom.SDKPullRequestFor{MapLanguageToId(language)}",
+                            Path = $"/fields/Custom.SDKPullRequestFor{languageId}",
                             Value = sdkPullRequestUrl
                         });
                 }
@@ -861,7 +1117,29 @@ namespace Azure.Sdk.Tools.Cli.Services
                     {
                         // DevOps SDK internally caches the revision number of the work item and throws conflict error if it is outdated.
                         // Work around is to fetch the work item again before updating it.
-                        await connection.GetWorkItemClient(ct).GetWorkItemAsync(workItemId, cancellationToken: ct);
+                        workItem = await connection.GetWorkItemClient(ct).GetWorkItemAsync(workItemId, cancellationToken: ct);
+                        if (workItem.Fields.TryGetValue("System.State", out var state)
+                            && string.Equals(state?.ToString(), "Finished", StringComparison.OrdinalIgnoreCase))
+                        {
+                            logger.LogError("SDK generation runs and pull requests cannot be linked to Finished release plan {workItemId}.", workItemId);
+                            return false;
+                        }
+                        if (workItem.Rev is not > 0)
+                        {
+                            throw new InvalidOperationException($"Work item {workItemId} has no valid revision.");
+                        }
+
+                        // Rebuilt per attempt so the state check above and this write use the same revision.
+                        var jsonLinkDocument = new Microsoft.VisualStudio.Services.WebApi.Patch.Json.JsonPatchDocument
+                        {
+                            new JsonPatchOperation
+                            {
+                                Operation = Microsoft.VisualStudio.Services.WebApi.Patch.Operation.Test,
+                                Path = "/rev",
+                                Value = workItem.Rev.Value
+                            }
+                        };
+                        jsonLinkDocument.AddRange(fieldOperations);
                         await connection.GetWorkItemClient(ct).UpdateWorkItemAsync(jsonLinkDocument, workItemId, cancellationToken: ct);
                         return true;
                     }
@@ -954,14 +1232,27 @@ namespace Azure.Sdk.Tools.Cli.Services
                     return [];
                 }
             }
+            catch (OperationCanceledException)
+            {
+                throw;
+            }
             catch (Exception ex)
             {
                 throw new Exception($"Failed to get work item. Error: {ex.Message}", ex);
             }
         }
 
-        private static int GetPipelineDefinitionId(string language)
+        public static int GetSdkGenerationPipelineDefinitionId(string language, bool isProvisioning = false)
         {
+            if (isProvisioning)
+            {
+                return GetSdkFieldId(language, true) switch
+                {
+                    "DotnetProvisioning" => 8473,
+                    "JavaScriptProvisioning" => 8472,
+                    _ => 0
+                };
+            }
             language = MapLanguageToId(language);
             return language.ToLower() switch
             {
@@ -988,9 +1279,21 @@ namespace Azure.Sdk.Tools.Cli.Services
             };
         }
 
-        public async Task<Build> RunSDKGenerationPipelineAsync(string apiSpecBranchRef, string typespecProjectRoot, string apiVersion, string sdkReleaseType, string language, int workItemId, string sdkRepoBranch = "", CancellationToken ct = default)
+        public Task<Build> RunSDKGenerationPipelineAsync(string apiSpecBranchRef, string typespecProjectRoot, string apiVersion, string sdkReleaseType, string language, int workItemId, string sdkRepoBranch = "", string? specCommitSha = null, CancellationToken ct = default) =>
+            RunSDKGenerationPipelineAsync(apiSpecBranchRef, typespecProjectRoot, apiVersion, sdkReleaseType, language, workItemId, sdkRepoBranch, specCommitSha, false, ct);
+
+        public async Task<Build> RunSDKGenerationPipelineAsync(string apiSpecBranchRef, string typespecProjectRoot, string apiVersion, string sdkReleaseType, string language, int workItemId, string sdkRepoBranch, string? specCommitSha, bool isProvisioning, CancellationToken ct)
         {
-            int pipelineDefinitionId = GetPipelineDefinitionId(language);
+            if (workItemId != 0 || isProvisioning)
+            {
+                var releasePlan = await GetReleasePlanForWorkItemAsync(workItemId, ct);
+                ValidateProvisioningSdk(language, isProvisioning, releasePlan.IsManagementPlane);
+                if (string.Equals(releasePlan.Status, "Finished", StringComparison.OrdinalIgnoreCase))
+                {
+                    throw new InvalidOperationException("SDK generation is not supported for a Finished release plan.");
+                }
+            }
+            int pipelineDefinitionId = GetSdkGenerationPipelineDefinitionId(language, isProvisioning);
             if (pipelineDefinitionId == 0)
             {
                 throw new Exception($"Failed to get SDK generation pipeline for {language}.");
@@ -999,13 +1302,17 @@ namespace Azure.Sdk.Tools.Cli.Services
             var isRunningInAzurePipelines = !string.IsNullOrEmpty(Environment.GetEnvironmentVariable("SYSTEM_TEAMPROJECTID"));
             var templateParams = BuildSdkGenerationTemplateParams(typespecProjectRoot, workItemId, sdkReleaseType, apiVersion, sdkRepoBranch, isRunningInAzurePipelines);
 
-            var build = await RunPipelineAsync(pipelineDefinitionId, templateParams, apiSpecBranchRef, ct: ct);
+            // SourceVersion selects the immutable input; the ref preserves draft/auto-release classification.
+            var build = await QueuePipelineAsync(pipelineDefinitionId, templateParams, apiSpecBranchRef, specCommitSha, ct);
             var pipelineRunUrl = GetPipelineUrl(build.Id);
             logger.LogInformation("Started pipeline run {pipelineRunUrl} to generate SDK.", pipelineRunUrl);
             if (workItemId != 0)
             {
                 logger.LogInformation("Adding SDK generation pipeline link to release plan");
-                await AddSdkInfoInReleasePlanAsync(workItemId, MapLanguageToId(language), pipelineRunUrl, "", "In progress", ct: ct);
+                if (!await AddSdkInfoInReleasePlanAsync(workItemId, language, pipelineRunUrl, "", "In progress", isProvisioning, ct))
+                {
+                    throw new InvalidOperationException($"SDK generation pipeline {pipelineRunUrl} was started, but its release-plan link could not be saved.");
+                }
             }
 
             return build;
@@ -1040,7 +1347,12 @@ namespace Azure.Sdk.Tools.Cli.Services
             return templateParams;
         }
 
-        public async Task<Build> RunPipelineAsync(int pipelineDefinitionId, Dictionary<string, string> templateParams, string apiSpecBranchRef = "main", CancellationToken ct = default)
+        public Task<Build> RunPipelineAsync(int pipelineDefinitionId, Dictionary<string, string> templateParams, string apiSpecBranchRef = "main", CancellationToken ct = default)
+        {
+            return QueuePipelineAsync(pipelineDefinitionId, templateParams, apiSpecBranchRef, null, ct);
+        }
+
+        private async Task<Build> QueuePipelineAsync(int pipelineDefinitionId, Dictionary<string, string> templateParams, string sourceBranch, string? sourceVersion, CancellationToken ct)
         {
             if (pipelineDefinitionId == 0)
             {
@@ -1058,7 +1370,8 @@ namespace Azure.Sdk.Tools.Cli.Services
             {
                 Definition = definition,
                 Project = project,
-                SourceBranch = apiSpecBranchRef,
+                SourceBranch = sourceBranch,
+                SourceVersion = sourceVersion,
                 TemplateParameters = templateParams
             }, cancellationToken: ct);
             return build;
@@ -1166,7 +1479,10 @@ namespace Azure.Sdk.Tools.Cli.Services
             return string.IsNullOrEmpty(content) ? [] : content.Replace("\r\n", "\n").TrimEnd('\n').Split('\n').ToList();
         }
 
-        public async Task<string> GetSDKPullRequestFromPipelineRunAsync(int buildId, string language, int workItemId, CancellationToken ct)
+        public Task<string> GetSDKPullRequestFromPipelineRunAsync(int buildId, string language, int workItemId, CancellationToken ct) =>
+            GetSDKPullRequestFromPipelineRunAsync(buildId, language, workItemId, false, ct);
+
+        public async Task<string> GetSDKPullRequestFromPipelineRunAsync(int buildId, string language, int workItemId, bool isProvisioning, CancellationToken ct)
         {
             var buildClient = connection.GetBuildClient(ct);
             var timeLine = await buildClient.GetBuildTimelineAsync(Constants.AZURE_SDK_DEVOPS_INTERNAL_PROJECT, buildId, cancellationToken: ct);
@@ -1187,7 +1503,10 @@ namespace Azure.Sdk.Tools.Cli.Services
                     if (workItemId != 0)
                     {
                         logger.LogInformation("Adding SDK pull request to release plan");
-                        await AddSdkInfoInReleasePlanAsync(workItemId, MapLanguageToId(language), GetPipelineUrl(buildId), pullRequestUrl.FullUrl, "Completed", ct: ct);
+                        if (!await AddSdkInfoInReleasePlanAsync(workItemId, language, GetPipelineUrl(buildId), pullRequestUrl.FullUrl, "Completed", isProvisioning, ct))
+                        {
+                            throw new InvalidOperationException($"SDK pull request {pullRequestUrl.FullUrl} was generated, but its release-plan link could not be saved.");
+                        }
                     }
                     return pullRequestUrl.FullUrl;
                 }
@@ -1247,6 +1566,14 @@ namespace Azure.Sdk.Tools.Cli.Services
 
                 HashSet<string> languageNames = [.. sdkLanguages.Select(s => s.Language)];
                 var releasePlan = await GetReleasePlanForWorkItemAsync(workItemId, ct);
+                foreach (var sdk in sdkLanguages)
+                {
+                    ValidateProvisioningSdk(sdk.Language, sdk.IsProvisioning, releasePlan.IsManagementPlane);
+                }
+                if (sdkLanguages.GroupBy(sdk => GetSdkFieldId(sdk.Language, sdk.IsProvisioning)).Any(group => group.Count() > 1))
+                {
+                    throw new ArgumentException("Only one package per language and provisioning flag is supported.");
+                }
                 if (releasePlan?.SDKInfo != null)
                 {
                     languageNames.UnionWith(releasePlan.SDKInfo.Select(s => s.Language));
@@ -1273,7 +1600,7 @@ namespace Azure.Sdk.Tools.Cli.Services
                             new JsonPatchOperation
                             {
                                 Operation = Microsoft.VisualStudio.Services.WebApi.Patch.Operation.Add,
-                                Path = $"/fields/Custom.{MapLanguageToId(sdk.Language)}PackageName",
+                                Path = $"/fields/Custom.{GetSdkFieldId(sdk.Language, sdk.IsProvisioning)}PackageName",
                                 Value = sdk.PackageName
                             }
                         );
@@ -1283,9 +1610,9 @@ namespace Azure.Sdk.Tools.Cli.Services
                         // language marked as missing emitter config when the TypeSpec parser did not detect a
                         // package name in an earlier run, while preserving intentional exclusions
                         // (e.g. Requested/Approved).
-                        var normalizedLanguage = MapLanguageIdToName(MapLanguageToId(sdk.Language));
+                        var normalizedLanguage = MapLanguageIdToName(GetSdkFieldId(sdk.Language));
                         var currentExclusionStatus = releasePlan?.SDKInfo?
-                            .FirstOrDefault(s => string.Equals(s.Language, normalizedLanguage, StringComparison.OrdinalIgnoreCase))?
+                            .SingleOrDefault(s => s.IsProvisioning == sdk.IsProvisioning && string.Equals(s.Language, normalizedLanguage, StringComparison.OrdinalIgnoreCase))?
                             .ReleaseExclusionStatus;
                         if (string.Equals(currentExclusionStatus, MISSING_EMITTER_CONFIG, StringComparison.OrdinalIgnoreCase))
                         {
@@ -1294,7 +1621,7 @@ namespace Azure.Sdk.Tools.Cli.Services
                                 new JsonPatchOperation
                                 {
                                     Operation = Microsoft.VisualStudio.Services.WebApi.Patch.Operation.Add,
-                                    Path = $"/fields/Custom.ReleaseExclusionStatusFor{MapLanguageToId(sdk.Language)}",
+                                    Path = $"/fields/Custom.ReleaseExclusionStatusFor{GetSdkFieldId(sdk.Language, sdk.IsProvisioning)}",
                                     Value = NOT_APPLICABLE
                                 }
                             );
@@ -1363,7 +1690,12 @@ namespace Azure.Sdk.Tools.Cli.Services
             {
                 throw new InvalidOperationException($"Work item {releasePlanWorkItemId} not found.");
             }
+            return await GetApiSpecWorkItemAsync(releasePlanWorkItem, ct);
+        }
 
+        private async Task<WorkItem> GetApiSpecWorkItemAsync(WorkItem releasePlanWorkItem, CancellationToken ct)
+        {
+            var releasePlanWorkItemId = releasePlanWorkItem.Id!.Value;
             if (releasePlanWorkItem.Relations == null || !releasePlanWorkItem.Relations.Any(r => r.Rel.Equals("System.LinkTypes.Hierarchy-Forward")))
             {
                 throw new InvalidOperationException("Release plan work item does not have any child work item");
@@ -1444,7 +1776,12 @@ namespace Azure.Sdk.Tools.Cli.Services
                 // Preserve recorded in-progress runs; the generation tool checks their live status before retrying.
                 var releasePlanWorkItem = await connection.GetWorkItemClient(ct).GetWorkItemAsync(releasePlanWorkItemId, cancellationToken: ct);
                 var releasePlanUpdateDocument = new Microsoft.VisualStudio.Services.WebApi.Patch.Json.JsonPatchDocument();
-                foreach (var lang in SUPPORTED_SDK_LANGUAGES)
+                var sdkFieldIds = SUPPORTED_SDK_LANGUAGES.Concat(
+                    SUPPORTED_PROVISIONING_SDK_LANGUAGES
+                        .Select(language => GetSdkFieldId(language, isProvisioning: true))
+                        .Where(language => releasePlanWorkItem.Fields.TryGetValue($"Custom.{language}PackageName", out var packageName)
+                            && !string.IsNullOrWhiteSpace(packageName?.ToString())));
+                foreach (var lang in sdkFieldIds)
                 {
                     releasePlanWorkItem.Fields.TryGetValue($"Custom.GenerationStatusFor{lang}", out var generationStatus);
                     releasePlanWorkItem.Fields.TryGetValue($"Custom.SDKGenerationPipelineFor{lang}", out var pipelineUrl);
@@ -1811,9 +2148,32 @@ namespace Azure.Sdk.Tools.Cli.Services
             return await UpdateWorkItemAsync(workItemId, fields, new Dictionary<string, string>(), ct);
         }
 
+        public async Task<WorkItem> UpdateWorkItemAsync(int workItemId, Dictionary<string, string> fields, int expectedRevision, CancellationToken ct)
+        {
+            ArgumentOutOfRangeException.ThrowIfNegativeOrZero(expectedRevision);
+            return await UpdateWorkItemCoreAsync(workItemId, fields, new Dictionary<string, string>(), expectedRevision, ct);
+        }
+
         public async Task<WorkItem> UpdateWorkItemAsync(int workItemId, Dictionary<string, string> fields, Dictionary<string, string> multilineFieldFormats, CancellationToken ct)
         {
+            return await UpdateWorkItemCoreAsync(workItemId, fields, multilineFieldFormats, expectedRevision: null, ct);
+        }
+
+        private async Task<WorkItem> UpdateWorkItemCoreAsync(int workItemId, Dictionary<string, string> fields,
+            Dictionary<string, string> multilineFieldFormats, int? expectedRevision, CancellationToken ct)
+        {
             var jsonLinkDocument = new Microsoft.VisualStudio.Services.WebApi.Patch.Json.JsonPatchDocument();
+            if (expectedRevision.HasValue)
+            {
+                // ADO evaluates this test atomically with the field updates. Never refresh/retry an
+                // automatic abandonment here: a new revision requires re-evaluating the release policy.
+                jsonLinkDocument.Add(new JsonPatchOperation
+                {
+                    Operation = Microsoft.VisualStudio.Services.WebApi.Patch.Operation.Test,
+                    Path = "/rev",
+                    Value = expectedRevision.Value
+                });
+            }
             foreach (var item in fields)
             {
                 logger.LogDebug("Updating field {field} to {value}", item.Key, item.Value);
@@ -2124,6 +2484,31 @@ namespace Azure.Sdk.Tools.Cli.Services
             }
         }
 
+        public async Task<string> GetProductTypeFromPreviousReleasePlansAsync(string productTreeId, int excludedWorkItemId, bool isTestReleasePlan, CancellationToken ct)
+        {
+            if (!Guid.TryParse(productTreeId, out _))
+            {
+                throw new ArgumentException("Product tree ID must be a valid GUID.", nameof(productTreeId));
+            }
+
+            var query = $"SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = '{Constants.AZURE_SDK_DEVOPS_RELEASE_PROJECT}'";
+            query += " AND [System.WorkItemType] = 'Release Plan'";
+            query += $" AND [Custom.ProductServiceTreeID] = '{productTreeId}'";
+            query += $" AND [System.Id] <> {excludedWorkItemId}";
+            query += $" AND [System.Tags] {(isTestReleasePlan ? "CONTAINS" : "NOT CONTAINS")} '{RELEASE_PLANNER_APP_TEST}'";
+            query += " AND [System.State] IN ('New','Not Started','In Progress','Finished')";
+            query += " AND [Custom.ProductType] IN ('Offering','Feature','Sku')";
+            query += " ORDER BY [System.Id] DESC";
+
+            var workItems = await FetchWorkItemsAsync(query, ct);
+            return workItems
+                .OrderByDescending(item => item.Id)
+                .Select(item => item.Fields.TryGetValue("Custom.ProductType", out var value)
+                    ? ProductTypeExtensions.FromAdoFieldValue(value?.ToString()) : ProductType.Unknown)
+                .FirstOrDefault(type => type != ProductType.Unknown)
+                .ToAdoFieldValue();
+        }
+
         public async Task<ProductInfo?> GetProductInfoByTypeSpecProjectPathAsync(string typeSpecProjectPath, CancellationToken ct)
         {
             try
@@ -2247,7 +2632,7 @@ namespace Azure.Sdk.Tools.Cli.Services
                     return null;
                 }
 
-                logger.LogInformation("Found {count} release plan(s) for TypeSpec project path: {typeSpecProjectPath}. Searching for API version match: {apiVersion}", 
+                logger.LogInformation("Found {count} release plan(s) for TypeSpec project path: {typeSpecProjectPath}. Searching for API version match: {apiVersion}",
                     releasePlanWorkItems.Count, typeSpecProjectPath, apiVersion);
 
                 // Loop through all release plans to find one with matching API version
@@ -2356,7 +2741,7 @@ namespace Azure.Sdk.Tools.Cli.Services
             serviceCondition.Append($"[{productIdPropertyName}] = '{productId.ToString()}' AND [{serviceIdPropertyName}] = '{serviceId.ToString()}'");
             serviceCondition.Append(
                 $" AND [{ProductOnboardingWorkItem.TestFieldName}] {(isTest ? "" : "NOT ")}CONTAINS '{ProductOnboardingWorkItem.TestFieldTestValue}'");
-            
+
             var query
                 = $"SELECT [System.Id] "
                 + $"FROM WorkItems "
@@ -2408,6 +2793,8 @@ namespace Azure.Sdk.Tools.Cli.Services
         {
             var wi = new ProductOnboardingWorkItem { };
             wi.SetFromProductOnboardingStatus(status);
+            wi.DataPlaneAttestationStatus = "Pending";
+            wi.ManagementPlaneAttestationStatus = "Pending";
             if (isTest)
             {
                 SetTestValue(wi);
@@ -2417,14 +2804,26 @@ namespace Azure.Sdk.Tools.Cli.Services
                 await CreateWorkItemAsync(wi, ProductOnboardingWorkItem.WorkItemTypeValue, GetProductOnboardingWorkItemTitle(status), ct: ct));
         }
 
-        public async Task<ProductOnboardingWorkItem> UpdateProductOnboardingAsync(int workItemId, ProductOnboardingStatus status, CancellationToken ct, bool isTest)
+        public async Task<ProductOnboardingWorkItem> UpdateProductOnboardingAsync(ProductOnboardingWorkItem existingWorkItem, ProductOnboardingStatus status, CancellationToken ct, bool isTest)
         {
             var wi = new ProductOnboardingWorkItem
             {
-                WorkItemId = workItemId,
+                WorkItemId = existingWorkItem.WorkItemId,
                 Title = GetProductOnboardingWorkItemTitle(status),
             };
             wi.SetFromProductOnboardingStatus(status);
+
+            wi.DataPlaneAttestationStatus
+                = (existingWorkItem.DataPlane == wi.DataPlane)
+                    ? existingWorkItem.DataPlaneAttestationStatus
+                    : ProductOnboardingWorkItem.PendingAttestationValue
+                ;
+
+            wi.ManagementPlaneAttestationStatus
+                = (existingWorkItem.ManagementPlane == wi.ManagementPlane)
+                    ? existingWorkItem.ManagementPlaneAttestationStatus
+                    : ProductOnboardingWorkItem.PendingAttestationValue
+                ;
 
             IList<PropertyInfo> properties = new List<PropertyInfo>();
             foreach (

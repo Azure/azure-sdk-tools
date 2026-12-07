@@ -51,19 +51,28 @@ Build a line chart of weekly evaluation accuracy across all scheduled evaluation
 - Save with `plt.savefig("weekly_accuracy.png", dpi=150, bbox_inches="tight")`
 
 ## Step 5: Build HTML Report
-Build the email report in self-contained HTML `weekly_evaluation_report.html` and a separate,
+Build the email report in self-contained HTML `weekly_evaluation_report.html`
+with a base64-embedded chart and a separate,
 self-contained case-details attachment in `weekly_evaluation_failed_case_details.html`.
 Keep the failed/unknown case table, assessments, Question, Expected answer, and
 Actual answer text out of the email body; include them only in the case-details
 file. The report's "Failed Cases" section directs readers to that attachment.
-Embed the chart only when
-the chosen mail action can accept its full literal HTML body; otherwise use the
-chart fallback below. Match this structure from previous reports:
+The chart must appear in the email above the trend table and scenario summary.
+Embed the chart directly in the saved HTML using the data URI below, and preserve
+the saved file. When creating the email, replace only that chart's source with a
+CID reference and attach the same PNG inline as described in Step 7.
+Match this structure from previous reports:
 
 ### Prepare the delivery path before finalizing HTML
-- Inspect the authorized mail action's body, content-type, attachment, and reply
+- Inspect the authorized mail action's body, content-type, inline-attachment,
+  content-ID, file-attachment, and reply
   parameters before generating the final email. Distinguish tool-argument limits
   from the mailbox's total message-size limit; they are not interchangeable.
+- Prefer an available, authorized sending integration that reads the saved files
+  and constructs the mail request programmatically. A literal HTML parameter can
+  accept a programmatically constructed string; it does not require the model
+  to reproduce the file through a preview. Do not assume the integration is
+  callable from code unless that invocation path is actually available.
 - Build a compact email document, not a browser page dump: no HTML comments,
   pretty-printing, duplicate hidden content, or unnecessary wrappers. Use inline
   CSS on parent tables/rows where inherited properties suffice, rather than
@@ -71,24 +80,29 @@ chart fallback below. Match this structure from previous reports:
 - Retain every scenario summary row in the email. Preserve every failed/unknown
   case row, evaluator result, full assessment, confidence statement, PR link,
   and case-detail text in the attachment; do not truncate them to reduce size.
-- If an embedded base64 chart would make the full literal body impractical to
-  construct or exceed a documented action limit, omit the image before
-  finalization, keep the trend table, and add "Chart image not included this week."
-  Save the chart PNG separately. Do not transfer a large base64 image through the
-  model merely to reproduce an already saved image.
-- For a literal-only action, construct the complete compact HTML as the intended
-  body argument first, then save that same content as `weekly_evaluation_report.html`.
-  Do not finalize a large file first and make successful sending depend on
-  copying its entire source back through a truncated file preview.
+- Read `weekly_accuracy.png` as bytes, base64-encode them, and embed the complete
+  encoded value in the saved report's image `src`. Prepare the same PNG as a
+  CID inline attachment for the email. Do not omit the chart or substitute a
+  trend table, download link, or ordinary non-inline attachment.
+- Save the complete compact HTML as `weekly_evaluation_report.html`, then read
+  that file as UTF-8 text to derive the email body. Replace only the chart's
+  data-URI source with its CID source before submitting the complete resulting
+  HTML. For a literal-only action, populate its body argument with that complete
+  derived HTML, not a truncated preview.
 - When resuming with an existing oversized report, rerun this preparation and
   finalization from the report data before sending. Preserve all report content
   across the email and attachment, moving the failed/unknown case table into
-  the attachment. Compact markup and apply the optional-chart fallback. The
-  no-rewriting rule applies after this new finalization, not to this preparation.
+  the attachment. Compact markup and retain the full base64-embedded chart. The
+  no-rewriting rule applies after this new finalization, except for the required
+  chart-source conversion in Step 7.
 - If the complete body still cannot be supplied, use a programmatic file-reading
   sender only when one is available and authorized. Otherwise report the exact
   remaining limitation. Do not invent a mail API, change mailbox identities, or
   claim that preparation guarantees delivery.
+- Do not stop solely because the body is read as UTF-8, contains base64, lacks a
+  file-reference parameter, or might be truncated. UTF-8 preserves base64 text.
+  Distinguish an actual missing transfer path or documented limit from a
+  speculative risk. Never knowingly submit only a preview or partial body.
 
 ### Opening
 "Hi all,\n\nHere is the weekly status update for the Azure SDK Teams Chatbot Evaluation. Last week, the overall **accuracy was X% (N/M)**."
@@ -103,9 +117,22 @@ Pass rate: X% (passed / all reported cases, including unknown)
 
 ### Accuracy chart
 
-- When the delivery path supports it, insert the chart built in Step 4 as a base64 image directly in the HTML: `<img src="data:image/png;base64,{BASE64 of weekly_accuracy.png}" width="750" alt="Weekly evaluation accuracy">`
-- Always add an HTML trend table directly below it (so the data shows even if the image is blocked): Week | Accuracy (%) | Change vs. previous week, last 8 weeks.
-- If the base64 image cannot be added for any reason, send with the trend table only and add the line: "Chart image not included this week."
+- Add the heading `<h2>Weekly accuracy chart</h2>` and the image:
+  `<img id="weekly-accuracy-chart" src="data:image/png;base64,{BASE64 of weekly_accuracy.png}" width="750" alt="Weekly evaluation accuracy" style="display:block;max-width:100%;height:auto;">`.
+- Replace the placeholder with the complete base64-encoded PNG bytes generated
+  in Step 4, without truncation or ellipses. Do not base64-encode the whole HTML
+  document. Keep the image data URI in the saved report HTML; the email uses a
+  CID reference to the same image instead.
+- Always add an HTML trend table directly below the image: Week | Accuracy (%) |
+  Change vs. previous week, last 8 weeks. This supplements, not replaces, the chart.
+- Verify the PNG is nonempty and readable, and the saved report's image data URI
+  decodes to the generated PNG. Verify the chart renders in the saved HTML.
+- If chart generation or decoding fails, correct it and regenerate the report
+  before sending. A heading, alt text, or trend table alone does not count as
+  a displayed chart.
+- If the authorized mail action cannot submit the complete derived HTML, inline
+  chart, and case-details attachment together, preserve the files and report that
+  specific blocker. Do not silently send a chartless report.
 
 ### Scenario summary table
 
@@ -210,9 +237,8 @@ Attachment table layout:
 - Build the COMPLETE email HTML in `weekly_evaluation_report.html`, in this order:
   1. `<p><b>Report for week of YYYY-MM-DD</b></p>` (Monday of this week)
   2. Opening greeting, overall accuracy, and pipeline run information
-  3. The chart as a base64 image when supported by the prepared delivery path:
-     `<img src="data:image/png;base64,{BASE64}" width="750" alt="Weekly evaluation accuracy">`
-     Otherwise, the chart-fallback notice.
+  3. "Weekly accuracy chart" heading and the required base64-embedded image:
+     `<img id="weekly-accuracy-chart" src="data:image/png;base64,{BASE64 of weekly_accuracy.png}" width="750" alt="Weekly evaluation accuracy" style="display:block;max-width:100%;height:auto;">`
   4. The trend table (Week | Accuracy (%) | Change vs. previous week, last 8 weeks)
   5. Scenario summary table, including the Total row
   6. "Failed Cases" heading and a notice directing readers to the attached HTML,
@@ -222,11 +248,14 @@ Attachment table layout:
   confidence statement, PR link, Question, Expected answer, and Actual answer
   in the attachment, not the email. In the report's "Failed Cases" section,
   explain how to open the attachment in a browser and use its table of contents.
-- `weekly_evaluation_report.html` is the final email body. Nothing is added or
-  removed after this step.
+- `weekly_evaluation_report.html` is the finalized source for the email body.
+  Do not modify this saved file. The only permitted change in the derived email
+  HTML is replacing the chart's data-URI source with its CID source in Step 7.
 - Record its UTF-8 byte size and confirm the complete intended body is available
   to the chosen sending path before marking finalization complete. This is not
   an exact-match verification requirement.
+- The saved report HTML is self-contained for the chart; opening it in a browser
+  must not require a separate image file or MIME attachment.
 
 ## Step 6: Save and Share
 - Save both the HTML email report `weekly_evaluation_report.html` and the case-details HTML file `weekly_evaluation_failed_case_details.html` using SaveFileToBlob
@@ -241,30 +270,85 @@ Recipient: chunyu@microsoft.com
 Thread subject: "Weekly Chatbot Evaluation Report" (fixed)
 State file: `email_thread.json` in [ADD LOCATION] with `message_id` of the first report email
 
-Sending the full finalized email HTML with the case-details attachment is
-required when an authorized mail action supports both. The chart is best-effort: resolve chart fallbacks before
-finalizing the HTML, and never block sending solely because a chart is unavailable.
+Sending the complete derived email HTML with a CID inline accuracy chart and
+the case-details attachment is required when an authorized mail action supports
+all three. The chart is required; do not replace it with a trend-table-only email.
 Do not substitute a summary, link-only email, or attachment for the full HTML body.
 The case-details attachment supplements the report body; it does not replace it.
 Exact-match verification is not a prerequisite for sending the full literal HTML.
-If no authorized action can submit the full body and attachment, preserve the saved report
+If no authorized action can submit the full body, inline chart, and case-details attachment, preserve the saved report
 and report the blocker explicitly; do not claim the email was sent.
 
 ### 7.1 Reply or new
 - If `email_thread.json` has `message_id`: REPLY to that message. Do not send a new email.
 - If not (first report): send a NEW email, then save its `message_id` to `email_thread.json`.
 - No prior thread message ID is not a sending blocker; start a new thread when
-  the authorized action can send the full HTML and required attachment.
+  the authorized action can send the full HTML, inline chart, and case-details attachment.
 
-### 7.2 Body = report.html, byte-for-byte
-- Load the body with code (Python): `body = open("weekly_evaluation_report.html", encoding="utf-8").read()`
-- Pass `body` as the email body with content type "HTML", exactly as read.
+### 7.2 Derive the email body and attach the chart inline
+- Read the finalized `weekly_evaluation_report.html` as UTF-8 text using the
+  available file-reading integration.
+- Locate exactly one `<img>` with `id="weekly-accuracy-chart"`. Verify its
+  data URI decodes to the generated `weekly_accuracy.png`. If the chart is
+  missing, duplicated, or mismatched, correct the report before sending.
+- In an in-memory copy, replace only that image's `src` value with
+  `cid:weekly-accuracy-{run_id}`, using the actual run ID. Preserve all other
+  report text, tables, links, image attributes, and styles. Leave the saved
+  base64-embedded report unchanged.
+- Pass the complete derived HTML as the actual email body value with content
+  type HTML, not plain text. This approved chart-source conversion is not
+  shortening or substituting the report.
+- Construct the request using the sending integration's documented schema and
+  normal JSON serialization. Do not pass a filename or expression as the body,
+  HTML-escape the whole document, or base64-encode the whole HTML body.
+- Attach `weekly_accuracy.png` as `image/png`, marked inline, with content ID
+  `weekly-accuracy-{run_id}` exactly matching the HTML CID reference. For
+  Microsoft Graph, use a `fileAttachment` with
+  `@odata.type: "#microsoft.graph.fileAttachment"`, `name: "weekly_accuracy.png"`,
+  `contentType: "image/png"`, `isInline: true`, the matching `contentId`, and
+  `contentBytes` containing the base64-encoded PNG bytes. For another action,
+  use its documented equivalent. Ordinary attachment support alone does not
+  establish inline-image support.
+- Include the inline PNG for both new emails and replies; do not rely on a
+  chart attachment from an earlier message. Do not substitute a hosted URL.
 - Attach `weekly_evaluation_failed_case_details.html` with content type
   `text/html; charset=utf-8` using the mail action's file-attachment mechanism.
+- Before submission, check that the intended HTML contains the chart's CID
+  reference, its matching inline PNG is included, and the finalized case-details
+  file is included as a separate, non-inline attachment.
+  A programmatic source/body comparison is useful when available but optional;
+  lack of comparison tooling is not a sending blocker.
+- Invoke the authorized send/reply action once when the complete payload is
+  available and no known limit or authorization failure blocks it. Preparation,
+  a saved file, or a described request is not a send attempt.
+- If the action explicitly rejects the request before accepting it, correct the
+  reported schema, content-type, or payload issue and retry when safe. Do not
+  retry blindly after a timeout or ambiguous result; check submission status
+  through the authorized integration first to avoid duplicate emails.
 
 ### 7.3 Confirm
-- Confirm the send succeeded, and record whether it was a reply or a new thread.
-- Claim success only when the mail action confirms submission. Do not equate
-  submission with confirmed delivery.
-- On failure, state "Email was not sent", identify the capability or authorization
-  blocker, and include the saved report link. Leave thread state unchanged.
+- Record the mail action's actual submission result and whether it was a reply
+  or a new thread. Save a thread message ID only when returned or independently
+  verified; never invent one or resend merely to obtain one.
+- When authorized access to the received message is available, inspect it in
+  the recipient's email client. Confirm that the chart image, not merely its
+  heading or alt text, is visible above the trend table and scenario summary,
+  and that the case-details attachment is present.
+- Browser rendering of the saved HTML and successful submission do not prove
+  received-email rendering. CID inline images improve email-client compatibility
+  but do not guarantee rendering. If the chart is missing, inspect the submitted
+  CID reference, matching content ID, inline flag, and PNG content when authorized
+  evidence is available. Do not repeatedly resend identical messages.
+- Report submission and chart display separately:
+  - "Email submitted; chart display verified" only after both confirmations.
+  - "Email submitted; chart display not verified" when the action accepted the
+    message but received-client inspection is unavailable.
+  - "Email submitted; chart not displayed" when received-client inspection
+    confirms the image is missing or blocked. Explain the observed limitation.
+  - "Email was not sent" only when no attempt was made or submission was
+    explicitly rejected; include the concrete blocker and saved report link.
+  - "Submission status unknown" after an ambiguous result that cannot be
+    resolved. Do not claim either success or confirmed failure.
+- Leave thread state unchanged on rejected or unattempted sends. A chart-display
+  failure after accepted submission is not a send failure; retain any verified
+  thread ID and do not send a duplicate.

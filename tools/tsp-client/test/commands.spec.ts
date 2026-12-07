@@ -980,5 +980,12 @@ describe.sequential("Verify commands", () => {
       "--url",
       "https://example.com?q=test&r=1",
     ]);
+
+    // Concatenated inline quoted values and literal backslashes in single quotes
+    assert.deepEqual(parseNpmArgs("--registry=\"https://my registry\" --path 'C:\\foo\\bar'"), [
+      "--registry=https://my registry",
+      "--path",
+      "C:\\foo\\bar",
+    ]);
   });
 });

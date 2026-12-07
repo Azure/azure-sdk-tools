@@ -35,7 +35,6 @@ import { basename, dirname, extname, relative, resolve } from "node:path";
 import { doesFileExist } from "./network.js";
 import { sortOpenAPIDocument } from "@azure-tools/typespec-autorest";
 import { createTspClientMetadata } from "./metadata.js";
-import { parse as parseShell } from "shell-quote";
 
 const defaultRelativeEmitterPackageJsonPath = joinPaths("eng", "emitter-package.json");
 
@@ -861,8 +860,9 @@ function loadRepoEnv(repoRoot: string): void {
 }
 
 /**
- * Parses a shell-like string of npm arguments into an array using the shell-quote library.
- * Properly handles quoted strings, escaping, and all standard shell argument patterns.
+ * Parses a shell-like string of npm arguments into an array.
+ * Handles whitespace separation, single/double quoted strings, concatenated quoted
+ * segments, and backslash escaping outside single quotes.
  * Examples:
  *   - `--tag "foo bar"` becomes `["--tag", "foo bar"]`
  *   - `--name 'my package'` becomes `["--name", "my package"]`
@@ -874,8 +874,61 @@ export function parseNpmArgs(npmArgsString: string | undefined): string[] {
     return [];
   }
 
-  const parsed = parseShell(npmArgsString);
+  const args: string[] = [];
+  let current = "";
+  let hasToken = false;
+  let quote: "'" | '"' | null = null;
 
-  // Filter out any non-string entries (shell-quote can return objects for complex shell constructs)
-  return parsed.filter((arg): arg is string => typeof arg === "string");
+  for (let i = 0; i < npmArgsString.length; i++) {
+    const ch = npmArgsString[i]!;
+
+    if (quote === "'") {
+      if (ch === "'") {
+        quote = null;
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+
+    if (quote === '"') {
+      if (ch === '"') {
+        quote = null;
+      } else if (ch === "\\" && i + 1 < npmArgsString.length) {
+        const next = npmArgsString[i + 1]!;
+        if (next === '"' || next === "\\" || next === "$" || next === "`") {
+          current += next;
+          i++;
+        } else {
+          current += ch;
+        }
+      } else {
+        current += ch;
+      }
+      continue;
+    }
+
+    if (/\s/.test(ch)) {
+      if (hasToken) {
+        args.push(current);
+        current = "";
+        hasToken = false;
+      }
+    } else if (ch === "'" || ch === '"') {
+      quote = ch;
+      hasToken = true;
+    } else if (ch === "\\" && i + 1 < npmArgsString.length) {
+      current += npmArgsString[++i]!;
+      hasToken = true;
+    } else {
+      current += ch;
+      hasToken = true;
+    }
+  }
+
+  if (hasToken) {
+    args.push(current);
+  }
+
+  return args;
 }

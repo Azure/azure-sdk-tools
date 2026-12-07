@@ -1,5 +1,31 @@
 # Release History
 
+## 0.2.4 (2026-12-03)
+
+### Bugs Fixed
+
+- Preserve agent-provided reference titles during `ChatService._enrich_references` and strip empty-label Markdown anchors in `strip_markdown_links`.
+
+## 0.2.3 (2026-11-30)
+
+### Bugs Fixed
+
+- Emit structured `ChatAgentOutput` (`answer` and `references`) from `chat_agent` and `azure_mcp_server_agent` and enrich reference metadata in `ChatService` instead of relying on Markdown footer parsing.
+- Strip nested Markdown links from reference titles via `strip_markdown_links` so Teams renders reference links reliably.
+
+## 0.2.2 (2026-11-18)
+
+### Features Added
+
+- Add catalog-driven Teams channel handoff via `config/support-channel.yaml`, `models/support_channel.py`, and the on-demand `support-channels` skill (`{{channel:<key>}}`), returning `route_channel_name` and `route_channel_link` while soft-deprecating `route_tenant`.
+- Pass `channel_name` from `ChatRequest` into `[tenant_context]` and suppress self-routing back to the current channel.
+
+### Bugs Fixed
+
+- Stop inferring `route_tenant` from `load_skill` calls and decouple `load_skill` from Teams channel handoffs.
+- Clarify `api-stewardship-board` as data-plane only and direct ARM/management-plane questions to `typespec`.
+- Keep TypeSpec PR design-review requests in `typespec` instead of switching to `api-spec-review` or merge-blocker-only triage.
+
 ## 0.2.1 (2026-10-30)
 
 ### Features Added

@@ -1,0 +1,4 @@
+[tool.pytest.ini_options]
+markers = [
+    "live: marks tests that call live external services (skipped by default; run with '--run-live')",
+]

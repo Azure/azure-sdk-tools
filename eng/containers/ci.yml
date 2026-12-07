@@ -5,12 +5,6 @@ parameters:
 - name: DockerDeployments
   type: object
   default:
-  - name: mock_attestation
-    dockerRepo: 'keyvault-mock-attestation'
-    configPath: 'tools/keyvault-mock-attestation'
-    prune: false
-    stableTags:
-    - 'latest'
   - name: stress_watcher
     dockerRepo: 'stress/watcher'
     configPath: 'tools/stress-cluster/services/Stress.Watcher'
@@ -40,7 +34,6 @@ trigger:
   paths:
     include:
     - eng/containers/
-    - tools/keyvault-mock-attestation/Dockerfile
     - tools/stress-cluster/services/Stress.Watcher/
     - tools/stress-cluster/services/otelcollector/
     - tools/stress-cluster/cluster/kubernetes/stress-test-addons/images/test-resource-deployer/
@@ -53,7 +46,6 @@ pr:
   paths:
     include:
     - eng/containers/
-    - tools/keyvault-mock-attestation/Dockerfile
     - tools/stress-cluster/services/Stress.Watcher/
     - tools/stress-cluster/services/otelcollector/
     - tools/stress-cluster/cluster/kubernetes/stress-test-addons/images/test-resource-deployer/

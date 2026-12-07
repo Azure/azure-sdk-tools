@@ -16,18 +16,13 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
-from typing import TYPE_CHECKING
 
 from models.conversation import ConversationMessage, ConversationMessageItem, Role
 from models.episode import Episode, EpisodeDocument
 from utils.azure_ai_foundry import get_embedding_client, get_project_client
 from utils.azure_cosmosdb import save_episode
-from utils.channel_policy import is_testing_channel
 from utils.content_sanitization import SanitizationPolicy, sanitize_text
 from config.app_config import get as cfg
-
-if TYPE_CHECKING:
-    from services.bot_config_service import BotConfigService
 
 logger = logging.getLogger(__name__)
 
@@ -41,12 +36,8 @@ _EPISODE_PROMPT_PATH = (
 class ThreadMemoryService:
     """Extracts structured episodes from conversation threads."""
 
-    def __init__(
-        self,
-        bot_config_service: BotConfigService | None = None,
-    ) -> None:
+    def __init__(self) -> None:
         self._episode_prompt: str | None = None
-        self._bot_config_service = bot_config_service
 
     async def process_thread_update(
         self,
@@ -82,13 +73,6 @@ class ThreadMemoryService:
         returns an episode, we upsert (deterministic ID replaces previous).
         """
         if not tenant_id:
-            return
-
-        if await self._is_testing_channel(message):
-            logger.info(
-                "Episode extraction skipped: testing channel (conversation=%s)",
-                message.conversation_id,
-            )
             return
 
         raw_messages = [self._item_to_dict(m) for m in thread_messages]
@@ -210,22 +194,6 @@ class ThreadMemoryService:
     # ------------------------------------------------------------------
     # Quality gate
     # ------------------------------------------------------------------
-
-    async def _is_testing_channel(self, message: ConversationMessage) -> bool:
-        """Return True when the message belongs to a configured testing channel."""
-        channel_id = message.extra_info.channel_id if message.extra_info else None
-        if not channel_id or self._bot_config_service is None:
-            return False
-        try:
-            channels = await self._bot_config_service.get_channels()
-        except Exception:
-            logger.warning(
-                "Channel lookup failed while checking testing channel policy",
-                exc_info=True,
-            )
-            return False
-        channel_name = channels.get(channel_id)
-        return bool(channel_name and is_testing_channel(channel_name))
 
     @staticmethod
     def _qualifies_for_episode(

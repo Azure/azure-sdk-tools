@@ -158,7 +158,7 @@ _feedback_service = FeedbackService()
 _intention_service = IntentionService()
 _knowledge_service = KnowledgeService()
 _qa_dashboard_service = QADashboardService()
-_thread_memory_service = ThreadMemoryService(bot_config_service=_bot_config_service)
+_thread_memory_service = ThreadMemoryService()
 _QA_DASHBOARD_PATH = Path(__file__).parent / "static" / "qa_records_dashboard.html"
 
 

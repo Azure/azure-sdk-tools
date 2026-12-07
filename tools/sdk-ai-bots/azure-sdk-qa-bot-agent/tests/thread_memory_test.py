@@ -204,36 +204,6 @@ async def test_skips_extraction_when_sender_is_poster() -> None:
 
 
 @pytest.mark.asyncio
-async def test_skips_extraction_in_testing_channel() -> None:
-    """Episode extraction is skipped for messages in testing channels."""
-    fake_bot_config = SimpleNamespace(
-        get_channels=AsyncMock(return_value={"chan-test": "TypeSpec Testing"})
-    )
-    service = ThreadMemoryService(bot_config_service=fake_bot_config)
-    message = _msg(
-        "m3",
-        "Expert reply",
-        sender_id="expert-1",
-        channel_id="chan-test",
-        is_trusted_team_member=True,
-    )
-    thread = [
-        _thread_item("m1", "Question", sender_id="user-1", channel_id="chan-test"),
-        _thread_item(
-            "m3",
-            "Expert reply",
-            sender_id="expert-1",
-            channel_id="chan-test",
-            is_trusted_team_member=True,
-        ),
-    ]
-
-    with patch.object(service, "_call_llm", new_callable=AsyncMock) as mock_llm:
-        await service.process_thread_update(message, thread)
-        mock_llm.assert_not_called()
-
-
-@pytest.mark.asyncio
 async def test_extract_episode_populates_provenance_and_sanitizes_secrets() -> None:
     """Saved episodes include provenance and redact secrets via INTERNAL sanitization."""
     service = ThreadMemoryService()

@@ -60,8 +60,33 @@ async def test_target_lookup_preserves_blob_order(monkeypatch):
         b'{"groupId":"g","channelId":"a"}]}}'
     )
     monkeypatch.setattr(mirror, "download_blob", download)
+    monkeypatch.setattr(mirror, "_config_cache", mirror._MirrorConfigCache())
 
     targets = await mirror.get_mirror_targets("source")
 
     download.assert_awaited_once_with("bot-configs", "shadow_channel.json")
     assert [target.channelId for target in targets] == ["z", "a"]
+
+
+@pytest.mark.asyncio
+async def test_target_lookup_reuses_config_until_cache_expires(monkeypatch):
+    now = 100.0
+    download = AsyncMock(
+        side_effect=[
+            b'{"source":{"shadow":[{"groupId":"g","channelId":"old"}]}}',
+            b'{"source":{"shadow":[{"groupId":"g","channelId":"new"}]}}',
+        ]
+    )
+    monkeypatch.setattr(mirror, "download_blob", download)
+    monkeypatch.setattr(mirror, "monotonic", lambda: now)
+    monkeypatch.setattr(mirror, "_config_cache", mirror._MirrorConfigCache())
+
+    assert [target.channelId for target in await mirror.get_mirror_targets("source")] == ["old"]
+    now = 399.0
+    assert await mirror.get_mirror_targets("unknown") == []
+    assert [target.channelId for target in await mirror.get_mirror_targets("source")] == ["old"]
+    download.assert_awaited_once_with("bot-configs", "shadow_channel.json")
+
+    now = 400.0
+    assert [target.channelId for target in await mirror.get_mirror_targets("source")] == ["new"]
+    assert download.await_count == 2

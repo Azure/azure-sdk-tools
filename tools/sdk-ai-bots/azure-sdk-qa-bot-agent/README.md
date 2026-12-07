@@ -273,6 +273,8 @@ The channel mirror data API is separate from the QA Bot listener workflow.
 It reads `bot-configs/shadow_channel.json` from the configured storage account
 and reads/writes the existing `thread-mappings` Cosmos container. The backend
 identity needs Blob read and Cosmos data read/write access.
+The backend caches the parsed Blob configuration in memory for five minutes,
+so changes to mirror targets may take up to five minutes to take effect.
 
 The mirror calls these endpoints with the existing managed identity and
 backend audience configuration. Protect them with the same App Service

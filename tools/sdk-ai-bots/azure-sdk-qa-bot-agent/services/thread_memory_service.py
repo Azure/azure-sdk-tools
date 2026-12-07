@@ -106,29 +106,30 @@ class ThreadMemoryService:
 
         episode = self._sanitize_episode(episode)
 
-        expert_ids = list(
+        expert_names = list(
             dict.fromkeys(
                 [
                     *(
-                        m.sender_id
+                        m.sender_name
                         for m in thread_messages
-                        if m.is_trusted_team_member and m.sender_id
+                        if m.is_trusted_team_member and m.sender_name
                     ),
                     *(
-                        [message.sender_id]
-                        if message.is_trusted_team_member and message.sender_id
+                        [message.sender_name]
+                        if message.is_trusted_team_member and message.sender_name
                         else []
                     ),
                 ]
             )
         )
+
         # Build document with deterministic ID (upsert replaces previous)
         doc = EpisodeDocument.from_episode(
             episode,
             tenant_id=tenant_id,
             source_thread_id=source_thread_id,
             message_count=current_length,
-            expert_ids=expert_ids,
+            expert_names=expert_names,
         )
 
         # Generate embedding

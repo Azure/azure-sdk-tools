@@ -253,7 +253,7 @@ async def test_extract_episode_populates_provenance_and_sanitizes_secrets() -> N
     assert secret_pat not in mock_llm.await_args.args[0]
     assert len(saved_docs) == 1
     doc = saved_docs[0]
-    assert doc["expert_ids"] == ["expert-oid-1"]
+    assert doc["expert_names"] == ["Bob"]
     assert secret_pat not in json.dumps(doc)
 
 

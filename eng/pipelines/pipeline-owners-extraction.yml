@@ -4,7 +4,7 @@ trigger: none
 pr: none
 
 stages:
-- stage: BuildTeamCache
+- stage: ExtractPipelineOwners
   variables:
   - template: ./templates/variables/globals.yml
 
@@ -20,46 +20,11 @@ stages:
       Project: internal
       DotNetDevOpsFeed: "https://pkgs.dev.azure.com/azure-sdk/public/_packaging/azure-sdk-for-net/nuget/v3/index.json"
       OutputPath: '$(Agent.BuildDirectory)/pipelineOwners.json'
-      CacheOutputDirectory: '$(Build.ArtifactStagingDirectory)/github-team-user-store-cache'
-      RepoListFile: "$(Build.SourcesDirectory)/tools/github/data/repositories.txt"
 
     steps:
       - template: /eng/pipelines/templates/steps/install-dotnet.yml
 
       - template: /eng/common/pipelines/templates/steps/login-to-github.yml
-
-      - task: AzureCLI@2
-        displayName: 'Generate cache files'
-        inputs:
-          azureSubscription: 'opensource-api-connection'
-          scriptType: pscore
-          scriptLocation: inlineScript
-          inlineScript: |
-            New-Item -ItemType Directory -Force -Path "$(CacheOutputDirectory)" | Out-Null
-            dotnet run -- --outputDirectory "$(CacheOutputDirectory)" -rlFile "$(RepoListFile)"
-          workingDirectory: tools/github-team-user-store/GitHubTeamUserStore/GitHubTeamUserStore
-
-      - task: AzureCLI@2
-        displayName: 'Upload cache files to storage'
-        inputs:
-          azureSubscription: 'Azure SDK Artifacts'
-          scriptType: pscore
-          scriptLocation: inlineScript
-          inlineScript: |
-            az storage blob upload-batch `
-              --account-name azuresdkartifacts `
-              --source "$(CacheOutputDirectory)" `
-              --destination 'azure-sdk-write-teams' `
-              --auth-mode login `
-              --overwrite true
-
-      - template: /eng/common/pipelines/templates/steps/publish-artifact.yml
-        parameters:
-          # Published for debugging/information only; no downstream consumer. The template
-          # renames to a per-attempt name on failure, so retries don't collide on this artifact.
-          ArtifactName: 'github-team-user-store-cache'
-          ArtifactPath: '$(CacheOutputDirectory)'
-          CustomCondition: succeededOrFailed()
 
       - task: DotNetCoreCLI@2
         displayName: 'Install Pipeline Owners Extractor'

@@ -116,13 +116,13 @@ def create_web_search_tool(agent_client: FoundryChatClient):
     )
 
 
-def get_agent_client() -> FoundryChatClient:
+def get_agent_client(model: str | None = None) -> FoundryChatClient:
     """Return the shared FoundryChatClient (created once on first call)."""
     global _agent_client
     if _agent_client is None:
         _agent_client = FoundryChatClient(
             project_endpoint=cfg("AI_FOUNDRY_PROJECT_ENDPOINT"),
-            model=cfg("AI_FOUNDRY_AGENT_COMPLETION_MODEL"),
+            model=model or cfg("AI_FOUNDRY_AGENT_COMPLETION_MODEL"),
             credential=get_credential(),
             compaction_strategy=TruncationStrategy(
                 max_n=COMPACTION_TRIGGER_TOKENS,

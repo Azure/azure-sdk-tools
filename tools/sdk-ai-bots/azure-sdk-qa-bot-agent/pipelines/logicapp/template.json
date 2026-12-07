@@ -66,6 +66,20 @@
         "description": "Full resource ID of the existing Teams API connection"
       }
     },
+    "office365GroupsConnectionResourceId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional full resource ID of the Office 365 Groups API connection used to verify trusted team membership"
+      }
+    },
+    "trustedTeamGroupId": {
+      "type": "string",
+      "defaultValue": "",
+      "metadata": {
+        "description": "Optional Entra Group Object ID whose members are marked as is_trusted_team_member"
+      }
+    },
     "integrationAccountResourceId": {
       "type": "string",
       "metadata": {
@@ -331,6 +345,80 @@
                         }
                       }
                     },
+                    "Check_Trusted_Team_Member": {
+                      "type": "If",
+                      "expression": {
+                        "and": [
+                          {
+                            "not": {
+                              "equals": [
+                                "[parameters('office365GroupsConnectionResourceId')]",
+                                ""
+                              ]
+                            }
+                          },
+                          {
+                            "not": {
+                              "equals": [
+                                "[parameters('trustedTeamGroupId')]",
+                                ""
+                              ]
+                            }
+                          },
+                          {
+                            "equals": [
+                              "@outputs('Resolved_message_details')?['from']?['application']",
+                              "@null"
+                            ]
+                          },
+                          {
+                            "not": {
+                              "equals": [
+                                "@coalesce(outputs('Resolved_message_details')?['from']?['user']?['id'], '')",
+                                ""
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "actions": {
+                        "List_Trusted_Team_Members": {
+                          "type": "ApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connection": {
+                                "name": "@parameters('$connections')['office365groups']['connectionId']"
+                              }
+                            },
+                            "method": "get",
+                            "path": "[concat('/v1.0/groups/', uriComponent(parameters('trustedTeamGroupId')), '/members')]",
+                            "queries": {
+                              "$top": 999
+                            }
+                          }
+                        },
+                        "Filter_Trusted_Team_Member": {
+                          "type": "Query",
+                          "inputs": {
+                            "from": "@coalesce(body('List_Trusted_Team_Members')?['value'], json('[]'))",
+                            "where": "@equals(toLower(coalesce(item()?['id'], '')), toLower(coalesce(outputs('Resolved_message_details')?['from']?['user']?['id'], '')))"
+                          },
+                          "runAfter": {
+                            "List_Trusted_Team_Members": [
+                              "Succeeded"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {}
+                      },
+                      "runAfter": {
+                        "Get_Channel_Config": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
                     "Build_Conversation_Save_Request_Body": {
                       "type": "Compose",
                       "inputs": {
@@ -343,14 +431,17 @@
                           "message_link": "@outputs('Resolved_message_details')?['messageLink']"
                         },
                         "id": "@item()?['messageId']",
+                        "is_trusted_team_member": "@greater(length(coalesce(body('Filter_Trusted_Team_Member'), json('[]'))), 0)",
                         "sender_id": "@if(not(equals(outputs('Resolved_message_details')?['from']?['application'], null)), outputs('Resolved_message_details')?['from']?['application']?['id'], outputs('Resolved_message_details')?['from']?['user']?['id'])",
                         "sender_name": "@if(not(equals(outputs('Resolved_message_details')?['from']?['application'], null)), outputs('Resolved_message_details')?['from']?['application']?['displayName'], outputs('Resolved_message_details')?['from']?['user']?['displayName'])",
                         "sender_role": "@if(not(equals(outputs('Resolved_message_details')?['from']?['application'], null)), 'system', 'user')",
                         "tenant_id": "@body('Get_Channel_Config')?['tenant_id']"
                       },
                       "runAfter": {
-                        "Get_Channel_Config": [
-                          "Succeeded"
+                        "Check_Trusted_Team_Member": [
+                          "Succeeded",
+                          "Failed",
+                          "Skipped"
                         ]
                       }
                     },
@@ -699,14 +790,7 @@
         },
         "parameters": {
           "$connections": {
-            "value": {
-              "teams": {
-                "connectionId": "[parameters('teamsConnectionResourceId')]",
-                "connectionName": "teams",
-                "connectionProperties": {},
-                "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', parameters('location'), '/managedApis/teams')]"
-              }
-            }
+            "value": "[if(empty(parameters('office365GroupsConnectionResourceId')), createObject('teams', createObject('connectionId', parameters('teamsConnectionResourceId'), 'connectionName', 'teams', 'connectionProperties', createObject(), 'id', concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', parameters('location'), '/managedApis/teams'))), createObject('teams', createObject('connectionId', parameters('teamsConnectionResourceId'), 'connectionName', 'teams', 'connectionProperties', createObject(), 'id', concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', parameters('location'), '/managedApis/teams')), 'office365groups', createObject('connectionId', parameters('office365GroupsConnectionResourceId'), 'connectionName', 'office365groups', 'connectionProperties', createObject(), 'id', concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', parameters('location'), '/managedApis/office365groups'))))]"
           }
         }
       }

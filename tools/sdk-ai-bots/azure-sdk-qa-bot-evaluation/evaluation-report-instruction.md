@@ -1,12 +1,13 @@
 Generate the weekly Teams Chatbot evaluation Report. Follow these steps precisely:
 
-## Step1: Determine the chatbot evaluation pipeline builds for this week
-The chatbot evaluation pipeline is '
-azure-sdk-qa-bot-evaluation', find out the scheduled run for this week.
+## Step1: Find scheduled chatbot evaluation pipeline builds in the past 24 hours
+Find builds of `azure-sdk-qa-bot-evaluation` triggered by the scheduler in the
+past 24 hours. Include only scheduled runs (`Build.Reason = Schedule`), not
+manual or other trigger types.
 
-If there is no any pipeline build, stop here.
+If no matching scheduled builds exist, stop here.
 
-For each pipeline build, do step 2 - step 7
+For each matching scheduled build, perform Steps 2-7.
 
 ## Step 2: Collect the evaluation result from the pipeline artifact and the logs
 
@@ -150,10 +151,12 @@ Build an overall table of pass/fail counts and pass rate per scenario.
 
 ### Failed Cases section (email report only)
 - Add the heading `<h3>Failed Cases</h3>`.
-- State: "See the attached weekly_evaluation_failed_case_details.html for all failed
+- State: "See the attached <strong>weekly_evaluation_failed_case_details.html</strong> for all failed
   and unknown cases, evaluator results, root-cause assessments, and full case
   details. Open the HTML attachment in a browser and use its table of contents
   to navigate to a case."
+- Render the filename in bold using the HTML `<strong>` element, not Markdown
+  bold markers or escaped HTML tags.
 - Do not include individual case rows, assessments, or disclosure controls in
   the email report. Keep the scenario summary and overall counts in the email.
 - If there are no failed or unknown cases, state that explicitly in this section.
@@ -266,7 +269,7 @@ Attachment table layout:
 
 ## Step 7: Send Email (same thread every week)
 
-Recipient: chunyu@microsoft.com
+Recipient: azuresdkqabotproject@service.microsoft.com
 Thread subject: "Weekly Chatbot Evaluation Report" (fixed)
 State file: `email_thread.json` in [ADD LOCATION] with `message_id` of the first report email
 

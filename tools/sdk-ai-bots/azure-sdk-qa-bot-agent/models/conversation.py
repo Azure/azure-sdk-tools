@@ -44,6 +44,7 @@ class ConversationMessage(BaseModel):
     should_reply: bool | None = (
         None  # Whether the message passed intention recognition (in bot scope)
     )
+    is_trusted_team_member: bool = False  # Verified by trusted caller (e.g. Logic App group check)
     extra_info: ConversationMessageExtraInfo | None = (
         None  # Any additional info(channel_id, etc.)
     )

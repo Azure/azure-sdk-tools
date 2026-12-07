@@ -16,12 +16,18 @@ from __future__ import annotations
 import json
 import logging
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from models.conversation import ConversationMessage, ConversationMessageItem, Role
 from models.episode import Episode, EpisodeDocument
 from utils.azure_ai_foundry import get_embedding_client, get_project_client
 from utils.azure_cosmosdb import save_episode
+from utils.channel_policy import is_testing_channel
+from utils.content_sanitization import SanitizationPolicy, sanitize_text
 from config.app_config import get as cfg
+
+if TYPE_CHECKING:
+    from services.bot_config_service import BotConfigService
 
 logger = logging.getLogger(__name__)
 
@@ -35,8 +41,12 @@ _EPISODE_PROMPT_PATH = (
 class ThreadMemoryService:
     """Extracts structured episodes from conversation threads."""
 
-    def __init__(self) -> None:
+    def __init__(
+        self,
+        bot_config_service: BotConfigService | None = None,
+    ) -> None:
         self._episode_prompt: str | None = None
+        self._bot_config_service = bot_config_service
 
     async def process_thread_update(
         self,
@@ -74,6 +84,13 @@ class ThreadMemoryService:
         if not tenant_id:
             return
 
+        if await self._is_testing_channel(message):
+            logger.info(
+                "Episode extraction skipped: testing channel (conversation=%s)",
+                message.conversation_id,
+            )
+            return
+
         raw_messages = [self._item_to_dict(m) for m in thread_messages]
 
         if not self._qualifies_for_episode(message, raw_messages):
@@ -88,7 +105,7 @@ class ThreadMemoryService:
         source_thread_id = message.conversation_id or "unknown"
         current_length = len(thread_messages)
 
-        # Format the thread as a transcript
+        # Format the thread as a sanitized transcript
         formatted = self._format_thread(raw_messages)
 
         # Call LLM — it returns null if the thread is unresolved
@@ -103,12 +120,38 @@ class ThreadMemoryService:
             )
             return
 
+        episode = self._sanitize_episode(episode)
+
+        expert_ids = list(
+            dict.fromkeys(
+                [
+                    *(
+                        m.sender_id
+                        for m in thread_messages
+                        if m.is_trusted_team_member and m.sender_id
+                    ),
+                    *(
+                        [message.sender_id]
+                        if message.is_trusted_team_member and message.sender_id
+                        else []
+                    ),
+                ]
+            )
+        )
+        channel_id = message.extra_info.channel_id if message.extra_info else None
+        message_link = message.extra_info.message_link if message.extra_info else None
+        source_message_ids = [m.id for m in thread_messages if m.id]
+
         # Build document with deterministic ID (upsert replaces previous)
         doc = EpisodeDocument.from_episode(
             episode,
             tenant_id=tenant_id,
             source_thread_id=source_thread_id,
             message_count=current_length,
+            expert_ids=expert_ids,
+            channel_id=channel_id,
+            source_message_ids=source_message_ids,
+            message_link=message_link,
         )
 
         # Generate embedding
@@ -175,6 +218,22 @@ class ThreadMemoryService:
     # Quality gate
     # ------------------------------------------------------------------
 
+    async def _is_testing_channel(self, message: ConversationMessage) -> bool:
+        """Return True when the message belongs to a configured testing channel."""
+        channel_id = message.extra_info.channel_id if message.extra_info else None
+        if not channel_id or self._bot_config_service is None:
+            return False
+        try:
+            channels = await self._bot_config_service.get_channels()
+        except Exception:
+            logger.warning(
+                "Channel lookup failed while checking testing channel policy",
+                exc_info=True,
+            )
+            return False
+        channel_name = channels.get(channel_id)
+        return bool(channel_name and is_testing_channel(channel_name))
+
     @staticmethod
     def _qualifies_for_episode(
         message: ConversationMessage,
@@ -182,8 +241,8 @@ class ThreadMemoryService:
     ) -> bool:
         """Check whether a thread qualifies for episode extraction.
 
-        Qualifies when the latest message is from an expert — someone
-        other than the original poster or the bot.
+        Qualifies when the latest message is from a verified trusted team member
+        who is neither the original poster nor the bot.
         """
         first_human = next(
             (m for m in thread_messages if m.get("sender_role") == Role.User.value),
@@ -208,6 +267,15 @@ class ThreadMemoryService:
             )
             return False
 
+        if not message.is_trusted_team_member:
+            logger.info(
+                "Episode extraction skipped: sender is not a verified trusted team member "
+                "(conversation=%s, sender=%s)",
+                message.conversation_id,
+                message.sender_id,
+            )
+            return False
+
         return True
 
     # ------------------------------------------------------------------
@@ -228,11 +296,12 @@ class ThreadMemoryService:
             "content": item.content,
             "conversation_id": item.conversation_id,
             "conversation_partition": getattr(item, "conversation_partition", None),
+            "is_trusted_team_member": bool(getattr(item, "is_trusted_team_member", False)),
         }
 
     @staticmethod
     def _format_thread(thread_messages: list[dict]) -> str:
-        """Format a thread into a readable transcript for the LLM."""
+        """Format a thread into a sanitized transcript for the LLM."""
         lines: list[str] = []
         for msg in thread_messages:
             role = msg.get("sender_role", "unknown")
@@ -240,9 +309,38 @@ class ThreadMemoryService:
             content = (msg.get("content") or "").strip()
             if not content:
                 continue
-            label = f"[Bot: {name}]" if role == Role.System.value else f"[{name}]"
-            lines.append(f"{label}\n{content}")
+            sanitized = sanitize_text(content, policy=SanitizationPolicy.INTERNAL)
+            if role == Role.System.value:
+                label = f"[Bot: {name}]"
+            elif msg.get("is_trusted_team_member"):
+                label = f"[Trusted Expert: {name}]"
+            else:
+                label = f"[User: {name}]"
+            lines.append(f"{label}\n{sanitized}")
         return "\n\n".join(lines)
+
+    @staticmethod
+    def _sanitize_episode(episode: Episode) -> Episode:
+        """Redact secrets and sensitive PII from all persisted episode fields."""
+        return episode.model_copy(
+            update={
+                "trigger": sanitize_text(episode.trigger, policy=SanitizationPolicy.INTERNAL),
+                "symptoms": [
+                    sanitize_text(s, policy=SanitizationPolicy.INTERNAL)
+                    for s in episode.symptoms
+                ],
+                "reasoning_chain": [
+                    sanitize_text(step, policy=SanitizationPolicy.INTERNAL)
+                    for step in episode.reasoning_chain
+                ],
+                "resolution": sanitize_text(
+                    episode.resolution, policy=SanitizationPolicy.INTERNAL
+                ),
+                "key_insight": sanitize_text(
+                    episode.key_insight, policy=SanitizationPolicy.INTERNAL
+                ),
+            }
+        )
 
     @staticmethod
     def _parse_episode(raw: str) -> Episode | None:

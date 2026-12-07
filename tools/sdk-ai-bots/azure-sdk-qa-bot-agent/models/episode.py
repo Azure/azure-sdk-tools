@@ -14,7 +14,7 @@ from __future__ import annotations
 
 import uuid
 from datetime import datetime, timezone
-from typing import Optional
+from typing import Literal, Optional
 
 from pydantic import BaseModel, Field
 
@@ -88,9 +88,27 @@ class EpisodeDocument(BaseModel):
     key_insight: str
     confidence: float = 1.0
 
-    # Provenance
+    # Provenance & lifecycle
+    status: Literal["active", "revoked"] = Field(
+        default="active",
+        description="Lifecycle status; only 'active' episodes with verified experts are retrieved.",
+    )
     source_thread_id: str = Field(
         ..., description="conversation_id of the source thread."
+    )
+    expert_ids: list[str] = Field(
+        default_factory=list,
+        description="Verified trusted team member sender IDs who contributed to this episode.",
+    )
+    channel_id: Optional[str] = Field(
+        default=None, description="Teams channel ID of the source thread.",
+    )
+    source_message_ids: list[str] = Field(
+        default_factory=list,
+        description="Message IDs from the source thread at extraction time.",
+    )
+    message_link: Optional[str] = Field(
+        default=None, description="Deep link to the source Teams message or thread.",
     )
 
     # Provenance metadata
@@ -121,6 +139,11 @@ class EpisodeDocument(BaseModel):
         source_thread_id: str,
         embedding: list[float] | None = None,
         message_count: int = 0,
+        status: Literal["active", "revoked"] = "active",
+        expert_ids: list[str] | None = None,
+        channel_id: str | None = None,
+        source_message_ids: list[str] | None = None,
+        message_link: str | None = None,
     ) -> EpisodeDocument:
         """Create a Cosmos DB document from a Memory-Agent episode."""
         doc_id = f"episode-{tenant_id}-{source_thread_id}"
@@ -133,7 +156,12 @@ class EpisodeDocument(BaseModel):
             resolution=episode.resolution,
             key_insight=episode.key_insight,
             confidence=episode.confidence,
+            status=status,
             source_thread_id=source_thread_id,
+            expert_ids=list(expert_ids or []),
+            channel_id=channel_id,
+            source_message_ids=list(source_message_ids or []),
+            message_link=message_link,
             message_count=message_count,
             embedding=embedding,
         )

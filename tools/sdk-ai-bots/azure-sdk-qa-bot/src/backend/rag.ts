@@ -23,7 +23,7 @@ export function validateBackendEndpoint(
   try {
     parsed = new URL(endpoint);
   } catch {
-    throw new Error(`Invalid backend endpoint URL: "${endpoint}"`);
+    throw new Error('Invalid backend endpoint URL.');
   }
 
   if (parsed.username || parsed.password) {

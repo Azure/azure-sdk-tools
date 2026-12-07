@@ -19,6 +19,7 @@
 
 ### Bugs Fixed
 
+- JSON output now preserves JSON objects and arrays returned in a default response's `result` as structured values instead of escaped strings. The response envelope, plain-text results, and MCP output are unchanged.
 - `release-plan create` now fails before creating work items when the TypeSpec metadata emitter returns no SDK packages for a Public Preview or GA plan, for example when `@azure-tools/typespec-metadata` is not installed. The error and next steps suggest running `pnpm ci` from the specs repository root before compiling again. Previously it created a plan with an empty API version and then failed while saving SDK details, leaving the plan behind.
 - Service API readiness checks ignore shared service-level build and CI files during package discovery. Unresolved package metadata remains Inconclusive without being reported as mixed API planes.
 - Explicit release-plan recording now returns an error when the validation environment is not configured.

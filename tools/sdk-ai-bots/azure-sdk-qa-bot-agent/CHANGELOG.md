@@ -4,13 +4,11 @@
 
 ### Features Added
 
-- Gate episode extraction on `is_trusted_team_member` (wired in `pipelines/logicapp/template.json` via `office365groups` for dev) and record `expert_names` provenance on `EpisodeDocument`.
-- Sanitize secrets and sensitive PII on memory write paths using `utils/content_sanitization.py` (`SanitizationPolicy.INTERNAL`).
+- Gate episode extraction on verified `is_trusted_team_member` group membership, record `expert_names` provenance, and sanitize secrets/PII on memory writes.
 
 ### Bugs Fixed
 
-- Inject retrieved memory as a `user`-role `<memory_context>` block (escaping embedded `<memory_context>` tags) instead of `system`-role prose, and align safety-subordination rules in hosted-agent instructions.
-- Enforce `ENABLE_USER_MEMORY_SEARCH` inside `MemoryContextProvider`, decouple tenant episode search from `MEMORY_USER_STORE_NAME`, isolate cached session memory state per `user_scope`, and scope `after_run` updates to the current turn.
+- Inject memories as a `user`-role `<memory_context>` block instead of a `system` message, enforce `ENABLE_USER_MEMORY_SEARCH` in `MemoryContextProvider`, and isolate per-user session memory state.
 
 ## 0.2.4 (2026-12-03)
 

@@ -8,10 +8,12 @@ The SDK pull request is read through the GitHub API; its code is never checked
 out or run. The script:
 1. Runs `azsdk pkg validate-service-api-readiness --record-release-plan`.
 2. Creates or updates one result comment on the pull request.
-Nothing is published when the pull request is closed or its head changed during
-the check. The script fails when the CLI fails, after publishing an Unknown result.
+3. Adds `service-readiness-check-passed` when the result is Ready.
+Nothing is checked when the pull request is closed. Nothing is published when
+the head changed during the check. It fails when the CLI fails, after publishing
+an Unknown result.
 
-GITHUB_TOKEN must allow writing comments on the SDK repository.
+GITHUB_TOKEN must allow writing comments and labels on the SDK repository.
 #>
 [CmdletBinding()]
 param(
@@ -79,11 +81,13 @@ if ($cliExitCode -eq 0) {
   Write-Host "Readiness details: $(ConvertTo-MarkdownText $result.detail)"
   $headSha = $result.headSha
   $body = Format-ServiceApiReadinessComment $result $PipelineRunUrl
+  $passed = Test-ServiceApiReadinessPassed $result
 }
 else {
   Write-Host "##vso[task.logissue type=error]The azsdk readiness command failed with exit code $cliExitCode."
   $headSha = $before.head.sha
   $body = Format-ServiceApiReadinessErrorComment $headSha $PipelineRunUrl
+  $passed = $false
 }
 
 $after = Get-PullRequestState $repository $number
@@ -92,6 +96,11 @@ if ($after.state -ne 'open' -or $after.head.sha -ne $headSha) {
 }
 else {
   Set-ResultComment $repository $number $body
+  if ($passed -and @($after.labels | Where-Object name -EQ $ServiceApiReadinessPassedLabel).Count -eq 0) {
+    $owner, $name = $repository.Split('/', 2)
+    Add-GitHubIssueLabels -RepoOwner $owner -RepoName $name -IssueNumber $number -Labels $ServiceApiReadinessPassedLabel -AuthToken $authToken | Out-Null
+    Write-Host "Added $ServiceApiReadinessPassedLabel."
+  }
 }
 
 if ($cliExitCode -ne 0) {

@@ -14,7 +14,7 @@ const repositories = [
     { name: "azure-sdk-for-go", packageFile: ["sdk", "resourcemanager", "widget", "armwidget", "go.mod"] },
 ];
 
-const scenarios = ["success", "clone failure", "sparse-checkout failure", "npm failure", "generation failure", "missing output", "missing config", "missing CLI"] as const;
+const scenarios = ["success", "success with CI npm config", "clone failure", "sparse-checkout failure", "npm failure", "generation failure", "missing output", "missing config", "missing CLI"] as const;
 
 for (const { repository, cloneRepo, scenario } of repositories.flatMap(repository =>
     [true, false].flatMap(cloneRepo =>
@@ -24,8 +24,16 @@ for (const { repository, cloneRepo, scenario } of repositories.flatMap(repositor
     test(`generateSdk: ${repository.name}: ${cloneRepo ? "clone" : "existing checkout"}: ${scenario}`, async () => {
         const workspace = await mkdtemp(join(tmpdir(), "generate-sdk-test with spaces-"));
         const originalCwd = process.cwd();
+        const originalNpmUserConfig = process.env.AZSDK_EVAL_NPM_USERCONFIG;
         try {
             process.chdir(workspace);
+            const npmUserConfig = resolve(workspace, "CI user config.npmrc");
+            delete process.env.AZSDK_EVAL_NPM_USERCONFIG;
+            if (scenario === "success with CI npm config") {
+                await writeFile(npmUserConfig, "registry=https://npm.example.invalid/\n");
+                process.env.AZSDK_EVAL_NPM_USERCONFIG = npmUserConfig;
+            }
+            const success = scenario === "success" || scenario === "success with CI npm config";
             const config = resolve(workspace, "specification", "widget", "resource-manager", "Microsoft.Widget", "Widget", "tspconfig.yaml");
             const azsdk = resolve(workspace, ".artifacts", "mcp", "cli", process.platform === "win32" ? "azsdk.exe" : "azsdk");
             const sdkRepo = resolve(workspace, repository.name);
@@ -52,7 +60,7 @@ for (const { repository, cloneRepo, scenario } of repositories.flatMap(repositor
                         || (file === azsdk && scenario === "generation failure")) {
                         throw failure;
                     }
-                    if (file === azsdk && scenario === "success") {
+                    if (file === azsdk && success) {
                         await mkdir(dirname(packageFile), { recursive: true });
                         await writeFile(packageFile, "");
                     }
@@ -69,7 +77,7 @@ for (const { repository, cloneRepo, scenario } of repositories.flatMap(repositor
             const generate = () => generateSdk(sdkRepoName, cloneRepo ? undefined : false, commands);
             const cloneCallCount = cloneRepo ? 2 : 0;
 
-            if (scenario === "success") {
+            if (success) {
                 await generate();
                 assert.deepEqual(calls.map(({ file }) => file), [
                     ...(cloneRepo ? ["git", "git"] : []), "npm", azsdk,
@@ -86,10 +94,15 @@ for (const { repository, cloneRepo, scenario } of repositories.flatMap(repositor
                 }
                 assert.deepEqual(calls[cloneCallCount].args, ["ci"]);
                 assert.equal(calls[cloneCallCount].options.prefix, resolve(sdkRepo, "eng", "common", "tsp-client"));
+                assert.equal(
+                    calls[cloneCallCount].options.userConfig,
+                    scenario === "success with CI npm config" ? npmUserConfig : undefined,
+                );
                 assert.deepEqual(calls[cloneCallCount + 1].args, [
                     "package", "generate", "--local-sdk-repo-path", sdkRepo,
                     "--tsp-config-path", config, "--output", "json",
                 ]);
+                assert.equal(calls[cloneCallCount + 1].options.userConfig, undefined);
                 assert.ok(calls.every(({ options }) => options.cwd === workspace));
             } else if (scenario === "missing output") {
                 await assert.rejects(generate(), /did not create an accessible/);
@@ -109,6 +122,11 @@ for (const { repository, cloneRepo, scenario } of repositories.flatMap(repositor
             }
 
         } finally {
+            if (originalNpmUserConfig === undefined) {
+                delete process.env.AZSDK_EVAL_NPM_USERCONFIG;
+            } else {
+                process.env.AZSDK_EVAL_NPM_USERCONFIG = originalNpmUserConfig;
+            }
             process.chdir(originalCwd);
             await rm(workspace, { recursive: true, force: true });
         }

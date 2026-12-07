@@ -1,5 +1,6 @@
-import { access } from "node:fs/promises";
-import { resolve } from "node:path";
+import { constants } from "node:fs";
+import { access, stat } from "node:fs/promises";
+import { isAbsolute, resolve } from "node:path";
 import { pathToFileURL } from "node:url";
 import { execFile, execNpm } from "../../eng/common/scripts/eval/lib/exec.ts";
 
@@ -34,8 +35,10 @@ export async function generateSdk(
 
     await access(tspConfig);
     await access(azsdk);
+    const userConfig = process.env.AZSDK_EVAL_NPM_USERCONFIG;
 
-    const options = { cwd: root, logger: { info: console.log, debug: console.log } };
+    // Vally includes setup stderr (not stdout) in its error message.
+    const options = { cwd: root, logger: { info: console.error, debug: console.log }};
     if (cloneRepo) {
         await commands.execFile("git", [
             "clone", "--depth", "1", "--filter=blob:none", "--sparse",
@@ -49,13 +52,14 @@ export async function generateSdk(
     await commands.execNpm(["ci"], {
         ...options,
         prefix: resolve(sdkRepo, "eng", "common", "tsp-client"),
+        userConfig: userConfig
     });
     await commands.execFile(azsdk, [
         "package", "generate",
         "--local-sdk-repo-path", sdkRepo,
         "--tsp-config-path", tspConfig,
         "--output", "json",
-    ], options);
+    ], { ...options });
 
     const packageFile = resolve(sdkRepo, ...packageFileParts);
     try {

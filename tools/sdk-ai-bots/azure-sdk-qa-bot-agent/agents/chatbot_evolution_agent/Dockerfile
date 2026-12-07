@@ -51,7 +51,9 @@ COPY utils/ ./utils/
 ARG AGENT_DIR=agents/chatbot_evolution_agent
 COPY ${AGENT_DIR}/ ./
 
-RUN chown -R appuser:appuser /app
+# agent-framework-foundry-hosting writes checkpoints and approvals under / when hosted.
+RUN mkdir -p /.checkpoints /.function_approvals \
+	&& chown -R appuser:appuser /app /.checkpoints /.function_approvals
 
 USER appuser
 

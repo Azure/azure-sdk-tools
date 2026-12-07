@@ -21,13 +21,7 @@ public class FinishedReleasePlanEmailTests
         plan.IsManagementPlane = management;
         plan.IsDataPlane = !management;
 
-        var metadata = new Dictionary<string, ReleasedPackageMetadata>
-        {
-            [".NET"] = new("", ""),
-            ["python"] = new("Contoso Service", "")
-        };
-
-        var email = new FinishedReleasePlanEmail(plan, CompletedOn, metadata);
+        var email = new FinishedReleasePlanEmail(plan, CompletedOn);
 
         Assert.Multiple(() =>
         {
@@ -37,7 +31,8 @@ public class FinishedReleasePlanEmailTests
             Assert.That(email.Body, Does.Contain("<p>Hello Test Owner,</p>"));
             Assert.That(email.Body, Does.Contain("now marked <b>Finished</b>"));
             Assert.That(email.Body, Does.Contain($"<a href=\"{plan.ReleasePlanLink}\">{plan.Title}</a> (ID: 42)"));
-            Assert.That(email.Body, Does.Contain("<td>Contoso Service / Contoso</td>"));
+            Assert.That(email.Body, Does.Contain("<tr><td><b>Product</b></td><td>Contoso</td></tr>"));
+            Assert.That(email.Body, Does.Not.Contain("KPI attestation"));
             Assert.That(email.Body, Does.Contain("<td>Public Preview</td>"));
             Assert.That(email.Body, Does.Contain($"<td>{(management ? "Management plane" : "Data plane")}</td>"));
             Assert.That(email.Body, Does.Contain($"<td>{plan.SpecAPIVersion}</td>"));
@@ -123,8 +118,22 @@ public class FinishedReleasePlanEmailTests
         Assert.That(email.CC, Is.Empty);
         Assert.That(email.Body, Does.Contain("<b>API spec PR</b></td><td>Not recorded</td>"));
         Assert.That(email.Body, Does.Contain("<td>azure-contoso</td><td>Not recorded</td><td>Not recorded</td>"));
-        Assert.That(email.Body, Does.Contain("<td>Not recorded / Contoso</td>"));
         Assert.That(email.Body, Does.Not.Contain("href=\"\""));
+    }
+
+    [TestCase("", "Service")]
+    [TestCase("00000000-0000-0000-0000-000000000001", "")]
+    public void MissingProductIdOrType_IncludesKpiAttestationNotice(string productTreeId, string productType)
+    {
+        var plan = CreatePlan();
+        plan.ProductTreeId = productTreeId;
+        plan.ProductType = productType;
+
+        var body = new FinishedReleasePlanEmail(plan, CompletedOn).Body;
+
+        Assert.That(body, Does.Contain("KPI attestation cannot be completed for this release plan without updating product ID, service ID and product type in release plan."));
+        Assert.That(body, Does.Contain("update product details in release plan 42."));
+        Assert.That(body, Does.Contain("<a href=\"https://aka.ms/azsdk/agent\">aka.ms/azsdk/agent</a>"));
     }
 
     private static ReleasePlanWorkItem CreatePlan() => new()
@@ -134,6 +143,8 @@ public class FinishedReleasePlanEmailTests
         Owner = "Test Owner",
         ReleasePlanSubmittedByEmail = "owner@microsoft.com",
         ProductName = "Contoso",
+        ProductTreeId = "00000000-0000-0000-0000-000000000001",
+        ProductType = "Service",
         ApiReleaseType = ApiReleaseType.PublicPreview,
         SpecAPIVersion = "2026-11-01-preview",
         ActiveSpecPullRequest = "https://github.com/Azure/azure-rest-api-specs/pull/42",

@@ -8,30 +8,15 @@ using Azure.Sdk.Tools.Cli.Models.AzureDevOps;
 
 namespace Azure.Sdk.Tools.Cli.Services.Notification.Templates;
 
-/// <summary>
-/// Package details recorded on a released SDK's Azure DevOps package work item.
-/// </summary>
-public record ReleasedPackageMetadata(string ServiceName, string GroupId);
-
 public class FinishedReleasePlanEmail : EmailPayload
 {
     private readonly ReleasePlanWorkItem _plan;
     private readonly DateTimeOffset _completedOn;
-    private readonly IReadOnlyDictionary<string, ReleasedPackageMetadata> _packageMetadata;
-    private readonly string _onboardedServiceName;
 
-    /// <param name="packageMetadata">Package work item details keyed by the SDK language recorded in the release plan.</param>
-    /// <param name="onboardedServiceName">Service name from the product onboarding record; preferred over package work item service names.</param>
-    public FinishedReleasePlanEmail(
-        ReleasePlanWorkItem plan,
-        DateTimeOffset completedOn,
-        IReadOnlyDictionary<string, ReleasedPackageMetadata>? packageMetadata = null,
-        string? onboardedServiceName = null)
+    public FinishedReleasePlanEmail(ReleasePlanWorkItem plan, DateTimeOffset completedOn)
     {
         _plan = plan ?? throw new ArgumentNullException(nameof(plan));
         _completedOn = completedOn;
-        _packageMetadata = packageMetadata ?? new Dictionary<string, ReleasedPackageMetadata>();
-        _onboardedServiceName = onboardedServiceName ?? string.Empty;
         EmailTo = string.IsNullOrWhiteSpace(plan.ReleasePlanSubmittedByEmail)
             ? []
             : [plan.ReleasePlanSubmittedByEmail];
@@ -46,7 +31,7 @@ public class FinishedReleasePlanEmail : EmailPayload
         <h3>Release plan details</h3>
         <table border="1" cellpadding="6" cellspacing="0">
           <tr><td><b>Release plan</b></td><td>{Link(_plan.ReleasePlanLink, _plan.Title)} (ID: {_plan.ReleasePlanId})</td></tr>
-          <tr><td><b>Service / Product</b></td><td>{Encode(ServiceName)} / {Encode(_plan.ProductName)}</td></tr>
+          <tr><td><b>Product</b></td><td>{Encode(_plan.ProductName)}</td></tr>
           <tr><td><b>Release type</b></td><td>{Encode(_plan.ApiReleaseType.ToDisplayLabel())}</td></tr>
           <tr><td><b>Plane</b></td><td>{(_plan.IsManagementPlane ? "Management plane" : "Data plane")}</td></tr>
           <tr><td><b>API version</b></td><td>{Encode(_plan.SpecAPIVersion)}</td></tr>
@@ -54,6 +39,7 @@ public class FinishedReleasePlanEmail : EmailPayload
           <tr><td><b>Release month</b></td><td>{Encode(_plan.SDKReleaseMonth)}</td></tr>
           <tr><td><b>Completed on</b></td><td>{_completedOn.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture)}</td></tr>
         </table>
+        {KpiAttestationNotice}
         <h3>Released SDKs</h3>
         <table border="1" cellpadding="6" cellspacing="0">
           <tr><th>Language</th><th>Package name</th><th>Version released</th><th>Package link</th></tr>
@@ -71,20 +57,16 @@ public class FinishedReleasePlanEmail : EmailPayload
     private IEnumerable<SDKInfo> ReleasedSdks => _plan.SDKInfo
         .Where(sdk => string.Equals(sdk.ReleaseStatus, "Released", StringComparison.OrdinalIgnoreCase));
 
-    private string ServiceName => !string.IsNullOrWhiteSpace(_onboardedServiceName)
-        ? _onboardedServiceName
-        : ReleasedSdks
-            .Select(sdk => GetMetadata(sdk)?.ServiceName)
-            .FirstOrDefault(name => !string.IsNullOrWhiteSpace(name)) ?? string.Empty;
+    private string KpiAttestationNotice =>
+        string.IsNullOrWhiteSpace(_plan.ProductTreeId) || string.IsNullOrWhiteSpace(_plan.ProductType)
+            ? $"""<p><b>KPI attestation cannot be completed for this release plan without updating product ID, service ID and product type in release plan.</b> Use GitHub Copilot and azsdk tools MCP server to update product details in release plan {_plan.ReleasePlanId}. More details on azsdk tools MCP server can be found on <a href="https://aka.ms/azsdk/agent">aka.ms/azsdk/agent</a>.</p>"""
+            : string.Empty;
 
     private string ReleasedSdkRows => string.Join(Environment.NewLine, ReleasedSdks.Select(sdk =>
     {
-        var registryLink = GetPackageRegistryLink(sdk.Language, sdk.PackageName, sdk.ReleasedVersion, GetMetadata(sdk)?.GroupId);
+        var registryLink = GetPackageRegistryLink(sdk.Language, sdk.PackageName, sdk.ReleasedVersion);
         return $"<tr><td>{Encode(sdk.Language)}</td><td>{Encode(sdk.PackageName)}</td><td>{Encode(sdk.ReleasedVersion)}</td><td>{Link(registryLink, registryLink)}</td></tr>";
     }));
-
-    private ReleasedPackageMetadata? GetMetadata(SDKInfo sdk) =>
-        _packageMetadata.FirstOrDefault(kvp => string.Equals(kvp.Key, sdk.Language, StringComparison.OrdinalIgnoreCase)).Value;
 
     /// <summary>
     /// Returns the public package registry page for a released SDK version, or an empty string when

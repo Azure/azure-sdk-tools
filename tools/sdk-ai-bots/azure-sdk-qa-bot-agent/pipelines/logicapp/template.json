@@ -350,25 +350,9 @@
                       "expression": {
                         "and": [
                           {
-                            "not": {
-                              "equals": [
-                                "[parameters('office365GroupsConnectionResourceId')]",
-                                ""
-                              ]
-                            }
-                          },
-                          {
-                            "not": {
-                              "equals": [
-                                "[parameters('trustedTeamGroupId')]",
-                                ""
-                              ]
-                            }
-                          },
-                          {
                             "equals": [
-                              "@outputs('Resolved_message_details')?['from']?['application']",
-                              "@null"
+                              "[and(not(empty(parameters('office365GroupsConnectionResourceId'))), not(empty(parameters('trustedTeamGroupId'))))]",
+                              true
                             ]
                           },
                           {

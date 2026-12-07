@@ -230,7 +230,7 @@ class ThreadMemoryService:
             return False
 
         if not message.is_trusted_team_member:
-            logger.info(
+            logger.debug(
                 "Episode extraction skipped: sender is not a verified trusted team member "
                 "(conversation=%s, sender=%s)",
                 message.conversation_id,

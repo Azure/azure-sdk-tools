@@ -1,9 +1,10 @@
-# Formatting helpers for Invoke-ServiceApiReadinessCheck.ps1. The comment marker
-# matches the azure-sdk-automation readiness action so both writers update the
-# same PR comment.
+# Helpers for Invoke-ServiceApiReadinessCheck.ps1. The request label and comment
+# marker match the azure-sdk-automation readiness action.
 
 Set-StrictMode -Version 4
 
+$ServiceApiReadinessRequestedLabel = 'service-readiness-check-requested'
+$ServiceApiReadinessPassedLabel = 'service-readiness-check-passed'
 $ServiceApiReadinessCommentMarker = '<!-- azsdk-service-api-version-check:v1 -->'
 
 # GitHub rejects issue comments longer than 65,536 characters.
@@ -19,6 +20,10 @@ function Get-SdkPullRequest([string]$PullRequestUrl) {
   }
 }
 
+function Test-ServiceApiReadinessPassed($Result) {
+  return $Result.status -eq 'Passed' -and $Result.plane -eq 'management-plane'
+}
+
 function Get-ReadinessDisplayStatus([string]$Status, [string]$Plane) {
   if ($Plane -eq 'data-plane') { return 'Not applicable' }
   switch ($Status) {
@@ -32,11 +37,22 @@ function ConvertTo-MarkdownText([string]$Value) {
   return ($Value -replace '[\r\n]', ' ') -replace '([\\`*_\[\]<>|])', '\$1'
 }
 
+function Get-ReadinessSummary([string]$DisplayStatus) {
+  switch ($DisplayStatus) {
+    'Ready' { return 'The required API version is available in Azure Resource Manager metadata.' }
+    'Not ready' { return 'A required API version was not found in Azure Resource Manager metadata. Ask the service owner to confirm the rollout.' }
+    'Not applicable' { return 'This is a data-plane SDK, so the Azure Resource Manager check does not apply.' }
+    default { return 'The check could not determine readiness. See the check details.' }
+  }
+}
+
 function Format-CommentHeader([string]$HeadSha, [string]$DisplayStatus) {
   return @(
     $ServiceApiReadinessCommentMarker
     "<!-- checked-head:$HeadSha -->"
     "## Service API-version check: $DisplayStatus"
+    ''
+    (Get-ReadinessSummary $DisplayStatus)
     ''
   )
 }
@@ -69,32 +85,41 @@ function Format-ServiceApiReadinessComment($Result, [string]$PipelineRunUrl) {
 
 function Format-ServiceApiReadinessCommentLines($Result, [string]$PipelineRunUrl, [switch]$IncludeRegions) {
   $lines = Format-CommentHeader $Result.headSha (Get-ReadinessDisplayStatus $Result.status $Result.plane)
+  $projects = @($Result.projects)
+  if ($projects.Count -gt 0) {
+    $lines += @('| SDK package | API version | Provider | Result |', '| --- | --- | --- | --- |')
+    foreach ($project in $projects) {
+      $source = $project.source
+      $lines += "| $(ConvertTo-MarkdownText $source.packagePath) | $(ConvertTo-MarkdownText ($source.apiVersion ? $source.apiVersion : 'missing')) | $(ConvertTo-MarkdownText ($project.namespace ? $project.namespace : 'unresolved')) | **$(Get-ReadinessDisplayStatus $project.status $Result.plane)** |"
+    }
+    $lines += ''
+  }
+
   $lines += @(
-    "PR head: ``$($Result.headSha)`` | Checked: $($Result.checkedAt) | Cloud: Azure public | [Pipeline run]($PipelineRunUrl)"
+    '<details><summary>Check details</summary>'
     ''
-    (ConvertTo-MarkdownText $Result.detail)
-    ''
-    'This is metadata evidence, not release approval, service health, or proof of deployment in every region.'
+    "- PR head: ``$($Result.headSha)``"
+    "- Checked: $($Result.checkedAt)"
+    '- Cloud: Azure public'
+    "- Pipeline run: [link]($PipelineRunUrl)"
+    "- CLI result: $(ConvertTo-MarkdownText $Result.detail)"
   )
 
-  foreach ($project in $Result.projects) {
+  foreach ($project in $projects) {
     $source = $project.source
     $lines += @(
       ''
-      "### $(ConvertTo-MarkdownText $source.packagePath)"
-      "- Result: **$(Get-ReadinessDisplayStatus $project.status $Result.plane)**"
+      "#### $(ConvertTo-MarkdownText $source.packagePath)"
       "- Spec commit: $(ConvertTo-MarkdownText ($source.commitSha ? $source.commitSha : 'missing'))"
-      "- API version: $(ConvertTo-MarkdownText ($source.apiVersion ? $source.apiVersion : 'missing'))"
-      "- Provider: $(ConvertTo-MarkdownText ($project.namespace ? $project.namespace : 'unresolved'))"
       "- SDK metadata files: $(Format-MetadataFileLinks $source.metadataFiles $Result.headRepository $Result.headSha)"
       "- $(ConvertTo-MarkdownText $project.detail)"
     )
 
     $matchedTypes = @($project.matches)
     if ($matchedTypes.Count -eq 0) { continue }
-    $lines += @('', "<details><summary>Matching resource types ($($matchedTypes.Count))</summary>", '')
+    $lines += @('', "Matching resource types ($($matchedTypes.Count)):", '')
     if ($IncludeRegions) {
-      $lines += @('| Matching resource type | Advertised regions |', '| --- | --- |')
+      $lines += @('| Resource type | Advertised regions |', '| --- | --- |')
       foreach ($match in $matchedTypes) {
         $regions = @($match.regions) -join ', '
         $lines += "| $(ConvertTo-MarkdownText $match.resourceType) | $(ConvertTo-MarkdownText ($regions ? $regions : 'Not listed')) |"
@@ -103,9 +128,9 @@ function Format-ServiceApiReadinessCommentLines($Result, [string]$PipelineRunUrl
     else {
       $lines += @($matchedTypes | ForEach-Object { "- $(ConvertTo-MarkdownText $_.resourceType)" })
     }
-    $lines += @('', '</details>')
   }
 
+  $lines += @('', '</details>')
   return $lines
 }
 
@@ -127,9 +152,9 @@ function Format-MetadataFileLinks([string[]]$Paths, [string]$Repository, [string
 function Format-ServiceApiReadinessErrorComment([string]$HeadSha, [string]$PipelineRunUrl) {
   $lines = Format-CommentHeader $HeadSha 'Unknown'
   $lines += @(
-    "PR head: ``$HeadSha`` | [Pipeline run]($PipelineRunUrl)"
+    "The azsdk readiness command did not complete. See the [pipeline run]($PipelineRunUrl), then remove and re-add ``$ServiceApiReadinessRequestedLabel`` to retry."
     ''
-    'The azsdk readiness command did not complete. See the pipeline run for details, then queue the pipeline again to retry.'
+    "PR head: ``$HeadSha``"
   )
   return $lines -join "`n"
 }

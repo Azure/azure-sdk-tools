@@ -147,7 +147,7 @@ namespace Azure.Sdk.Tools.Cli.Services
         /// </summary>
         public Task<ReleasePlanWorkItem> GetReleasePlanAsync(int releasePlanId, CancellationToken ct, bool includeAbandoned = false);
         public Task<ReleasePlanWorkItem> GetReleasePlanForWorkItemAsync(int workItemId, CancellationToken ct);
-        public Task<ReleasePlanWorkItem> GetReleasePlanAsync(string pullRequestUrl, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, CancellationToken ct = default, bool includeFinishedPlans = true, bool? isTestReleasePlan = null);
+        public Task<ReleasePlanWorkItem> GetReleasePlanAsync(string pullRequestUrl, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, bool includeFinishedPlans = true, bool? isTestReleasePlan = null, CancellationToken ct = default);
         public Task<ReleasePlanWorkItem?> ResolveReleasePlanByIdAsync(int id, CancellationToken ct);
         public Task<List<ReleasePlanWorkItem>> GetReleasePlansForPackageAsync(string packageName, string language, bool isTestReleasePlan = false, CancellationToken ct = default);
         public Task<List<ReleasePlanWorkItem>> GetReleasePlansForPackageAsync(string packageName, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct);
@@ -184,9 +184,9 @@ namespace Azure.Sdk.Tools.Cli.Services
         public Task<ProductInfo?> GetProductInfoByTypeSpecProjectPathAsync(string typeSpecProjectPath, CancellationToken ct);
         public Task<string> GetProductTypeFromPreviousReleasePlansAsync(string productTreeId, int excludedWorkItemId, bool isTestReleasePlan, CancellationToken ct);
         public Task<ProductInfo?> GetProductInfoFromTriageWorkItemAsync(string productServiceTreeId, CancellationToken ct);
-        public Task<ReleasePlanWorkItem?> GetReleasePlanByTypeSpecProjectPathAsync(string typeSpecProjectPath, bool includeFinishedPlans = false, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, CancellationToken ct = default, bool? isTestReleasePlan = null);
+        public Task<ReleasePlanWorkItem?> GetReleasePlanByTypeSpecProjectPathAsync(string typeSpecProjectPath, bool includeFinishedPlans = false, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, bool? isTestReleasePlan = null, CancellationToken ct = default);
         public Task<List<ReleasePlanWorkItem>> GetActiveReleasePlansByTypeSpecProjectPathAsync(string typeSpecProjectPath, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, CancellationToken ct = default);
-        public Task<ReleasePlanWorkItem?> GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(string typeSpecProjectPath, string apiVersion, ApiReleaseType apiReleaseType, CancellationToken ct = default, bool includeFinishedPlans = true, bool? isTestReleasePlan = null);
+        public Task<ReleasePlanWorkItem?> GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(string typeSpecProjectPath, string apiVersion, ApiReleaseType apiReleaseType, bool includeFinishedPlans = true, bool? isTestReleasePlan = null, CancellationToken ct = default);
         Task<List<WorkItem>> FetchWorkItemsPagedAsync(string query, int top = 100000, int batchSize = 200, WorkItemExpand expand = WorkItemExpand.All, CancellationToken ct = default);
         Task<List<WorkItem>> QueryWorkItemsByTypeAndFieldAsync(string workItemType, string fieldName, string fieldValue, WorkItemExpand expand = WorkItemExpand.Relations, CancellationToken ct = default);
         Task<List<WorkItem>> GetWorkItemsByIdsAsync(IEnumerable<int> ids, int batchSize = 200, WorkItemExpand expand = WorkItemExpand.All, CancellationToken ct = default);
@@ -670,7 +670,7 @@ namespace Azure.Sdk.Tools.Cli.Services
             };
         }
 
-        public async Task<ReleasePlanWorkItem> GetReleasePlanAsync(string pullRequestUrl, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, CancellationToken ct = default, bool includeFinishedPlans = true, bool? isTestReleasePlan = null)
+        public async Task<ReleasePlanWorkItem> GetReleasePlanAsync(string pullRequestUrl, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, bool includeFinishedPlans = true, bool? isTestReleasePlan = null, CancellationToken ct = default)
         {
             // First find the API spec work item
             try
@@ -2381,7 +2381,7 @@ namespace Azure.Sdk.Tools.Cli.Services
         /// Fetches the raw release plan WorkItem for a given TypeSpec project path.
         /// Returns null if no matching work item is found.
         /// </summary>
-        private async Task<WorkItem?> FetchReleasePlanWorkItemByTypeSpecPathAsync(string typeSpecProjectPath, bool includeFinishedPlans = false, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, CancellationToken ct = default, bool? isTestReleasePlan = null)
+        private async Task<WorkItem?> FetchReleasePlanWorkItemByTypeSpecPathAsync(string typeSpecProjectPath, bool includeFinishedPlans = false, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, bool? isTestReleasePlan = null, CancellationToken ct = default)
         {
             if (string.IsNullOrEmpty(typeSpecProjectPath))
             {
@@ -2422,11 +2422,11 @@ namespace Azure.Sdk.Tools.Cli.Services
             return releasePlanWorkItems[0];
         }
 
-        public async Task<ReleasePlanWorkItem?> GetReleasePlanByTypeSpecProjectPathAsync(string typeSpecProjectPath, bool includeFinishedPlans = false, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, CancellationToken ct = default, bool? isTestReleasePlan = null)
+        public async Task<ReleasePlanWorkItem?> GetReleasePlanByTypeSpecProjectPathAsync(string typeSpecProjectPath, bool includeFinishedPlans = false, ApiReleaseType apiReleaseType = ApiReleaseType.Unknown, bool? isTestReleasePlan = null, CancellationToken ct = default)
         {
             try
             {
-                var workItem = await FetchReleasePlanWorkItemByTypeSpecPathAsync(typeSpecProjectPath, includeFinishedPlans, apiReleaseType, ct, isTestReleasePlan);
+                var workItem = await FetchReleasePlanWorkItemByTypeSpecPathAsync(typeSpecProjectPath, includeFinishedPlans, apiReleaseType, isTestReleasePlan, ct);
                 if (workItem == null)
                 {
                     return null;
@@ -2605,7 +2605,7 @@ namespace Azure.Sdk.Tools.Cli.Services
         /// <param name="includeFinishedPlans">Whether finished plans are eligible matches</param>
         /// <param name="isTestReleasePlan">Whether to search test plans; defaults to agent test mode</param>
         /// <returns>A matching release plan if found, or null for invalid inputs or when no match exists</returns>
-        public async Task<ReleasePlanWorkItem?> GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(string typeSpecProjectPath, string apiVersion, ApiReleaseType apiReleaseType, CancellationToken ct = default, bool includeFinishedPlans = true, bool? isTestReleasePlan = null)
+        public async Task<ReleasePlanWorkItem?> GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(string typeSpecProjectPath, string apiVersion, ApiReleaseType apiReleaseType, bool includeFinishedPlans = true, bool? isTestReleasePlan = null, CancellationToken ct = default)
         {
             try
             {
@@ -2643,13 +2643,6 @@ namespace Azure.Sdk.Tools.Cli.Services
                 // Loop through all release plans to find one with matching API version
                 foreach (var workItem in releasePlanWorkItems)
                 {
-                    if (!includeFinishedPlans
-                        && workItem.Fields.TryGetValue("System.State", out var state)
-                        && string.Equals(state?.ToString(), "Finished", StringComparison.OrdinalIgnoreCase))
-                    {
-                        continue;
-                    }
-
                     // Map the work item to ReleasePlanWorkItem to populate SpecAPIVersion from child API Spec work item
                     var releasePlan = await MapWorkItemToReleasePlanAsync(workItem, ct, failOnSpecError: !includeFinishedPlans);
 

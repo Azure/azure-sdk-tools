@@ -517,7 +517,7 @@ When testing is enabled, release plans will be automatically generated in the te
 
 `azsdk release-plan create` reuses an unfinished plan for the same TypeSpec project, API version, and release type, or for the same spec PR and release type. Finished plans do not block a new plan. When the API version is unavailable, the project-path check uses the release type instead. Duplicate checks respect `--test-release` and agent test mode.
 
-Retrieve finished plans by release-plan ID or work-item ID. KPI attestation lookup by TypeSpec path checks the resolved product and release type's plan history, including finished plans. If either field is missing, it evaluates only the latest plan.
+Retrieve finished plans by release-plan ID or work-item ID. KPI attestation lookup by TypeSpec path checks the resolved product and release type's plan history, including finished plans. If either field is missing, it returns an error.
 
 ### Manual release-plan abandonment
 

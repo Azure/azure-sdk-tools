@@ -1,6 +1,6 @@
 import { Memory, PromptCompletionModel, PromptFunctions, PromptTemplate, Tokenizer } from '@microsoft/teams-ai';
 import { TurnContext } from 'botbuilder';
-import { AdditionalInfo, CompletionRequestPayload, getRAGReply, Message, RAGOptions } from '../backend/rag.js';
+import { AdditionalInfo, CompletionRequestPayload, getRAGReply, Message, RAGOptions, validateBackendEndpoint } from '../backend/rag.js';
 import { PromptResponse } from '@microsoft/teams-ai/lib/types/PromptResponse.js';
 import { ReplyHandler } from '../turn/ReplyHandler.js';
 import config from '../config/config.js';
@@ -41,12 +41,14 @@ export class RAGModel implements PromptCompletionModel {
     tokenizer: Tokenizer,
     template: PromptTemplate
   ): Promise<PromptResponse<string>> {
-    const token = await getAccessTokenByManagedIdentity(this.credential, config.ragScope);
     const meta = getTurnContextLogMeta(context);
     const { channelId } = parseConversationId(context.activity.conversation.id);
     const channelConfig = this.channelConfigManager.getChannelConfig(channelId);
     const ragTenantId = channelConfig.tenant;
     const ragEndpoint = channelConfig.endpoint;
+    // Validate endpoint scheme and host allowlist before acquiring the MSI bearer token.
+    validateBackendEndpoint(ragEndpoint);
+    const token = await getAccessTokenByManagedIdentity(this.credential, config.ragScope);
     const channelName =
       channelConfig.name && channelConfig.name !== 'default'
         ? channelConfig.name

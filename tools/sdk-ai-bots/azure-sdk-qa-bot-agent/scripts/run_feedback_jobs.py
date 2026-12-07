@@ -81,7 +81,15 @@ def _parse_dt(value: str) -> datetime:
 
 def _resolve_window(args: argparse.Namespace) -> tuple[datetime, datetime]:
     end = _parse_dt(args.end) if args.end else datetime.now(timezone.utc)
-    start = _parse_dt(args.start) if args.start else end - timedelta(days=args.days)
+    if args.start:
+        start = _parse_dt(args.start)
+    else:
+        days = (
+            args.days
+            if args.days is not None
+            else int(app_config.get("FEEDBACK_JOB_DAYS", "1"))
+        )
+        start = end - timedelta(days=days)
     if start >= end:
         raise ValueError(f"start ({start}) must be before end ({end})")
     return start, end
@@ -244,8 +252,8 @@ async def main() -> None:
     parser.add_argument(
         "--days",
         type=int,
-        default=1,
-        help="Look back this many days (default: 1).",
+        default=None,
+        help="Look back this many days (default: FEEDBACK_JOB_DAYS from App Configuration, or 1).",
     )
     parser.add_argument("--start", type=str, default=None, help="Window start.")
     parser.add_argument("--end", type=str, default=None, help="Window end.")

@@ -4,7 +4,7 @@
 
 ## Prerequisites
 
-- [Node.js 18.19 LTS](https://nodejs.org/en/download/) or later is required
+- [Node.js 22.13](https://nodejs.org/en/download/) or later is required
 
 ## Installation
 

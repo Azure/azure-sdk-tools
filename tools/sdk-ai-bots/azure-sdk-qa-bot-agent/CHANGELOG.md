@@ -1,5 +1,11 @@
 # Release History
 
+## 0.2.4 (2026-12-03)
+
+### Bugs Fixed
+
+- Preserve agent-provided reference titles during `ChatService._enrich_references` and strip empty-label Markdown anchors in `strip_markdown_links`.
+
 ## 0.2.3 (2026-11-30)
 
 ### Bugs Fixed

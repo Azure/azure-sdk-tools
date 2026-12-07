@@ -10,6 +10,7 @@ param tenantConfigBlobName string
 // RAG
 @secure()
 param ragScope string
+param allowedBackendHosts string
 
 // GitHub App
 param githubAppId string
@@ -145,6 +146,10 @@ resource webApp 'Microsoft.Web/sites@2021-02-01' = {
         {
           name: 'RAG_SERVICE_SCOPE'
           value: ragScope
+        }
+        {
+          name: 'ALLOWED_BACKEND_HOSTS'
+          value: allowedBackendHosts
         }
         // Azure Storage Account
         {

@@ -660,7 +660,7 @@ class ChatService:
         user_id = getattr(req.message, "user_id", None)
         if user_id and user_id.strip():
             scope = sanitize_scope(f"user_{user_id.strip()}")
-            logger.info("Memory scope resolved: user_id=%s -> scope=%s", user_id, scope)
+            logger.info("Memory scope resolved: scope=%s", scope)
             return scope
         logger.info("Memory scope not resolved: no user_id in request message")
         return None
@@ -839,10 +839,6 @@ class ChatService:
             matched = _match_reference(link, title)
             source = matched.source if matched else ""
             content = matched.content if matched else ""
-            # When the title from the knowledge base includes source info
-            # (e.g. "topic | source"), prefer that over the agent's title.
-            if matched and matched.title and matched.source:
-                title = strip_markdown_links(matched.title)
             extracted.append(
                 Reference(
                     title=title,

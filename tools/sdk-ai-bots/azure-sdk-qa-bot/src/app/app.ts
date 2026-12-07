@@ -5,7 +5,7 @@ import { Application, ActionPlanner, PromptManager } from '@microsoft/teams-ai';
 import { RAGModel } from '../models/RAGModel.js';
 import { logger } from '../logging/logger.js';
 import { getTurnContextLogMeta } from '../logging/utils.js';
-import { FeedbackRequestPayload, Message, RAGOptions, sendFeedback } from '../backend/rag.js';
+import { FeedbackRequestPayload, Message, RAGOptions, sendFeedback, validateBackendEndpoint } from '../backend/rag.js';
 import { extractSelectedReasons } from '../cards/components/feedback.js';
 import config from '../config/config.js';
 import { ConfigFacade } from '../config/configFacade.js';
@@ -62,6 +62,7 @@ app.activity(isSubmitMessage, async (context: TurnContext) => {
   const { channelId } = parseConversationId(context.activity.conversation.id);
   const ragTenantId = channelConfigManager.getRagTenant(channelId);
   const ragEndpoint = channelConfigManager.getRagEndpoint(channelId);
+  validateBackendEndpoint(ragEndpoint);
   const token = await getAccessTokenByManagedIdentity(credential, config.ragScope);
   const ragOptions: RAGOptions = {
     endpoint: ragEndpoint,

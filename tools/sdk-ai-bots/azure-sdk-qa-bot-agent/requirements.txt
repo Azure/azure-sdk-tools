@@ -1,5 +1,5 @@
 agent-framework-foundry-hosting==1.0.0a260528
-# Pin transitive agentserver deps to known-working versions (2.4.0b1 / 1.4.0b1 fail in _dispatch_create).
+# Pin transitive prerelease deps of agent-framework-foundry-hosting to compatible versions.
 azure-ai-agentserver-core==2.3.1b1
 azure-ai-agentserver-invocations==1.3.0
 azure-ai-projects==2.2.0

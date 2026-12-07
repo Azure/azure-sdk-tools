@@ -336,7 +336,6 @@ async def search_episodes_by_vector(
         "VectorDistance(c.embedding, @embedding) AS similarity_score "
         "FROM c "
         "WHERE c.tenant_id = @tenant_id "
-        "AND ARRAY_LENGTH(c.expert_ids) > 0 "
         "ORDER BY VectorDistance(c.embedding, @embedding)"
     )
     parameters = [

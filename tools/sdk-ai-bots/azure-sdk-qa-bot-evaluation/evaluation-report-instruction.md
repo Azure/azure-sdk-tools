@@ -238,7 +238,7 @@ Attachment table layout:
 - Finalize and save `weekly_evaluation_failed_case_details.html` first, with
   one table per scenario and case-row anchors for offline navigation.
 - Build the COMPLETE email HTML in `weekly_evaluation_report.html`, in this order:
-  1. `<p><b>Report for week of YYYY-MM-DD</b></p>` (Monday of this week)
+  1. `<p><b>Evaluation Report for YYYY-MM-DD</b></p>`
   2. Opening greeting, overall accuracy, and pipeline run information
   3. "Weekly accuracy chart" heading and the required base64-embedded image:
      `<img id="weekly-accuracy-chart" src="data:image/png;base64,{BASE64 of weekly_accuracy.png}" width="750" alt="Weekly evaluation accuracy" style="display:block;max-width:100%;height:auto;">`

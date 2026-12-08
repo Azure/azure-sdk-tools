@@ -7,9 +7,12 @@ parameters:
   type: string
   default: 'main'
 - name: NetLanguageVersion
-  displayName: NetLanguageVersion (6, 7)
+  displayName: NetLanguageVersion
   type: string
-  default: '7'
+  default: '10'
+  values:
+  - '10'
+  - '11'
 - name: NetServiceDirectory
   type: string
   default: 'storage/Azure.Storage.Blobs'
@@ -21,9 +24,15 @@ parameters:
   type: string
   default: 'main'
 - name: JavaLanguageVersion
-  displayName: JavaLanguageVersion (8, 11, 17)
+  displayName: JavaLanguageVersion (LTS)
   type: string
-  default: '17'
+  default: '25'
+  values:
+  - '8'
+  - '11'
+  - '17'
+  - '21'
+  - '25'
 - name: JavaServiceDirectory
   type: string
   default: 'storage/azure-storage-blob'
@@ -35,9 +44,13 @@ parameters:
   type: string
   default: 'main'
 - name: JSLanguageVersion
-  displayName: JSLanguageVersion (14, 16, 18)
+  displayName: JSLanguageVersion
   type: string
-  default: '18'
+  default: '26'
+  values:
+  - '22'
+  - '24'
+  - '26'
 - name: JSServiceDirectory
   type: string
   default: 'storage/storage-blob'
@@ -49,9 +62,15 @@ parameters:
   type: string
   default: 'main'
 - name: PythonLanguageVersion
-  displayName: PythonLanguageVersion (3.7, 3.8, 3.9, 3.10, 3.11)
+  displayName: PythonLanguageVersion
   type: string
-  default: '3.11'
+  default: '3.15'
+  values:
+  - '3.11'
+  - '3.12'
+  - '3.13'
+  - '3.14'
+  - '3.15'
 - name: PythonServiceDirectory
   type: string
   default: 'storage/azure-storage-blob'
@@ -73,9 +92,12 @@ parameters:
   type: string
   default: 'main'
 - name: GoLanguageVersion
-  displayName: GoLanguageVersion (1.22, 1.23, 1.24, 1.25, 1.26)
+  displayName: GoLanguageVersion
   type: string
-  default: '1.26'
+  default: '1.27'
+  values:
+  - '1.26'
+  - '1.27'
 - name: GoServiceDirectory
   type: string
   default: 'storage/azblob'
@@ -176,9 +198,12 @@ stages:
         - template: /eng/pipelines/templates/variables/globals.yml@azure-sdk-for-net
         OperatingSystems: ${{ parameters.OperatingSystems }}
         InstallLanguageSteps:
-        - template: /eng/pipelines/templates/steps/install-dotnet.yml@azure-sdk-for-net
-          parameters:
-            EnableNuGetCache: false
+        - task: UseDotNet@2
+          displayName: 'Use .NET SDK ${{ parameters.NetLanguageVersion }}.0.x'
+          retryCountOnTaskFailure: 3
+          inputs:
+            packageType: sdk
+            version: ${{ parameters.NetLanguageVersion }}.0.x
         - ${{ if parameters.Profile }}:
           - task: PowerShell@2
             displayName: 'Install dotnet-trace'

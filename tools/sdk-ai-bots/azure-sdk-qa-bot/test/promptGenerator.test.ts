@@ -1,7 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { PromptGenerator } from '../src/input/PromptGenerator.js';
-import { Prompt, ConversationMessage, RAGReply } from '../src/input/ConversationHandler.js';
-import { TurnContext } from 'botbuilder';
+import { Prompt, ConversationMessage } from '../src/input/ConversationHandler.js';
 import { logger } from '../src/logging/logger.js';
 import axios from 'axios';
 import { getRAGReply, CompletionRequestPayload } from '../src/backend/rag.js';
@@ -111,6 +110,25 @@ describe('PromptGenerator', () => {
     expect(result.additionalInfo.images.length).toBe(1);
   });
 
+  it('should strip only the bot recipient mention when generating current prompt', () => {
+    const context = {
+      activity: {
+        type: 'message',
+        text: '<at>QA Bot</at> please check with <at>Alice</at>',
+        entities: [
+          { type: 'mention', text: '<at>QA Bot</at>', mentioned: { id: 'bot-1', name: 'QA Bot' } },
+          { type: 'mention', text: '<at>Alice</at>', mentioned: { id: 'user-2', name: 'Alice' } },
+        ],
+        from: { name: 'testUser', id: 'user-123' },
+        recipient: { id: 'bot-1', name: 'QA Bot' },
+        conversation: { id: 'conversation' },
+      },
+    } as any;
+
+    const current = promptGenerator.generateCurrentPrompt(context, {});
+    expect(current.textWithoutMention).toBe('please check with <at>Alice</at>');
+  });
+
   it('should forward connector image bytes without logging them', async () => {
     const dataUri = 'data:image/png;base64,iVBORw0KGgo=';
     const context = {
@@ -122,7 +140,7 @@ describe('PromptGenerator', () => {
         recipient: { id: 'bot' },
         conversation: { id: 'conversation' },
       },
-    } as TurnContext;
+    } as any;
     const current = promptGenerator.generateCurrentPrompt(context, {});
     const full = await promptGenerator.generateFullPrompt(current, [], {});
 

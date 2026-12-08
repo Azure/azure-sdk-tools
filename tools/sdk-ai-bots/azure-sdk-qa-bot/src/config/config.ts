@@ -1,16 +1,17 @@
 // Storage account name
 const storageAccountName = process.env.STORAGE_ACCOUNT_NAME;
 
+const botClientId = process.env.CLIENT_ID || process.env.BOT_ID;
+
 const config = {
   // Teams app
-  MicrosoftAppId: process.env.BOT_ID,
-  MicrosoftAppType: process.env.BOT_TYPE,
-  MicrosoftAppTenantId: process.env.BOT_TENANT_ID,
-  MicrosoftAppPassword: process.env.BOT_PASSWORD,
+  clientId: botClientId,
+  tenantId: process.env.TENANT_ID || process.env.BOT_TENANT_ID,
+  clientSecret: process.env.CLIENT_SECRET || process.env.BOT_PASSWORD,
   // RAG
   ragApiKey: process.env.RAG_API_KEY,
   // auth
-  userManagedIdentityClientID: process.env.BOT_ID,
+  userManagedIdentityClientID: botClientId,
   ragScope: process.env.RAG_SERVICE_SCOPE,
   // Computer Vision
   azureComputerVisionEndpoint: process.env.AZURE_COMPUTER_VISION_ENDPOINT,

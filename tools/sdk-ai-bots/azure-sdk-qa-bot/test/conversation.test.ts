@@ -131,7 +131,7 @@ vi.mock('@azure/identity', () => {
 vi.mock('../src/config/config.js', () => {
   return {
     default: {
-      MicrosoftAppId: 'test-bot-id',
+      clientId: 'test-bot-id',
       azureStorageUrl: 'https://test-storage.table.core.windows.net/',
       azureTableNameForConversation: 'conversations',
     },

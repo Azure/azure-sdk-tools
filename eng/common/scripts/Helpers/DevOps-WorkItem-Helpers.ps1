@@ -1176,7 +1176,7 @@ function Update-ReleaseStatusInReleasePlan($releasePlanWorkItemId, $status, $ver
     Write-Host "Updated release status for [$LanguageShort] in Release Plan [$releasePlanWorkItemId]"
 }
 
-function Test-IsProvisioningTypeSpecEmitter()
+function IsProvisioningTypeSpecEmitter()
 {
     # Azure DevOps exposes the TypeSpecEmitter pipeline variable as TYPESPECEMITTER, and Linux env names are case-sensitive.
     $emitterEntry = [Environment]::GetEnvironmentVariables().GetEnumerator() |
@@ -1203,7 +1203,7 @@ function Update-PullRequestInReleasePlan($releasePlanWorkItemId, $pullRequestUrl
         return $null
     }
 
-    if (Test-IsProvisioningTypeSpecEmitter)
+    if (IsProvisioningTypeSpecEmitter)
     {
         Write-Host "Provisioning SDK emitter detected. Updating provisioning fields for language [$languageName]."
         $devopsFieldLanguage = "$($devopsFieldLanguage)Provisioning"

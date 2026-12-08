@@ -1,5 +1,15 @@
 # Release History
 
+## 0.2.5 (2026-12-07)
+
+### Features Added
+
+- Gate episode extraction on verified `is_trusted_team_member` group membership, record `expert_names` provenance, and sanitize secrets/PII on memory writes.
+
+### Bugs Fixed
+
+- Inject memories as a `user`-role `<memory_context>` block instead of a `system` message, enforce `ENABLE_USER_MEMORY_SEARCH` in `MemoryContextProvider`, and isolate per-user session memory state.
+
 ## 0.2.4 (2026-12-03)
 
 ### Bugs Fixed

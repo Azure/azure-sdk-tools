@@ -267,40 +267,9 @@ Builds the backend API (FastAPI) container image and deploys to Azure App Servic
 WebJob deployment may restart the backend when applying App Service prerequisites,
 even when its container image is unchanged. See the [knowledge sync deployment guide](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/README.md).
 
-### Channel Mirror Data API
-
-The channel mirror data API is separate from the QA Bot listener workflow.
-It reads `bot-configs/shadow_channel.json` from the configured storage account
-and reads/writes the existing `thread-mappings` Cosmos container. The backend
-identity needs Blob read and Cosmos data read/write access.
-The backend caches the parsed Blob configuration in memory for five minutes,
-so changes to mirror targets may take up to five minutes to take effect.
-
-The mirror calls these endpoints using the existing managed identity and
-backend audience configuration, following the same caller-authentication
-pattern as the Listener APIs. These endpoints do not add route-specific
-caller authorization.
-
-- `GET /channel-mirror/targets?source_channel_id=...` returns ordered targets.
-- `PUT /channel-mirror/thread-mapping` records the mirrored root post.
-- `POST /channel-mirror/thread-mapping/lookup` looks up a mirrored root post;
-  a missing mapping returns `404`.
-
-Both mapping requests use `sourceChannelId`, `sourceMessageId` (the source
-root post ID), `targetChannelId`, and `isFirstTarget` (based on the target
-list order). The write also takes `targetMessageId` and `targetGroupId`.
-
-The two channel mirrors share a [workflow template](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-mirror/template.json)
-with separate [Azure SDK](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-mirror/parameters.azure_sdk.prod.json)
-and [Azure MCP Server](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-mirror/parameters.azure_mcp_server.prod.json)
-parameter files. They use the Teams connection to receive and forward
-messages and call the data API with a managed identity. A reply is skipped
-only when the API reports that its thread mapping is missing; other lookup
-errors fail the run. The deployment pipeline supports the `mirror` target.
-
 ### Logic App Deploy
 
-Deploys the Logic App ARM template for Teams channel message mirroring.
+Deploys the Logic App ARM templates for the Listener and Channel Mirror workflows.
 
 - **Pipeline**: [logicapp-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-cd.yml) | [Run in ADO](https://dev.azure.com/azure-sdk/internal/_build?definitionId=8177)
 - **Parameters**: `deploymentType` (`listener`/`mirror`, default `listener`), `team` (`azure_sdk`/`azure_mcp_server`/`api_stewardship_board`), `environment` (`dev`/`test`/`prod`). Mirror deployments are production-only and support `azure_sdk` and `azure_mcp_server`.

@@ -28,7 +28,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "Fix the C# build failure AZC0030: Model name 'EmployeeRelocateParameters' ends with 'Parameters'. Rename it to 'EmployeeRelocateContent'."
+      - customizationRequest: "Fix the build failure AZC0030: Model name 'EmployeeRelocateParameters' ends with 'Parameters'. Rename it to 'EmployeeRelocateContent' for c# sdk."
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -75,7 +75,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "Fix the Go build failure AZC0030: Model name 'EmployeeRelocateParameters' ends with 'Parameters'. Rename it to 'EmployeeRelocateContent'."
+      - customizationRequest: "Fix the build failure AZC0030: Model name 'EmployeeRelocateParameters' ends with 'Parameters'. Rename it to 'EmployeeRelocateContent' for Go sdk."
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -122,7 +122,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "Fix the Python build failure AZC0030: Model name 'EmployeeRelocateParameters' ends with 'Parameters'. Rename it to 'EmployeeRelocateContent'."
+      - customizationRequest: "Fix the build failure AZC0030: Model name 'EmployeeRelocateParameters' ends with 'Parameters'. Rename it to 'EmployeeRelocateContent' for Python sdk."
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -169,7 +169,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "Fix the Java build failure AZC0030: Model name 'EmployeeRelocateParameters' ends with 'Parameters'. Rename it to 'EmployeeRelocateContent'."
+      - customizationRequest: "Fix the build failure AZC0030: Model name 'EmployeeRelocateParameters' ends with 'Parameters'. Rename it to 'EmployeeRelocateContent' for java sdk."
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -216,7 +216,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "Fix the JavaScript build failure AZC0030: Model name 'EmployeeRelocateParameters' ends with 'Parameters'. Rename it to 'EmployeeRelocateContent'."
+      - customizationRequest: "Fix the build failure AZC0030: Model name 'EmployeeRelocateParameters' ends with 'Parameters'. Rename it to 'EmployeeRelocateContent' for JavaScript sdk."
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 

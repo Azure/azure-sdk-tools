@@ -7,8 +7,9 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from tools import ado_mcp_tools as ado
+from tools import azsdk_mcp_tools as azsdk
 from tools import github_mcp_tools as github
-from utils.runtime_env import scrub_prohibited_runtime_env
+from utils.runtime_env import build_mcp_subprocess_env, scrub_prohibited_runtime_env
 
 
 def test_scrub_prohibited_runtime_env_removes_ssh_key() -> None:
@@ -67,6 +68,50 @@ def test_build_ado_mcp_env_strips_unrelated_secrets() -> None:
     assert "SYSTEM_ACCESSTOKEN" not in filtered
     assert "APPLICATIONINSIGHTS_CONNECTION_STRING" not in filtered
     assert "COSMOS_KEY" not in filtered
+
+
+def test_build_azsdk_mcp_env_strips_unrelated_secrets() -> None:
+    source = {
+        "PATH": "/usr/local/bin:/usr/bin",
+        "DOTNET_ROOT": "/usr/share/dotnet",
+        "AZURE_CLIENT_ID": "client-123",
+        "IDENTITY_ENDPOINT": "http://169.254.169.254/metadata/identity",
+        "IDENTITY_HEADER": "header-token",
+        "AZSDKTOOLS_COLLECT_TELEMETRY": "false",
+        # Sensitive unrelated vars that MUST NOT be forwarded:
+        "SSH_PRIVATE_KEY": "ssh-secret",
+        "GITHUB_TOKEN": "ghp_secret",
+        "OPENAI_API_KEY": "sk-secret",
+        "SYSTEM_ACCESSTOKEN": "ado-pipeline-token",
+        "APPLICATIONINSIGHTS_CONNECTION_STRING": "InstrumentationKey=secret",
+        "COSMOS_KEY": "cosmos-secret",
+    }
+    filtered = azsdk._build_azsdk_mcp_env(source)
+    assert filtered == {
+        "PATH": "/usr/local/bin:/usr/bin",
+        "DOTNET_ROOT": "/usr/share/dotnet",
+        "AZURE_CLIENT_ID": "client-123",
+        "IDENTITY_ENDPOINT": "http://169.254.169.254/metadata/identity",
+        "IDENTITY_HEADER": "header-token",
+        "AZSDKTOOLS_COLLECT_TELEMETRY": "false",
+    }
+
+
+def test_build_mcp_subprocess_env_handles_windows_casing() -> None:
+    source = {
+        "SYSTEMROOT": r"C:\Windows",
+        "ComSpec": r"C:\Windows\System32\cmd.exe",
+        "GITHUB_TOKEN": "ghp_secret",
+    }
+    # SYSTEMROOT is explicitly allowlisted even in case-sensitive mode.
+    assert build_mcp_subprocess_env(source=source, case_insensitive=False) == {
+        "SYSTEMROOT": r"C:\Windows",
+    }
+    # Case-insensitive mode (default on Windows) also matches mixed-case keys.
+    assert build_mcp_subprocess_env(source=source, case_insensitive=True) == {
+        "SYSTEMROOT": r"C:\Windows",
+        "ComSpec": r"C:\Windows\System32\cmd.exe",
+    }
 
 
 @pytest.mark.asyncio

@@ -27,6 +27,7 @@ from config.app_config import get as cfg
 from models.feedback import AzureDevOpsIssueReference, parse_issue_reference
 from tools import tool, truncating_mcp_parser
 from utils.azure_credential import get_credential
+from utils.runtime_env import build_mcp_subprocess_env
 from utils.knowledge_config import get_kb_targets
 
 logger = logging.getLogger(__name__)
@@ -98,61 +99,19 @@ async def create_evolution_ado_mcp_tool() -> MCPStdioTool:
     )
 
 
-# Explicit minimal environment allowlist passed to the ADO MCP npx child
-# process (``@azure-devops/mcp -a env`` uses DefaultAzureCredential).
-# Prevents leaking unrelated ambient secrets (e.g., GITHUB_TOKEN,
-# SSH_PRIVATE_KEY, App Insights connection strings) into the Node subprocess.
-_ADO_MCP_ALLOWED_ENV_VARS: frozenset[str] = frozenset({
-    # OS / Node / npx runtime
-    "PATH",
-    "HOME",
-    "USERPROFILE",
-    "TMP",
-    "TEMP",
-    "TMPDIR",
-    "LANG",
-    "LC_ALL",
-    "SystemRoot",
-    "COMSPEC",
-    "APPDATA",
-    "LOCALAPPDATA",
-    "XDG_CACHE_HOME",
+# Additional Node / npx runtime variables forwarded alongside the shared
+# base MCP subprocess allowlist in ``utils.runtime_env``.
+_ADO_MCP_EXTRA_ENV_VARS: frozenset[str] = frozenset({
     "NODE_OPTIONS",
     "NODE_EXTRA_CA_CERTS",
-    "SSL_CERT_FILE",
-    "REQUESTS_CA_BUNDLE",
     "NPM_CONFIG_CACHE",
     "npm_config_cache",
-    # Proxy settings
-    "HTTP_PROXY",
-    "HTTPS_PROXY",
-    "NO_PROXY",
-    "http_proxy",
-    "https_proxy",
-    "no_proxy",
-    # Azure Identity / Managed Identity / Workload Identity / CLI auth
-    "AZURE_CLIENT_ID",
-    "AZURE_TENANT_ID",
-    "AZURE_FEDERATED_TOKEN_FILE",
-    "AZURE_AUTHORITY_HOST",
-    "AZURE_TOKEN_CREDENTIALS",
-    "AZURE_CONFIG_DIR",
-    "IDENTITY_ENDPOINT",
-    "IDENTITY_HEADER",
-    "MSI_ENDPOINT",
-    "MSI_SECRET",
-    "IMDS_ENDPOINT",
 })
 
 
 def _build_ado_mcp_env(source: dict[str, str] | None = None) -> dict[str, str]:
     """Return a minimal environment dict containing only allowlisted keys."""
-    env_source = os.environ if source is None else source
-    return {
-        key: value
-        for key, value in env_source.items()
-        if key in _ADO_MCP_ALLOWED_ENV_VARS
-    }
+    return build_mcp_subprocess_env(_ADO_MCP_EXTRA_ENV_VARS, source)
 
 
 async def _create_ado_mcp_tool(

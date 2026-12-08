@@ -8,7 +8,7 @@ and defines the single source of truth for static ``GITHUB_TOKEN`` eligibility.
 
 from __future__ import annotations
 
-from collections.abc import Mapping, MutableMapping
+from collections.abc import Iterable, Mapping, MutableMapping
 import logging
 import os
 
@@ -89,3 +89,74 @@ def scrub_prohibited_runtime_env(
             ", ".join(removed),
         )
     return removed
+
+
+# Explicit minimal base environment allowlist shared by stdio MCP subprocesses
+# (e.g. ``@azure-devops/mcp`` and ``azsdk mcp``). Prevents leaking unrelated
+# ambient secrets (such as GITHUB_TOKEN, SSH_PRIVATE_KEY, OPENAI_API_KEY, or
+# App Insights connection strings) into child processes.
+BASE_MCP_SUBPROCESS_ALLOWED_ENV_VARS: frozenset[str] = frozenset({
+    # OS / runtime / TLS CA bundles
+    "PATH",
+    "HOME",
+    "USERPROFILE",
+    "TMP",
+    "TEMP",
+    "TMPDIR",
+    "LANG",
+    "LC_ALL",
+    "SystemRoot",
+    "SYSTEMROOT",
+    "COMSPEC",
+    "APPDATA",
+    "LOCALAPPDATA",
+    "XDG_CACHE_HOME",
+    "XDG_CONFIG_HOME",
+    "XDG_DATA_HOME",
+    "SSL_CERT_FILE",
+    "SSL_CERT_DIR",
+    "REQUESTS_CA_BUNDLE",
+    # Proxy settings
+    "HTTP_PROXY",
+    "HTTPS_PROXY",
+    "NO_PROXY",
+    "http_proxy",
+    "https_proxy",
+    "no_proxy",
+    # Azure Identity / Managed Identity / Workload Identity / CLI auth
+    "AZURE_CLIENT_ID",
+    "AZURE_TENANT_ID",
+    "AZURE_FEDERATED_TOKEN_FILE",
+    "AZURE_AUTHORITY_HOST",
+    "AZURE_TOKEN_CREDENTIALS",
+    "AZURE_CONFIG_DIR",
+    "IDENTITY_ENDPOINT",
+    "IDENTITY_HEADER",
+    "MSI_ENDPOINT",
+    "MSI_SECRET",
+    "IMDS_ENDPOINT",
+})
+
+
+def build_mcp_subprocess_env(
+    extra_allowed: Iterable[str] = (),
+    source: Mapping[str, str] | None = None,
+    *,
+    case_insensitive: bool | None = None,
+) -> dict[str, str]:
+    """Return a minimal environment dict containing only allowlisted keys.
+
+    Matches keys case-insensitively on Windows (where Python uppercases
+    ``os.environ`` keys) and case-sensitively on POSIX unless overridden.
+    """
+    env_source = os.environ if source is None else source
+    allowed = BASE_MCP_SUBPROCESS_ALLOWED_ENV_VARS | frozenset(extra_allowed)
+    ignore_case = (os.name == "nt") if case_insensitive is None else case_insensitive
+    if ignore_case:
+        allowed_upper = frozenset(name.upper() for name in allowed)
+        return {
+            key: value
+            for key, value in env_source.items()
+            if key.upper() in allowed_upper
+        }
+    return {key: value for key, value in env_source.items() if key in allowed}

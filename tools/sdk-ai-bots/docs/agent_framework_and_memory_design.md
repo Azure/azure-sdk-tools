@@ -200,26 +200,26 @@ The two memory categories differ in their **data source**:
 
 ##### Write Path — User Memory
 
-After each agent response, `MemoryContextProvider.after_run` collects user + assistant messages and submits them to the Foundry Memory Store via `begin_update_memories`. Foundry asynchronously extracts and consolidates user-profile facts. A configurable `update_delay` (default 300 s) controls how soon updates are processed.
+After each agent response, `MemoryContextProvider.after_run` collects the current turn's user messages (after the last `[memory_scope]` marker or `assistant` message) plus the assistant reply, redacts secrets and sensitive PII, and submits them to the Foundry Memory Store via `begin_update_memories`. Foundry asynchronously extracts and consolidates user-profile facts. A configurable `update_delay` (default 300 s) controls how soon updates are processed.
 
 ##### Write Path — Expert Episodes
 
 When a conversation message is saved via `/conversation/save`, `ThreadMemoryService.process_thread_update` runs as a background task:
 
-1. **Quality gate** — Only triggers when the latest message is from an expert (not the original poster or the bot).
-2. **LLM extraction** — Sends the full thread transcript to `chat.completions` with a structured episode-extraction prompt (`prompts/episode_extraction.md`). The LLM returns a JSON `Episode` or `null` if the thread is unresolved or low-value.
+1. **Quality gate** — Only triggers when the latest message is from a verified trusted team member (`is_trusted_team_member == True`, checked by the Logic App against the configured Entra group) who is neither the original poster nor the bot.
+2. **LLM extraction & sanitization** — Redacts secrets and sensitive PII from the formatted thread transcript (labeling verified responders as `[Trusted User: <name>]` and escaping spoofed speaker headers) before calling `chat.completions` with `prompts/episode_extraction.md`, then sanitizes all fields of the returned `Episode` (or skips when `null`).
 3. **Embedding** — Generates a vector embedding of `trigger + symptoms` using the configured embedding model (default `text-embedding-3-small`).
-4. **Upsert** — Stores the `EpisodeDocument` in the `experience-episodes` Cosmos DB container with a deterministic ID (`episode-{tenant_id}-{source_thread_id}`), so re-extractions as the thread grows replace previous versions.
+4. **Upsert** — Stores the `EpisodeDocument` (including `expert_names` provenance) in the `experience-episodes` Cosmos DB container with a deterministic ID (`episode-{tenant_id}-{source_thread_id}`), so re-extractions as the thread grows replace previous versions.
 
 ##### Read Path — Before Each Agent Turn
 
 `MemoryContextProvider.before_run` assembles memory context before model invocation:
 
-1. **Resolve scopes** — Extracts `user_scope` from `[memory_scope] value=…` marker and `tenant_scope` from `[tenant_context] original_tenant_id=…` marker in input messages.
-2. **Fetch static user memories** — On first turn only (per session), queries the user store with no items to retrieve user-profile memories.
-3. **Search contextual user memories** — Every turn, searches the user store using input messages as items (incremental via `previous_search_id`).
+1. **Resolve scopes** — Extracts `user_scope` from `[memory_scope] value=…` marker (when `ENABLE_USER_MEMORY_SEARCH` is enabled) and `tenant_scope` from `[tenant_context] original_tenant_id=…` marker in input messages.
+2. **Fetch static user memories** — Once per `(session, user_scope)`, queries the user store with no items to retrieve user-profile memories, keeping cached state and cursors isolated per `user_scope`.
+3. **Search contextual user memories** — Every turn, searches the user store using input messages as items (incremental via per-scope `previous_search_id`).
 4. **Search expert episodes** — Generates an embedding of the latest user message and performs a Cosmos DB `VectorDistance` query within the tenant partition. Results are filtered by a similarity threshold (default 0.80, top-k default 2).
-5. **Inject context** — Formats all memories into a system message with `## User memories` and `## Expert experience` sections and injects it into the agent context.
+5. **Inject context** — Formats all memories into a `user`-role `<memory_context>` block (escaping any embedded `<memory_context>` tags) with `## User memories` and `## Expert experience` sections and injects it into the agent context.
 
 #### 2.4.4 Episode Schema
 
@@ -234,7 +234,7 @@ Episodes stored in Cosmos DB follow a structured schema (`models/episode.py`):
 | `key_insight` | Generalizable takeaway that applies beyond this specific case. |
 | `confidence` | Extraction confidence (0–1). Episodes below 0.5 are discarded. |
 
-The `EpisodeDocument` extends this with storage fields: `id`, `tenant_id`, `source_thread_id`, `message_count`, `embedding`, and timestamps.
+The `EpisodeDocument` extends this with storage and provenance fields: `id`, `tenant_id`, `source_thread_id`, `expert_names`, `message_count`, `embedding`, and timestamps.
 
 ### 2.5 Workflows & Interaction Design
 

@@ -10,6 +10,10 @@ const config = {
   clientSecret: process.env.CLIENT_SECRET || process.env.BOT_PASSWORD,
   // RAG
   ragApiKey: process.env.RAG_API_KEY,
+  allowedBackendHosts: (process.env.ALLOWED_BACKEND_HOSTS ?? '')
+    .split(',')
+    .map((host) => host.trim().toLowerCase())
+    .filter(Boolean),
   // auth
   userManagedIdentityClientID: botClientId,
   ragScope: process.env.RAG_SERVICE_SCOPE,

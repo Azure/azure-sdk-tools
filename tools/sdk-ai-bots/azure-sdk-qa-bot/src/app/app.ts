@@ -5,7 +5,7 @@ import { RAGModel } from '../models/RAGModel.js';
 import { logger } from '../logging/logger.js';
 import { getTurnContextLogMeta } from '../logging/utils.js';
 import { logMiddleware } from '../middleware/LogMiddleware.js';
-import { FeedbackRequestPayload, RAGOptions, sendFeedback } from '../backend/rag.js';
+import { FeedbackRequestPayload, RAGOptions, sendFeedback, validateBackendEndpoint } from '../backend/rag.js';
 import { extractSelectedReasons } from '../cards/components/feedback.js';
 import config from '../config/config.js';
 import { ConfigFacade } from '../config/configFacade.js';
@@ -77,6 +77,7 @@ async function handleFeedbackSubmit(
   const { channelId } = parseConversationId(context.activity.conversation.id);
   const ragTenantId = channelConfigManager.getRagTenant(channelId);
   const ragEndpoint = channelConfigManager.getRagEndpoint(channelId);
+  validateBackendEndpoint(ragEndpoint);
   const token = await getAccessTokenByManagedIdentity(credential, config.ragScope);
   const ragOptions: RAGOptions = {
     endpoint: ragEndpoint,

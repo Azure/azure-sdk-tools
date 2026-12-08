@@ -12,6 +12,10 @@ vi.mock('axios', () => ({
   },
 }));
 vi.mock('../src/config/config.js', () => ({
+  default: {
+    isLocal: false,
+    allowedBackendHosts: ['backend.example'],
+  },
   ragApiPaths: { completion: '/agent/chat' },
 }));
 

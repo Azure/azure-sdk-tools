@@ -1,6 +1,6 @@
 import { IMessageActivity } from '@microsoft/teams.api';
 import { IActivityContext } from '@microsoft/teams.apps';
-import { AdditionalInfo, CompletionRequestPayload, getRAGReply, Message, RAGOptions } from '../backend/rag.js';
+import { AdditionalInfo, CompletionRequestPayload, getRAGReply, Message, RAGOptions, validateBackendEndpoint } from '../backend/rag.js';
 import { ReplyHandler } from '../turn/ReplyHandler.js';
 import config from '../config/config.js';
 import { MessageWithRemoteContent, PromptGenerator } from '../input/PromptGenerator.js';
@@ -33,12 +33,14 @@ export class RAGModel {
   }
 
   public async handleMessage(context: IActivityContext<IMessageActivity>): Promise<void> {
-    const token = await getAccessTokenByManagedIdentity(this.credential, config.ragScope);
     const meta = getTurnContextLogMeta(context);
     const { channelId } = parseConversationId(context.activity.conversation.id);
     const channelConfig = this.channelConfigManager.getChannelConfig(channelId);
     const ragTenantId = channelConfig.tenant;
     const ragEndpoint = channelConfig.endpoint;
+    // Validate endpoint scheme and host allowlist before acquiring the MSI bearer token.
+    validateBackendEndpoint(ragEndpoint);
+    const token = await getAccessTokenByManagedIdentity(this.credential, config.ragScope);
     const channelName =
       channelConfig.name && channelConfig.name !== 'default'
         ? channelConfig.name

@@ -32,13 +32,24 @@ internal class CopilotSdkCompatibilityTests
         });
     }
 
-    [Test, Explicit("Requires a bundled runtime or a compatible CLI set via COPILOT_CLI_PATH.")]
+    [Test]
     public async Task PingAsync_WithConfiguredRuntime_NegotiatesProtocol4()
     {
+        var cliPath = Environment.GetEnvironmentVariable("AZSDK_COPILOT_CLI_PATH");
+        if (string.IsNullOrWhiteSpace(cliPath))
+        {
+            cliPath = Environment.GetEnvironmentVariable("COPILOT_CLI_PATH");
+        }
+        if (string.IsNullOrWhiteSpace(cliPath) &&
+            !string.Equals(Environment.GetEnvironmentVariable("TF_BUILD"), "True", StringComparison.OrdinalIgnoreCase))
+        {
+            Assert.Ignore("Set AZSDK_COPILOT_CLI_PATH or COPILOT_CLI_PATH to run the runtime smoke test locally.");
+        }
+
         await using var client = new CopilotClient(new CopilotClientOptions
         {
             Mode = CopilotClientMode.CodingAgent,
-            Runtime = RuntimeConnection.ForSpawnedStdio(),
+            Runtime = RuntimeConnection.ForSpawnedStdio(string.IsNullOrWhiteSpace(cliPath) ? null : cliPath.Trim()),
             GitHub = new ClientGitHubOptions { UseLoggedInUser = false }
         });
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(30));

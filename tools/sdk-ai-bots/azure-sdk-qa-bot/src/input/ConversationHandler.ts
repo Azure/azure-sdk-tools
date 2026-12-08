@@ -200,7 +200,7 @@ export class ConversationHandler {
       return entity;
     } catch (error) {
       logger.error('Failed to save message to Azure Table Storage', {
-        error,
+        error: error instanceof Error ? { name: error.name, message: error.message, stack: error.stack } : error,
         conversationId: message.conversationId,
         messageId: message.activityId,
         meta: logMeta,
@@ -246,22 +246,30 @@ export class ConversationHandler {
     }
   }
 
+  private toIsoString(value?: Date | string): string | undefined {
+    if (!value) {
+      return undefined;
+    }
+    const date = value instanceof Date ? value : new Date(value);
+    return Number.isNaN(date.getTime()) ? undefined : date.toISOString();
+  }
+
   /**
    * Converts a ConversationMessage to a MessageEntity for storage
    * @param message The conversation message to convert
    * @returns MessageEntity ready for storage
    */
   private messageToEntity(message: ConversationMessage): MessageEntity {
-    const timestamp = message.timestamp || new Date();
+    const timestamp = this.toIsoString(message.timestamp) || new Date().toISOString();
     // Exclude inline image bytes from Table Storage to avoid property/entity size limits; retain remote URLs.
     const storedImages = message.prompt?.images?.filter((image) => !image.startsWith('data:'));
 
-    // Serialize prompt, handling Date objects properly
+    // Serialize prompt, handling Date objects and ISO timestamp strings properly
     const promptToStore = message.prompt
       ? {
           ...message.prompt,
           images: storedImages,
-          timestamp: message.prompt.timestamp?.toISOString(),
+          timestamp: this.toIsoString(message.prompt.timestamp),
         }
       : undefined;
 
@@ -269,7 +277,7 @@ export class ConversationHandler {
       partitionKey: message.conversationId,
       rowKey: message.activityId,
       text: message.text || '',
-      timestamp: timestamp.toISOString(),
+      timestamp,
       prompt: promptToStore ? JSON.stringify(promptToStore) : undefined,
       reply: message.reply ? JSON.stringify(message.reply) : undefined,
       contactCard: message.contactCard ? JSON.stringify(message.contactCard) : undefined,

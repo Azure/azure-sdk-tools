@@ -133,6 +133,24 @@ describe('PromptGenerator', () => {
     expect(current.textWithoutMention).toBe('please check with <at>Alice</at>');
   });
 
+  it('should normalize ISO string activity.timestamp into a Date instance', () => {
+    const iso = '2026-12-08T13:38:21.977Z';
+    const context = {
+      activity: {
+        type: 'message',
+        text: 'hello',
+        timestamp: iso,
+        from: { name: 'testUser', id: 'user-123' },
+        recipient: { id: 'bot-1' },
+        conversation: { id: 'conversation' },
+      },
+    } as any;
+
+    const current = promptGenerator.generateCurrentPrompt(context, {});
+    expect(current.timestamp).toBeInstanceOf(Date);
+    expect(current.timestamp.toISOString()).toBe(iso);
+  });
+
   it('should forward connector image bytes without logging them', async () => {
     const dataUri = 'data:image/png;base64,iVBORw0KGgo=';
     const context = {

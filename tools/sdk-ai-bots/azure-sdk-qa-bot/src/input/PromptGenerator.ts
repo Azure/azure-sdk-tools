@@ -51,12 +51,16 @@ export class PromptGenerator {
         })
         .map((attachment) => attachment.contentUrl)
         .filter((url): url is string => Boolean(url)) ?? [];
+    const parsedTimestamp = context.activity.timestamp ? new Date(context.activity.timestamp) : undefined;
+    const timestamp =
+      parsedTimestamp && !Number.isNaN(parsedTimestamp.getTime()) ? parsedTimestamp : new Date();
+
     const rawPrompt: Prompt = {
       textWithoutMention: removedMentionText,
       images: inlineImageUrls,
       userName: context.activity.from.name,
       userID: context.activity.from.id,
-      timestamp: context.activity.timestamp ?? new Date(),
+      timestamp,
       conversationID: context.activity.conversation.id,
     };
     logger.info('Raw prompt generated', {

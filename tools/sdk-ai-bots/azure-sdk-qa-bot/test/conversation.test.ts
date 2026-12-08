@@ -251,6 +251,24 @@ describe('ConversationHandler', () => {
     expect(savedEntity.contactCard).toEqual(JSON.stringify(testContactCard));
   });
 
+  it('should save a message when timestamps are ISO strings at runtime', async () => {
+    await handler.initialize();
+    const iso = '2026-12-08T13:38:21.977Z';
+    const messageWithStringTimestamps = {
+      ...testMessage,
+      timestamp: iso as unknown as Date,
+      prompt: {
+        ...testPrompt,
+        timestamp: iso as unknown as Date,
+      },
+    };
+
+    const result = await handler.saveMessage(messageWithStringTimestamps, {});
+    expect(result).toBeDefined();
+    expect(result!.timestamp).toBe(iso);
+    expect(JSON.parse(result!.prompt!).timestamp).toBe(iso);
+  });
+
   it('should handle empty/undefined contact card correctly', async () => {
     await handler.initialize();
 

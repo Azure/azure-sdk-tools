@@ -10,6 +10,8 @@
 
 ### Other Changes
 
+- Migrated to `Microsoft.Copilot.SDK` 2.0.1. When using an external GitHub Copilot CLI, use a version that supports Copilot SDK protocol v4, such as 1.0.114.
+
 ## 0.6.59 (2026-12-02)
 
 ### Features Added
@@ -27,8 +29,6 @@
 - Overdue release-plan logs now show plan IDs, cleanup and email outcomes, skip reasons, and summary counts. Successfully sent generic reminders no longer fail the command because of an assessment warning; cleanup and actual reminder-send failures remain errors.
 - `api-review create`, `package get-approval-status`, and `package mark-released` now accept the same language aliases and normalize them for API Review Hub and APIView. Both `js` and `javascript` are sent to API Review Hub as `javascript`, to APIView as `JavaScript`, and default to `azure-sdk-for-js` when creating a review.
 - Customize the `azsdk_typespec_retrieve_knowledge` response content specifically for telemetry to ensure it stays within the Application Insights custom-property size limit.
-
-- Migrated to `Microsoft.Copilot.SDK` 2.0.1. When using an external GitHub Copilot CLI, use a version that supports Copilot SDK protocol v4, such as 1.0.114.
 
 ## 0.6.58 (2026-11-10)
 

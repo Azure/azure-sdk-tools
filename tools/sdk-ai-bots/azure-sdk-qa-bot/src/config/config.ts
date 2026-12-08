@@ -8,6 +8,19 @@ const config = {
   clientId: botClientId,
   tenantId: process.env.TENANT_ID || process.env.BOT_TENANT_ID,
   clientSecret: process.env.CLIENT_SECRET || process.env.BOT_PASSWORD,
+  // Entra caller app IDs allowed to POST inbound activities (e.g., Logic App managed identity)
+  allowedEntraCallerAppIds: Array.from(
+    new Set(
+      [
+        botClientId,
+        ...(process.env.ALLOWED_ENTRA_CALLER_APP_IDS ?? '')
+          .split(',')
+          .map((id) => id.trim()),
+      ]
+        .filter((id): id is string => Boolean(id))
+        .map((id) => id.toLowerCase())
+    )
+  ),
   // RAG
   ragApiKey: process.env.RAG_API_KEY,
   allowedBackendHosts: (process.env.ALLOWED_BACKEND_HOSTS ?? '')

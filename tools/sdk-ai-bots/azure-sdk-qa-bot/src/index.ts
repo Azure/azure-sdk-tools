@@ -3,7 +3,9 @@ import express from 'express';
 
 // This bot's main application.
 import { createApp } from './app/app.js';
+import config from './config/config.js';
 import { logger } from './logging/logger.js';
+import { createEntraCallerMiddleware } from './middleware/entraCallerAuth.js';
 
 // Create express application.
 const expressApp = express();
@@ -48,6 +50,12 @@ expressApp.get('/health', (req, res) => {
 });
 
 const app = await createApp(expressApp);
+// Registered before app.initialize() so allowlisted Entra callers (e.g. Logic App managed identity)
+// are validated before ExpressAdapter's default /api/messages handler.
+expressApp.post(
+  '/api/messages',
+  createEntraCallerMiddleware(app, config.allowedEntraCallerAppIds, config.tenantId)
+);
 await app.initialize();
 
 const server = expressApp.listen(process.env.port || process.env.PORT || 3978, () => {

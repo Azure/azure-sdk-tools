@@ -606,6 +606,8 @@ _TENANT_CONFIG_MAP: dict[TenantID, TenantConfig] = {
         sources=_sources(
             SRC_AZURE_SDK_DOCS_ENG,
             SRC_STATIC_CPEX_DOCS,
+            SRC_AZURE_REST_API_SPECS_WIKI,
+            SRC_AZURE_REST_API_SPECS_DOCS,
         ),
         qa_guideline_files=["tenants/azure_sdk_onboarding.md"],
     ),

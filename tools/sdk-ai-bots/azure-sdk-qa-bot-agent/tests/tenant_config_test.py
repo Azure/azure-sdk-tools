@@ -198,6 +198,15 @@ def test_protected_arm_label_authorization_routes_to_onboarding() -> None:
     assert "breaking changes" in review
 
 
+def test_onboarding_includes_api_spec_sources() -> None:
+    config = get_tenant_config(TenantID.AZURE_SDK_ONBOARDING)
+
+    assert config is not None
+    sources = {source.name for source in config.sources}
+    assert SRC_AZURE_REST_API_SPECS_WIKI in sources
+    assert SRC_AZURE_REST_API_SPECS_DOCS in sources
+
+
 def test_chat_instruction_routes_label_permissions_despite_pr_context() -> None:
     instruction = (
         Path(__file__).resolve().parents[1]

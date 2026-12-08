@@ -60,7 +60,7 @@ stimuli:
       - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Tasks\s*,\s*"(?:Widget)?(?:Employee)?Task"\s*,\s*"csharp"\s*\)'
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Tasks\s*,\s*"(?:Widget)?(?:Employee)?Task\w{0,25}"\s*,\s*"csharp"\s*\)'
       - type: run-command
         config:
           command: >-

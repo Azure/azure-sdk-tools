@@ -26,3 +26,4 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 Write-Host "##vso[task.setvariable variable=AZSDK_COPILOT_CLI_PATH]$launcher"
+Write-Host "##vso[task.setvariable variable=COPILOT_CLI_PATH]$launcher"

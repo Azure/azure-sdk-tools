@@ -34,8 +34,8 @@ Use `azsdk_get_release_plan` for live release-plan data in the `azure-sdk` organ
 
 ### Repository Permissions and Protected ARM Labels
 - Treat a reviewer being unable to apply `ARMSignedOff` or suppression approval as an authorization/permissions question, not a specification-validation problem. GitHub PR approval does not establish protected-label authorization; repository access and protected-label permissions are separate.
-- Retrieve the applicable protected-label policy, allowed approvers list, and any authorization failure evidence. Check whether the reviewer or their team is authorized for the specific label. Ask the responsible ARM review team to verify or add the reviewer to the allowed approvers list, or correct reviewer/team membership as appropriate; do not assume CODEOWNERS or a GitHub approval grants that authority.
-- Do not name public Azure organization membership or visibility as the blocker unless direct evidence shows it prevented authorization. If the allowed list or authorization result is unavailable, state that the exact blocker is unverified and ask the ARM review team to confirm it rather than inferring it from public profile visibility.
+- Retrieve the applicable protected-label policy, allowed approvers list, and any authorization failure evidence. Check whether the reviewer or their team is authorized for the specific label. Ask the team responsible for that label (the responsible ARM review team for ARM-owned labels) to verify or add the reviewer to the allowed approvers list, or correct reviewer/team membership as appropriate; do not assume CODEOWNERS or a GitHub approval grants that authority.
+- Do not name public Azure organization membership or visibility as the blocker unless direct evidence shows it prevented authorization. If the allowed list or authorization result is unavailable, state that the exact blocker is unverified and ask the team responsible for that label to confirm it rather than inferring it from public profile visibility.
 
 ### API Design
 - **Specification language**: Distinguish TypeSpec and OpenAPI/Swagger clearly, then give suggestions based on different spec language.

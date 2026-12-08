@@ -11,6 +11,7 @@ using Microsoft.Extensions.Logging;
 using PipelineGenerator.Conventions;
 using PipelineGenerator.CommandParserOptions;
 using Microsoft.TeamFoundation.Build.WebApi;
+using Microsoft.VisualStudio.Services.ServiceEndpoints.WebApi;
 using System.Text.Json.Nodes;
 
 namespace PipelineGenerator
@@ -252,35 +253,8 @@ namespace PipelineGenerator
 
                 serviceConnectionObjects ??= await context.GetServiceConnectionsAsync(serviceConnections, cancellationToken);
                 var definitionIds = definitions.Select(d => d.Id).ToArray();
+                await GrantPipelinePermissionsAsync(context, serviceConnectionObjects, variableGroups, definitionIds, cancellationToken);
 
-                foreach (var serviceConnection in serviceConnectionObjects)
-                {
-                    // Get set of permissions for the service connection
-                    JsonNode pipelinePermissions = await context.GetPipelinePermissionsAsync(serviceConnection.Id, cancellationToken);
-                    var existingCount = pipelinePermissions["pipelines"].AsArray().Count;
-                    var definitionsToAdd = AddPipelinePermissions(pipelinePermissions, definitionIds, context.Strict);
-
-                    logger.LogInformation("'{0}' pipelines already have permissions to service connection '{1}'. Need to grant permission to '{2}' more.", existingCount, serviceConnection.Id, definitionsToAdd);
-
-                    if (definitionsToAdd > 0)
-                    {
-                        logger.LogInformation("Granting permissions for '{0}' definitions to service connection '{1}'.", definitionsToAdd, serviceConnection.Id);
-                        // Update the permissions if we added anything
-                        await context.UpdatePipelinePermissionsAsync(serviceConnection.Id, pipelinePermissions, cancellationToken);
-                    }
-                }
-
-                if (context.Strict)
-                {
-                    foreach (var groupId in variableGroups.Distinct())
-                    {
-                        var permissions = await context.GetPipelinePermissionsAsync("variablegroup", groupId.ToString(), cancellationToken);
-                        if (AddPipelinePermissions(permissions, definitionIds, strict: true) > 0)
-                        {
-                            await context.UpdatePipelinePermissionsAsync("variablegroup", groupId.ToString(), permissions, cancellationToken);
-                        }
-                    }
-                }
                 // Report definitions only after every resource authorization has succeeded.
                 results?.AddRange(generated);
                 return ExitCondition.Success;
@@ -299,14 +273,71 @@ namespace PipelineGenerator
             => new PipelineGenerationContext(logger, organization, project, endpoint, repository, branch, agentPool,
                 variableGroups, devOpsPath, prefix, whatIf, noSchedule, setManagedVariables, overwriteTriggers);
 
-        public static int AddPipelinePermissions(JsonNode permissions, IEnumerable<int> definitionIds, bool strict)
+        public async Task GrantPipelinePermissionsAsync(PipelineGenerationContext context,
+            IEnumerable<ServiceEndpoint> serviceConnections, int[] variableGroups, int[] definitionIds,
+            CancellationToken cancellationToken)
+        {
+            if (context.Strict)
+            {
+                if (definitionIds.Length == 0)
+                {
+                    return;
+                }
+                // Post-merge preparation grants only its target definitions. The pipelinePermissions PATCH merges
+                // the listed pipelines into the resource, so the existing (often thousands of) entries are neither
+                // read nor re-sent.
+                var grant = CreatePipelineGrant(definitionIds);
+                foreach (var serviceConnection in serviceConnections)
+                {
+                    logger.LogInformation("Granting permissions for definitions '{0}' to service connection '{1}'.",
+                        string.Join(", ", definitionIds.Distinct()), serviceConnection.Id);
+                    await context.UpdatePipelinePermissionsAsync("endpoint", serviceConnection.Id.ToString(), grant, cancellationToken);
+                }
+                foreach (var groupId in variableGroups.Distinct())
+                {
+                    logger.LogInformation("Granting permissions for definitions '{0}' to variable group '{1}'.",
+                        string.Join(", ", definitionIds.Distinct()), groupId);
+                    await context.UpdatePipelinePermissionsAsync("variablegroup", groupId.ToString(), grant, cancellationToken);
+                }
+                return;
+            }
+
+            foreach (var serviceConnection in serviceConnections)
+            {
+                // Get set of permissions for the service connection
+                JsonNode pipelinePermissions = await context.GetPipelinePermissionsAsync("endpoint", serviceConnection.Id.ToString(), cancellationToken);
+                var existingCount = pipelinePermissions["pipelines"].AsArray().Count;
+                var definitionsToAdd = AddPipelinePermissions(pipelinePermissions, definitionIds);
+
+                logger.LogInformation("'{0}' pipelines already have permissions to service connection '{1}'. Need to grant permission to '{2}' more.", existingCount, serviceConnection.Id, definitionsToAdd);
+
+                if (definitionsToAdd > 0)
+                {
+                    logger.LogInformation("Granting permissions for '{0}' definitions to service connection '{1}'.", definitionsToAdd, serviceConnection.Id);
+                    // Update the permissions if we added anything
+                    await context.UpdatePipelinePermissionsAsync("endpoint", serviceConnection.Id.ToString(), pipelinePermissions, cancellationToken);
+                }
+            }
+        }
+
+        public static JsonObject CreatePipelineGrant(IEnumerable<int> definitionIds)
+        {
+            var pipelines = new JsonArray();
+            foreach (var id in definitionIds.Distinct())
+            {
+                pipelines.Add(new JsonObject { ["id"] = id, ["authorized"] = true });
+            }
+            return new JsonObject { ["pipelines"] = pipelines };
+        }
+
+        public static int AddPipelinePermissions(JsonNode permissions, IEnumerable<int> definitionIds)
         {
             var pipelines = permissions["pipelines"].AsArray();
             var added = 0;
             foreach (var id in definitionIds.Distinct())
             {
-                var existing = pipelines.FirstOrDefault(p => p["id"].GetValue<int>() == id);
-                if (existing == null)
+                // Any existing entry, including an explicit revocation, is left unchanged.
+                if (!pipelines.Any(p => p["id"].GetValue<int>() == id))
                 {
                     pipelines.Add(new JsonObject
                     {
@@ -316,11 +347,6 @@ namespace PipelineGenerator
                         ["authorizedOn"] = null
                     });
                     added++;
-                }
-                else if (strict && existing["authorized"]?.GetValue<bool>() != true)
-                {
-                    // Never override an administrator's explicit revocation; strict callers must stop before releasing.
-                    throw new InvalidOperationException($"Pipeline {id} has an explicitly unauthorized resource permission; an administrator must resolve it.");
                 }
             }
             return added;

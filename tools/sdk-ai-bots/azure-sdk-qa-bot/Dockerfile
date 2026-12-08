@@ -10,11 +10,12 @@ RUN tdnf install -y shadow-utils \
 
 WORKDIR /app
 
+RUN chown appuser:appuser /app
+
 COPY --chown=appuser:appuser . .
 
-RUN npm ci --omit=dev \
-    && chown -R appuser:appuser /app
-
 USER appuser
+
+RUN npm ci --omit=dev
 
 CMD [ "npm", "run", "start" ]

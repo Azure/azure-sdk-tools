@@ -78,6 +78,28 @@ def test_api_spec_review_preserves_other_source_filters() -> None:
     }
 
 
+def test_onboarding_skill_defers_spec_review_without_losing_sdk_guidance() -> None:
+    tenant_id = TenantID.AZURE_SDK_ONBOARDING
+    scope = tenant_config.get_tenant_scope_description(tenant_id)
+    content = build_skill_content(tenant_id)
+
+    assert "API specification authoring, PR review, validation, or merge questions" in scope
+    assert "route to api_spec_review_bot" in scope
+    for guidance in (
+        "defer those facets to API Spec Review (`api_spec_review_bot`)",
+        "`support-channels` skill",
+        "TypeSpec migration, spec folder layout, and SDK package impact",
+        "do not make PR-specific conclusions about merge targets, SDK package splits, or structural correctness",
+        "still answer independent SDK onboarding and release-plan questions",
+        "For in-scope SDK questions",
+        "SDK validation",
+        "Release plan",
+    ):
+        assert guidance in content
+    assert "explicitly recommend sibling service folders" not in content
+    assert "Encourage user to use Azure SDK Tools Agent to create and author specifications" not in content
+
+
 def test_chat_agent_exposes_github_actions_log_retrieval() -> None:
     from tools.github_mcp_tools import _GITHUB_READONLY_TOOLS
 

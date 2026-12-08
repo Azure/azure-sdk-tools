@@ -12,7 +12,11 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
         // When set, GetPullRequestAsync throws to simulate a GitHub lookup failure.
         public bool ThrowOnGetPullRequest { get; set; }
 
-        public string GetAuthToken() => "mock-github-token";
+        public string GetAuthToken(CancellationToken ct = default)
+        {
+            ct.ThrowIfCancellationRequested();
+            return "mock-github-token";
+        }
 
         public Task<CreateBranchStatus> CreateBranchAsync(string repoOwner, string repoName, string branchName, string baseBranchName = "main", CancellationToken ct = default)
         {
@@ -63,6 +67,12 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
             return Task.FromResult(true);
         }
 
+        public Task<(DateTimeOffset Timestamp, string Source)> GetPullRequestLatestActivityAsync(string repoOwner, string repoName, int pullRequestNumber, CancellationToken ct)
+        {
+            ct.ThrowIfCancellationRequested();
+            return Task.FromResult((new DateTimeOffset(2025, 1, 1, 0, 0, 0, TimeSpan.Zero), "commit"));
+        }
+
         public Task<string> GetGitHubParentRepoUrlAsync(string owner, string repoName, CancellationToken ct)
         {
             return Task.FromResult($"https://github.com/{owner}/{repoName}");
@@ -108,6 +118,11 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
         }
 
         public Task UpdatePullRequestAsync(string repoOwner, string repoName, int pullRequestNumber, string title, string body, ItemState state, CancellationToken ct)
+        {
+            return Task.CompletedTask;
+        }
+
+        public Task AddPullRequestLabelAsync(string repoOwner, string repoName, int pullRequestNumber, string label, CancellationToken ct)
         {
             return Task.CompletedTask;
         }

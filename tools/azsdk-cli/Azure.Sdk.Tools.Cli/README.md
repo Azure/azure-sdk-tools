@@ -28,24 +28,19 @@ This is the SDK developer experience CLI and MCP server. It is intended to:
 
 1. **Open VS Code** in the `azure-sdk-tools` directory
 
-2. **Start the MCP server via settings** (optional - Copilot will auto-start if needed):
-   - In `.vscode/mcp.json`, click the Start button below "servers"
-
-   ![Screenshot showing the MCP Start button in VS Code's mcp.json file](/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Images/MCP-Start.png)
-
-3. **Alternatively, start the MCP server via command palette**:
+2. **Start the MCP server via command palette** (optional - Copilot will auto-start if needed):
    - Enter ctrl-shift-p (or cmd-shift-p for mac)
    - Type `MCP: List Servers`
    - Select `azure-sdk-mcp` and press enter
    - Select `Start Server` and press enter
 
-4. **Test the connection** by prompting Copilot (`Ctrl + Shift + I`) with any of our recommended prompts from the [documentation](https://aka.ms/azsdk/agent#agentic-workflow-scenarios)
+3. **Test the connection** by prompting Copilot (`Ctrl + Shift + I`) with any of our recommended prompts from the [documentation](https://aka.ms/azsdk/agent#agentic-workflow-scenarios)
 
 ## Usage Modes
 
 ### 1. MCP Server Mode
 
-The `<repo root>/.vscode/mcp.json` config file can be updated to change which version of the MCP server is used (local or release).
+The `<repo root>/.mcp.json` config file (read by both Copilot CLI and VS Code) can be updated to change which version of the MCP server is used (local or release).
 
 **Using dotnet tool**
 
@@ -54,18 +49,18 @@ made to the local branch.
 
 ```jsonc
 {
-  "servers": {
+  "mcpServers": {
     "azure-sdk-mcp": {
       "type": "stdio",
       "command": "dotnet",
       "args": [
         "run",
         "--project",
-        "${workspaceFolder}/tools/azsdk-cli/Azure.Sdk.Tools.Cli",
+        "./tools/azsdk-cli/Azure.Sdk.Tools.Cli",
         "--configuration",
         "Debug",
         "--",
-        "start"
+        "mcp"
       ]
     }
   }
@@ -74,10 +69,10 @@ made to the local branch.
 
 **Using standalone executable from github releases**
 
-Run the below command to update the `.vscode/mcp.json` file with a reference to the upstream release. Do not check this change in.
+Run the below command to update the `.mcp.json` file with a reference to the upstream release. Do not check this change in.
 
 ```
-<tools repo root>/eng/common/mcp/azure-sdk-mcp.ps1 -UpdateVsCodeConfig
+<tools repo root>/eng/common/mcp/azure-sdk-mcp.ps1 -UpdateMcpConfig
 ```
 
 ### 2. Standalone CLI Mode
@@ -117,6 +112,18 @@ Package version and release pipeline URL remain optional result metadata. SDK re
 The shared completion-script and template changes are a separate rollout. They will forward the requester-supplied `ReleasePlanId` or triggering `SdkPullRequest` to this command, without inheriting plan IDs from package metadata.
 
 For automatic releases, the existing resolver already passes the selected SDK PR to progress updates. Forwarding that PR through release-stage completion is part of the separate shared-pipeline and language-template rollout. This CLI change does not change release eligibility.
+
+## Provisioning SDKs in management-plane release plans
+
+Release plans can track an optional provisioning package alongside the normal .NET and JavaScript packages. Metadata parsing identifies provisioning packages by `@azure-typespec/http-client-csharp-provisioning` and `@azure-tools/typespec-ts-provisioning`; API-version discovery uses normal SDK metadata and does not require provisioning emitters. SDK entries expose `IsProvisioning`, while their `Language` remains `.NET` or `JavaScript`.
+
+Use `--is-provisioning` with `spec-workflow generate-sdk`, `spec-workflow get-sdk-pr`, `release-plan link-sdk-pr`, and `release-plan update-release-status` to select the provisioning package. The generation and PR MCP tools accept the corresponding optional `isProvisioning` argument. Omitting it selects the normal SDK. Provisioning is supported only for .NET and JavaScript management-plane release plans; generation uses dedicated pipeline definitions 8473 and 8472 respectively.
+
+Build-based PR retrieval verifies that the pipeline definition matches the selected language and SDK kind. SDK generation and PR linking reject Finished plans; reading existing PR links remains supported.
+
+Provisioning package names, generation links/status, SDK PRs, and release status/version/pipeline links use the ADO language suffix `Provisioning`, such as `Custom.DotnetProvisioningPackageName` and `Custom.ReleaseStatusForDotnetProvisioning`. Provisioning metadata does not satisfy a missing normal-language emitter requirement. A provisioning package with a nonblank package name blocks release-plan completion while generation is `Pending` or `In progress`, even before its SDK PR is linked. Once linked, it requires `Released`; a package name alone does not block completion.
+
+This is CLI-only support. Publishing pipelines and shared release callbacks are unchanged and must explicitly forward the provisioning selector in a separate rollout; `azsdk package release` does not forward it.
 
 **Rollout:** publish the backward-compatible CLI first, then deploy the shared completion adapters through the `eng/common` sync process. Wire the manual `ReleasePlanId` and automatic SDK PR through language-specific release templates, starting with one template package as tracked in [#17130](https://github.com/Azure/azure-sdk-tools/issues/17130). Until callers supply correlation, this command retains the original package-name lookup. Remove the fallback in a follow-up only after every pipeline forwards an input. API-version extraction in #16868 is not a dependency.
 

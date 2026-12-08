@@ -1,6 +1,7 @@
 # Asset Sync (Retrieve External Test Recordings)
 
 - [Asset Sync (Retrieve External Test Recordings)](#asset-sync-retrieve-external-test-recordings)
+  - [Git requirements and checkout performance](#git-requirements-and-checkout-performance)
   - [The `assets.json` and how it enables external recordings](#the-assetsjson-and-how-it-enables-external-recordings)
     - [How does the test-proxy relate to the `assets.json`?](#how-does-the-test-proxy-relate-to-the-assetsjson)
   - [Restore, push, reset when proxy is waiting for requests](#restore-push-reset-when-proxy-is-waiting-for-requests)
@@ -31,7 +32,7 @@ The `test-proxy` optionally offers integration with other git repositories for *
 
 Colloquially, any file that is stored externally using the `asset-sync` feature of the `test-proxy` is called an `asset`.
 
-![asset sync block diagram](../_images/asset_sync_block_diagram.png)
+![asset sync block diagram](https://raw.githubusercontent.com/Azure/azure-sdk-tools/main/tools/test-proxy/documentation/_images/asset_sync_block_diagram.png)
 
 In the context of a `monorepo`, this means that we store FAR less data per feature. To update recordings, the only change alongside the source code is to update the targeted tag.
 
@@ -40,6 +41,73 @@ With the addition of asset-sync capabilities, the test-proxy now responds to a n
 The header `x-recording-assets-file` will contain a value of where the `assets.json` is located within the language repo, expressed as a relative path. EG `sdk/tables/assets.json`.
 
 The combination of the the `assets.json` context and the original test-path will allow the test-proxy to restore a set of recordings to a path, then _load_ the recording from that newly gathered data. The path to the recording file within the external assets repo can be _predictably_ calculated and retrieved given just the location of the `assets.json` within the code repo, the requested file name during playback or record start, and the properties within the assets.json itself. The diagram above has colors to show how the paths are used in context.
+
+## Git requirements and checkout performance
+
+Git **2.45.4 or newer** is required on `PATH`. On Windows, use Git for Windows 2.46.0 or newer, as there is no Git for
+Windows 2.45.4 release. Features of newer Git versions are used when available:
+
+- Git 2.54.0 or newer retries HTTP 429 (Too Many Requests) responses when it connects to the assets repository,
+  including in the fetches that checkout runs for recording contents. The proxy sets `GIT_HTTP_MAX_RETRIES=3`,
+  `GIT_HTTP_RETRY_AFTER=5`, and `GIT_HTTP_MAX_RETRY_TIME=60` unless they're already set, so Git honors a `Retry-After`
+  of up to 60 seconds. With older versions, the proxy re-runs the failed Git command instead.
+- With Git 2.56.0 or newer, new asset repositories are created by `git clone --revision`. Older versions run `git init`
+  and fetch the tag explicitly, which downloads the same objects. `clone --revision` exists since Git 2.49.0, but before
+  2.56.0 it can crash when the connection falls back to protocol v0, as it does over SSH with PuTTY or plink.
+
+Newer versions also include improvements that apply automatically, for example:
+
+- 2.52.0: `git fetch` no longer mistakes objects in a partial clone for missing while another process repacks it.
+- 2.53.0: faster enumeration of promisor objects in partial clones.
+- 2.55.0: more robust lazy loading of trees from the commit-graph, and a faster `git index-pack`.
+- 2.56.0: `git status`, which runs before each push, enumerates untracked and ignored files in O(n log n) rather than
+  O(n²). Config file writes retry for up to a second when another process holds the lock; with older versions, the
+  proxy re-runs the Git command instead.
+
+Asset repositories use:
+
+- Targeted blobless partial clones (`--filter=blob:none --no-tags`): only the requested tag's history is cloned, rather
+  than metadata for every recording tag. The selected history is not shallow, while recording contents are fetched as
+  needed. Other tags are fetched explicitly when requested. With an empty tag, the default branch is cloned instead.
+  Push fetches `main` on demand for its engineering-file updates.
+- Cone-mode sparse checkout with a sparse index: the selected recording directory and `eng` are included recursively.
+  Root files, including `.gitignore`, and files immediately inside ancestor directories are also included. Other
+  directories remain excluded. An `assets.json` at the repository root with no prefix disables sparse checkout to
+  select the entire assets repository.
+- Protocol v2, index v4 path compression, and the untracked cache. Threaded index loading and checkout's bulk fetching
+  of missing blobs are already Git defaults; the index checksum remains enabled. Fresh clones persist their settings
+  during `git clone` and create v4 indexes directly, avoiding separate configuration and index-conversion commands.
+  Existing caches still use explicit migration.
+
+Existing caches are upgraded in place on their first restore. Successful setup is recorded by a versioned marker in the
+repository's Git metadata, so later proxy instances reuse that configuration without running setup commands again.
+If the initial clone or tag fetch fails, nothing is left behind. An asset repository that was deleted, or whose creation
+was interrupted, such as by a failed checkout, is created again on the next restore, even if the breadcrumb still lists
+it. An incomplete repository is discarded first, including any files it already checked out. If the repository's
+directory contains other files but no repository, for example after only its `.git` directory was deleted, restore fails
+without changing them; move out any recordings you want to keep, delete the directory, and restore again. Git commands
+only use the repository in their working directory, so they never fall back to the language repository that contains
+`.assets`.
+
+Restores, pushes, and resets of an asset repository run one at a time, including in separate Test Proxy processes that
+share a storage location, such as when `go test ./...` tests packages in parallel. Each holds a lock on the file
+`.assets/<hash>.lock`, next to the repository's `.assets/<hash>` directory, from before it inspects the repository until
+it's done. Restore and Reset re-read `assets.json` after acquiring the lock and switch locks if the target repository
+changed. Reset releases the lock while asking for confirmation and asks again if there are still pending changes but
+the target or changes to discard are different. The OS releases the lock if its process exits. Others report that
+they're waiting, and give up after 10 minutes.
+
+Restoring the same tag preserves staged, unstaged, and untracked recordings, without cleaning or checking out the tag
+again. Existing objects are retained, and subsequent fetches use the blobless filter; old trees that were not
+downloaded previously can still require lazy fetching. Switching to a different tag retains the existing behavior of
+discarding local changes.
+
+For linked worktrees in containers, the assets directory is registered with Git's `safe.directory` before resolving
+the worktree's Git metadata, including on cached restores. Ordinary cached clones still avoid Git commands.
+
+Breadcrumb updates still read the stored entries to detect external changes. When the requested entry's hash and tag
+already match, its file is left unchanged. Missing or changed entries are still persisted, and deleted breadcrumb files
+are recreated on the next restore.
 
 ## The `assets.json` and how it enables external recordings
 
@@ -201,7 +269,7 @@ All new packages in `azure-sdk` must externalize their recordings, so begin by c
 You could...
 
 - **Manually** generate it from the example `assets.json` [further up in this document](#the-assetsjson-and-how-it-enables-external-recordings)
-- Utilize the powershell script `eng/common/testproxy/onboarding/generate-assets-json.ps1` **without** `-InitialPush` flag. [The README is here.](/eng/common/testproxy/onboarding/README.md)
+- Utilize the powershell script `eng/common/testproxy/onboarding/generate-assets-json.ps1` **without** `-InitialPush` flag. [The README is here.](https://github.com/Azure/azure-sdk-tools/blob/main/eng/common/testproxy/onboarding/README.md)
 
 Given the relative lack of complexity present in an `assets.json`, manual generation is recommended _unless recordings already exist_. In which case [this later section has you covered.](#im-a-dev-who-uses-the-test-proxy-currently-how-do-i-externalize-my-recordings)
 
@@ -225,11 +293,11 @@ First, ensure that your language-specific "shim" supports the automatic addition
 - [PR Enabling in JS](https://github.com/Azure/azure-sdk-for-js/pull/23405)
 - [PR Enabling in Go](https://github.com/Azure/azure-sdk-for-go/pull/19322)
 
-Use [the transition script](https://github.com/Azure/azure-sdk-tools/blob/main/eng/common/testproxy/onboarding/generate-assets-json.ps1) and follow the [readme](https://github.com/Azure/azure-sdk-tools/blob/main/eng/common/testproxy/transition-scripts/README.md)!
+Use [the transition script](https://github.com/Azure/azure-sdk-tools/blob/main/eng/common/testproxy/onboarding/generate-assets-json.ps1) and follow the [readme](https://github.com/Azure/azure-sdk-tools/blob/main/eng/common/testproxy/onboarding/README.md)!
 
 In summary, once an assets.json is present, the shim _must_ be updated to **actually send** a reference to that assets.json inside the `record/start` or `playback/start` requests!
 
-![request with and without assets.json](../_images/before_after.png)
+![request with and without assets.json](https://raw.githubusercontent.com/Azure/azure-sdk-tools/main/tools/test-proxy/documentation/_images/before_after.png)
 
 ### What does this look like in practice?
 
@@ -239,13 +307,13 @@ Once a package or service has an assets.json and a targeted tag, each language-r
 
 In practice, this is what a code repo will look like after running `playback`-mode for a couple packages. Specifically, this is for the python repo.
 
-![assets store](../_images/assets_on_disk.png)
+![assets store](https://raw.githubusercontent.com/Azure/azure-sdk-tools/main/tools/test-proxy/documentation/_images/assets_on_disk.png)
 
 One can see the automatically restored assets repos within the `.assets` folder. Each of the top-level folders within the `.assets` folder contains a single slice of the assets repo.
 
 The below diagram illustrates how an individual assets.json, language repo, and assets repo relate to each other.
 
-![assets diagram](../_images/organization_of_assets.png)
+![assets diagram](https://raw.githubusercontent.com/Azure/azure-sdk-tools/main/tools/test-proxy/documentation/_images/organization_of_assets.png)
 
 A user can use the `config` verb to access this the location of their assets on disk! Using assets diagram directly as a reference. we can work an example:
 

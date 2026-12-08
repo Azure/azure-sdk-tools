@@ -19,6 +19,7 @@ from __future__ import annotations
 import argparse
 import asyncio
 import logging
+import os
 import sys
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -80,7 +81,15 @@ def _parse_dt(value: str) -> datetime:
 
 def _resolve_window(args: argparse.Namespace) -> tuple[datetime, datetime]:
     end = _parse_dt(args.end) if args.end else datetime.now(timezone.utc)
-    start = _parse_dt(args.start) if args.start else end - timedelta(days=args.days)
+    if args.start:
+        start = _parse_dt(args.start)
+    else:
+        days = (
+            args.days
+            if args.days is not None
+            else int(app_config.get("FEEDBACK_JOB_DAYS", "1"))
+        )
+        start = end - timedelta(days=days)
     if start >= end:
         raise ValueError(f"start ({start}) must be before end ({end})")
     return start, end
@@ -194,10 +203,10 @@ async def _run(args: argparse.Namespace) -> None:
             )
         except Exception:
             logger.exception("Analysis persistence failed for %s", record.id)
-            counts["skipped"] += 1
+            counts["evolution_failed"] += 1
             continue
         if result is None:
-            counts["skipped"] += 1
+            counts["evolution_failed"] += 1
         elif result.outcome in (
             ChatbotEvolutionAgentOutcome.processing_failed,
             ChatbotEvolutionAgentOutcome.remediation_failed,
@@ -224,6 +233,16 @@ async def _run(args: argparse.Namespace) -> None:
         counts["evolution_failed"],
         counts["skipped"],
     )
+    failed_count = counts["evolution_failed"] + counts["validation_failed"]
+    if failed_count:
+        message = f"Evolution scan completed with {failed_count} failed job(s)."
+        logger.warning(message)
+        if os.environ.get("TF_BUILD", "").lower() == "true":
+            print(f"##vso[task.logissue type=warning]{message}", flush=True)
+            print(
+                f"##vso[task.complete result=SucceededWithIssues;]{message}",
+                flush=True,
+            )
 
 
 async def main() -> None:
@@ -233,8 +252,8 @@ async def main() -> None:
     parser.add_argument(
         "--days",
         type=int,
-        default=1,
-        help="Look back this many days (default: 1).",
+        default=None,
+        help="Look back this many days (default: FEEDBACK_JOB_DAYS from App Configuration, or 1).",
     )
     parser.add_argument("--start", type=str, default=None, help="Window start.")
     parser.add_argument("--end", type=str, default=None, help="Window end.")

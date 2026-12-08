@@ -102,6 +102,26 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
 
         public Dictionary<string, string>? LastRunPipelineTemplateParams { get; private set; }
 
+        Task<bool> IDevOpsService.AddSdkInfoInReleasePlanAsync(int workItemId, string language, string sdkGenerationPipelineUrl, string sdkPullRequestUrl, string generationStatus, bool isProvisioning, CancellationToken ct) =>
+            ((IDevOpsService)this).AddSdkInfoInReleasePlanAsync(workItemId, language, sdkGenerationPipelineUrl, sdkPullRequestUrl, generationStatus, ct);
+
+        Task<List<ReleasePlanWorkItem>> IDevOpsService.GetReleasePlansForPackageAsync(string packageName, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct) =>
+            ((IDevOpsService)this).GetReleasePlansForPackageAsync(packageName, language, isTestReleasePlan, ct);
+
+        Task<List<ReleasePlanWorkItem>> IDevOpsService.GetReleasePlansBySdkPullRequestAsync(string sdkPullRequest, string language, bool isTestReleasePlan, bool isProvisioning, CancellationToken ct) =>
+            ((IDevOpsService)this).GetReleasePlansBySdkPullRequestAsync(sdkPullRequest, language, isTestReleasePlan, ct);
+
+        Task<string> IDevOpsService.GetSDKPullRequestFromPipelineRunAsync(int buildId, string language, int workItemId, bool isProvisioning, CancellationToken ct) =>
+            ((IDevOpsService)this).GetSDKPullRequestFromPipelineRunAsync(buildId, language, workItemId, ct);
+
+        Task<Build> IDevOpsService.RunSDKGenerationPipelineAsync(string apiSpecBranchRef, string typespecProjectRoot, string apiVersion, string sdkReleaseType, string language, int workItemId, string sdkRepoBranch, string? specCommitSha, bool isProvisioning, CancellationToken ct) =>
+            ((IDevOpsService)this).RunSDKGenerationPipelineAsync(apiSpecBranchRef, typespecProjectRoot, apiVersion, sdkReleaseType, language, workItemId, sdkRepoBranch, specCommitSha, ct);
+        public Task<(ReleasePlanWorkItem Plan, ApiSpecWorkItem Specification, List<WorkItemUpdate> PlanUpdates, List<WorkItemUpdate> SpecificationUpdates)?> GetReleasePlanReadinessAsync(
+            string sdkPullRequest, string language, CancellationToken ct = default)
+        {
+            return Task.FromResult<(ReleasePlanWorkItem Plan, ApiSpecWorkItem Specification, List<WorkItemUpdate> PlanUpdates, List<WorkItemUpdate> SpecificationUpdates)?>(null);
+        }
+
         Task<bool> IDevOpsService.AddSdkInfoInReleasePlanAsync(int workItemId, string language, string sdkGenerationPipelineUrl, string sdkPullRequestUrl, string generationStatus, CancellationToken ct)
         {
             return Task.FromResult(true);
@@ -194,6 +214,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
             var releasePlan = new ReleasePlanWorkItem
             {
                 WorkItemId = workItemId,
+                Revision = 1,
                 ReleasePlanId = 1,
                 Title = "Mock Release Plan",
                 Description = "This is a mock release plan for testing purposes."
@@ -363,6 +384,11 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
 
         public ProductInfo? ConfiguredTriageProductInfo { get; set; }
 
+        Task<string> IDevOpsService.GetProductTypeFromPreviousReleasePlansAsync(string productTreeId, int excludedWorkItemId, bool isTestReleasePlan, CancellationToken ct)
+        {
+            return Task.FromResult(productTreeId == "12345678-1234-5678-9012-123456789012" ? "Offering" : string.Empty);
+        }
+
         Task<ProductInfo?> IDevOpsService.GetProductInfoFromTriageWorkItemAsync(string productServiceTreeId, CancellationToken ct)
         {
             return Task.FromResult(ConfiguredTriageProductInfo);
@@ -420,6 +446,11 @@ namespace Azure.Sdk.Tools.Cli.Tests.Mocks.Services
         public Task<List<WorkItem>> GetWorkItemsByIdsAsync(IEnumerable<int> ids, int batchSize = 200, WorkItemExpand expand = WorkItemExpand.All, CancellationToken ct = default)
         {
             return Task.FromResult(new List<WorkItem>());
+        }
+
+        public Task<List<WorkItemUpdate>> GetWorkItemUpdatesAsync(int workItemId, CancellationToken ct = default)
+        {
+            return Task.FromResult(new List<WorkItemUpdate>());
         }
 
         public Task<WorkItem> CreateWorkItemAsync(WorkItemBase workItem, string workItemType, string title, int? parentId = null, int? relatedId = null, CancellationToken ct = default)

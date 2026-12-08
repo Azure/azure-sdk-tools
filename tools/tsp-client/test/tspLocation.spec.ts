@@ -1,6 +1,5 @@
-import { assert } from "chai";
 import { normalizeDirectory, readTspLocation } from "../src/fs.js";
-import { describe, it } from "vitest";
+import { assert, describe, it } from "vitest";
 import { writeTspLocationYaml } from "../src/utils.js";
 import { stat } from "node:fs/promises";
 

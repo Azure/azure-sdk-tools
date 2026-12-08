@@ -22,6 +22,7 @@
         "19:rMhMrxg7UjfwZmVoSeVvWvNQIfT_G6ds8napsytWqzw1@thread.tacv2",
         "19:6adf8854b8bd4522ac917f1f5f21ff3c@thread.tacv2",
         "19:bba4931857074014b3d8f1fd10662b36@thread.tacv2",
+        "19:1897c1bd6c6145efb62167733e1b8c82@thread.tacv2",
         "19:9d05f1ee3cc2425ab86d4518f21fb1ec@thread.tacv2"
       ]
     },
@@ -45,6 +46,12 @@
     },
     "teamsConnectionResourceId": {
       "value": "/subscriptions/a18897a6-7e44-457d-9260-f2854c0aca42/resourceGroups/azure-sdk-qa-bot/providers/Microsoft.Web/connections/teams"
+    },
+    "office365GroupsConnectionResourceId": {
+      "value": "/subscriptions/a18897a6-7e44-457d-9260-f2854c0aca42/resourceGroups/azure-sdk-qa-bot/providers/Microsoft.Web/connections/office365groups"
+    },
+    "trustedTeamGroupId": {
+      "value": "57b9e4b9-69c6-4641-93ea-61447a408a57"
     },
     "integrationAccountResourceId": {
       "value": "/subscriptions/a18897a6-7e44-457d-9260-f2854c0aca42/resourceGroups/azure-sdk-qa-bot/providers/Microsoft.Logic/integrationAccounts/azuresdkqabot-ia"

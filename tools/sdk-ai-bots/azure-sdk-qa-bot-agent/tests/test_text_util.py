@@ -11,7 +11,7 @@ _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from utils.text_util import clean_html_tags, preprocess_message
+from utils.text_util import clean_html_tags, preprocess_message, strip_markdown_links
 
 # ---------------------------------------------------------------------------
 # Fixtures: realistic Teams HTML payloads
@@ -128,3 +128,26 @@ def test_preprocess_message_plain_text_passthrough() -> None:
 ])
 def test_preprocess_message_branch_prefix(message: str, expected: str) -> None:
     assert preprocess_message(message) == expected
+
+
+@pytest.mark.parametrize(
+    "raw,expected",
+    [
+        (
+            "What is APIView? | API approvals | [Approve first release](#tab/firstrelease)",
+            "What is APIView? | API approvals | Approve first release",
+        ),
+        (
+            "[[Nested label](https://example.com/inner)](https://example.com/outer)",
+            "Nested label",
+        ),
+        (
+            "API Review Workflow | [](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call",
+            "API Review Workflow | API-Review On-Call",
+        ),
+        ("Plain title [preview]", "Plain title [preview]"),
+    ],
+)
+def test_strip_markdown_links(raw: str, expected: str) -> None:
+    assert strip_markdown_links(raw) == expected
+

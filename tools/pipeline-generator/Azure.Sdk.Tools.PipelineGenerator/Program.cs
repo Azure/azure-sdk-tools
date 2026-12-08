@@ -291,7 +291,7 @@ namespace PipelineGenerator
                 {
                     logger.LogInformation("Granting permissions for definitions '{0}' to service connection '{1}'.",
                         string.Join(", ", definitionIds.Distinct()), serviceConnection.Id);
-                    await context.UpdatePipelinePermissionsAsync("endpoint", serviceConnection.Id.ToString(), grant, cancellationToken);
+                    await context.UpdatePipelinePermissionsAsync(serviceConnection.Id, grant, cancellationToken);
                 }
                 foreach (var groupId in variableGroups.Distinct())
                 {
@@ -305,7 +305,7 @@ namespace PipelineGenerator
             foreach (var serviceConnection in serviceConnections)
             {
                 // Get set of permissions for the service connection
-                JsonNode pipelinePermissions = await context.GetPipelinePermissionsAsync("endpoint", serviceConnection.Id.ToString(), cancellationToken);
+                JsonNode pipelinePermissions = await context.GetPipelinePermissionsAsync(serviceConnection.Id, cancellationToken);
                 var existingCount = pipelinePermissions["pipelines"].AsArray().Count;
                 var definitionsToAdd = AddPipelinePermissions(pipelinePermissions, definitionIds);
 
@@ -315,7 +315,7 @@ namespace PipelineGenerator
                 {
                     logger.LogInformation("Granting permissions for '{0}' definitions to service connection '{1}'.", definitionsToAdd, serviceConnection.Id);
                     // Update the permissions if we added anything
-                    await context.UpdatePipelinePermissionsAsync("endpoint", serviceConnection.Id.ToString(), pipelinePermissions, cancellationToken);
+                    await context.UpdatePipelinePermissionsAsync(serviceConnection.Id, pipelinePermissions, cancellationToken);
                 }
             }
         }

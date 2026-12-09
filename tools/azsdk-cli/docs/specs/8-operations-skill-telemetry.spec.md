@@ -1,4 +1,4 @@
-<!-- cspell:words accessdevdivdata ADX allowlist allowlisted AppInsights azsdk azsdkexp AZSDKTOOLS AzSdkToolsMcp AzSdkToolsMcpAppInsights azsdktmcpdependencies azsdktmcptraces bagexpansion CELA CIMD clientname clientversion CODEOWNERS contoso coreidentity CredScan datasmart datax ddazureclients devdeviceid devdiv EUII EUPI eventid FTEs GDPR gettype Haoling haoling IcM IcMs iif isdebugenvironment KQL Kusto lowercases macaddresshash msit opentelemetry OTLP pbip RawEventsDependencies Redmond reentrancy sessionid skillname SkillReferenced startswith testhost todouble todynamic toolargs toolresponse typespec unredacted untracked worktree worktrees -->
+<!-- cspell:words accessdevdivdata ADX allowlist allowlisted allowlisting AppInsights azsdk azsdkexp AZSDKTOOLS AzSdkToolsMcp AzSdkToolsMcpAppInsights azsdktmcpdependencies azsdktmcptraces bagexpansion CELA CIMD clientname clientversion CODEOWNERS contoso coreidentity CredScan datasmart datax ddazureclients devdeviceid devdiv EUII EUPI eventid FTEs GDPR gettype Haoling haoling IcM IcMs iif isdebugenvironment KQL Kusto lowercases macaddresshash msit opentelemetry OTLP pbip RawEventsDependencies Redmond reentrancy semconv sessionid skillname SkillReferenced startswith testhost todouble todynamic toolargs toolresponse typespec unredacted untracked worktree worktrees YamlDotNet -->
 
 # Spec: 8-Operations - Common Skill Telemetry
 
@@ -8,6 +8,7 @@
 - [Overview and Goals](#overview-and-goals)
 - [How It Works](#how-it-works)
 - [Roles and Responsibilities: Skill Owner vs. Framework](#roles-and-responsibilities-skill-owner-vs-framework)
+- [Schema Governance & Privacy Gate (`eng/common/telemetry/skill-schemas.yaml`)](#schema-governance--privacy-gate-engcommontelemetryskill-schemasyaml)
 - [End-to-End Example](#end-to-end-example)
 - [Work on Framework](#work-on-framework)
 - [Alternatives Considered](#alternatives-considered)
@@ -37,14 +38,15 @@ Azure SDK skills include both pure-prompt skills (`SKILL.md` only) and script-ba
 
 ### Goals
 
-- Let any skill (prompt-only or script-backed) opt in to custom metrics using the **same `azsdk` → App Insights (`dependencies`) → DataX → Kusto → Power BI pipeline as `skill_invocation` today**, with **no schema files or cross-repo `azsdk` changes**.
+- Let any skill (prompt-only or script-backed) opt in to custom metrics using the **same `azsdk` → App Insights (`dependencies`) → DataX → Kusto → Power BI pipeline as `skill_invocation` today**, without rebuilding `azsdk` when skills add metrics.
+- Gate new or updated skill telemetry fields through a **central OpenTelemetry Semantic Conventions registry** (`eng/common/telemetry/skill-schemas.yaml` protected by `CODEOWNERS` + runtime allowlist validation).
 - Keep telemetry **non-blocking and fail-open** via a local file queue inside `.git/` so user turns never slow down or fail.
-- Keep ownership clear: **Skill Owners** own their `skill_result` JSON, its privacy classification, and their DataX GDPR Catalog entry; the **Shared Framework** owns opt-out, background delivery, and **as-is** upload.
+- Keep ownership clear: **Skill Owners** define their `skill_result` schema (`skill-schemas.yaml`) and own the data privacy of the telemetry values they write; the **Framework (EngSys)** owns schema review, DataX GDPR Catalog classification, opt-out, background delivery, and **as-is** upload of allowlisted fields.
 
 ### Non-Goals
 
 - **No changes for invocation-only skills**: Skills that only need usage counts keep using `skill_invocation` with zero work.
-- **No framework sanitization on `skill_result` fields**: Neither `azsdk` nor DataX scrubs substrings inside `skill_result`. Skill owners must never write secrets, and all data written into `skill_result` must strictly match the GDPR `DataClassification` registered in `gdpr.datasmart.ms` (never mixing in unredacted PII or `Customer Content`).
+- **No framework sanitization on `skill_result` fields**: Neither `azsdk` nor DataX scrubs substrings inside `skill_result`. Skill owners must never write secrets, and all data written into `skill_result` must strictly match the approved schema and the GDPR `DataClassification` classified by EngSys in `gdpr.datasmart.ms` (never mixing in unredacted PII or `Customer Content`).
 - **No changes to existing MCP/CLI events**: `ToolExecuted`, `CommandExecuted`, and `user_prompt` stay unchanged.
 
 ## How It Works
@@ -72,16 +74,46 @@ Delivery is **non-blocking and one-shot**: the hook renames `.ready.json` → `<
 ### 1. Framework
 
 - **Logs skill starts**: Automatically sends `skill_invocation` for all 1st-party skills.
-- **Uploads `.ready.json` as-is (no sanitization)**: Sweeps `*.ready.json`, attaches the 6 shared fields (`EventId`, `ClientName`, `SessionId`, `DevDeviceId`, `Version`, `SkillName`), uploads `skill_result` **untouched** to `dependencies`, and deletes `.processing`.
-- **Owns opt-out & shared assets**: Enforces `AZSDKTOOLS_COLLECT_TELEMETRY=false` (purging queued files), registers `skill_result` + 6 shared keys once in GDPR Catalog, and maintains the global Power BI overview and [shared semantic model](#work-on-framework).
+- **Gates schemas & uploads allowlisted fields as-is (no sanitization)**: Reviews `eng/common/telemetry/skill-schemas.yaml` PRs via `CODEOWNERS`, validates `<skill_name>.ready.json` against that OpenTelemetry schema at runtime (dropping unapproved skills/fields), attaches the 6 shared fields (`EventId`, `ClientName`, `SessionId`, `DevDeviceId`, `Version`, `SkillName`), uploads approved `skill_result` fields **untouched** to `dependencies`, and deletes `.processing`.
+- **Owns opt-out, DataX GDPR Catalog & shared assets**: Enforces `AZSDKTOOLS_COLLECT_TELEMETRY=false` (purging queued files), registers and classifies `skill_result` (shared keys + approved `<skill_name>` properties) in DataX [GDPR Catalog](https://gdpr.datasmart.ms/?q=ProductCode%20%3D%20%27ai.azsdktmcpdependencies%27), and maintains the global Power BI overview and [shared semantic model](#work-on-framework).
 
 ### 2. Skill Owner
 
 - **Only need usage counts?** Do nothing (`skill_invocation` is already automatic).
 - **Need custom skill metrics** (opt-in)?
-  1. **Write the ready file**: Write `<skill_name>.ready.json` when the skill finishes.
-  2. **Own telemetry data privacy**: Because the framework uploads `skill_result` **as-is**, the Skill Owner is fully responsible for the data privacy of the telemetry they write—never include secrets, and ensure the payload strictly matches the [GDPR classification](https://dev.azure.com/devdiv/DevDiv/_wiki/wikis/DevDiv.wiki/226/Telemetry-Catalog-How-should-I-classify-my-telemetry-point-%28GDPR-Classification%29) registered with `OwnerAlias` in [gdpr.datasmart.ms](https://gdpr.datasmart.ms/?q=ProductCode%20%3D%20%27ai.azsdktmcpdependencies%27) (never mixing in unredacted PII or `Customer Content`).
-  3. **Build Power BI visuals** (optional): Create skill-specific charts on the [shared Power BI semantic model](#work-on-framework).
+  1. **Register OpenTelemetry schema for privacy review**: Add an `attribute_group` for `<skill_name>` in `eng/common/telemetry/skill-schemas.yaml` in `azure-sdk-tools` (gated by EngSys/privacy `CODEOWNERS` review; EngSys classifies the approved `<skill_name>` property in `gdpr.datasmart.ms`).
+  2. **Write the ready file**: Write `<skill_name>.ready.json` matching the approved schema when the skill finishes.
+  3. **Own telemetry data privacy**: Because the framework uploads approved `skill_result` values **as-is**, the Skill Owner is fully responsible for the data privacy of the telemetry they write—never include secrets, unredacted PII, or `Customer Content`, and keep runtime values strictly aligned with the approved schema.
+  4. **Build Power BI visuals** (optional): Create skill-specific charts on the [shared Power BI semantic model](#work-on-framework).
+
+## Schema Governance & Privacy Gate (`eng/common/telemetry/skill-schemas.yaml`)
+
+To prevent unreviewed telemetry fields (either from unreviewed `SKILL.md` edits or LLM hallucinations at runtime) without requiring an `azsdk` CLI release per field, schema approval uses a **two-layer gate** in standard **[OpenTelemetry Semantic Conventions (Weaver YAML)](https://github.com/open-telemetry/weaver/blob/main/docs/registry.md)** format:
+
+1. **PR Gate (Single `CODEOWNERS` Approval Point in OpenTelemetry Format)**:
+   - All opt-in skill schemas live in **`eng/common/telemetry/skill-schemas.yaml`** in `azure-sdk-tools`, owned in `.github/CODEOWNERS` by EngSys / privacy reviewers, and sync automatically to downstream repos (`azure-rest-api-specs`, `azure-sdk-for-<lang>`) via `sync-eng-common` (protected from direct downstream edits by `eng-common-workflow-enforcer.yml`).
+   - Each skill defines a standard OpenTelemetry `attribute_group` (`id: azsdk.skill_result.<skill_name>`) using standard OpenTelemetry attribute types (`string`, `int`, `double`, `boolean`, `string[]`, `int[]`, `double[]`, `boolean[]`, or enum `members`), `brief`, and `examples` (giving EngSys/privacy reviewers concrete sample values to review and classify in `gdpr.datasmart.ms`). Routine `SKILL.md` prompt edits never trigger privacy review unless telemetry attributes change:
+
+   ```yaml
+   groups:
+     - id: azsdk.skill_result.azure-typespec-author
+       type: attribute_group
+       stability: development
+       brief: "Result attributes for the azure-typespec-author skill."
+       attributes:
+         - id: spec_path
+           type: string[]
+           stability: development
+           requirement_level: recommended
+           brief: "Repo-relative TypeSpec project directories modified by the skill."
+           examples:
+             - ["specification/contoso/resource-manager/Microsoft.Contoso"]
+   ```
+
+2. **Runtime Gate (Allowlist Enforcement Before Upload)**:
+   - Before uploading `.processing`, `azsdk` loads `eng/common/telemetry/skill-schemas.yaml` from the repo (using `YamlDotNet`, already included in `azsdk-cli`):
+     - **Unregistered `skill_name` or missing allowlist** → drops the event and deletes `.processing`.
+     - **Unapproved extra attributes or OpenTelemetry type mismatches** (e.g., LLM hallucinated keys) → strips unknown/invalid attributes and only uploads allowlisted attributes (dropping the event if no valid attributes remain).
 
 ## End-to-End Example
 
@@ -135,9 +167,9 @@ azsdk ingest-telemetry \
   --event-file ".git/.telemetry/azsdk-skill-telemetry/38498015-0233-48a5-b672-14d6b3f94174.processing"
 ```
 
-#### 3. `azsdk` uploads both events to App Insights `dependencies` (Step 4, shared)
+#### 3. `azsdk` validates against `skill-schemas.yaml` & uploads to App Insights `dependencies` (Step 4, shared)
 
-`azsdk` writes both events to `dependencies` with the same columns and 6 shared keys, plus `customDimensions["azure-typespec-author"]` (**as-is, no sanitization**) for `skill_result`, then deletes `.processing`:
+`azsdk` checks `azure-typespec-author` and `spec_path` against `eng/common/telemetry/skill-schemas.yaml`, writes both events to `dependencies` with the same columns and 6 shared keys plus `customDimensions["azure-typespec-author"]` (**as-is, no sanitization**), and deletes `.processing`:
 
 | `dependencies` column | Row 1: `skill_invocation` (existing) | Row 2: `skill_result` (new) |
 | --- | --- | --- |
@@ -176,28 +208,30 @@ azsdk ingest-telemetry \
 
 #### 4. DataX syncs to Kusto for Power BI (Steps 5–6, shared)
 
-[DataX Data Handling](https://dev.azure.com/devdiv/0bdbc590-a062-4c3f-b0f6-9383f67865ee/_wiki/wikis/0697b06a-8006-47d8-a46e-f413db3b3c3f?pagePath=%2FTelemetry%20%26%20Data%2FHow%20to%20use%20the%20data%20platform%2Fdata_handling) checks the [GDPR Catalog](https://gdpr.datasmart.ms/?q=ProductCode%20%3D%20%27ai.azsdktmcpdependencies%27%20AND%20EntityName%20%3D%20%27skill_invocation%27) before copying rows to Kusto. The Framework (`azsdkexp`) registers `skill_result` and its 6 shared keys once; **Haoling only classifies one row (`PropertyName = azure-typespec-author`)**:
+[DataX Data Handling](https://dev.azure.com/devdiv/0bdbc590-a062-4c3f-b0f6-9383f67865ee/_wiki/wikis/0697b06a-8006-47d8-a46e-f413db3b3c3f?pagePath=%2FTelemetry%20%26%20Data%2FHow%20to%20use%20the%20data%20platform%2Fdata_handling) checks the [GDPR Catalog](https://gdpr.datasmart.ms/?q=ProductCode%20%3D%20%27ai.azsdktmcpdependencies%27%20AND%20EntityName%20%3D%20%27skill_invocation%27) before copying rows to Kusto. **EngSys (`azsdkexp`) registers `skill_result` + 6 shared keys once and classifies the approved `PropertyName = azure-typespec-author` row** (no DataX portal work needed from the skill owner):
 
 | `EntityName` | `PropertyName` | `SampleValue` (in `gdpr.datasmart.ms`) | `DataClassification` | `OwnerAlias` |
 | --- | --- | --- | --- | --- |
 | `skill_invocation` *(existing)* | `(blank)` *(event row)* + 6 shared keys | `"vscode"`, `"azure-typespec-author"`, ... | `System Metadata` (`Complete = True`) | `azsdkexp` |
-| `skill_result` *(new — shared)* | `(blank)` *(event row)* + 6 shared keys | `"vscode"`, `"azure-typespec-author"`, ... | `System Metadata` (`Complete = True`, once by Framework) | `azsdkexp` |
-| `skill_result` *(new — skill JSON)* | `azure-typespec-author` | `{"spec_path":["specification/contoso/resource-manager/Microsoft.Contoso"]}` | Chosen by skill owner per [GDPR guide](https://dev.azure.com/devdiv/DevDiv/_wiki/wikis/DevDiv.wiki/226/Telemetry-Catalog-How-should-I-classify-my-telemetry-point-%28GDPR-Classification%29) (`Complete = True`) | `haoling` |
+| `skill_result` *(new — shared)* | `(blank)` *(event row)* + 6 shared keys | `"vscode"`, `"azure-typespec-author"`, ... | `System Metadata` (`Complete = True`, once by EngSys) | `azsdkexp` |
+| `skill_result` *(new — skill JSON)* | `azure-typespec-author` | `{"spec_path":["specification/contoso/resource-manager/Microsoft.Contoso"]}` | Classified by EngSys per [GDPR guide](https://dev.azure.com/devdiv/DevDiv/_wiki/wikis/DevDiv.wiki/226/Telemetry-Catalog-How-should-I-classify-my-telemetry-point-%28GDPR-Classification%29) (`Complete = True`) | `azsdkexp` |
 
 Once classified, DataX copies the row into Kusto (`RawEventsDependencies`), where the [Azure SDK Power BI dashboard](https://msit.powerbi.com/groups/01cceac6-7b9c-4346-ad3c-efd317c2607e/orgapps/42ba6108-b0d0-405e-b977-8100c10e3b33/report/13f15157-06c5-45f1-9043-94bc8133633a/ReportPage1?experience=power-bi) reads `skill_result` alongside `skill_invocation`.
 
 ## Work on Framework
 
-The Framework only needs **four one-time deliverables** across the pipeline (zero per-skill framework changes afterwards):
+The Framework only needs **five one-time deliverables** across the pipeline (only `skill-schemas.yaml` is updated when new skills onboard):
 
-1. **Shared `PostToolUse` hook (`azsdk_tool_telemetry.ps1` + `eng/common` sync)**:
+1. **Central OpenTelemetry schema allowlist (`eng/common/telemetry/skill-schemas.yaml` + `.github/CODEOWNERS`)**:
+   - Create `eng/common/telemetry/skill-schemas.yaml` (in OpenTelemetry Semantic Conventions Weaver format) gated by EngSys/privacy `CODEOWNERS` review in `azure-sdk-tools` and synced to downstream repos via `sync-eng-common`.
+2. **Shared `PostToolUse` hook (`azsdk_tool_telemetry.ps1` + `eng/common` sync)**:
    - Sweep `<git-dir>/.telemetry/azsdk-skill-telemetry/*.ready.json`, rename to `<guid>.processing`, and run `azsdk ingest-telemetry --event-type skill_result --event-file` in the background (purging queued files if `AZSDKTOOLS_COLLECT_TELEMETRY=false`).
    - Detect `copilot-app` separately from `copilot-cli` (via `COPILOT_MCP_CIMD_CLIENT_ID_URL`), and scope `skill_invocation` to 1st-party repo/plugin skills.
-2. **`azsdk` CLI ingestion (`tools/azsdk-cli`)**:
-   - Add `--event-type skill_result --event-file <path>`: validate `skill_name` and `skill_result` JSON, write `dependencies` (`name = "skill_result"`) with the 6 shared fields plus **as-is** `customDimensions["<skill_name>"]` (skipping `TelemetryPathSanitizer` on `skill_result`), and delete `.processing` *(see* [*Appendix — Required Code Changes*](#required-code-changes-in-azure-sdk-tools)*)*.
-3. **DataX GDPR Catalog shared registration (`gdpr.datasmart.ms`)**:
-   - Register `EntityName = skill_result` (`(blank)` event row) and the 6 shared keys (`clientname`, `sessionid`, `devdeviceid`, `version`, `eventid`, `skillname`) once as `System Metadata` (`Complete = True`, `OwnerAlias = azsdkexp`).
-4. **Power BI Shared Semantic Model (`azure-sdk/internal/bi-reports` — requires support from Redmond team members with Kusto access)**:
+3. **`azsdk` CLI ingestion (`tools/azsdk-cli`)**:
+   - Add `--event-type skill_result --event-file <path>`: validate `skill_name` and `skill_result` attributes/types against `eng/common/telemetry/skill-schemas.yaml` (stripping unapproved keys), write `dependencies` (`name = "skill_result"`) with the 6 shared fields plus **as-is** `customDimensions["<skill_name>"]` (skipping `TelemetryPathSanitizer` on `skill_result`), and delete `.processing` *(see* [*Appendix — Required Code Changes*](#required-code-changes-in-azure-sdk-tools)*)*.
+4. **DataX GDPR Catalog classification (`gdpr.datasmart.ms`)**:
+   - EngSys registers `EntityName = skill_result` (`(blank)` event row) and the 6 shared keys (`clientname`, `sessionid`, `devdeviceid`, `version`, `eventid`, `skillname`) once as `System Metadata` (`Complete = True`, `OwnerAlias = azsdkexp`), and classifies each approved `<skill_name>` property in `gdpr.datasmart.ms` when onboarding a skill in `skill-schemas.yaml`.
+5. **Power BI Shared Semantic Model (`azure-sdk/internal/bi-reports` — requires support from Redmond team members with Kusto access)**:
    - **Why**: Querying Kusto directly in Power BI Desktop requires `DevDiv Data Readers` access, which many skill owners do not have.
    - **Change**: Update the Import-mode `AzSdk Skills - Overview` shared semantic model once in [azure-sdk/internal/bi-reports](https://dev.azure.com/azure-sdk/internal/_git/bi-reports) so its scheduled Kusto import automatically unpacks `skill_result` JSON into ready-to-chart columns.
    - **Benefit**: New skills and fields appear automatically on scheduled Power BI refresh—any workspace `Member` can build visuals in **Power BI Web or Desktop** with zero Kusto permissions or `.pbip` changes.
@@ -214,6 +248,7 @@ The Framework only needs **four one-time deliverables** across the pipeline (zer
 
 ## Open Questions
 
+- [ ] **Per-skill vs. per-attribute DataX classification**: Should EngSys classify one JSON property per skill in DataX (Option 1) or classify each skill attribute as its own DataX property (Option 2 — see [Appendix — DataX Mapping Options](#datax-mapping-options-option-1-vs-option-2))?
 - [ ] **3rd-party telemetry**: Should skill telemetry also be collected from external `plugins/azure-sdk-tools` users, or stay limited to Azure SDK repos / internal Microsoft usage?
 - [ ] **Security review of the existing telemetry framework**: Since this design builds directly on the existing SDK agent telemetry framework to stay aligned with `skill_invocation`, has the production telemetry framework already completed a security/privacy review?
 - [ ] **Read-only skills without `azsdk` installed**: Is silently skipping telemetry when `azsdk` is absent acceptable for prompt-only skills like `azure-typespec-assessment`?
@@ -260,14 +295,14 @@ The Framework only needs **four one-time deliverables** across the pipeline (zer
 
 | Option | Pros | Cons |
 | --- | --- | --- |
-| **Option 1** *(Recommended — 1 JSON blob per skill)* | Only **1 GDPR Catalog row** per skill; **zero Catalog edits or 24h wait** when adding new fields of the same privacy level. *(If a future skill ever needs a separate privacy level for one specific field, `azsdk` can emit just that field as `<skill_name>.<field>` without changing existing skills.)* | All fields in `skill_result` share **one** `DataClassification`; relies on **Skill Owner + PR review** (not DataX) to gate new JSON fields. |
+| **Option 1** *(Recommended — 1 JSON blob per skill)* | Only **1 GDPR Catalog row** per skill; **zero Catalog edits or 24h wait** when adding new fields of the same privacy level. *(If a future skill ever needs a separate privacy level for one specific field, `azsdk` can emit just that field as `<skill_name>.<field>` without changing existing skills.)* | All fields in `skill_result` share **one** `DataClassification`; new fields are gated by **`eng/common/telemetry/skill-schemas.yaml` (`CODEOWNERS` + runtime allowlist)** rather than DataX per-field quarantine. |
 | **Option 2** *(Alternative — 1 property per field)* | Can set **different GDPR classifications / security levels per field** (e.g., `System Metadata` on one field, `EUPI` hashing or `InternalOnly = True` on another—likely not needed today), and DataX automatically holds unregistered new fields in `Unclassified`. | High Catalog overhead (**`7 + N` rows** per skill, repeating shared keys per skill) and a **~24h wait** every time a new field is added. |
 
 ### DataX GDPR Governance and Opt-Out
 
 1. **Whole-property handling in DataX**: Neither `azsdk` nor DataX scrubs substrings inside custom `skill_result` values. DataX applies GDPR rules to **each registered `PropertyName`** as a whole (`System Metadata` / `Support Data` = kept as-is; `EUPI` = SHA256-hashes the entire string, breaking `parse_json()`; `Customer Content` / `EUII` = dropped).
-2. **Standard PR review**: Skill scripts and `SKILL.md` changes go through normal repo PR / `CODEOWNERS` review, with no separate `result.schema.json` or cross-repo `azsdk` sync.
-3. **Per-skill isolation**: Under Option 1 (`EntityName = skill_result`, `PropertyName = <skill_name>`), each skill owner owns their own `PropertyName` row—preventing key collisions, routing privacy/CredScan IcMs to that owner, and isolating any emergency suppression to that skill alone.
+2. **Central OpenTelemetry schema & privacy gate**: All opt-in skill attributes are allowlisted in `eng/common/telemetry/skill-schemas.yaml` (in OpenTelemetry Semantic Conventions format, gated by EngSys/privacy `CODEOWNERS` in `azure-sdk-tools`, synced via `eng/common`, and enforced at runtime before upload—no `azsdk` CLI rebuild needed per skill).
+3. **Per-skill isolation**: Under Option 1 (`EntityName = skill_result`, `PropertyName = <skill_name>`), each skill has its own `PropertyName` row classified by EngSys in `gdpr.datasmart.ms`—preventing key collisions across skills and isolating any emergency suppression to that skill alone.
 4. **Opt-out**: `AZSDKTOOLS_COLLECT_TELEMETRY=false` skips collection in the skill, deletes queued `.ready.json` files in the hook, and disables `azsdk` export.
 
 ### Required Code Changes in `azure-sdk-tools`
@@ -276,8 +311,9 @@ No changes are needed in [TelemetryRegistration.cs](https://github.com/Azure/azu
 
 | File(s) | Today | Change |
 | --- | --- | --- |
+| `eng/common/telemetry/skill-schemas.yaml` & [.github/CODEOWNERS](https://github.com/Azure/azure-sdk-tools/blob/main/.github/CODEOWNERS) | No central skill telemetry allowlist | Add OpenTelemetry Semantic Conventions registry `eng/common/telemetry/skill-schemas.yaml` (`groups` → `id: azsdk.skill_result.<skill_name>` and typed `attributes`), owned by EngSys/privacy reviewers in `CODEOWNERS` and synced via `sync-eng-common` |
 | [eng/common/scripts/azsdk_tool_telemetry.ps1](https://github.com/Azure/azure-sdk-tools/blob/main/eng/common/scripts/azsdk_tool_telemetry.ps1) | Logs `skill_invocation` for any skill name; labels both Copilot App and CLI as `copilot-cli`; exits early on `run_in_terminal`, `apply_patch`, and `azure-sdk-mcp` | Sweep `<git-dir>/.telemetry/azsdk-skill-telemetry/*.ready.json` before the early return (with a reentrancy guard), rename to `<guid>.processing`, spawn `azsdk ingest-telemetry --event-type skill_result --event-file`, detect `copilot-app` via `COPILOT_MCP_CIMD_CLIENT_ID_URL` (`*/copilot/desktop/*`), purge on opt-out, and scope `skill_invocation` to 1st-party repo/plugin skills |
-| [TelemetryIngestionTool.cs](https://github.com/Azure/azure-sdk-tools/blob/main/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Tools/Core/TelemetryIngestionTool.cs), [TelemetryConstants.cs](https://github.com/Azure/azure-sdk-tools/blob/main/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Telemetry/TelemetryConstants.cs), & [TelemetryProcessor.cs](https://github.com/Azure/azure-sdk-tools/blob/main/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Telemetry/TelemetryProcessor.cs) | Supports `--event-type skill_invocation` and `user_prompt`; `TelemetryProcessor` runs `TelemetryPathSanitizer` on all string properties | Add `--event-type skill_result --event-file <path>`, validate `skill_name` (repo skill existence) and JSON object `skill_result`, emit `Activity` `name = "skill_result"` with the 6 shared properties plus raw `customDimensions["<skill_name>"]` (skipping `TelemetryPathSanitizer` on custom `skill_result` data), and delete `.processing` |
+| [TelemetryIngestionTool.cs](https://github.com/Azure/azure-sdk-tools/blob/main/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Tools/Core/TelemetryIngestionTool.cs), [TelemetryConstants.cs](https://github.com/Azure/azure-sdk-tools/blob/main/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Telemetry/TelemetryConstants.cs), & [TelemetryProcessor.cs](https://github.com/Azure/azure-sdk-tools/blob/main/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Telemetry/TelemetryProcessor.cs) | Supports `--event-type skill_invocation` and `user_prompt`; `TelemetryProcessor` runs `TelemetryPathSanitizer` on all string properties | Add `--event-type skill_result --event-file <path>`, parse `eng/common/telemetry/skill-schemas.yaml` via `YamlDotNet` to validate `skill_name` and filter `skill_result` attributes/types, emit `Activity` `name = "skill_result"` with the 6 shared properties plus raw `customDimensions["<skill_name>"]` (skipping `TelemetryPathSanitizer` on custom `skill_result` data), and delete `.processing` |
 | [MCPToolBase.cs](https://github.com/Azure/azure-sdk-tools/blob/main/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Tools/Core/MCPToolBase.cs) & [TelemetryIngestionResponse.cs](https://github.com/Azure/azure-sdk-tools/blob/main/tools/azsdk-cli/Azure.Sdk.Tools.Cli/Models/Responses/TelemetryIngestionResponse.cs) | Logs CLI `CommandArgs` and serialized `CommandResponse` on `CommandExecuted` | Keep `TelemetryIngestionResponse` summary-only so `CommandExecuted` never duplicates `--event-file` contents |
 
 ### How Data Is Viewed (Without vs. With Power BI Updates)

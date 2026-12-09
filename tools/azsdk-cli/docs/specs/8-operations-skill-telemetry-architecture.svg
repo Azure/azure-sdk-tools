@@ -123,9 +123,9 @@
 
   <rect x="32" y="499" width="316" height="78" rx="7" fill="#edf9f2" stroke="#86efac"/>
   <text x="42" y="515" class="sans" font-size="10" font-weight="700" fill="#107c41">WHAT'S NEW</text>
-  <text x="42" y="532" class="sans" font-size="11.5" fill="#1e293b">• Add --event-type skill_result --event-file</text>
-  <text x="42" y="548" class="sans" font-size="11.5" fill="#1e293b">• Same 6 shared keys + delete .processing file</text>
-  <text x="42" y="564" class="sans" font-size="11.5" fill="#1e293b">• Set customDimensions[&lt;skill_name&gt;] = JSON as-is</text>
+  <text x="42" y="532" class="sans" font-size="11.2" fill="#1e293b">• Check skill &amp; keys against skill-schemas.yaml</text>
+  <text x="42" y="548" class="sans" font-size="11.2" fill="#1e293b">• Same 6 shared keys + delete .processing file</text>
+  <text x="42" y="564" class="sans" font-size="11.2" fill="#1e293b">• Set customDimensions[&lt;skill_name&gt;] = JSON as-is</text>
 
   <path d="M360 481H380" fill="none" stroke="#6b4eff" stroke-width="1.9" marker-end="url(#mPurple)"/>
 
@@ -145,7 +145,7 @@
   <text x="404" y="515" class="sans" font-size="10" font-weight="700" fill="#107c41">WHAT'S NEW</text>
   <text x="404" y="532" class="sans" font-size="11.5" fill="#1e293b">• Zero pipeline changes (reuses dependencies)</text>
   <text x="404" y="548" class="sans" font-size="11.5" fill="#1e293b">• EngSys registers skill_result shared keys once</text>
-  <text x="404" y="564" class="sans" font-size="11.5" fill="#1e293b">• Skill owner classifies &lt;skill_name&gt; property</text>
+  <text x="404" y="564" class="sans" font-size="11.5" fill="#1e293b">• EngSys classifies &lt;skill_name&gt; in GDPR Catalog</text>
 
   <path d="M722 481H742" fill="none" stroke="#6b4eff" stroke-width="1.9" marker-end="url(#mPurple)"/>
 

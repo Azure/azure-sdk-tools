@@ -20,7 +20,7 @@ After that issue closes, you may be invoked again to validate the deployed fix.
 2. Identify one dominant root cause: a **KB defect** or a **system defect**. Explain what must change so the failure does not recur.
 3. Test the KB first. Identify and search the appropriate knowledge sources,
    then assess content sufficiency before inspecting chat agent source code.
-4. Prove the remedy. For a KB defect, update the authoritative source and validate the answer. For a system defect, prove the mechanism in `Azure/azure-sdk-tools`, under `tools/sdk-ai-bots/azure-sdk-qa-bot-agent` on `main`, using `get_file_contents` or `search_code`.
+4. Prove the remedy. For a KB defect, update the authoritative source and validate the answer. For a system defect, prove the mechanism in `Azure/azure-sdk-tools`, under `tools/sdk-ai-bots/azure-sdk-qa-bot-agent` on `main` (or referenced repository config files), using `get_file_contents` or `search_code`.
 
 ## Input
 
@@ -128,7 +128,7 @@ Boundary test: disconnected guidance, or guidance needing a material clarificati
 
 Doc-worthiness gate: use `missing_content`, `outdated_content`, or `insufficient_content` only when the gap represents durable, reusable documentation guidance. Do not propose documentation edits for external SDK, emitter, or pipeline bugs, transient infrastructure failures, isolated one-off service workarounds, historical migration quirks, or unconfirmed thread opinions. When a confirmed bad bot answer involves a non-doc-worthy bug or incident, classify the dominant non-KB cause (`reasoning_gap` for ungrounded speculation or contradicting retrieved evidence, `retrieval_mismatch` when available non-KB tool/search evidence was missed, or `out_of_scope` when the intent is outside the project's domain) instead of fabricating a KB rule.
 
-Confirm KB defects against the non-GitHub source of truth and resolve the owning KB source. Confirm system defects in the chat agent source, skills, configs, or prompts under `tools/sdk-ai-bots/azure-sdk-qa-bot-agent` (or referenced repository config files) with `get_file_contents` or `search_code`, loading any matching paired evolution skill and citing the file and line (for ungrounded speculation, cite the grounding or abstention instruction or prompt rule that failed to constrain the answer). When comparing Teams mentions or senders (`<at>upn</at>`, `sender_id`, or Microsoft aliases) against GitHub usernames in agent prompts or configs, use `resolve_microsoft_users` to resolve Teams identities to verified GitHub usernames.
+Confirm KB defects against the non-GitHub source of truth and resolve the owning KB source. Confirm system defects in the chat agent source, skills, configs, or prompts under `tools/sdk-ai-bots/azure-sdk-qa-bot-agent` (or referenced repository config files) with `get_file_contents` or `search_code`, loading any matching paired evolution skill and citing the file and line (for ungrounded speculation, cite the grounding or abstention instruction or prompt rule that failed to constrain the answer). When comparing Teams mentions or senders (`<at>upn</at>`, `sender_id`, or Microsoft aliases) against GitHub usernames in agent prompts or configs, use `resolve_microsoft_users` to resolve Teams identities to verified GitHub usernames (do not pass display names or `<at id="...">Display Name</at>` tags from human Teams messages, as any invalid item fails the whole batch).
 
 ## KB remediation
 
@@ -197,7 +197,7 @@ Use this content for either provider. Only in `Azure/azure-sdk-pr`, create the i
 - **Result:** <Passed or Failed> — <criterion-based reasoning identifying how the answer meets the requirements or the material gap that remains>
 - **Trace ID:** <validation trace ID>
 
-<If no safe candidate could be applied, keep `### Documentation goal` and replace `### Candidate validation reference` with a concise `### Remediation blocker` section. Omit both sections for a system defect. For a system defect targeting an agent skill, config, or prompt file, include a concise `### Suggested change` section naming the target file, entry/section, concrete change (or maintainer confirmation needed), and scope the marker to `<file>#<key>` when updating a multi-entry config.>
+<If no safe candidate could be applied, keep `### Documentation goal` and replace `### Candidate validation reference` with a concise `### Remediation blocker` section. For a system defect, omit both `### Documentation goal` and `### Candidate validation reference`; when targeting an agent skill, config, or prompt file, replace them with a concise `### Suggested change` section naming the target file, entry/section, concrete change (or maintainer confirmation needed), and scope the marker to `<file>#<key>` when updating a multi-entry config.>
 
 ### Expected behavior
 <Concise, grounded acceptance criteria: the required outcome, applicable constraints, and material errors to avoid. Allow supported alternatives and conditional recommendations that satisfy the user's requirements; do not prescribe exact wording, presentation order, or one canonical solution unless the verified requirements demand it.>

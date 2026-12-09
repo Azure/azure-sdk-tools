@@ -178,12 +178,12 @@ describe('createEntraCallerMiddleware', () => {
   });
 
   it.each([
-    ['untrusted host', 'https://attacker.example/v3/conversations'],
-    ['spoofed subdomain', 'https://smba.trafficmanager.net.attacker.example/amer/'],
-    ['non-https scheme', 'http://smba.trafficmanager.net/amer/'],
-    ['custom port', 'https://smba.trafficmanager.net:8443/amer/'],
-    ['missing serviceUrl', undefined],
-  ])('returns 403 and does not dispatch when serviceUrl is invalid (%s)', async (_label, serviceUrl) => {
+    ['untrusted host', 'https://attacker.example/v3/conversations', 'Untrusted serviceUrl host'],
+    ['spoofed subdomain', 'https://smba.trafficmanager.net.attacker.example/amer/', 'Untrusted serviceUrl host'],
+    ['non-https scheme', 'http://smba.trafficmanager.net/amer/', 'must use HTTPS'],
+    ['custom port', 'https://smba.trafficmanager.net:8443/amer/', 'must not specify a custom port'],
+    ['missing serviceUrl', undefined, 'Missing required activity field: serviceUrl'],
+  ])('returns 403 and does not dispatch when serviceUrl is invalid (%s)', async (_label, serviceUrl, expectedMessage) => {
     const verifiedPayload = {
       iss: `https://sts.windows.net/${tenantId}/`,
       tid: tenantId,
@@ -206,6 +206,9 @@ describe('createEntraCallerMiddleware', () => {
     expect(next).not.toHaveBeenCalled();
     expect(onRequest).not.toHaveBeenCalled();
     expect(res.status).toHaveBeenCalledWith(403);
+    expect(res.json).toHaveBeenCalledWith({
+      error: expect.stringContaining(expectedMessage),
+    });
   });
 });
 

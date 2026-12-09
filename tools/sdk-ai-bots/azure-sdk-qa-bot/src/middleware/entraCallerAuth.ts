@@ -12,24 +12,37 @@ const TRUSTED_SERVICE_URL_SUFFIXES = [
   '.botframework.azure.cn',
 ];
 
-export function isTrustedServiceUrl(serviceUrl: unknown): serviceUrl is string {
+function validateTrustedServiceUrl(serviceUrl: unknown): string | null {
   if (typeof serviceUrl !== 'string' || !serviceUrl.trim()) {
-    return false;
+    return 'Missing required activity field: serviceUrl';
   }
   let parsed: URL;
   try {
     parsed = new URL(serviceUrl);
   } catch {
-    return false;
+    return 'Invalid serviceUrl: must be a valid HTTPS URL';
   }
-  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
-    return false;
+  if (parsed.protocol !== 'https:') {
+    return 'Invalid serviceUrl: must use HTTPS';
+  }
+  if (parsed.username || parsed.password) {
+    return 'Invalid serviceUrl: must not contain embedded credentials';
+  }
+  if (parsed.port) {
+    return 'Invalid serviceUrl: must not specify a custom port';
   }
   const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
-  return (
+  const isTrustedHost =
     TRUSTED_SERVICE_URL_EXACT_HOSTS.has(hostname) ||
-    TRUSTED_SERVICE_URL_SUFFIXES.some((suffix) => hostname.endsWith(suffix) && hostname.length > suffix.length)
-  );
+    TRUSTED_SERVICE_URL_SUFFIXES.some((suffix) => hostname.endsWith(suffix) && hostname.length > suffix.length);
+  if (!isTrustedHost) {
+    return 'Untrusted serviceUrl host: must be smba.trafficmanager.net or a *.botframework.{com,us,azure.us,azure.cn} host';
+  }
+  return null;
+}
+
+export function isTrustedServiceUrl(serviceUrl: unknown): serviceUrl is string {
+  return validateTrustedServiceUrl(serviceUrl) === null;
 }
 
 interface DecodedJwtPayload {
@@ -154,9 +167,21 @@ export function createEntraCallerMiddleware(
     }
 
     const serviceUrl = req.body?.serviceUrl;
-    if (!isTrustedServiceUrl(serviceUrl)) {
-      logger.error('Entra caller request has missing or untrusted serviceUrl');
-      res.status(403).json({ error: 'Untrusted serviceUrl' });
+    const serviceUrlError = validateTrustedServiceUrl(serviceUrl);
+    if (serviceUrlError) {
+      let safeServiceUrl: string | undefined;
+      if (typeof serviceUrl === 'string') {
+        try {
+          const parsed = new URL(serviceUrl);
+          parsed.username = '';
+          parsed.password = '';
+          safeServiceUrl = parsed.toString();
+        } catch {
+          safeServiceUrl = serviceUrl;
+        }
+      }
+      logger.error(`Entra caller request rejected: ${serviceUrlError}`, { serviceUrl: safeServiceUrl });
+      res.status(403).json({ error: serviceUrlError });
       return;
     }
 

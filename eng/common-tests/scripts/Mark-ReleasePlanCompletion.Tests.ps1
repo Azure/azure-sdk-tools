@@ -63,6 +63,8 @@ Describe 'Mark-ReleasePlanCompletion' -Tag 'UnitTest' {
         @{ Name = '@azure/provisioning-test'; Expected = $true },
         @{ Name = '@Azure/Provisioning-test'; Expected = $true },
         @{ Name = 'Azure.ProVisioning.Test'; Expected = $true },
+        @{ Name = 'Foo.Azure.Provisioning.Test'; Expected = $false },
+        @{ Name = 'Azure.ProvisioningTest'; Expected = $false },
         @{ Name = 'azure-test'; Expected = $false },
         @{ Name = 'Azure.ResourceManager.DeviceProvisioningServices'; Expected = $false }
     ) {

@@ -68,6 +68,41 @@ verify the typespec code and the API specification, and source code
     - compile typespec and regen SDK and verify the SDK codefor editscope contains customCode
 - rubric: The request is resolved. e.g. for build failure inputs, the SDK can build successfully
 
+#### SDK package diff verification
+
+Use [verify-sdk-code-snippet.ts](../../scripts/verify-sdk-code-snippet.ts) to check
+that a package changed and its Git diff against `HEAD` matches an expected diff:
+
+```powershell
+node evals\scripts\verify-sdk-code-snippet.ts <package-path> <expected-diff-file>
+```
+
+Paths are resolved from the current working directory. Generate the expected file
+from the same repository baseline:
+
+```powershell
+git -C <sdk-repo> diff --no-color --no-ext-diff --no-textconv --output=<expected-diff-file> HEAD -- <repo-relative-package-path>
+```
+
+The verifier parses both diffs into ordered edit blocks per file: additions,
+deletions, and changes. A change keeps the removed and replacement lines together,
+including multi-line replacements. Each edit must match in type, old/new starting
+line numbers, and old/new content. The same replacement at a different line fails;
+separate additions and deletions cannot substitute for a change.
+
+Missing or extra files or edits fail. Line content, whitespace, duplicate lines,
+and missing final newlines matter. CRLF/LF differences, index hashes, context text,
+and file ordering do not. Different context sizes and hunk grouping are accepted
+when they describe the same edits at the same positions. File additions,
+deletions, renames, copies, and mode changes are checked too. Malformed patches
+and binary diffs are rejected explicitly.
+
+The comparison includes staged and unstaged changes within the package and
+ignores changes outside it. Stage new package files before verifying; untracked,
+non-ignored package files cause a failure. Empty expected diffs, unchanged
+packages, and mismatches fail with a nonzero exit code. The verifier does not
+modify the working tree or Git index.
+
 ## Scenarios
 
 The scenario tables use the following columns:
@@ -76,68 +111,69 @@ The scenario tables use the following columns:
 |------|-------|
 |Scenarios|Scenario ID and description of the customization being evaluated. A blank cell continues the preceding scenario with another edit scope.|
 |editScope|Permitted change boundary for the stimulus: `SpecInputs`, `CustomCode`, or `All`.|
+|Supported language| The lanaguage SDK this sceario cover.
 |Grader|Expected customization or outcome that the eval checks to determine whether the request is satisfied.|
 |Status|Coverage marker: ✅ indicates implemented eval coverage; ➖ indicates N/A for the listed scope. This is not a recorded eval pass/fail result.|
 
 ### Customization Request
 
-|Scenarios| editScope| Grader| Status|
-|--------------|----------------|--------------------------------------------|-------|
-|001001-rename-model-customization-request| SpecInputs| add @@clientName customization code in client.tsp|✅|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
+|Scenarios| editScope| Supported language | Grader| Status|
+|--------------|----------------|---------------|--------------------------------------------|-------|
+|001001-rename-model-customization-request| SpecInputs| Go, java, js, net, python| add @@clientName customization code in client.tsp|✅|
+|| CustomCode| Go, java, js, net, python| verify customization code snippet|➖|
+|| All|Go, java, js, net, python| add @@clientName customization code in client.tsp|➖|
 
 ### Feedback
 
-|Scenarios| editScope| Grader| Status|
-|--------------|----------------|--------------------------------------------|-------|
-|002001-naming-convention-feedback, e.g. Model name doesn't follow .NET casing conventions ("Id" vs "ID").| SpecInputs| add @@clientName customization code in client.tsp|➖|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
+|Scenarios| editScope| Supported language | Grader| Status|
+|--------------|----------------|----------------------|--------------------------------------------|-------|
+|002001-naming-convention-feedback, e.g. Model name doesn't follow .NET casing conventions ("Id" vs "ID").|SpecInputs|net| add @@clientName customization code in client.tsp|➖|
+|| CustomCode|net| verify customization code snippet|➖|
+|| All| net| add @@clientName customization code in client.tsp|➖|
 
 
 ### Build failure
 
-|Scenarios| editScope| Grader| Status|
-|--------------|----------------|--------------------------------------------|-------|
-|003001-AZC0030-build-failure, e.g. MAZC0030: Model name ends with 'Parameters'.| SpecInputs| add @@clientName customization code in client.tsp|➖|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
-|003002-AZC0012-build-failure, e.g. Type name 'Tasks' too generic.| SpecInputs| add @@clientName customization code in client.tsp|➖|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
+|Scenarios| editScope| Supported language|  Grader| Status|
+|--------------|----------------|-------------------|--------------------------------------------|-------|
+|003001-AZC0030-build-failure, e.g. MAZC0030: Model name ends with 'Parameters'.| SpecInputs|net| add @@clientName customization code in client.tsp|➖|
+|| CustomCode| net|verify customization code snippet|➖|
+|| All| net|add @@clientName customization code in client.tsp|➖|
+|003002-AZC0012-build-failure, e.g. Type name 'Tasks' too generic.| SpecInputs|net| add @@clientName customization code in client.tsp|➖|
+|| CustomCode|net| verify customization code snippet|➖|
+|| All|net| add @@clientName customization code in client.tsp|➖|
 
 ### Breaking Changes
 
-|Scenarios| editScope| Grader| Status|
-|--------------|----------------|--------------------------------------------|-------|
-|004001-model-renamed-breaking-change| SpecInputs| add @@clientName customization code in client.tsp|✅|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
-|004002-property-renamed-breaking-change|SpecInputs| add @@clientName customization code in client.tsp|✅|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
-|004003-operation-renamed-breaking-change|SpecInputs| add @@clientName customization code in client.tsp|✅|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
-|004004-operation-param-order-breaking-change|SpecInputs| add @@override customization code in client.tsp|✅|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
-|004005-client-renamed-breaking-change|SpecInputs| add @@clientName customization code in client.tsp|✅|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
-|004006-operation-moved-to-another-client-breaking-change|SpecInputs| add @@clientLocation customization code in client.tsp|✅|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
-|004007-property-type-change-breaking-change|SpecInputs| add @@alternateType customization code in client.tsp|✅|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
-|004008-enum-value-renamed-breaking-change|SpecInputs| add @@clientName customization code in client.tsp|✅|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
-|004009-property-optionality-breaking-change|SpecInputs| cannot resolve by typespec customization, CustomCodeChangeRequired|✅|
-|| CustomCode| verify customization code snippet|➖|
-|| All| add @@clientName customization code in client.tsp|➖|
+|Scenarios| editScope|Supported language| Grader| Status|
+|--------------|----------------|------------------|--------------------------------------------|-------|
+|004001-model-renamed-breaking-change| SpecInputs| Go, java, js, net, python| add @@clientName customization code in client.tsp|✅|
+|| CustomCode| Go, java, js, net, python| verify customization code snippet|➖|
+|| All| Go, java, js, net, python| add @@clientName customization code in client.tsp|➖|
+|004002-property-renamed-breaking-change|SpecInputs| Go, java, js, net, python| add @@clientName customization code in client.tsp|✅|
+|| CustomCode| Go, java, js, net, python| verify customization code snippet|➖|
+|| All| Go, java, js, net, python| add @@clientName customization code in client.tsp|➖|
+|004003-operation-renamed-breaking-change|SpecInputs| Go, java, js, net, python| add @@clientName customization code in client.tsp|✅|
+|| CustomCode| Go, java, js, net, python| verify customization code snippet|➖|
+|| All| Go, java, js, net, python| add @@clientName customization code in client.tsp|➖|
+|004004-operation-param-order-breaking-change|SpecInputs| Go, java, js, net, python| add @@override customization code in client.tsp|✅|
+|| CustomCode| Go, java, js, net, python| verify customization code snippet|➖|
+|| All| Go, java, js, net, python| add @@clientName customization code in client.tsp|➖|
+|004005-client-renamed-breaking-change|SpecInputs| Go, java, js, net, python| add @@clientName customization code in client.tsp|✅|
+|| CustomCode| Go, java, js, net, python| verify customization code snippet|➖|
+|| All| Go, java, js, net, python| add @@clientName customization code in client.tsp|➖|
+|004006-operation-moved-to-another-client-breaking-change|SpecInputs| Go, java, js, net, python| add @@clientLocation customization code in client.tsp|✅|
+|| CustomCode| Go, java, js, net, python| verify customization code snippet|➖|
+|| All| Go, java, js, net, python| add @@clientName customization code in client.tsp|➖|
+|004007-property-type-change-breaking-change|SpecInputs| Go, java, js, net, python| add @@alternateType customization code in client.tsp|✅|
+|| CustomCode| Go, java, js, net, python| verify customization code snippet|➖|
+|| All| Go, java, js, net, python| add @@clientName customization code in client.tsp|➖|
+|004008-enum-value-renamed-breaking-change|SpecInputs| Go, java, js, net, python| add @@clientName customization code in client.tsp|✅|
+|| CustomCode| Go, java, js, net, python| verify customization code snippet|➖|
+|| All| Go, java, js, net, python| add @@clientName customization code in client.tsp|➖|
+|004009-property-optionality-breaking-change|SpecInputs| Go, java, js, net, python| cannot resolve by typespec customization, CustomCodeChangeRequired|✅|
+|| CustomCode| Go, java, js, net, python| verify customization code snippet|➖|
+|| All| Go, java, js, net, python| add @@clientName customization code in client.tsp|➖|
 
 
 ## CI execution

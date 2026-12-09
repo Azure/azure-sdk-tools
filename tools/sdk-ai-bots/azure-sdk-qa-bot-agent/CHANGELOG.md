@@ -1,5 +1,16 @@
 # Release History
 
+## 0.2.6 (2026-12-09)
+
+### Features Added
+
+- Scrub prohibited ambient secrets (`SSH_PRIVATE_KEY` and disallowed static `GITHUB_TOKEN`) at startup in `server.py` and `scripts/run_feedback_jobs.py` via `utils/runtime_env.py`, and restrict stdio MCP child processes (`tools/ado_mcp_tools.py`, `tools/azsdk_mcp_tools.py`) to an explicit environment allowlist.
+- Reject static `GITHUB_TOKEN` in production and hosted App Service or Foundry runtimes unless explicitly opted in for non-production debugging.
+
+### Other Changes
+
+- Remove retired `SSH_PRIVATE_KEY` App Service provisioning from `pipelines/server-cd.yml` and unused `openssh-clients` from `Dockerfile`.
+
 ## 0.2.5 (2026-12-07)
 
 ### Features Added

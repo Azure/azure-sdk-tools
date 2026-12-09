@@ -260,7 +260,7 @@ Builds the backend API (FastAPI) container image and deploys to Azure App Servic
    - `feedback-jobs`: build and deploy only the feedback jobs WebJob in prod. Direct dev and preview deployments are rejected.
 - **What it does**:
    1. `DeployServer` resolves the image tag from `_version.py` (preview/prod) or git short SHA (dev), builds and pushes to ACR (except prod, which reuses the image), validates the image, updates App Service, and checks server health.
-   2. `DeployKnowledgeSync` builds, tests, packages and publishes the knowledge sync ZIP, and deploys the scheduled WebJob. With `all`, it runs after server success and provisions the SSH key; with `knowledge-sync`, it runs independently using existing settings. Preview omits this job.
+   2. `DeployKnowledgeSync` builds, tests, packages and publishes the knowledge sync ZIP, and deploys the scheduled WebJob. With `all`, it runs after server success; with `knowledge-sync`, it runs independently using existing settings. Preview omits this job.
    3. `DeployWikiIndex` packages and publishes the Wiki Index ZIP and deploys the scheduled WebJob. With `all`, it waits for knowledge sync deployment to succeed; with `wiki-index`, it deploys independently. Preview omits this job.
    4. `DeployFeedbackJobs` deploys the production Feedback WebJob, which runs daily at 00:00 UTC. With `all`, deployment waits for Wiki Index; with `feedback-jobs`, it runs independently.
 

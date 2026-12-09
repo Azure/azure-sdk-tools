@@ -12,6 +12,8 @@ from collections.abc import Iterable, Mapping, MutableMapping
 import logging
 import os
 
+from mcp.client.stdio import DEFAULT_INHERITED_ENV_VARS
+
 _logger = logging.getLogger(__name__)
 
 # Secrets that must never remain in backend/WebJob process environments
@@ -91,25 +93,22 @@ def scrub_prohibited_runtime_env(
     return removed
 
 
-# Explicit minimal base environment allowlist shared by stdio MCP subprocesses
-# (e.g. ``@azure-devops/mcp`` and ``azsdk mcp``). Prevents leaking unrelated
-# ambient secrets (such as GITHUB_TOKEN, SSH_PRIVATE_KEY, OPENAI_API_KEY, or
-# App Insights connection strings) into child processes.
-BASE_MCP_SUBPROCESS_ALLOWED_ENV_VARS: frozenset[str] = frozenset({
-    # OS / runtime / TLS CA bundles
-    "PATH",
+# Minimal extra base allowlist layered on top of
+# ``mcp.client.stdio.DEFAULT_INHERITED_ENV_VARS`` (which already covers
+# platform-specific OS defaults such as PATH/HOME on POSIX and
+# APPDATA/HOMEDRIVE/HOMEPATH/PATHEXT/SYSTEMDRIVE/SYSTEMROOT/USERPROFILE
+# on Windows). Prevents leaking unrelated ambient secrets (such as
+# GITHUB_TOKEN, SSH_PRIVATE_KEY, OPENAI_API_KEY, or App Insights connection
+# strings) into stdio MCP child processes.
+_ADDITIONAL_MCP_SUBPROCESS_ALLOWED_ENV_VARS: frozenset[str] = frozenset({
+    # Cross-platform runtime / temp / locale / XDG / TLS CA bundles
     "HOME",
-    "USERPROFILE",
     "TMP",
     "TEMP",
     "TMPDIR",
     "LANG",
     "LC_ALL",
-    "SystemRoot",
-    "SYSTEMROOT",
     "COMSPEC",
-    "APPDATA",
-    "LOCALAPPDATA",
     "XDG_CACHE_HOME",
     "XDG_CONFIG_HOME",
     "XDG_DATA_HOME",
@@ -137,6 +136,11 @@ BASE_MCP_SUBPROCESS_ALLOWED_ENV_VARS: frozenset[str] = frozenset({
     "IMDS_ENDPOINT",
 })
 
+BASE_MCP_SUBPROCESS_ALLOWED_ENV_VARS: frozenset[str] = (
+    frozenset(DEFAULT_INHERITED_ENV_VARS)
+    | _ADDITIONAL_MCP_SUBPROCESS_ALLOWED_ENV_VARS
+)
+
 
 def build_mcp_subprocess_env(
     extra_allowed: Iterable[str] = (),
@@ -146,8 +150,11 @@ def build_mcp_subprocess_env(
 ) -> dict[str, str]:
     """Return a minimal environment dict containing only allowlisted keys.
 
-    Matches keys case-insensitively on Windows (where Python uppercases
-    ``os.environ`` keys) and case-sensitively on POSIX unless overridden.
+    Extends ``mcp.client.stdio.DEFAULT_INHERITED_ENV_VARS`` with Azure
+    Identity, proxy, TLS CA, temp/locale, and tool-specific variables, drops
+    shell-function values starting with ``()`` (matching
+    ``mcp.client.stdio.get_default_environment()``), and matches keys
+    case-insensitively on Windows unless overridden.
     """
     env_source = os.environ if source is None else source
     allowed = BASE_MCP_SUBPROCESS_ALLOWED_ENV_VARS | frozenset(extra_allowed)
@@ -157,6 +164,10 @@ def build_mcp_subprocess_env(
         return {
             key: value
             for key, value in env_source.items()
-            if key.upper() in allowed_upper
+            if key.upper() in allowed_upper and not value.startswith("()")
         }
-    return {key: value for key, value in env_source.items() if key in allowed}
+    return {
+        key: value
+        for key, value in env_source.items()
+        if key in allowed and not value.startswith("()")
+    }

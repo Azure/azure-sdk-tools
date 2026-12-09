@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from unittest.mock import AsyncMock, patch
 
+from mcp.client.stdio import DEFAULT_INHERITED_ENV_VARS
 import pytest
 
 from tools import ado_mcp_tools as ado
@@ -99,19 +100,33 @@ def test_build_azsdk_mcp_env_strips_unrelated_secrets() -> None:
 
 def test_build_mcp_subprocess_env_handles_windows_casing() -> None:
     source = {
-        "SYSTEMROOT": r"C:\Windows",
-        "ComSpec": r"C:\Windows\System32\cmd.exe",
+        "COMSPEC": r"C:\Windows\System32\cmd.exe",
+        "Path": r"C:\Windows\System32",
         "GITHUB_TOKEN": "ghp_secret",
     }
-    # SYSTEMROOT is explicitly allowlisted even in case-sensitive mode.
     assert build_mcp_subprocess_env(source=source, case_insensitive=False) == {
-        "SYSTEMROOT": r"C:\Windows",
+        "COMSPEC": r"C:\Windows\System32\cmd.exe",
     }
-    # Case-insensitive mode (default on Windows) also matches mixed-case keys.
     assert build_mcp_subprocess_env(source=source, case_insensitive=True) == {
-        "SYSTEMROOT": r"C:\Windows",
-        "ComSpec": r"C:\Windows\System32\cmd.exe",
+        "COMSPEC": r"C:\Windows\System32\cmd.exe",
+        "Path": r"C:\Windows\System32",
     }
+
+
+def test_build_mcp_subprocess_env_inherits_mcp_defaults_and_blocks_bash_functions() -> None:
+    source = {key: f"val-{key}" for key in DEFAULT_INHERITED_ENV_VARS}
+    source["PATH"] = "() { :; }; echo pwned"
+    source["AZURE_CLIENT_ID"] = "() { :; }; id"
+    source["GITHUB_TOKEN"] = "ghp_secret"
+
+    filtered = build_mcp_subprocess_env(source=source, case_insensitive=False)
+    for key in DEFAULT_INHERITED_ENV_VARS:
+        if key == "PATH":
+            assert key not in filtered
+        else:
+            assert filtered[key] == f"val-{key}"
+    assert "AZURE_CLIENT_ID" not in filtered
+    assert "GITHUB_TOKEN" not in filtered
 
 
 @pytest.mark.asyncio

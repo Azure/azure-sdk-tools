@@ -49,7 +49,7 @@ The bot provides intelligent responses by searching through comprehensive knowle
 
 ### Prerequisites
 
-- **Node.js**: Version 20+
+- **Node.js**: Version 22.12+ (required by `azure-sdk-qa-bot`; 20+ for `azure-sdk-qa-bot-knowledge-sync`)
 - **Python**: Version 3.10+ (for chat agent and evaluation framework)
 - **Azure Subscription**: For deploying cloud resources
 - **Teams Toolkit**: For Teams app development and deployment

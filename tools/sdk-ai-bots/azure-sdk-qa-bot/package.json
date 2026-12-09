@@ -4,7 +4,7 @@
   "msteams": {
     "teamsAppId": null
   },
-  "description": "Microsoft Teams Toolkit AI Chat Bot Sample with Teams AI Library",
+  "description": "Azure SDK Q&A Bot built with the Microsoft Teams SDK",
   "engines": {
     "node": ">=22.12.0"
   },

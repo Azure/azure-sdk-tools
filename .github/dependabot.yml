@@ -4,6 +4,8 @@ updates:
     directory: "/tools/sdk-testgen/"
     schedule:
       interval: weekly
+    cooldown:
+      default-days: 7
     ignore:
       - dependency-name: "*"
         update-types: ["version-update:semver-patch"]
@@ -15,6 +17,8 @@ updates:
     directory: "/eng/common/tsp-client"
     schedule:
       interval: daily
+    cooldown:
+      default-days: 7
     versioning-strategy: increase
     groups:
       npm-minor-patch:
@@ -24,6 +28,8 @@ updates:
     directory: "/eng/common/spelling"
     schedule:
       interval: daily
+    cooldown:
+      default-days: 7
     groups:
       npm-minor-patch:
         update-types: ["minor", "patch"]

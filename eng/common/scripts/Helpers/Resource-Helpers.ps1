@@ -298,7 +298,8 @@ function Remove-WormStorageAccounts() {
   param(
     [string]$GroupPrefix,
     [switch]$CI,
-    [bool]$CheckPrefix = $true
+    [bool]$CheckPrefix = $true,
+    [switch]$ExactMatch
   )
 
   $ErrorActionPreference = 'Stop'
@@ -317,7 +318,13 @@ function Remove-WormStorageAccounts() {
   }
 
 
-  $groups = Get-AzResourceGroup | Where-Object { $_.ResourceGroupName.StartsWith($GroupPrefix) } | Where-Object { $_.ProvisioningState -ne 'Deleting' }
+  $groups = Get-AzResourceGroup | Where-Object {
+    if ($ExactMatch) {
+      $_.ResourceGroupName -eq $GroupPrefix
+    } else {
+      $_.ResourceGroupName.StartsWith($GroupPrefix)
+    }
+  } | Where-Object { $_.ProvisioningState -ne 'Deleting' }
 
   foreach ($group in $groups) {
     Write-Host "========================================="

@@ -1163,7 +1163,7 @@ function DeleteAndPurgeGroups {
           try { SetStorageNetworkAccessRules -ResourceGroupName $rg.ResourceGroupName -SetFirewall -CI:$ci }
           catch { Write-Warning "SetStorageNetworkAccessRules failed for '$($rg.ResourceGroupName)': $($_.Exception.Message). Continuing with group delete." }
 
-          try { Remove-WormStorageAccounts -GroupPrefix $rg.ResourceGroupName -CI:$ci -CheckPrefix:$CheckPrefix }
+          try { Remove-WormStorageAccounts -GroupPrefix $rg.ResourceGroupName -CI:$ci -CheckPrefix:$CheckPrefix -ExactMatch }
           catch { Write-Warning "Remove-WormStorageAccounts failed for '$($rg.ResourceGroupName)': $($_.Exception.Message). Continuing with group delete." }
         }
         try { Remove-StorageSyncServices -GroupPrefix $rg.ResourceGroupName -CI:$ci -CheckPrefix:$CheckPrefix }

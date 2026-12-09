@@ -65,6 +65,14 @@ function CheckDevOpsAccess()
   }
 }
 
+# Values that mean a package name has not been set, such as the 'unknown' placeholder used when
+# a work item is created before the names are known.
+function Test-PackageNameIsPlaceholder([string]$Name)
+{
+  return [string]::IsNullOrWhiteSpace($Name) -or
+    @('unknown', 'n/a', 'na', 'tbd', 'none', 'null') -contains $Name.Trim().ToLowerInvariant()
+}
+
 function GetGroupId($pkg)
 {
   if ($pkg.PSObject.Properties.Name -contains "GroupId") {
@@ -510,8 +518,15 @@ function FindOrCreateClonePackageWorkItem($lang, $pkg, $verMajorMinor, $allowPro
       if ($latestVersionItem.fields["System.AssignedTo"]) {
         $assignedTo = $latestVersionItem.fields["System.AssignedTo"]["uniqueName"]
       }
-      $pkg.DisplayName = $latestVersionItem.fields["Custom.PackageDisplayName"]
-      $pkg.ServiceName = $latestVersionItem.fields["Custom.ServiceName"]
+      # Keep names passed in by the caller when the latest work item only has placeholders.
+      $latestDisplayName = $latestVersionItem.fields["Custom.PackageDisplayName"]
+      if (!(Test-PackageNameIsPlaceholder $latestDisplayName) -or (Test-PackageNameIsPlaceholder $pkg.DisplayName)) {
+        $pkg.DisplayName = $latestDisplayName
+      }
+      $latestServiceName = $latestVersionItem.fields["Custom.ServiceName"]
+      if (!(Test-PackageNameIsPlaceholder $latestServiceName) -or (Test-PackageNameIsPlaceholder $pkg.ServiceName)) {
+        $pkg.ServiceName = $latestServiceName
+      }
       if (!$pkg.RepoPath -and $pkg.RepoPath -ne "NA" -and $pkg.fields["Custom.PackageRepoPath"]) {
         $pkg.RepoPath = $pkg.fields["Custom.PackageRepoPath"]
       }
@@ -548,6 +563,80 @@ function FindOrCreateClonePackageWorkItem($lang, $pkg, $verMajorMinor, $allowPro
   }
 
   return $workItem
+}
+
+# Replaces placeholder DisplayName/ServiceName values on an existing package work item with the
+# real names in $pkg, updates a default-shaped title and moves the item under the matching parent
+# epic, all in one revision-guarded update: it applies completely or not at all, and is skipped if
+# the work item changed concurrently. Names already set on the work item are never changed, and
+# no other field or the state is touched. Never throws.
+function Update-PackageWorkItemNames($lang, $workItem, $pkg, $verMajorMinor, $tag = $null, $ignoreReleasePlannerTests = $true)
+{
+  if ((Test-PackageNameIsPlaceholder $pkg.DisplayName) -or (Test-PackageNameIsPlaceholder $pkg.ServiceName)) {
+    return $workItem
+  }
+  if (!(Test-PackageNameIsPlaceholder $workItem.fields["Custom.PackageDisplayName"]) -and
+      !(Test-PackageNameIsPlaceholder $workItem.fields["Custom.ServiceName"])) {
+    return $workItem
+  }
+
+  $id = $workItem.id
+  try {
+    # Decide from the current revision, not the cached copy.
+    $current = Invoke-RestMethod -Method GET `
+      -Uri "https://dev.azure.com/azure-sdk/_apis/wit/workitems/${id}?`$expand=relations&api-version=6.0" `
+      -Headers (Get-DevOpsRestHeaders) -MaximumRetryCount 3 | ConvertTo-Json -Depth 10 | ConvertFrom-Json -AsHashTable
+    $currentDisplayName = $current.fields["Custom.PackageDisplayName"]
+    $currentServiceName = $current.fields["Custom.ServiceName"]
+    $displayName = $currentDisplayName
+    $serviceName = $currentServiceName
+
+    $operations = @(@{ op = "test"; path = "/rev"; value = $current.rev })
+    if (Test-PackageNameIsPlaceholder $currentDisplayName) {
+      $displayName = $pkg.DisplayName
+      $operations += @{ op = "add"; path = "/fields/Custom.PackageDisplayName"; value = $displayName }
+      # Only retitle items that still have the default title, keeping any manual title.
+      $defaultTitle = "$lang - $currentDisplayName - $verMajorMinor"
+      if ($current.fields["System.Title"] -eq $defaultTitle) {
+        $operations += @{ op = "add"; path = "/fields/System.Title"; value = "$lang - $displayName - $verMajorMinor" }
+      }
+    }
+    if (Test-PackageNameIsPlaceholder $currentServiceName) {
+      $serviceName = $pkg.ServiceName
+      $operations += @{ op = "add"; path = "/fields/Custom.ServiceName"; value = $serviceName }
+    }
+    if ($operations.Count -eq 1) {
+      return $workItem
+    }
+
+    # Move under the parent epic for the new names in the same update as the names.
+    $parentItem = FindOrCreatePackageGroupParent $serviceName $displayName -outputCommand $false -tag $tag -ignoreReleasePlannerTests $ignoreReleasePlannerTests
+    if ($current.fields["System.Parent"] -ne $parentItem.id) {
+      $relations = @($current["relations"] | Where-Object { $_ })
+      # Remove from the highest index down so earlier indexes stay valid.
+      for ($i = $relations.Count - 1; $i -ge 0; $i--) {
+        if ($relations[$i].rel -eq "System.LinkTypes.Hierarchy-Reverse") {
+          $operations += @{ op = "remove"; path = "/relations/$i" }
+        }
+      }
+      $operations += @{
+        op = "add"
+        path = "/relations/-"
+        value = @{ rel = "System.LinkTypes.Hierarchy-Reverse"; url = "https://dev.azure.com/azure-sdk/_apis/wit/workItems/$($parentItem.id)" }
+      }
+    }
+
+    Write-Host "Replacing placeholder names on [$id]: '$currentDisplayName' / '$currentServiceName' -> '$displayName' / '$serviceName' (parent [$($parentItem.id)])"
+    $body = ConvertTo-Json -InputObject $operations -Depth 5
+    $updated = Invoke-RestMethod -Method PATCH `
+      -Uri "https://dev.azure.com/azure-sdk/_apis/wit/workitems/${id}?api-version=6.0" `
+      -Headers (Get-DevOpsRestHeaders) -Body $body -ContentType "application/json-patch+json" | ConvertTo-Json -Depth 10 | ConvertFrom-Json -AsHashTable
+    return $updated
+  }
+  catch {
+    Write-Warning "Could not replace placeholder names on work item [$id]: $_"
+    return $workItem
+  }
 }
 
 function CreateOrUpdatePackageWorkItem($lang, $pkg, $verMajorMinor, $existingItem, $assignedTo = $null, $extraFields = $null, $outputCommand = $true, $relatedId = $null, $tag = $null, $ignoreReleasePlannerTests = $true)
@@ -1359,6 +1448,8 @@ function Update-DevOpsReleaseWorkItem {
     Write-Host "Something failed as we don't have a work-item so exiting."
     return $false
   }
+
+  $workItem = Update-PackageWorkItemNames $language $workItem $packageInfo $versionMajorMinor -tag $tag -ignoreReleasePlannerTests $ignoreReleasePlannerTests
 
   Write-Host "Updated or created a release work item for a package release with the following properties:"
   Write-Host "  Language: $($workItem.fields['Custom.Language'])"

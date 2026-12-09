@@ -12,11 +12,11 @@ class BlobClientManager {
   private static instance: BlobClientManager | null = null;
   private blobServiceClient: BlobServiceClient | null = null;
   private containerClient: ContainerClient | null = null;
-  private readonly botId: string;
+  private readonly clientId: string;
   private readonly maxRetry: number;
 
   private constructor(maxRetry: number = DEFAULT_MAX_RETRY) {
-    this.botId = config.clientId;
+    this.clientId = config.clientId;
     this.maxRetry = maxRetry;
   }
 
@@ -39,7 +39,7 @@ class BlobClientManager {
     }
 
     try {
-      const credential = await getAzureCredential(this.botId);
+      const credential = await getAzureCredential(this.clientId);
       this.blobServiceClient = new BlobServiceClient(config.azureBlobStorageUrl, credential);
       this.containerClient = this.blobServiceClient.getContainerClient(config.blobContainerName);
 

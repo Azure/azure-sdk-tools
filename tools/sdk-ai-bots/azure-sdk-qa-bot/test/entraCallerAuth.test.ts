@@ -28,7 +28,7 @@ function makeMockRes() {
 }
 
 describe('createEntraCallerMiddleware', () => {
-  const botClientId = '5f27e2e7-84d6-4e3c-b7d0-43cde3b9b89c';
+  const clientId = '5f27e2e7-84d6-4e3c-b7d0-43cde3b9b89c';
   const tenantId = '72f988bf-86f1-41af-91ab-2d7cd011db47';
 
   let validateAccessToken: ReturnType<typeof vi.fn>;
@@ -41,7 +41,7 @@ describe('createEntraCallerMiddleware', () => {
     mockApp = {
       entraTokenValidator: { validateAccessToken },
       server: { onRequest },
-      credentials: { clientId: botClientId, tenantId },
+      credentials: { clientId: clientId, tenantId },
       cloud: { loginEndpoint: 'https://login.microsoftonline.com' },
     };
   });
@@ -49,10 +49,10 @@ describe('createEntraCallerMiddleware', () => {
   it('passes Bot Framework Connector tokens through to next()', async () => {
     const token = makeFakeJwt({
       iss: 'https://api.botframework.com',
-      aud: botClientId,
-      appid: botClientId,
+      aud: clientId,
+      appid: clientId,
     });
-    const middleware = createEntraCallerMiddleware(mockApp, [botClientId], tenantId);
+    const middleware = createEntraCallerMiddleware(mockApp, [clientId], tenantId);
     const req = { headers: { authorization: `Bearer ${token}` }, body: { type: 'message' } } as any;
     const res = makeMockRes();
     const next = vi.fn();
@@ -70,7 +70,7 @@ describe('createEntraCallerMiddleware', () => {
       tid: tenantId,
       appid: '5a807f24-c9de-44ee-a3a7-329e88a00ffc',
     });
-    const middleware = createEntraCallerMiddleware(mockApp, [botClientId], tenantId);
+    const middleware = createEntraCallerMiddleware(mockApp, [clientId], tenantId);
     const req = { headers: { authorization: `Bearer ${token}` }, body: { type: 'message' } } as any;
     const res = makeMockRes();
     const next = vi.fn();
@@ -85,13 +85,13 @@ describe('createEntraCallerMiddleware', () => {
     const verifiedPayload = {
       iss: `https://sts.windows.net/${tenantId}/`,
       tid: tenantId,
-      appid: botClientId,
+      appid: clientId,
       sub: 'principal-obj-id',
     };
     const token = makeFakeJwt(verifiedPayload);
     validateAccessToken.mockResolvedValue(verifiedPayload);
 
-    const middleware = createEntraCallerMiddleware(mockApp, [botClientId], tenantId);
+    const middleware = createEntraCallerMiddleware(mockApp, [clientId], tenantId);
     const activity = { type: 'message', text: 'hello', serviceUrl: 'https://smba.trafficmanager.net/amer/' };
     const req = { headers: { authorization: `Bearer ${token}` }, body: activity } as any;
     const res = makeMockRes();
@@ -104,7 +104,7 @@ describe('createEntraCallerMiddleware', () => {
     expect(onRequest).toHaveBeenCalledWith({
       body: activity,
       token: expect.objectContaining({
-        appId: botClientId,
+        appId: clientId,
         from: 'azure',
         fromId: 'principal-obj-id',
         serviceUrl: 'https://smba.trafficmanager.net/amer/',
@@ -118,11 +118,11 @@ describe('createEntraCallerMiddleware', () => {
     const token = makeFakeJwt({
       iss: `https://sts.windows.net/${tenantId}/`,
       tid: tenantId,
-      appid: botClientId,
+      appid: clientId,
     });
     validateAccessToken.mockResolvedValue(null);
 
-    const middleware = createEntraCallerMiddleware(mockApp, [botClientId], tenantId);
+    const middleware = createEntraCallerMiddleware(mockApp, [clientId], tenantId);
     const req = { headers: { authorization: `Bearer ${token}` }, body: { type: 'message' } } as any;
     const res = makeMockRes();
     const next = vi.fn();
@@ -138,15 +138,15 @@ describe('createEntraCallerMiddleware', () => {
     const token = makeFakeJwt({
       iss: `https://sts.windows.net/other-tenant/`,
       tid: 'other-tenant',
-      appid: botClientId,
+      appid: clientId,
     });
     validateAccessToken.mockResolvedValue({
       iss: `https://sts.windows.net/other-tenant/`,
       tid: 'other-tenant',
-      appid: botClientId,
+      appid: clientId,
     });
 
-    const middleware = createEntraCallerMiddleware(mockApp, [botClientId], tenantId);
+    const middleware = createEntraCallerMiddleware(mockApp, [clientId], tenantId);
     const req = { headers: { authorization: `Bearer ${token}` }, body: { type: 'message' } } as any;
     const res = makeMockRes();
     const next = vi.fn();
@@ -163,10 +163,10 @@ describe('createEntraCallerMiddleware', () => {
       iss: `https://login.microsoftonline.com/${tenantId}/v2.0`,
       tid: tenantId,
       azp: '00000000-0000-0000-0000-000000000000',
-      appid: botClientId,
+      appid: clientId,
     });
 
-    const middleware = createEntraCallerMiddleware(mockApp, [botClientId], tenantId);
+    const middleware = createEntraCallerMiddleware(mockApp, [clientId], tenantId);
     const req = { headers: { authorization: `Bearer ${token}` }, body: { type: 'message' } } as any;
     const res = makeMockRes();
     const next = vi.fn();
@@ -187,13 +187,13 @@ describe('createEntraCallerMiddleware', () => {
     const verifiedPayload = {
       iss: `https://sts.windows.net/${tenantId}/`,
       tid: tenantId,
-      appid: botClientId,
+      appid: clientId,
       sub: 'principal-obj-id',
     };
     const token = makeFakeJwt(verifiedPayload);
     validateAccessToken.mockResolvedValue(verifiedPayload);
 
-    const middleware = createEntraCallerMiddleware(mockApp, [botClientId], tenantId);
+    const middleware = createEntraCallerMiddleware(mockApp, [clientId], tenantId);
     const req = {
       headers: { authorization: `Bearer ${token}` },
       body: { type: 'message', text: 'hello', serviceUrl },

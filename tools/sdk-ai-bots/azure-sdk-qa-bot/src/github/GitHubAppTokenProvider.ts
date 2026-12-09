@@ -55,7 +55,7 @@ export class GitHubAppTokenProvider {
       logger.warn('GitHub App credentials are not fully configured; private repo access will be unavailable.');
       return undefined;
     }
-    const credential = getAzureCredential(config.userManagedIdentityClientID);
+    const credential = getAzureCredential(config.clientId);
     return new GitHubAppTokenProvider(githubAppKeyVaultName, githubAppKeyName, githubAppId, githubAppInstallOwner, credential);
   }
 

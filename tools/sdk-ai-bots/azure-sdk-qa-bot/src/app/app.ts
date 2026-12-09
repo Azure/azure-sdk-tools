@@ -24,7 +24,7 @@ export async function createApp(expressApp?: Express): Promise<App> {
   const conversationHandler = new ConversationHandler();
   await conversationHandler.initialize();
 
-  const credential: TokenCredential = new ManagedIdentityCredential(config.userManagedIdentityClientID);
+  const credential: TokenCredential = new ManagedIdentityCredential(config.clientId);
   const model = new RAGModel(conversationHandler, channelConfigManager, tenantConfigManager, credential);
 
   const allowUnauthenticated = config.isLocal && !config.clientId;

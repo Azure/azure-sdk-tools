@@ -116,12 +116,12 @@ export interface RAGReply {
  */
 export class ConversationHandler {
   private tableClient: TableClient | undefined;
-  private readonly botId: string;
+  private readonly clientId: string;
   private readonly tableStorageUrl: string;
   private readonly tableName: string;
 
   constructor() {
-    this.botId = config.clientId;
+    this.clientId = config.clientId;
 
     // Get Azure Table Storage configuration from config
     this.tableStorageUrl = config.azureStorageUrl;
@@ -144,7 +144,7 @@ export class ConversationHandler {
       }
 
       // Use managed identity or default Azure credentials
-      const credential = await getAzureCredential(this.botId);
+      const credential = await getAzureCredential(this.clientId);
 
       try {
         // Create table service client

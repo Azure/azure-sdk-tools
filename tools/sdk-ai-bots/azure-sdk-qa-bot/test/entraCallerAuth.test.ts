@@ -1,5 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { createEntraCallerMiddleware } from '../src/middleware/entraCallerAuth.js';
+import { createEntraCallerMiddleware, isTrustedServiceUrl } from '../src/middleware/entraCallerAuth.js';
 
 function makeFakeJwt(payload: Record<string, unknown>): string {
   const header = Buffer.from(JSON.stringify({ alg: 'RS256', typ: 'JWT' })).toString('base64url');
@@ -175,5 +175,52 @@ describe('createEntraCallerMiddleware', () => {
 
     expect(next).toHaveBeenCalledOnce();
     expect(validateAccessToken).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['untrusted host', 'https://attacker.example/v3/conversations'],
+    ['spoofed subdomain', 'https://smba.trafficmanager.net.attacker.example/amer/'],
+    ['non-https scheme', 'http://smba.trafficmanager.net/amer/'],
+    ['custom port', 'https://smba.trafficmanager.net:8443/amer/'],
+    ['missing serviceUrl', undefined],
+  ])('returns 403 and does not dispatch when serviceUrl is invalid (%s)', async (_label, serviceUrl) => {
+    const verifiedPayload = {
+      iss: `https://sts.windows.net/${tenantId}/`,
+      tid: tenantId,
+      appid: botClientId,
+      sub: 'principal-obj-id',
+    };
+    const token = makeFakeJwt(verifiedPayload);
+    validateAccessToken.mockResolvedValue(verifiedPayload);
+
+    const middleware = createEntraCallerMiddleware(mockApp, [botClientId], tenantId);
+    const req = {
+      headers: { authorization: `Bearer ${token}` },
+      body: { type: 'message', text: 'hello', serviceUrl },
+    } as any;
+    const res = makeMockRes();
+    const next = vi.fn();
+
+    await middleware(req, res as any, next);
+
+    expect(next).not.toHaveBeenCalled();
+    expect(onRequest).not.toHaveBeenCalled();
+    expect(res.status).toHaveBeenCalledWith(403);
+  });
+});
+
+describe('isTrustedServiceUrl', () => {
+  it('accepts trusted HTTPS Connector origins', () => {
+    expect(isTrustedServiceUrl('https://smba.trafficmanager.net/amer/')).toBe(true);
+    expect(isTrustedServiceUrl('https://smba.trafficmanager.net/apac/72f988bf-86f1-41af-91ab-2d7cd011db47')).toBe(true);
+    expect(isTrustedServiceUrl('https://api.botframework.com/')).toBe(true);
+  });
+
+  it('rejects untrusted, malformed, or non-HTTPS origins', () => {
+    expect(isTrustedServiceUrl('https://evil-botframework.com/')).toBe(false);
+    expect(isTrustedServiceUrl('https://user:pass@smba.trafficmanager.net/amer/')).toBe(false);
+    expect(isTrustedServiceUrl('http://api.botframework.com/')).toBe(false);
+    expect(isTrustedServiceUrl('not-a-url')).toBe(false);
+    expect(isTrustedServiceUrl('')).toBe(false);
   });
 });

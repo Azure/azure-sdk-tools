@@ -4,6 +4,33 @@ import type { App } from '@microsoft/teams.apps';
 import { logger } from '../logging/logger.js';
 
 const ENTRA_ISSUER_PREFIXES = ['https://login.microsoftonline.com/', 'https://sts.windows.net/'];
+const TRUSTED_SERVICE_URL_EXACT_HOSTS = new Set(['smba.trafficmanager.net']);
+const TRUSTED_SERVICE_URL_SUFFIXES = [
+  '.botframework.com',
+  '.botframework.us',
+  '.botframework.azure.us',
+  '.botframework.azure.cn',
+];
+
+export function isTrustedServiceUrl(serviceUrl: unknown): serviceUrl is string {
+  if (typeof serviceUrl !== 'string' || !serviceUrl.trim()) {
+    return false;
+  }
+  let parsed: URL;
+  try {
+    parsed = new URL(serviceUrl);
+  } catch {
+    return false;
+  }
+  if (parsed.protocol !== 'https:' || parsed.username || parsed.password || parsed.port) {
+    return false;
+  }
+  const hostname = parsed.hostname.toLowerCase().replace(/\.$/, '');
+  return (
+    TRUSTED_SERVICE_URL_EXACT_HOSTS.has(hostname) ||
+    TRUSTED_SERVICE_URL_SUFFIXES.some((suffix) => hostname.endsWith(suffix) && hostname.length > suffix.length)
+  );
+}
 
 interface DecodedJwtPayload {
   iss?: unknown;
@@ -126,11 +153,18 @@ export function createEntraCallerMiddleware(
       return;
     }
 
+    const serviceUrl = req.body?.serviceUrl;
+    if (!isTrustedServiceUrl(serviceUrl)) {
+      logger.error('Entra caller request has missing or untrusted serviceUrl');
+      res.status(403).json({ error: 'Untrusted serviceUrl' });
+      return;
+    }
+
     const token: IToken = {
       appId: (typeof verifiedPayload.appid === 'string' && verifiedPayload.appid) || app.credentials?.clientId || '',
       from: 'azure',
       fromId: (typeof verifiedPayload.sub === 'string' && verifiedPayload.sub) || '',
-      serviceUrl: req.body?.serviceUrl || '',
+      serviceUrl,
       isExpired: () => false,
     };
 

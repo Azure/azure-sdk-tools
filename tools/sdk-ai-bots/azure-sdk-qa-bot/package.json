@@ -6,7 +6,7 @@
   },
   "description": "Microsoft Teams Toolkit AI Chat Bot Sample with Teams AI Library",
   "engines": {
-    "node": "18 || 20 || 22 || 24"
+    "node": ">=22.12.0"
   },
   "author": "Microsoft",
   "license": "MIT",

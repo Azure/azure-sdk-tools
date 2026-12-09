@@ -1,5 +1,22 @@
 # Release History
 
+## 0.6.61 (2026-12-09)
+
+### Bugs Fixed
+
+- Rereleasing due to release error
+
+## 0.6.60 (2026-12-08)
+
+### Features Added
+
+- When `update-release-status` marks a Public Preview or GA release plan Finished and `AZSDKTOOLS_NOTIFICATION_SERVICE_URL` is set, the CLI emails the release plan owner a summary of the plan and its released SDKs, including package registry links. Management-plane plans include a feedback survey link.
+
+### Bugs Fixed
+
+- `release-plan create` and `azsdk_create_release_plan` no longer treat finished release plans as duplicates. A new plan can be created for an API version whose existing plans are all finished. An unfinished plan for the same TypeSpec project, API version, and release type is still returned instead of creating a new one. Finished plans remain available through release-plan lookup.
+- KPI attestation lookup by TypeSpec project path now checks all plans for the resolved product and release type, including finished plans, and returns an error when the resolved plan has no product ID or release plan type.
+
 ## 0.6.59 (2026-12-02)
 
 ### Features Added

@@ -29,8 +29,7 @@ namespace PipelineGenerator.Tests
             Assert.Equal(1, handler.Attempts);
             Assert.Equal(456, build.Id);
             Assert.Equal(456, PostMergePreparation.GetRunResult(build,
-                new PipelineGenerationResult("sdk/a/ci.yml", 123, "up", "unified", "updated"),
-                "Azure/azure-sdk-for-net", sha, "main").RunId);
+                new PipelineGenerationResult("sdk/a/ci.yml", 123, "up", "unified", "updated")).RunId);
             using var body = JsonDocument.Parse(handler.Body);
             Assert.Equal(123, body.RootElement.GetProperty("definition").GetProperty("id").GetInt32());
             Assert.Equal(sha, body.RootElement.GetProperty("sourceVersion").GetString());
@@ -105,13 +104,19 @@ namespace PipelineGenerator.Tests
         public async Task LooksAcrossPagesForMatchingCiAndRejectsCrossPageDuplicates()
         {
             using var client = new PagedBuildClient();
-            var build = await PostMergeOperations.FindBuildAsync(client, 123, "Azure/azure-sdk-for-net",
-                new string('a', 40), "main", CancellationToken.None);
+            var build = await PostMergeOperations.FindBuildAsync(client, 123, new string('a', 40), "main", CancellationToken.None);
             Assert.Equal(456, build.Id);
             Assert.Equal(new[] { null, "page-2" }, client.Continuations);
             client.Duplicate = true;
             await Assert.ThrowsAsync<InvalidOperationException>(() => PostMergeOperations.FindBuildAsync(client,
-                123, "Azure/azure-sdk-for-net", new string('a', 40), "main", CancellationToken.None));
+                123, new string('a', 40), "main", CancellationToken.None));
+        }
+
+        [Fact]
+        public async Task HistoryIgnoresRunsForAnotherCommit()
+        {
+            using var client = new PagedBuildClient { SourceVersion = new string('b', 40) };
+            Assert.Null(await PostMergeOperations.FindBuildAsync(client, 123, new string('a', 40), "main", CancellationToken.None));
         }
 
         private PreparePostMergeOptions Setup()
@@ -155,7 +160,7 @@ namespace PipelineGenerator.Tests
                 }
                 return new HttpResponseMessage(Fail ? HttpStatusCode.ServiceUnavailable : HttpStatusCode.OK)
                 {
-                    Content = new StringContent("{\"id\":456,\"definition\":{\"id\":123},\"repository\":{\"name\":\"Azure/azure-sdk-for-net\"}," +
+                    Content = new StringContent("{\"id\":456,\"definition\":{\"id\":123},\"repository\":{\"id\":\"Azure/azure-sdk-for-net\",\"type\":\"GitHub\"}," +
                         "\"sourceBranch\":\"refs/heads/main\",\"sourceVersion\":\"" + new string('a', 40) +
                         "\",\"reason\":\"individualCI\",\"_links\":{\"web\":{\"href\":\"https://dev.azure.com/azure-sdk/internal/_build/results?buildId=456\"}}}")
                 };
@@ -165,6 +170,7 @@ namespace PipelineGenerator.Tests
         private sealed class PagedBuildClient : BuildHttpClient
         {
             public bool Duplicate { get; set; }
+            public string SourceVersion { get; set; } = new string('a', 40);
             public List<string> Continuations { get; } = new List<string>();
 
             public PagedBuildClient() : base(new Uri("https://dev.azure.com/azure-sdk"), new QueueHandler(), true) { }
@@ -186,8 +192,8 @@ namespace PipelineGenerator.Tests
                 var match = new Build
                 {
                     Id = 456, Definition = new DefinitionReference { Id = 123 },
-                    Repository = new BuildRepository { Name = "Azure/azure-sdk-for-net" },
-                    SourceVersion = new string('a', 40), SourceBranch = "refs/heads/main", Reason = BuildReason.IndividualCI
+                    Repository = new BuildRepository { Id = "Azure/azure-sdk-for-net", Type = "GitHub" },
+                    SourceVersion = SourceVersion, SourceBranch = "refs/heads/main", Reason = BuildReason.IndividualCI
                 };
                 IPagedList<Build> result = continuationToken == null
                     ? new PagedList<Build>(Duplicate ? new[] { match } : Array.Empty<Build>(), "page-2")

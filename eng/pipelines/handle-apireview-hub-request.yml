@@ -120,36 +120,42 @@ variables:
     value: ${{ parameters.targetCommit }}
     readonly: true
 
-stages:
-  - stage: BuildTools
-    displayName: 'Build API review tools'
-    jobs:
-      - template: ${{ format('/eng/pipelines/templates/jobs/apireview-hub-build-tools-{0}.yml@{0}-repo', parameters.language) }}
-        parameters:
-          languageRepoResource: ${{ format('{0}-repo', parameters.language) }}
-          toolsRef: ${{ parameters.toolsRef }}
-          languageToolsRef: ${{ parameters.languageToolsRef }}
+extends:
+  template: /eng/pipelines/templates/stages/1es-redirect.yml
+  parameters:
+    # Language repositories are scanned by their own pipelines; only their eng tooling is checked out here.
+    SdlExcludedRepositories:
+      - ${{ format('{0}-repo', parameters.language) }}
+    stages:
+      - stage: BuildTools
+        displayName: 'Build API review tools'
+        jobs:
+          - template: ${{ format('/eng/pipelines/templates/jobs/apireview-hub-build-tools-{0}.yml@{0}-repo', parameters.language) }}
+            parameters:
+              languageRepoResource: ${{ format('{0}-repo', parameters.language) }}
+              toolsRef: ${{ parameters.toolsRef }}
+              languageToolsRef: ${{ parameters.languageToolsRef }}
 
-  - stage: GenerateArtifacts
-    displayName: 'Generate API review artifacts'
-    dependsOn: BuildTools
-    condition: succeeded()
-    jobs:
-      - ${{ if ne(trim(parameters.baseRef), '') }}:
-        - template: ${{ format('/eng/pipelines/templates/jobs/apireview-hub-generate-artifact-{0}.yml@{0}-repo', parameters.language) }}
-          parameters:
-            kind: base
-            requestMode: ${{ parameters.requestMode }}
-            repositoryOwner: ${{ parameters.owner }}
-            ref: ${{ parameters.baseRef }}
-            packageName: ${{ parameters.packageName }}
-            operationId: ${{ parameters.operationId }}
+      - stage: GenerateArtifacts
+        displayName: 'Generate API review artifacts'
+        dependsOn: BuildTools
+        condition: succeeded()
+        jobs:
+          - ${{ if ne(trim(parameters.baseRef), '') }}:
+            - template: ${{ format('/eng/pipelines/templates/jobs/apireview-hub-generate-artifact-{0}.yml@{0}-repo', parameters.language) }}
+              parameters:
+                kind: base
+                requestMode: ${{ parameters.requestMode }}
+                repositoryOwner: ${{ parameters.owner }}
+                ref: ${{ parameters.baseRef }}
+                packageName: ${{ parameters.packageName }}
+                operationId: ${{ parameters.operationId }}
 
-      - template: ${{ format('/eng/pipelines/templates/jobs/apireview-hub-generate-artifact-{0}.yml@{0}-repo', parameters.language) }}
-        parameters:
-          kind: target
-          requestMode: ${{ parameters.requestMode }}
-          repositoryOwner: ${{ parameters.owner }}
-          ref: ${{ parameters.targetRef }}
-          packageName: ${{ parameters.packageName }}
-          operationId: ${{ parameters.operationId }}
+          - template: ${{ format('/eng/pipelines/templates/jobs/apireview-hub-generate-artifact-{0}.yml@{0}-repo', parameters.language) }}
+            parameters:
+              kind: target
+              requestMode: ${{ parameters.requestMode }}
+              repositoryOwner: ${{ parameters.owner }}
+              ref: ${{ parameters.targetRef }}
+              packageName: ${{ parameters.packageName }}
+              operationId: ${{ parameters.operationId }}

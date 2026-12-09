@@ -1,8 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { ReplyHandler } from '../src/turn/ReplyHandler.js';
+import { ReplyContext, ReplyHandler } from '../src/turn/ReplyHandler.js';
 import { ConversationHandler, ConversationMessage, Prompt } from '../src/input/ConversationHandler.js';
 import { CompletionResponsePayload, RagApiError, ErrorCode, ErrorCategory } from '../src/backend/rag.js';
-import { TurnContext } from 'botbuilder';
 import { TenantConfigManager } from '../src/config/tenant.js';
 
 // Mock dependencies
@@ -28,7 +27,7 @@ vi.mock('../src/config/config.js', () => ({
 
 describe('ReplyHandler', () => {
   let replyHandler: ReplyHandler;
-  let mockContext: Partial<TurnContext>;
+  let mockContext: ReplyContext;
   let mockConversationHandler: Partial<ConversationHandler>;
   let mockTenantConfigManager: Partial<TenantConfigManager>;
   const existingConversationMessages: ConversationMessage[] = [{
@@ -40,14 +39,12 @@ describe('ReplyHandler', () => {
 
   beforeEach(() => {
     vi.clearAllMocks();
-    // Mock TurnContext
     mockContext = {
       activity: {
         conversation: { id: 'test-conversation' },
         id: 'test-activity',
       },
-      sendActivity: vi.fn().mockResolvedValue({ id: 'test-resource' }),
-      updateActivity: vi.fn().mockResolvedValue({ id: 'test-response' }),
+      send: vi.fn().mockResolvedValue({ id: 'test-resource' }),
     } as any;
 
     // Mock ConversationHandler
@@ -59,7 +56,7 @@ describe('ReplyHandler', () => {
     mockTenantConfigManager = {};
 
     replyHandler = new ReplyHandler(
-      mockContext as TurnContext,
+      mockContext,
       mockConversationHandler as ConversationHandler,
       mockTenantConfigManager as TenantConfigManager
     );
@@ -67,7 +64,7 @@ describe('ReplyHandler', () => {
 
   describe('contact card delivery', () => {
     it('sends the contact card only when delivering the first reply', async () => {
-      expect(mockContext.sendActivity).not.toHaveBeenCalled();
+      expect(mockContext.send).not.toHaveBeenCalled();
       const prompt: Prompt = {
         textWithoutMention: 'Test prompt',
         userName: 'TestUser',
@@ -81,14 +78,13 @@ describe('ReplyHandler', () => {
         has_result: true,
       }, prompt, []);
 
-      expect(mockContext.sendActivity).toHaveBeenCalledTimes(2);
-      expect(mockContext.sendActivity).toHaveBeenNthCalledWith(
+      expect(mockContext.send).toHaveBeenCalledTimes(2);
+      expect(mockContext.send).toHaveBeenNthCalledWith(
         1, expect.objectContaining({ attachments: expect.any(Array) })
       );
-      expect(mockContext.sendActivity).toHaveBeenNthCalledWith(
+      expect(mockContext.send).toHaveBeenNthCalledWith(
         2, expect.objectContaining({ text: 'Answer' })
       );
-      expect(mockContext.updateActivity).not.toHaveBeenCalled();
       expect(mockConversationHandler.saveMessage).toHaveBeenCalledWith(
         expect.objectContaining({
           activityId: 'test-resource',
@@ -403,10 +399,9 @@ describe('ReplyHandler', () => {
 
       await replyHandler.sendReply(new Date(), reply, prompt, existingConversationMessages);
 
-      expect(mockContext.sendActivity).toHaveBeenCalledTimes(1);
-      expect(mockContext.updateActivity).not.toHaveBeenCalled();
-      expect(vi.mocked(mockContext.sendActivity).mock.calls[0][0]).not.toHaveProperty('id');
-      expect(mockContext.sendActivity).toHaveBeenCalledWith(expect.objectContaining({
+      expect(mockContext.send).toHaveBeenCalledTimes(1);
+      expect((vi.mocked(mockContext.send).mock.calls[0][0] as any).id).toBeUndefined();
+      expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
         text: reply.answer,
         entities: [
           expect.objectContaining({ additionalType: ['AIGeneratedContent'], usageInfo: expect.objectContaining({ description: 'Trace ID: trace-123' }) }),
@@ -444,7 +439,7 @@ describe('ReplyHandler', () => {
 
       await replyHandler.sendReply(new Date(), ragError, mockPrompt, existingConversationMessages);
 
-      expect(mockContext.sendActivity).toHaveBeenCalledWith({
+      expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
         type: 'message',
         text: "🚫Sorry, I'm having some validation issues right now and can't answer your question. Error: Message content cannot be empty.",
         entities: [
@@ -456,8 +451,7 @@ describe('ReplyHandler', () => {
             additionalType: ['AIGeneratedContent'],
           },
         ],
-        conversation: mockContext.activity?.conversation,
-      });
+      }));
     });
 
     it('should handle complete flow with service error', async () => {
@@ -477,7 +471,7 @@ describe('ReplyHandler', () => {
 
       await replyHandler.sendReply(new Date(), ragError, mockPrompt, existingConversationMessages);
 
-      expect(mockContext.sendActivity).toHaveBeenCalledWith({
+      expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
         type: 'message',
         text: "🚫Sorry, I'm having some service issues right now and can't answer your question. Please try again later. Error: LLM model is currently overloaded.",
         entities: [
@@ -489,8 +483,7 @@ describe('ReplyHandler', () => {
             additionalType: ['AIGeneratedContent'],
           },
         ],
-        conversation: mockContext.activity?.conversation,
-      });
+      }));
     });
 
     it('keeps AT text unchanged without mention entities when the backend omits mention metadata', async () => {
@@ -511,9 +504,8 @@ describe('ReplyHandler', () => {
 
       await replyHandler.sendReply(new Date(), successResponse, mockPrompt, existingConversationMessages);
 
-      expect(mockContext.sendActivity).toHaveBeenCalledTimes(1);
-      expect(mockContext.updateActivity).not.toHaveBeenCalled();
-      expect(mockContext.sendActivity).toHaveBeenCalledWith({
+      expect(mockContext.send).toHaveBeenCalledTimes(1);
+      expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
         type: 'message',
         text: 'Please help <at>linked.person@microsoft.com</at>.',
         entities: [
@@ -524,20 +516,19 @@ describe('ReplyHandler', () => {
             '@id': '',
             additionalType: ['AIGeneratedContent'],
             usageInfo: {
-              type: 'https://schema.org/Message',
+              '@id': '',
               '@type': 'CreativeWork',
               name: 'Internal Tracking',
               description: 'Trace ID: test-trace-id',
             },
           },
         ],
-        conversation: mockContext.activity?.conversation,
-      });
+      }));
     });
 
     it('propagates send failures without saving an undelivered reply', async () => {
       const error = new Error('Send failed');
-      vi.mocked(mockContext.sendActivity).mockRejectedValueOnce(error);
+      vi.mocked(mockContext.send).mockRejectedValueOnce(error);
       const prompt: Prompt = {
         textWithoutMention: 'Test prompt',
         userName: 'TestUser',
@@ -552,7 +543,6 @@ describe('ReplyHandler', () => {
         has_result: true,
       }, prompt, existingConversationMessages)).rejects.toBe(error);
 
-      expect(mockContext.updateActivity).not.toHaveBeenCalled();
       expect(mockConversationHandler.saveMessage).not.toHaveBeenCalled();
     });
 
@@ -574,7 +564,7 @@ describe('ReplyHandler', () => {
       };
 
       await replyHandler.sendReply(new Date(), routedReply, prompt, existingConversationMessages, 'azure_sdk_onboarding');
-      expect(mockContext.sendActivity).toHaveBeenLastCalledWith(
+      expect(mockContext.send).toHaveBeenLastCalledWith(
         expect.objectContaining({
           text: expect.stringContaining(
             '💬 Not resolved? Please re-post in the 👉 [SDK release support](https://teams.microsoft.com/l/channel/19%3A084875bb626242ed95f3ac8dddfaa12a%40thread.skype/SDK%20release%20support?groupId=g1&tenantId=t1) channel where our domain experts can provide a deeper dive.'

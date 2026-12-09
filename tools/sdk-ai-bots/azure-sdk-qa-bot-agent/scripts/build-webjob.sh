@@ -25,7 +25,7 @@ PYTHON_LIB="lib/python${PYTHON_VERSION%.*}"
 tar -C "$RUNTIME" --exclude='bin/pip*' --exclude="$PYTHON_LIB/ensurepip" \
   --exclude="$PYTHON_LIB/site-packages/pip" --exclude="$PYTHON_LIB/site-packages/pip-*.dist-info" \
   -cf - bin lib | tar -xf - -C "$STAGE/release/runtime"
-"$RUNTIME/bin/python3" -m pip install --pre --no-cache-dir --retries 5 --timeout 60 \
+"$RUNTIME/bin/python3" -m pip install --no-cache-dir --retries 5 --timeout 60 \
   --target "$STAGE/release/site-packages" -r requirements.txt
 cp -R config models prompts services tools utils skills "$STAGE/release/"
 cp _version.py "$STAGE/release/"

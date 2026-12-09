@@ -101,10 +101,13 @@ It reuses the `generate` implementation and conventions, deduplicates recursive 
 directories, and limits unified generation and release selection to the exact descriptor
 targets. It also prepares applicable test definitions, without queueing
 them. All generation and resource authorization must complete before **any** release submission.
-Configured service connections must exist; missing endpoint and variable-group pipeline
-permissions are granted. A permission an administrator explicitly revoked is never re-granted:
-post-merge preparation stops before any release submission, while the existing manual/nightly
-path leaves it unchanged. Failures are not converted into `continueOnError` successes.
+Configured service connections must exist. Post-merge preparation then grants only its target
+definitions on each configured service connection and variable group, with one small request
+per resource that does not read or re-send the existing permission list. This also re-authorizes
+a target definition whose permission an administrator explicitly revoked. The existing
+manual/nightly path is unchanged: it reads each service connection's list, adds only missing
+pipelines, and leaves existing entries, including revocations, as they are. Failures are not
+converted into `continueOnError` successes.
 
 `prepare-post-merge` calls the `generate` implementation in-process with the exact descriptor
 targets, which enables strict identity checks; `generate`'s command line is unchanged. If any

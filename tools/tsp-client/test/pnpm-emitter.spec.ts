@@ -52,6 +52,7 @@ afterEach(async () => {
   if (root) await rm(root, { recursive: true, force: true });
   root = undefined;
   vi.restoreAllMocks();
+  vi.unstubAllEnvs();
   vi.clearAllMocks();
 });
 
@@ -292,12 +293,23 @@ describe("pnpm emitter dependencies", () => {
     await Promise.all([eng, output, destination].map((path) => mkdir(path)));
     const manifest = join(eng, "emitter-package.json");
     await writeFile(manifest, JSON.stringify({ name: "empty-emitter", version: "1.0.0" }));
+    await writeFile(
+      join(root, ".env"),
+      "TSPCLIENT_ENV_PROBE=from-file\nTSPCLIENT_ENV_EXISTING=from-file\n",
+    );
+    vi.stubEnv("TSPCLIENT_ENV_PROBE", undefined);
+    vi.stubEnv("TSPCLIENT_ENV_EXISTING", "existing");
     vi.mocked(getRepoRoot).mockResolvedValue(root);
     await generateLockFileCommand({ "output-dir": output, "package-manager": "pnpm" });
+    expect(process.env["TSPCLIENT_ENV_PROBE"]).toBe("from-file");
+    expect(process.env["TSPCLIENT_ENV_EXISTING"]).toBe("existing");
     expect(await readFile(join(eng, "emitter-package-pnpm-lock.yaml"), "utf8")).toContain(
       "lockfileVersion:",
     );
+    delete process.env["TSPCLIENT_ENV_PROBE"];
     await installDependencies({ path: destination });
+    expect(process.env["TSPCLIENT_ENV_PROBE"]).toBe("from-file");
+    expect(process.env["TSPCLIENT_ENV_EXISTING"]).toBe("existing");
     expect(await readFile(join(destination, "pnpm-workspace.yaml"), "utf8")).toContain(
       "strictDepBuilds: true",
     );
@@ -539,7 +551,15 @@ describe("pnpm emitter dependencies", () => {
       "package manager changed",
     );
     await writeFile(selectedLock, lockContents);
+    await writeFile(
+      join(root, ".env"),
+      "TSPCLIENT_ENV_PROBE=from-file\nTSPCLIENT_ENV_EXISTING=from-file\n",
+    );
+    vi.stubEnv("TSPCLIENT_ENV_PROBE", undefined);
+    vi.stubEnv("TSPCLIENT_ENV_EXISTING", "existing");
     await generateCommand({ "output-dir": output });
+    expect(process.env["TSPCLIENT_ENV_PROBE"]).toBe("from-file");
+    expect(process.env["TSPCLIENT_ENV_EXISTING"]).toBe("existing");
     const generated = join(root, "sdk/contosowidgetmanager/contosowidgetmanager-rest");
     expect((await stat(join(generated, "src/index.ts"))).isFile()).toBe(true);
     const pnpmOutput = await readFiles(generated);

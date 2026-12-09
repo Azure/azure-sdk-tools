@@ -27,6 +27,7 @@ from config.app_config import get as cfg
 from models.feedback import AzureDevOpsIssueReference, parse_issue_reference
 from tools import tool, truncating_mcp_parser
 from utils.azure_credential import get_credential
+from utils.runtime_env import build_mcp_subprocess_env
 from utils.knowledge_config import get_kb_targets
 
 logger = logging.getLogger(__name__)
@@ -98,6 +99,21 @@ async def create_evolution_ado_mcp_tool() -> MCPStdioTool:
     )
 
 
+# Additional Node / npx runtime variables forwarded alongside the shared
+# base MCP subprocess allowlist in ``utils.runtime_env``.
+_ADO_MCP_EXTRA_ENV_VARS: frozenset[str] = frozenset({
+    "NODE_OPTIONS",
+    "NODE_EXTRA_CA_CERTS",
+    "NPM_CONFIG_CACHE",
+    "npm_config_cache",
+})
+
+
+def _build_ado_mcp_env(source: dict[str, str] | None = None) -> dict[str, str]:
+    """Return a minimal environment dict containing only allowlisted keys."""
+    return build_mcp_subprocess_env(_ADO_MCP_EXTRA_ENV_VARS, source)
+
+
 async def _create_ado_mcp_tool(
     *,
     allowed_tools: tuple[str, ...],
@@ -105,7 +121,7 @@ async def _create_ado_mcp_tool(
     description: str,
 ) -> MCPStdioTool:
     org = cfg("ADO_ORG", _DEFAULT_ADO_ORG) or _DEFAULT_ADO_ORG
-    env = {**os.environ}
+    env = _build_ado_mcp_env()
 
     logger.info("ADO MCP tool configured (org=%s)", org)
     return MCPStdioTool(

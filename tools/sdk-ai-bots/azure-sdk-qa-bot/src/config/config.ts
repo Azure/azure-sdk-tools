@@ -9,6 +9,10 @@ const config = {
   MicrosoftAppPassword: process.env.BOT_PASSWORD,
   // RAG
   ragApiKey: process.env.RAG_API_KEY,
+  allowedBackendHosts: (process.env.ALLOWED_BACKEND_HOSTS ?? '')
+    .split(',')
+    .map((host) => host.trim().toLowerCase())
+    .filter(Boolean),
   // auth
   userManagedIdentityClientID: process.env.BOT_ID,
   ragScope: process.env.RAG_SERVICE_SCOPE,

@@ -41,6 +41,7 @@ from mcp import types as mcp_types
 from config.app_config import get as cfg
 from tools import _MCP_MAX_OUTPUT_CHARS, truncating_mcp_parser
 from utils.azure_credential import get_credential
+from utils.runtime_env import is_static_github_token_allowed
 
 logger = logging.getLogger(__name__)
 
@@ -417,11 +418,16 @@ async def _get_github_token(
 
     Returns:
         (token, expires_at)
-        - static `GITHUB_TOKEN` mode => `expires_at` is None
+        - static `GITHUB_TOKEN` mode (local dev only) => `expires_at` is None
         - GitHub App mode => `expires_at` is token expiry UTC time
     """
     static_token = (os.environ.get(_GITHUB_TOKEN_ENV) or "").strip()
     if static_token:
+        if not is_static_github_token_allowed():
+            raise RuntimeError(
+                "Static GITHUB_TOKEN is prohibited in production/hosted runtimes. "
+                "Remove GITHUB_TOKEN and use Key Vault GitHub App credentials instead."
+            )
         return static_token, None
 
     token, expires_at = await _get_github_app_token(installation_owner)

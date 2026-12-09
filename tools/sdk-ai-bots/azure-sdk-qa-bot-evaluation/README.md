@@ -75,7 +75,7 @@ python -m dataset.curate --source_md_path online-qa-tests   # or use local md
 python -m dataset.review
 
 # 4) Upload one versioned Foundry Dataset asset per scenario; writes registry.json.
-python -m dataset.upload                     # qa-bot-perf-<scenario>:<scenario>-YYYY-MM-DD
+python -m dataset.upload                     # qa-bot-<scenario>:<scenario>-YYYY-MM-DD
 ```
 
 `evaluation_datasets/_staging/`, `evaluation_datasets/<scenario>.jsonl`, and
@@ -88,7 +88,7 @@ We call the bot `/completion` endpoint **concurrently** (`--max_concurrency`, de
 ```bash
 # Concurrent /completion collection + inline grading:
 python evals_run.py \
-  --dataset "qa-bot-perf-typespec:latest" \
+  --dataset "qa-bot-typespec:latest" \
   --evaluators "bot_evals,groundedness" \
   --max_concurrency 8 \
   --baseline_check False --is_ci False
@@ -127,7 +127,10 @@ but are not scored by an evaluator.
 
 | Pipeline | Purpose |
 |---|---|
-| `evaluation.yml` | Manual core/full evaluation for selected scenarios. |
+| `evaluation.yml` | Monday and Thursday 08:00 UTC+08:00 (00:00 UTC) on `main`, plus manual core/full evaluation for selected scenarios. |
+
+Scheduled runs use the default core scope and all default scenarios, even when
+there have been no code changes.
 
 The evaluation pipeline uses the running pipeline's branch name via `EVAL_AGENT_BRANCH`.
 Branch deployments must already exist: targeting a branch does not build/deploy it.

@@ -154,7 +154,7 @@ The agent derives `tenant_id` from `fetch_conversation`, then calls `fetch_chat_
 
 The daily poller treats the global `ADO_ISSUE_CLOSED_STATE` App Configuration value as terminal (defaulting to `Closed`) and uses `ADO_ISSUE_REOPEN_STATE` (defaulting to `Active`) when reopening Azure Boards work items. When validation returns `validation_failed`, the poller keeps `feedback.status = validation_failed` in Cosmos DB and automatically reopens the linked GitHub issue or ADO work item; `list_pending_validation()` polls `pending_validation`, `failed`, and `validation_failed` records so reopened items wait while `open` and re-validate automatically once `closed` again.
 
-Trace lookup searches retained history rather than only the last 30 days. Partial batch failures are counted as failures, not skips, and mark Azure Pipelines scans `SucceededWithIssues` after all cases have been processed.
+Trace lookup searches retained history rather than only the last 30 days. The WebJob logs retryable per-item failures without failing the batch.
 
 The scan refreshes ongoing thread metadata after human-only replies as well as bot replies. Before processing enabled Agent jobs, it recovers `created`/`running` feedback inactive for at least 20 minutes into retryable `failed` state; conditional writes prevent overwriting concurrent updates.
 
@@ -162,7 +162,7 @@ Ongoing threads without an active feedback workflow are automatically marked `fi
 
 To exercise the loop locally:
 
-1. Run the daily scan against a small window: `python scripts/run_feedback_jobs.py --days 2` (ingests active threads and runs the hosted chatbot evolution agent in-process to analyze `ongoing` records and validate remediated failures). Use `--dry-run` to ingest records without invoking the agent. Set breakpoints in `services/chatbot_evolution_agent_service.py` to step through a run.
+1. Run `python scripts/run_feedback_jobs.py --days 2` for a wider lookback, or pass `--start` and `--end` for a specific UTC backfill window. The scheduled scan uses `FEEDBACK_JOB_DAYS` from Azure App Configuration (default: `1`); `--days` overrides it. `--dry-run` still writes QA records but skips agent processing and issue checks.
 2. Inspect outcomes in:
    - **Script logs** — the service logs a bounded preview of the Agent's structured result.
    - **Cosmos `qa-records` container** — partitioned by `/tenant_id`; each thread row carries `qa_status` (`ongoing → finished | failed`) and an embedded `feedback.status` for Agent work (`created → running → pending_validation → done | failed`).
@@ -251,14 +251,18 @@ python scripts/deploy_hosted_agent.py chatbot_evolution_agent --tag <image-tag>
 Builds the backend API (FastAPI) container image and deploys to Azure App Service.
 
 - **Pipeline**: [server-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/server-cd.yml) | [Run in ADO](https://dev.azure.com/azure-sdk/internal/_build?definitionId=8128)
-- **Parameters**: `environment` (dev/preview/prod), `deploymentTarget` (all/server/knowledge-sync; default: `all`)
+- **Parameters**: `environment` (dev/preview/prod), `deploymentTarget` (all/server/knowledge-sync/wiki-index/feedback-jobs; default: `all`)
 - **Deployment targets**:
-   - `all`: deploy the server, then knowledge sync. Preview deploys only the server.
+   - `all`: deploy the server, knowledge sync, and Wiki Index in that order, followed by feedback jobs in prod only. Each job must succeed before the next starts. Preview deploys only the server.
    - `server`: deploy only the backend container.
    - `knowledge-sync`: build, test, and deploy only the knowledge sync WebJob in dev/prod.
+   - `wiki-index`: package and deploy only the Wiki Index WebJob in dev/prod.
+   - `feedback-jobs`: build and deploy only the feedback jobs WebJob in prod. Direct dev and preview deployments are rejected.
 - **What it does**:
    1. `DeployServer` resolves the image tag from `_version.py` (preview/prod) or git short SHA (dev), builds and pushes to ACR (except prod, which reuses the image), validates the image, updates App Service, and checks server health.
-   2. `DeployKnowledgeSync` builds, tests, packages and publishes the knowledge sync ZIP, and deploys the scheduled WebJob. With `all`, it runs after server success and provisions the SSH key; with `knowledge-sync`, it runs independently using existing settings. Preview omits this job.
+   2. `DeployKnowledgeSync` builds, tests, packages and publishes the knowledge sync ZIP, and deploys the scheduled WebJob. With `all`, it runs after server success; with `knowledge-sync`, it runs independently using existing settings. Preview omits this job.
+   3. `DeployWikiIndex` packages and publishes the Wiki Index ZIP and deploys the scheduled WebJob. With `all`, it waits for knowledge sync deployment to succeed; with `wiki-index`, it deploys independently. Preview omits this job.
+   4. `DeployFeedbackJobs` deploys the production Feedback WebJob, which runs daily at 00:00 UTC. With `all`, deployment waits for Wiki Index; with `feedback-jobs`, it runs independently.
 
 WebJob deployment may restart the backend when applying App Service prerequisites,
 even when its container image is unchanged. See the [knowledge sync deployment guide](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/README.md).

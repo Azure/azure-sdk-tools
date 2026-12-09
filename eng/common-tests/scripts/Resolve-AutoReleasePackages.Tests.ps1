@@ -227,9 +227,11 @@ Describe "Resolve-AutoReleasePackages" -Tag "UnitTest", "Resolve-AutoReleasePack
         }
 
         It "classifies provisioning using the canonical package name <Name>" -TestCases @(
-            @{ Name = 'azure-provisioning-test'; Expected = $true },
+            @{ Name = '@azure/provisioning-test'; Expected = $true },
+            @{ Name = '@Azure/Provisioning-test'; Expected = $true },
             @{ Name = 'Azure.ProVisioning.Test'; Expected = $true },
-            @{ Name = 'azure-test'; Expected = $false }
+            @{ Name = 'azure-test'; Expected = $false },
+            @{ Name = 'Azure.ResourceManager.DeviceProvisioningServices'; Expected = $false }
         ) {
             param($Name, $Expected)
             $global:AutoReleaseStubChangedPackages = @(

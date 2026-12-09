@@ -60,9 +60,11 @@ Describe 'Mark-ReleasePlanCompletion' -Tag 'UnitTest' {
     }
 
     It 'classifies provisioning packages case-insensitively for <Name>' -TestCases @(
-        @{ Name = 'azure-provisioning-test'; Expected = $true },
+        @{ Name = '@azure/provisioning-test'; Expected = $true },
+        @{ Name = '@Azure/Provisioning-test'; Expected = $true },
         @{ Name = 'Azure.ProVisioning.Test'; Expected = $true },
-        @{ Name = 'azure-test'; Expected = $false }
+        @{ Name = 'azure-test'; Expected = $false },
+        @{ Name = 'Azure.ResourceManager.DeviceProvisioningServices'; Expected = $false }
     ) {
         param($Name, $Expected)
         $script:packageInfo.Name = $Name

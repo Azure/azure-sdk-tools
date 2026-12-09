@@ -1,5 +1,15 @@
 # Release History
 
+## 0.6.62 (Unreleased)
+
+### Features Added
+
+### Breaking Changes
+
+### Bugs Fixed
+
+### Other Changes
+
 ## 0.6.61 (2026-12-09)
 
 ### Bugs Fixed

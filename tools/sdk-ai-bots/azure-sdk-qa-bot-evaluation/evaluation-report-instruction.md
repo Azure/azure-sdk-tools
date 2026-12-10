@@ -21,35 +21,68 @@ For each matching scheduled build, perform Steps 2-7.
 ## Step 3: Analyze the failed cases
 Analyze the failed case root cause, the recent Pull requests which are related with this failure
 
-## Step 4: Generate weekly evaluation accuracy Chart (Python via RunInTerminal)
+## Step 4: Generate evaluation accuracy Chart (Python via RunInTerminal)
 
-Build a line chart of weekly evaluation accuracy across all scheduled evaluation pipeline runs.
+Build a line chart from scheduled evaluation build history, including the current
+build being reported. Complete the history update and verification before
+generating the chart, report HTML, or email.
 
 ### 4.1 Load accuracy history
-- History file: `accuracy_history.csv` in previous task run.
-  - Columns: `week_start` (YYYY-MM-DD, Monday of the run's week), `run_date` (YYYY-MM-DD), `run_id`, `accuracy` (0–100, one decimal)
-- If the history file exists, load it.
+- History file: `accuracy_history.csv`, carried forward from the previous task
+  run's saved history. Resolve its saved location and download it if necessary;
+  do not assume a missing local copy means no history exists.
+  - Columns: `run_date` (YYYY-MM-DD, build queue date in UTC), `run_id`,
+    `accuracy` (0–100, one decimal). Preserve any existing additional columns.
+- Load all existing rows, not just runs from the past 24 hours. Step 1's time
+  window selects builds to report, not historical rows to retain.
+- If an existing history file cannot be retrieved or parsed, report the error;
+  do not silently replace it with an empty history.
 - If it does not exist but a previous report exists, rebuild the history from the
   previous report's accuracy table (not from the chart image), then save the file.
-- If neither exists, this is the first report: start a new history with this week's run only.
+- If neither exists, start a new history and add the current build in Step 4.2.
 
-### 4.2 Add this week's result
-- Accuracy = [DEFINE, e.g. Passed / (Passed + Failed + Unknown) × 100], rounded to one decimal.
-- Use all the scheduled pipelines run for this week; ignore manual or ad-hoc runs.
-- If a row for the same `week_start` and `run_date` already exists, replace it (no duplicates).
-- Sort by `run_date` ascending and save the updated history file.
+### 4.2 Add and verify the current build's result
+- Use the current build's actual run ID and the passed, failed, and unknown
+  totals collected in Step 2. Accuracy =
+  `Passed / (Passed + Failed + Unknown) × 100`, rounded to one decimal.
+  If the denominator is zero, report that accuracy cannot be calculated; do not
+  invent a zero-percent or previous-build value.
+- Upsert by `run_id`: replace that build's row if it already exists; otherwise
+  append it. Never deduplicate by `run_date`, because multiple scheduled builds
+  can occur on the same day. Preserve rows for all other builds.
+- Sort by `run_date` ascending, using numeric `run_id` ascending to break date
+  ties, and write the updated `accuracy_history.csv`.
+- Reload the saved CSV and verify that the current `run_id` occurs exactly once,
+  its date and accuracy match the current build, and all other builds remain.
+  Stop and correct any mismatch before generating the chart.
+- When processing multiple builds, carry this updated history into the next
+  build's iteration; do not reload an older snapshot that discards prior updates.
 
 ### 4.3 Draw the chart (matplotlib)
+- Generate the chart from the reloaded, verified CSV from Step 4.2, not the
+  pre-update history, a previous PNG, or a previous report.
 - Chart type: line chart with a marker on each point
-- Title: "Weekly Evaluation Accuracy"
+- Title: "Evaluation Accuracy"
 - x-axis: date (format `YYYY-MM-DD`, rotate labels 45° if crowded)
 - y-axis: accuracy percentage (range 0–100, label "Accuracy (%)")
-- Label each point with its value (e.g. "92.5%"); highlight the latest point in a different color
-- If more than 26 weeks, show only the most recent 26
+- Plot one distinct point per build. Use ordered build positions with date
+  labels; include the run ID in labels when dates repeat so same-day builds
+  do not overlap at the same x position.
+- Label each point with its value (e.g. "92.5%"); highlight the current build's
+  point in a different color, even when it is not the newest historical build.
+- If more than 26 builds, show the most recent 26. If the current build is
+  outside that range, show it plus the most recent 25 other builds, in sorted
+  order. Keep the complete history in the CSV.
 - If only one point exists, still draw it as a single marker with its label
 - **Size**: `figsize=(10, 5)` inches, saved at `dpi=150` (≈1500 × 750 px)
 - Call `plt.tight_layout()` before saving so labels are not cut off
 - Save with `plt.savefig("weekly_accuracy.png", dpi=150, bbox_inches="tight")`
+- Before saving, verify that the plotted run IDs include the current build
+  exactly once and that its y-value matches its saved CSV accuracy. Regenerate
+  the PNG on every report run, even when a PNG already exists.
+- Generate the report's trend table from the same updated history and include
+  the current build. Use this newly generated PNG for both the report's
+  base64 image and the email's CID attachment; do not reuse an older image.
 
 ## Step 5: Build HTML Report
 Build the email report in self-contained HTML `weekly_evaluation_report.html`
@@ -64,7 +97,7 @@ the saved file. When creating the email, replace only that chart's source with a
 CID reference and attach the same PNG inline as described in Step 7.
 Match this structure from previous reports:
 
-### Prepare the delivery path before finalizing HTML
+**Prepare the delivery path before finalizing HTML**
 - Inspect the authorized mail action's body, content-type, inline-attachment,
   content-ID, file-attachment, and reply
   parameters before generating the final email. Distinguish tool-argument limits
@@ -105,20 +138,30 @@ Match this structure from previous reports:
   Distinguish an actual missing transfer path or documented limit from a
   speculative risk. Never knowingly submit only a preview or partial body.
 
+Build self-contained HTML with embedded base64 charts. Match this EXACT structure from previous reports:
+
 ### Opening
 "Hi all,\n\nHere is the weekly status update for the Azure SDK Teams Chatbot Evaluation. Last week, the overall **accuracy was X% (N/M)**."
 
-Chatbot evaluation report: run 7119669
+Render each opening metadata item on its own line in both the report HTML and
+the derived email HTML, except Cases, Passed, Failed, and Unknown, which share
+one line. Use explicit `<br>` elements between lines; source-code newlines alone
+collapse into spaces in HTML. Populate this template with the current build's values:
 
-Pipeline run: attach pipeline link
-Build result: successed/failed
-Finished: yyyy-mm-ddThh:mm:ss.ffffZ
-Cases: 67; passed: N; failed: M; unknown: U
-Pass rate: X% (passed / all reported cases, including unknown)
+```html
+<p>
+<strong>Chatbot evaluation report:</strong> run {run_id}<br>
+<strong>Pipeline run:</strong> <a href="{pipeline_run_url}">{run_id}</a><br>
+<strong>Build result:</strong> {actual_build_result}<br>
+<strong>Finished:</strong> {finished_timestamp_utc}<br>
+<strong>Cases:</strong> {total}; <strong>Passed:</strong> {passed}; <strong>Failed:</strong> {failed}; <strong>Unknown:</strong> {unknown}<br>
+<strong>Pass rate:</strong> {accuracy}% (passed / all reported cases, including unknown)
+</p>
+```
 
 ### Accuracy chart
 
-- Add the heading `<h2>Weekly accuracy chart</h2>` and the image:
+- Add the heading `<h2>Accuracy chart</h2>` and the image:
   `<img id="weekly-accuracy-chart" src="data:image/png;base64,{BASE64 of weekly_accuracy.png}" width="750" alt="Weekly evaluation accuracy" style="display:block;max-width:100%;height:auto;">`.
 - Replace the placeholder with the complete base64-encoded PNG bytes generated
   in Step 4, without truncation or ellipses. Do not base64-encode the whole HTML
@@ -263,7 +306,11 @@ Attachment table layout:
 ## Step 6: Save and Share
 - Save both the HTML email report `weekly_evaluation_report.html` and the case-details HTML file `weekly_evaluation_failed_case_details.html` using SaveFileToBlob
 - Save chart PNGs using SaveFileToBlob
-- Save accuracy_history.csv using SaveFileToBlob
+- Save the updated and verified `accuracy_history.csv` from Step 4.2 using
+  SaveFileToBlob to the resolved history location for future task runs. Confirm
+  the saved version contains the current build's row and retain its location
+  for the next run. Report a failed save explicitly; a local-only update is not
+  a successful history publication.
 - Share download links
 - Provide a brief summary of key changes from last week
 

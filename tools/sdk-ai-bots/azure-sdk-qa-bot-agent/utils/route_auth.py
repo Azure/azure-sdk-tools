@@ -55,6 +55,20 @@ _USER_IDENTITY_CLAIM_TYPES = (
 
 _TRUTHY_VALUES = frozenset({"1", "true", "yes", "on"})
 
+_AUTH_ENFORCE_ROUTE_AUTH_KEY = "AUTH_ENFORCE_ROUTE_AUTH"
+_ALLOWED_SERVICE_CALLER_APP_IDS_KEY = "ALLOWED_SERVICE_CALLER_APP_IDS"
+_ALLOWED_SERVICE_CALLER_OBJECT_IDS_KEY = "ALLOWED_SERVICE_CALLER_OBJECT_IDS"
+_ALLOWED_SERVICE_CALLER_ROLES_KEY = "ALLOWED_SERVICE_CALLER_ROLES"
+_ALLOWED_DASHBOARD_ROLES_KEY = "ALLOWED_DASHBOARD_ROLES"
+_ALLOWED_DASHBOARD_GROUPS_KEY = "ALLOWED_DASHBOARD_GROUPS"
+_ALL_AUTH_ALLOWLIST_KEYS = (
+    _ALLOWED_SERVICE_CALLER_APP_IDS_KEY,
+    _ALLOWED_SERVICE_CALLER_OBJECT_IDS_KEY,
+    _ALLOWED_SERVICE_CALLER_ROLES_KEY,
+    _ALLOWED_DASHBOARD_ROLES_KEY,
+    _ALLOWED_DASHBOARD_GROUPS_KEY,
+)
+
 
 @dataclass(frozen=True)
 class CallerPrincipal:
@@ -102,20 +116,11 @@ def _is_enforcement_active(has_principal_header: bool) -> bool:
     """
     if _is_hosted_app_service():
         return True
-    if _read_setting("AUTH_ENFORCE_ROUTE_AUTH").lower() in _TRUTHY_VALUES:
+    if _read_setting(_AUTH_ENFORCE_ROUTE_AUTH_KEY).lower() in _TRUTHY_VALUES:
         return True
     if has_principal_header:
         return True
-    return any(
-        _read_setting(key)
-        for key in (
-            "ALLOWED_SERVICE_CALLER_APP_IDS",
-            "ALLOWED_SERVICE_CALLER_OBJECT_IDS",
-            "ALLOWED_SERVICE_CALLER_ROLES",
-            "ALLOWED_DASHBOARD_ROLES",
-            "ALLOWED_DASHBOARD_GROUPS",
-        )
-    )
+    return any(_read_setting(key) for key in _ALL_AUTH_ALLOWLIST_KEYS)
 
 
 def parse_easyauth_principal(client_principal: str | None) -> CallerPrincipal | None:
@@ -189,12 +194,12 @@ def parse_easyauth_principal(client_principal: str | None) -> CallerPrincipal | 
 
 def _is_authorized_service_caller(principal: CallerPrincipal) -> bool:
     """Return True if *principal* is an allowlisted app-only service caller."""
-    allowed_app_ids = _parse_csv_set(_read_setting("ALLOWED_SERVICE_CALLER_APP_IDS"))
+    allowed_app_ids = _parse_csv_set(_read_setting(_ALLOWED_SERVICE_CALLER_APP_IDS_KEY))
     allowed_object_ids = _parse_csv_set(
-        _read_setting("ALLOWED_SERVICE_CALLER_OBJECT_IDS")
+        _read_setting(_ALLOWED_SERVICE_CALLER_OBJECT_IDS_KEY)
     )
     allowed_roles = _parse_csv_set(
-        _read_setting("ALLOWED_SERVICE_CALLER_ROLES"), case_sensitive=True
+        _read_setting(_ALLOWED_SERVICE_CALLER_ROLES_KEY), case_sensitive=True
     )
 
     if not (allowed_app_ids or allowed_object_ids or allowed_roles):
@@ -270,9 +275,9 @@ async def require_dashboard_caller(request: Request) -> CallerPrincipal | None:
     raw_header = request.headers.get("x-ms-client-principal")
     enforce_dashboard = (
         _is_hosted_app_service()
-        or _read_setting("AUTH_ENFORCE_ROUTE_AUTH").lower() in _TRUTHY_VALUES
-        or bool(_read_setting("ALLOWED_DASHBOARD_ROLES"))
-        or bool(_read_setting("ALLOWED_DASHBOARD_GROUPS"))
+        or _read_setting(_AUTH_ENFORCE_ROUTE_AUTH_KEY).lower() in _TRUTHY_VALUES
+        or bool(_read_setting(_ALLOWED_DASHBOARD_ROLES_KEY))
+        or bool(_read_setting(_ALLOWED_DASHBOARD_GROUPS_KEY))
     )
     if not enforce_dashboard and raw_header is None:
         return None
@@ -306,9 +311,9 @@ async def require_dashboard_caller(request: Request) -> CallerPrincipal | None:
         )
 
     allowed_roles = _parse_csv_set(
-        _read_setting("ALLOWED_DASHBOARD_ROLES"), case_sensitive=True
+        _read_setting(_ALLOWED_DASHBOARD_ROLES_KEY), case_sensitive=True
     )
-    allowed_groups = _parse_csv_set(_read_setting("ALLOWED_DASHBOARD_GROUPS"))
+    allowed_groups = _parse_csv_set(_read_setting(_ALLOWED_DASHBOARD_GROUPS_KEY))
     if allowed_roles or allowed_groups:
         role_ok = bool(allowed_roles and (principal.roles & allowed_roles))
         group_ok = bool(

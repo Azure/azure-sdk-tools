@@ -43,11 +43,10 @@ _SKILL_DESCRIPTIONS: dict[TenantID, str] = {
         "Azure REST API specification PR review process: requirements, "
         "validation errors, LintDiff, Avocado, breaking-change approvals, "
         "review status, scheduling, blockers, and merge process in "
-        "azure-rest-api-specs repos. Prefer this skill when the primary "
-        "issue is PR validation checks, breaking-change approvals, or merge "
-        "blockers. Use typespec instead for TypeSpec authoring, API/resource "
-        "modeling, spec folder layout, or TypeSpec PR design reviews, even if "
-        "a PR link or check exposed it."
+        "azure-rest-api-specs repos. Best suited for PR validation checks, "
+        "breaking-change approvals, or merge blockers; for TypeSpec authoring, "
+        "API/resource modeling, spec folder layout, or TypeSpec PR design "
+        "reviews, prefer `typespec` even if a PR link or check exposed the issue."
     ),
     TenantID.AZURE_SDK_ONBOARDING: (
         "Azure SDK onboarding process: service onboarding phases, SDK lifecycle, "
@@ -73,8 +72,9 @@ _SKILL_DESCRIPTIONS: dict[TenantID, str] = {
         "TypeSpec language and Azure API design (ARM/management-plane and data-plane): "
         "syntax, decorators, patterns, Azure extensions, TypeSpec PR design reviews, "
         "migration from OpenAPI, validation, tspconfig, specification service-folder "
-        "organization, and RPaaS registration paths coupled to that layout. Do not "
-        "replace a preloaded typespec-authoring skill for Authoring tenant requests."
+        "organization, and RPaaS registration paths coupled to that layout. "
+        "Best suited for TypeSpec channel questions and `.tsp` modeling or PR design "
+        "reviews; keep `typespec-authoring` when preloaded for Authoring tenant requests."
     ),
     TenantID.TYPESPEC_EMITTER_QA_BOT: (
         "TypeSpec emitter framework (EF v2) and Alloy framework guidance: "

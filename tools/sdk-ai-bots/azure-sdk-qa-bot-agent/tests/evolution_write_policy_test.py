@@ -292,7 +292,13 @@ async def test_blocks_ado_comment_with_missing_or_unauthorized_project() -> None
 async def test_blocks_ado_comment_when_mcp_organization_differs_from_allowlist(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
-    monkeypatch.setenv("ADO_ORG", "other-org")
+    import config.app_config as app_config
+
+    monkeypatch.setattr(
+        app_config,
+        "get",
+        lambda key, default="": "other-org" if key == "ADO_ORG" else default,
+    )
     middleware = _middleware_with_targets(ado_org_projects={("azure-sdk", "internal")})
     ctx = _make_context(
         "wit_add_work_item_comment",
@@ -309,6 +315,34 @@ async def test_blocks_ado_comment_when_mcp_organization_differs_from_allowlist(
     payload = json.loads(ctx.result)
     assert payload["error"] == "write_policy_denied"
     assert payload["destination"] == "other-org/internal#555"
+
+
+@pytest.mark.asyncio
+async def test_blocks_ado_comment_when_ado_org_is_only_in_env_not_app_config(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import config.app_config as app_config
+
+    monkeypatch.setenv("ADO_ORG", "approved-org")
+    monkeypatch.setattr(app_config, "get", lambda key, default="": default)
+    middleware = _middleware_with_targets(
+        ado_org_projects={("approved-org", "internal")}
+    )
+    ctx = _make_context(
+        "wit_add_work_item_comment",
+        {"project": "internal", "workItemId": 555, "comment": "Env-only org"},
+    )
+    called = False
+
+    async def _call_next() -> None:
+        nonlocal called
+        called = True
+
+    await middleware.process(ctx, _call_next)
+    assert not called
+    payload = json.loads(ctx.result)
+    assert payload["error"] == "write_policy_denied"
+    assert payload["destination"] == "azure-sdk/internal#555"
 
 
 @pytest.mark.asyncio

@@ -369,7 +369,11 @@ class EvolutionWritePolicyMiddleware(FunctionMiddleware):
             )
             return False
 
-        ado_org = (_read_setting("ADO_ORG", _DEFAULT_ADO_ORG) or _DEFAULT_ADO_ORG).lower()
+        # Match tools/ado_mcp_tools.py::_create_ado_mcp_tool, which reads ADO_ORG
+        # exclusively from App Configuration before falling back to _DEFAULT_ADO_ORG.
+        ado_org = (
+            app_config.get("ADO_ORG", _DEFAULT_ADO_ORG) or _DEFAULT_ADO_ORG
+        ).strip().lower()
         destination = f"{ado_org}/{project}#{work_item_id}"
 
         try:

@@ -226,6 +226,26 @@ Describe "Resolve-AutoReleasePackages" -Tag "UnitTest", "Resolve-AutoReleasePack
             $payload[0].name | Should -Be 'Pkg.A'
         }
 
+        It "classifies provisioning using the canonical package name <Name>" -TestCases @(
+            @{ Name = '@azure/provisioning-test'; Expected = $true },
+            @{ Name = '@Azure/Provisioning-test'; Expected = $true },
+            @{ Name = 'Azure.ProVisioning.Test'; Expected = $true },
+            @{ Name = 'Foo.Azure.Provisioning.Test'; Expected = $false },
+            @{ Name = 'Azure.ProvisioningTest'; Expected = $false },
+            @{ Name = 'azure-test'; Expected = $false },
+            @{ Name = 'Azure.ResourceManager.DeviceProvisioningServices'; Expected = $false }
+        ) {
+            param($Name, $Expected)
+            $global:AutoReleaseStubChangedPackages = @(
+                [pscustomobject]@{ Name = $Name; ArtifactName = 'public-artifact'; DirectoryPath = 'sdk/test/package'; Group = $null; IncludedForValidation = $false }
+            )
+
+            Invoke-ResolveScript -Artifacts '[{"name":"public-artifact","safeName":"publicartifact"}]' -AzsdkExePath 'Invoke-AzsdkStub' | Out-Null
+
+            $global:AutoReleaseAzsdkCalls.Count | Should -Be 1
+            ($global:AutoReleaseAzsdkCalls[0] -contains '--is-provisioning') | Should -Be $Expected
+        }
+
         It "updates release plan status to release in progress for releasable artifacts" {
             $global:AutoReleaseStubRelease = [pscustomobject]@{
                 PullRequestNumber = 123

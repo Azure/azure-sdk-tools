@@ -1,7 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using System.Text.Json;
 using System.Text.Json.Serialization;
+using YamlDotNet.RepresentationModel;
 
 namespace Azure.Sdk.Tools.Cli.Models;
 
@@ -12,6 +14,9 @@ namespace Azure.Sdk.Tools.Cli.Models;
 /// </summary>
 public class PackageInfo
 {
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)]
+    public bool IsProvisioning { get; set; }
+
     /// <summary>
     /// The package name as defined in the manifest file.
     /// </summary>
@@ -36,6 +41,28 @@ public class PackageInfo
     /// </summary>
     [JsonPropertyName("ApiVersions")]
     public PackageApiVersion[] ApiVersions { get; set; } = [];
+
+    [JsonIgnore]
+    internal Dictionary<string, JsonElement?>? GeneratedMetadataContents { get; set; }
+
+    [JsonIgnore]
+    internal YamlMappingNode? PinnedTypeSpecConfiguration { get; set; }
+
+    [JsonPropertyName("ResourceTypes")]
+    public PackageResourceType[] ResourceTypes { get; set; } = [];
+
+    [JsonPropertyName("MetadataFiles")]
+    public string[] MetadataFiles { get; set; } = [];
+
+    [JsonIgnore]
+    public PackageApiVersion[] ResolvedApiVersions { get; set; } = [];
+
+    [JsonPropertyName("MetadataIssues")]
+    public string[] MetadataIssues { get; set; } = [];
+
+    [JsonPropertyName("TypeSpecLocation")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public TypeSpecLocation? TypeSpecLocation { get; set; }
 
     /// <summary>
     /// Directory path relative to repo root (e.g., "sdk/storage/Azure.Storage.Blobs").

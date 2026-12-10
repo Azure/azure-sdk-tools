@@ -47,7 +47,9 @@ _SCOPE_CLAIM_TYPES = (
 _USER_IDENTITY_CLAIM_TYPES = (
     "upn",
     "preferred_username",
+    "name",
     "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/upn",
+    "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/name",
     "http://schemas.xmlsoap.org/ws/2005/05/identity/claims/emailaddress",
 )
 
@@ -63,7 +65,8 @@ class CallerPrincipal:
     roles: frozenset[str]
     groups: frozenset[str]
     id_type: str | None
-    is_delegated_user: bool
+    is_app_only: bool
+    is_user: bool
 
 
 def _read_setting(key: str) -> str:
@@ -165,10 +168,12 @@ def parse_easyauth_principal(client_principal: str | None) -> CallerPrincipal | 
     has_scope = bool(_all(_SCOPE_CLAIM_TYPES))
     has_user_claim = bool(_all(_USER_IDENTITY_CLAIM_TYPES))
 
-    is_delegated_user = (
-        has_scope
-        or id_type == "user"
-        or (has_user_claim and id_type != "app")
+    # Require affirmative app-only evidence (idtyp=app with no delegated scope
+    # or user identity claims) so browser ID tokens missing optional claims can
+    # never be misclassified as service callers.
+    is_app_only = id_type == "app" and not has_scope and not has_user_claim
+    is_user = id_type != "app" and (
+        id_type == "user" or has_scope or has_user_claim
     )
 
     return CallerPrincipal(
@@ -177,12 +182,13 @@ def parse_easyauth_principal(client_principal: str | None) -> CallerPrincipal | 
         roles=_all(_ROLE_CLAIM_TYPES),
         groups=_all(_GROUP_CLAIM_TYPES),
         id_type=id_type,
-        is_delegated_user=is_delegated_user,
+        is_app_only=is_app_only,
+        is_user=is_user,
     )
 
 
 def _is_authorized_service_caller(principal: CallerPrincipal) -> bool:
-    """Return True if *principal* matches an allowlisted service caller."""
+    """Return True if *principal* is an allowlisted app-only service caller."""
     allowed_app_ids = _parse_csv_set(_read_setting("ALLOWED_SERVICE_CALLER_APP_IDS"))
     allowed_object_ids = _parse_csv_set(
         _read_setting("ALLOWED_SERVICE_CALLER_OBJECT_IDS")
@@ -199,9 +205,7 @@ def _is_authorized_service_caller(principal: CallerPrincipal) -> bool:
         )
         return False
 
-    # Reject delegated browser/interactive user tokens even if their client app
-    # ID matches an app registration in ALLOWED_SERVICE_CALLER_APP_IDS.
-    if principal.is_delegated_user:
+    if not principal.is_app_only:
         return False
 
     if principal.roles and allowed_roles and (principal.roles & allowed_roles):
@@ -245,12 +249,13 @@ async def require_service_caller(request: Request) -> CallerPrincipal | None:
     if not _is_authorized_service_caller(principal):
         logger.warning(
             "Forbidden request to service route %s %s: app_id=%s oid=%s "
-            "delegated_user=%s",
+            "id_type=%s is_app_only=%s",
             request.method,
             request.url.path,
             principal.app_id,
             principal.object_id,
-            principal.is_delegated_user,
+            principal.id_type,
+            principal.is_app_only,
         )
         raise HTTPException(
             status_code=403,
@@ -283,6 +288,21 @@ async def require_dashboard_caller(request: Request) -> CallerPrincipal | None:
         raise HTTPException(
             status_code=403,
             detail="Caller identity could not be verified.",
+        )
+
+    if not principal.is_user:
+        logger.warning(
+            "Forbidden request to dashboard route %s %s: non-user principal "
+            "app_id=%s oid=%s id_type=%s",
+            request.method,
+            request.url.path,
+            principal.app_id,
+            principal.object_id,
+            principal.id_type,
+        )
+        raise HTTPException(
+            status_code=403,
+            detail="Dashboard access requires a verified user identity.",
         )
 
     allowed_roles = _parse_csv_set(

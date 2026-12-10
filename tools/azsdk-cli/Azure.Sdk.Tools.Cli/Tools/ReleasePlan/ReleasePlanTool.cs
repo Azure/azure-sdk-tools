@@ -158,6 +158,11 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             Required = true,
         };
 
+        private readonly Option<bool> isProvisioningOpt = new("--is-provisioning")
+        {
+            Description = "Link the optional .NET or JavaScript provisioning SDK PR in a management-plane release plan."
+        };
+
         private readonly Option<int> pullRequestNumberOpt = new("--pr")
         {
             Description = "Pull request number",
@@ -341,7 +346,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             },
             new McpCommand(linkNamespaceApprovalIssueCommandName, "Link namespace approval issue to release plan", LinkNamespaceApprovalToolName) { workItemIdOpt, namespaceApprovalIssueOpt, },
             new McpCommand(checkApiReadinessCommandName, "Check if API spec is ready to generate SDK", CheckApiSpecReadyToolName) { typeSpecProjectPathOpt, pullRequestNumberOpt, workItemIdOpt, },
-            new McpCommand(linkSdkPrCommandName, LinkSdkPullRequestDescription, LinkSdkPullRequestToolName) { languageOpt, pullRequestOpt, workItemIdOpt, releasePlanNumberOpt, },
+            new McpCommand(linkSdkPrCommandName, LinkSdkPullRequestDescription, LinkSdkPullRequestToolName) { languageOpt, pullRequestOpt, workItemIdOpt, releasePlanNumberOpt, isProvisioningOpt,},
             new McpCommand(listOverdueReleasePlansCommandName, "List in-progress release plans that are past their SDK release deadline") { notifyOwnersOpt, azureSDKEmailerUriOpt, },
             new McpCommand(abandonOverdueReleasePlansCommandName, "Abandon inactive release plans after one full overdue calendar month") { dryRunOpt, inactivityDaysOpt },
             new McpCommand(updateApiSpecPullRequestCommandName, "Update TypeSpec pull request URL in a release plan", UpdateApiSpecPullRequestToolName) { pullRequestOpt, workItemIdOpt, releasePlanNumberOpt, },
@@ -405,7 +410,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     return await CheckApiReadyForSDKGeneration(commandParser.GetValue(typeSpecProjectPathOpt), pullRequestNumber: commandParser.GetValue(pullRequestNumberOpt), workItemId: commandParser.GetValue(workItemIdOpt), ct: ct);
 
                 case linkSdkPrCommandName:
-                    return await LinkSdkPullRequestToReleasePlan(commandParser.GetValue(languageOpt), commandParser.GetValue(pullRequestOpt), workItemId: commandParser.GetValue(workItemIdOpt), releasePlanId: commandParser.GetValue(releasePlanNumberOpt), ct: ct);
+                    return await LinkSdkPullRequestToReleasePlan(commandParser.GetValue(languageOpt), commandParser.GetValue(pullRequestOpt), workItemId: commandParser.GetValue(workItemIdOpt), releasePlanId: commandParser.GetValue(releasePlanNumberOpt), ct: ct, isProvisioning: commandParser.GetValue(isProvisioningOpt));
 
                 case listOverdueReleasePlansCommandName:
                     return await ListOverdueReleasePlans(commandParser.GetValue(notifyOwnersOpt), commandParser.GetValue(azureSDKEmailerUriOpt), ct);
@@ -496,8 +501,8 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 {
                     ValidatePullRequestUrl(specPullRequestUrl);
                     releasePlan = !string.IsNullOrWhiteSpace(apiVersion)
-                        ? await devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath!, apiVersion, parsedApiReleaseType, ct)
-                        : await devOpsService.GetReleasePlanAsync(specPullRequestUrl, parsedApiReleaseType, ct);
+                        ? await devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath!, apiVersion, parsedApiReleaseType, ct: ct)
+                        : await devOpsService.GetReleasePlanAsync(specPullRequestUrl, parsedApiReleaseType, ct: ct);
 
                     if (releasePlan == null && string.IsNullOrWhiteSpace(apiVersion) && !string.IsNullOrWhiteSpace(typeSpecProjectPath))
                     {
@@ -507,7 +512,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 else if (!string.IsNullOrWhiteSpace(typeSpecProjectPath))
                 {
                     releasePlan = !string.IsNullOrWhiteSpace(apiVersion)
-                        ? await devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath, apiVersion, parsedApiReleaseType, ct)
+                        ? await devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecProjectPath, apiVersion, parsedApiReleaseType, ct: ct)
                         : await devOpsService.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, apiReleaseType: parsedApiReleaseType, ct: ct);
                 }
                 else
@@ -1026,6 +1031,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     var sdkInfos = resolvedPackages.Select(p => new SDKInfo
                     {
                         Language = p.Language.ToWorkItemString(),
+                        IsProvisioning = p.IsProvisioning,
                         PackageName = p.PackageName ?? string.Empty
                     }).ToList();
 
@@ -1276,7 +1282,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             }
         }
 
-        [McpServerTool(Name = CreateReleasePlanToolName), Description("Create Release Plan for a TypeSpec project and API release type. API release types support Private Preview, Public Preview, and GA. Service ID and product ID are optional and will be resolved from existing release plans when available. Optionally saves a supplied spec commit SHA.")]
+        [McpServerTool(Name = CreateReleasePlanToolName), Description("Create a release plan for a TypeSpec project and API release type. Reuses unfinished matching plans; finished plans do not block creation. API release types support Private Preview, Public Preview, and GA. Service ID and product ID are optional and will be resolved from existing release plans when available. Optionally saves a supplied spec commit SHA.")]
         public async Task<ReleasePlanResponse> CreateReleasePlan(IProgress<ProgressNotificationValue>? progress, string typeSpecProjectPath, [Description(TargetReleaseMonthDescription)] string targetReleaseMonthYear, string apiReleaseType, string specPullRequestUrl = "", string serviceTreeId = "", string productTreeId = "", bool isTestReleasePlan = false, CancellationToken ct = default, string specCommitSha = "")
         {
             try
@@ -1341,13 +1347,14 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 }
 
                 // Fail create release plan for public preview and GA if TypeSpec metadata is not available. Private preview spec may not have emitter config.
-                if (typeSpecMetadata == null && parsedApiReleaseType != ApiReleaseType.PrivatePreview && !typeSpecHelper.IsUrl(typeSpecProjectPath))
+                // A failed emitter run returns a project with no packages instead of null, so check for packages too.
+                if ((typeSpecMetadata == null || typeSpecMetadata.Packages.Count == 0) && parsedApiReleaseType != ApiReleaseType.PrivatePreview && !typeSpecHelper.IsUrl(typeSpecProjectPath))
                 {
-                    var error = $"Failed to parse TypeSpec metadata for project path '{typeSpecProjectPath}'. Ensure the TypeSpec project is valid, contains a tspconfig.yaml and compile using tsp compile.";
+                    var error = $"Failed to get SDK packages from TypeSpec metadata for project path '{typeSpecProjectPath}'. No release plan was created. Run `pnpm ci` from the specs repository root to install the configured dependencies, including '@azure-tools/typespec-metadata'. Ensure the TypeSpec project is valid and contains a tspconfig.yaml, then compile using tsp compile.";
                     return new ReleasePlanResponse
                     {
                         ResponseError = error,
-                        NextSteps = ["Ensure the TypeSpec project is valid, contains a tspconfig.yaml and compile using tsp compile."],
+                        NextSteps = ["Run `pnpm ci` from the specs repository root, then ensure the TypeSpec project is valid, contains a tspconfig.yaml, and compiles using tsp compile."],
                         TypeSpecProject = typeSpecProjectPath,
                     };
                 }
@@ -1358,7 +1365,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 if (!string.IsNullOrEmpty(apiVersion))
                 {
                     logger.LogInformation("Checking for existing release plan with TypeSpec project '{SpecProject}' and API version '{ApiVersion}'.", specProject, apiVersion);
-                    var existingReleasePlanWithSameVersion = await devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(specProject, apiVersion, parsedApiReleaseType, ct);
+                    var existingReleasePlanWithSameVersion = await devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(specProject, apiVersion, parsedApiReleaseType, includeFinishedPlans: false, isTestReleasePlan: isTestReleasePlan, ct: ct);
                     if (existingReleasePlanWithSameVersion != null)
                     {
                         logger.LogInformation("Found existing release plan {ReleasePlanId} (work item {WorkItemId}) with the same TypeSpec project path and API version. Returning existing plan instead of creating a new one.",
@@ -1414,7 +1421,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 {
                     // This fallback is required for TypeSpec projects such as Compute that support multiple API versions. The metadata emitter does not provide an API version for these projects.
                     logger.LogInformation("API version is not available for the project. Checking for an existing in-progress release plan for TypeSpec project: {specProject} with API release type: {apiReleaseType}", specProject, parsedApiReleaseType.ToDisplayLabel());
-                    var existingReleasePlan = await devOpsService.GetReleasePlanByTypeSpecProjectPathAsync(specProject, apiReleaseType: parsedApiReleaseType, ct: ct);
+                    var existingReleasePlan = await devOpsService.GetReleasePlanByTypeSpecProjectPathAsync(specProject, apiReleaseType: parsedApiReleaseType, ct: ct, isTestReleasePlan: isTestReleasePlan);
                     if (existingReleasePlan != null)
                     {
                         return await AddCreateReleasePlanScheduleRiskGuidanceAsync(
@@ -1434,7 +1441,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 if (!string.IsNullOrEmpty(specPullRequestUrl))
                 {
                     logger.LogInformation("Checking for existing release plan for pull request URL: {specPullRequestUrl}", specPullRequestUrl);
-                    var existingReleasePlan = await devOpsService.GetReleasePlanAsync(specPullRequestUrl, parsedApiReleaseType, ct);
+                    var existingReleasePlan = await devOpsService.GetReleasePlanAsync(specPullRequestUrl, parsedApiReleaseType, includeFinishedPlans: false, isTestReleasePlan: isTestReleasePlan, ct: ct);
                     if (existingReleasePlan != null && existingReleasePlan.WorkItemId > 0)
                     {
                         return await AddCreateReleasePlanScheduleRiskGuidanceAsync(
@@ -1573,6 +1580,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                             .Select(p => new SDKInfo
                             {
                                 Language = p.Language.ToWorkItemString(),
+                                IsProvisioning = p.IsProvisioning,
                                 PackageName = p.PackageName!
                             })];
 
@@ -1733,6 +1741,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     .Select(p => new SDKInfo
                     {
                         Language = p.Language.ToWorkItemString(),
+                        IsProvisioning = p.IsProvisioning,
                         PackageName = p.PackageName!
                     })
                     .ToList();
@@ -1765,7 +1774,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                         sb.Append("Updated SDK details in release plan.").AppendLine();
                         foreach (var sdk in SdkInfos)
                         {
-                            sb.AppendLine($"Language: {sdk.Language}, Package name: {sdk.PackageName}");
+                            sb.AppendLine($"Language: {sdk.Language}{(sdk.IsProvisioning ? " Provisioning" : "")}, Package name: {sdk.PackageName}");
                         }
                     }
                 }
@@ -1778,12 +1787,13 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 // Preserve an existing Requested/Approved exclusion status so intentional exclusions are not
                 // overwritten by the inferred MissingEmitterConfig state.
                 var languagesMissingEmitterConfig = requiredLanguages
-                    .Except(SdkInfos.Select(sdk => sdk.Language), StringComparer.OrdinalIgnoreCase)
+                    .Except(SdkInfos.Where(sdk => !sdk.IsProvisioning).Select(sdk => sdk.Language), StringComparer.OrdinalIgnoreCase)
                     .ToList();
                 var existingSdkInfos = releasePlan.SDKInfo ?? [];
                 var languagesToMarkMissingEmitterConfig = languagesMissingEmitterConfig
                     .Where(lang => !existingSdkInfos.Any(info =>
                         string.Equals(info.Language, lang, StringComparison.OrdinalIgnoreCase)
+                        && !info.IsProvisioning
                         && (string.Equals(info.ReleaseExclusionStatus, "Requested", StringComparison.OrdinalIgnoreCase)
                             || string.Equals(info.ReleaseExclusionStatus, "Approved", StringComparison.OrdinalIgnoreCase))))
                     .ToList();
@@ -2111,7 +2121,8 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
         }
 
         [McpServerTool(Name = LinkSdkPullRequestToolName), Description(LinkSdkPullRequestDescription)]
-        public async Task<ReleaseWorkflowResponse> LinkSdkPullRequestToReleasePlan(string language, string pullRequestUrl, int workItemId = 0, int releasePlanId = 0, CancellationToken ct = default)
+        public async Task<ReleaseWorkflowResponse> LinkSdkPullRequestToReleasePlan(string language, string pullRequestUrl, int workItemId = 0, int releasePlanId = 0, CancellationToken ct = default,
+            [Description("Link the optional provisioning SDK PR. Supported only for management-plane .NET and JavaScript packages.")] bool isProvisioning = false)
         {
             try
             {
@@ -2155,7 +2166,23 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     return response;
                 }
 
-                var sdkInfoInRelease = devOpsService.AddSdkInfoInReleasePlanAsync(releasePlan.WorkItemId, language, "", parsedLink.FullUrl, "Completed", ct: ct);
+                if (string.Equals(releasePlan.Status, "Finished", StringComparison.OrdinalIgnoreCase))
+                {
+                    response.ResponseError = "SDK pull requests cannot be linked to a Finished release plan.";
+                    return response;
+                }
+
+                DevOpsService.ValidateProvisioningSdk(language, isProvisioning, releasePlan.IsManagementPlane);
+                if (isProvisioning && releasePlan.SDKInfo.Count(sdk => sdk.IsProvisioning && string.Equals(sdk.Language, language, StringComparison.OrdinalIgnoreCase)
+                    && !string.IsNullOrWhiteSpace(sdk.PackageName)) != 1)
+                {
+                    response.ResponseError = "The release plan must contain exactly one configured provisioning package for the selected language.";
+                    return response;
+                }
+
+                var sdkInfoInRelease = isProvisioning
+                    ? devOpsService.AddSdkInfoInReleasePlanAsync(releasePlan.WorkItemId, language, "", parsedLink.FullUrl, "Completed", true, ct)
+                    : devOpsService.AddSdkInfoInReleasePlanAsync(releasePlan.WorkItemId, language, "", parsedLink.FullUrl, "Completed", ct: ct);
                 var releaseInfoInSdk = UpdateSdkPullRequestDescription(parsedLink, releasePlan, ct);
 
                 await Task.WhenAll(sdkInfoInRelease, releaseInfoInSdk);
@@ -3005,7 +3032,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
 
                     logger.LogInformation("Resolving product ID and release plan type from TypeSpec project path: {typeSpecProjectPath}", typeSpecProjectPath);
 
-                    var releasePlan = await devOpsService.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, includeFinishedPlans: true, ct: ct);
+                    var releasePlan = await devOpsService.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, includeFinishedPlans: true, ct: ct, isTestReleasePlan: isTestReleasePlan);
                     if (releasePlan == null)
                     {
                         return new ReleasePlanListResponse
@@ -3014,10 +3041,15 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                         };
                     }
 
-                    // Fill these in for logging later on
                     productId = releasePlan.ProductTreeId;
                     apiReleaseType = ApiReleaseTypeExtensions.FromAdoFieldValue(releasePlan.ReleasePlanType);
-                    releasePlans.Add(releasePlan);
+                    if (string.IsNullOrWhiteSpace(productId) || apiReleaseType == ApiReleaseType.Unknown)
+                    {
+                        return new ReleasePlanListResponse
+                        {
+                            ResponseError = $"Release plan {releasePlan.ReleasePlanId} for TypeSpec project path '{typeSpecProjectPath}' has no product ID or release plan type. Cannot resolve KPI attestation status."
+                        };
+                    }
                 }
                 else
                 {
@@ -3028,19 +3060,18 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                             ResponseError = $"Invalid release plan type value '{releasePlanType}'. Supported values are: Private Preview, Public Preview, GA."
                         };
                     }
+                }
 
-                    logger.LogInformation("Getting KPI attestation status for product {productId} with release plan type {releasePlanType}", productId, releasePlanType);
+                logger.LogInformation("Getting KPI attestation status for product {productId} with release plan type {releasePlanType}", productId, apiReleaseType);
+                releasePlans = await devOpsService.GetReleasePlansByProductAndLifecycleAsync(productId, apiReleaseType.ToAdoFieldValue(), isTestReleasePlan, ct);
 
-                    releasePlans = await devOpsService.GetReleasePlansByProductAndLifecycleAsync(productId, apiReleaseType.ToAdoFieldValue(), isTestReleasePlan, ct);
-
-                    if (releasePlans.Count == 0)
+                if (releasePlans.Count == 0)
+                {
+                    return new ReleasePlanListResponse
                     {
-                        return new ReleasePlanListResponse
-                        {
-                            Message = $"No release plans found for product '{productId}' with release plan type '{releasePlanType}'. " +
-                                      "A release plan must be created and completed before KPI attestation can be fulfilled."
-                        };
-                    }
+                        Message = $"No release plans found for product '{productId}' with release plan type '{apiReleaseType.ToDisplayLabel()}'. " +
+                                  "A release plan must be created and completed before KPI attestation can be fulfilled."
+                    };
                 }
 
                 var finishedPlans = releasePlans.Where(rp => rp.Status.Equals("Finished", StringComparison.OrdinalIgnoreCase)).ToList();
@@ -3106,6 +3137,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             }
 
             var apiVersions = packages
+                .Where(p => !p.IsProvisioning)
                 .Select(p => p.ApiVersion)
                 .Where(v => !string.IsNullOrEmpty(v))
                 .Distinct()

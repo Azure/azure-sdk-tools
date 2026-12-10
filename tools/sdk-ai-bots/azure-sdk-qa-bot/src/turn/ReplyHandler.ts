@@ -1,30 +1,25 @@
-import { Activity, CardFactory, MessageFactory, TurnContext } from 'botbuilder';
+import { IMessageActivity, MessageActivityInput } from '@microsoft/teams.api';
+import { IActivityContext } from '@microsoft/teams.apps';
 import { getTurnContextLogMeta } from '../logging/utils.js';
-import { ConversationHandler, ConversationMessage, Prompt, RAGReply } from '../input/ConversationHandler.js';
+import { ConversationHandler, ConversationMessage, Prompt } from '../input/ConversationHandler.js';
 import { createContactCard } from '../cards/components/contact.js';
 import { contactCardVersion } from '../config/config.js';
 import { TenantConfigManager, KnownTenants } from '../config/tenant.js';
 import { CompletionResponsePayload, isCompletionResponsePayload, RagApiError } from '../backend/rag.js';
 import { logger } from '../logging/logger.js';
 import { sendActivityWithRetry } from '../activityUtils.js';
-import type { AIEntity } from '@microsoft/teams-ai/lib/types/AIEntity.js';
 import { getTeamsMentionEntities } from '../common/mentions.js';
 
+export type ReplyContext = Pick<IActivityContext<IMessageActivity>, 'activity' | 'send'>;
+
 export class ReplyHandler {
-  private readonly aiGeneratedEntity: AIEntity = {
-    type: 'https://schema.org/Message',
-    '@type': 'Message',
-    '@context': 'https://schema.org',
-    '@id': '',
-    additionalType: ['AIGeneratedContent'],
-  };
-  private readonly context: TurnContext;
+  private readonly context: ReplyContext;
   private readonly conversationHandler: ConversationHandler;
   private readonly tenantConfigManager: TenantConfigManager;
   private meta: object;
 
   constructor(
-    context: TurnContext,
+    context: ReplyContext,
     conversationHandler: ConversationHandler,
     tenantConfigManager: TenantConfigManager
   ) {
@@ -53,23 +48,18 @@ export class ReplyHandler {
       answer,
       isCompletionResponsePayload(reply) ? reply.mentions : undefined
     );
-    const entity: AIEntity = {
-      ...this.aiGeneratedEntity,
-    };
+    const activity = new MessageActivityInput(formattedAnswer).addAiGenerated();
     if (traceId) {
-      entity.usageInfo = {
-        type: 'https://schema.org/Message',
+      activity.addSensitivityLabel({
+        '@id': '',
         '@type': 'CreativeWork',
         name: 'Internal Tracking',
         description: `Trace ID: ${traceId}`,
-      };
+      });
     }
-    const activity: Partial<Activity> = {
-      type: 'message',
-      text: formattedAnswer,
-      entities: [entity, ...mentions],
-      conversation: this.context.activity.conversation,
-    };
+    if (mentions.length > 0) {
+      activity.addEntities(...mentions);
+    }
 
     const response = await sendActivityWithRetry(this.context, activity);
     if (response) {
@@ -174,11 +164,21 @@ export class ReplyHandler {
         .map((word) => word.charAt(0).toUpperCase() + word.slice(1))
         .join(' ');
     };
-    reply += '\n\n**References**\n';
+    const sanitizeReferenceLabel = (label: string) => {
+      let cleaned = label.replace(/\r?\n+/g, ' ').trim();
+      let previous = '';
+      while (cleaned !== previous) {
+        previous = cleaned;
+        cleaned = cleaned.replace(/\[([^\[\]]+)\]\([^)\n]*\)/g, '$1');
+      }
+      return cleaned.replace(/(?<!\\)([\[\]])/g, '\\$1');
+    };
+    reply += '\n\n<br>\n\n**References**\n';
     referencesMap.forEach((links, source) => {
       const sourceName = source ? prettierSource(source) : '';
       links.forEach((title, link) => {
-        const referenceLabel = sourceName ? `${title} | ${sourceName}` : title;
+        const rawLabel = sourceName ? `${title} | ${sourceName}` : title;
+        const referenceLabel = sanitizeReferenceLabel(rawLabel);
         reply += `- [${referenceLabel}](${link})\n`;
       });
     });
@@ -189,8 +189,7 @@ export class ReplyHandler {
     const hasContactCard = conversationMessages.find((msg) => msg.contactCard);
     if (!hasContactCard) {
       const card = createContactCard();
-      const attachment = CardFactory.adaptiveCard(card);
-      const replyCard = MessageFactory.attachment(attachment);
+      const replyCard = new MessageActivityInput().addCard('adaptive', card as any);
       const response = await sendActivityWithRetry(this.context, replyCard);
       if (response) {
         const contactCardMessage: ConversationMessage = {

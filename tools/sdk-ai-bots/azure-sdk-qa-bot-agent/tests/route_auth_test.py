@@ -297,6 +297,62 @@ async def test_dashboard_role_allowlist_blocks_unauthorized_user(
 
 
 @pytest.mark.asyncio
+async def test_browser_id_token_without_optional_user_claims_receives_403_on_service_routes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A browser ID token missing scp/idtyp/username/email claims must not pass service auth."""
+    import server
+
+    monkeypatch.setenv("WEBSITE_SITE_NAME", "azuresdkqabot-server")
+    monkeypatch.setenv("ALLOWED_SERVICE_CALLER_ROLES", "Backend.Service")
+
+    minimal_browser_principal = _principal_header(
+        ("oid", "user-oid-2"),
+        ("roles", "Backend.Service"),
+    )
+
+    transport = httpx.ASGITransport(app=server.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        response = await client.get(
+            "/config/channel?channel_id=c1",
+            headers={"x-ms-client-principal": minimal_browser_principal},
+        )
+
+    assert response.status_code == 403
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "app_principal",
+    [_UNAUTHORIZED_APP_PRINCIPAL, _AUTHORIZED_APP_PRINCIPAL],
+)
+async def test_app_only_caller_receives_403_on_dashboard_with_default_config(
+    monkeypatch: pytest.MonkeyPatch,
+    app_principal: str,
+) -> None:
+    """App-only principals must be rejected on dashboard routes even when role/group allowlists are unset."""
+    import server
+
+    monkeypatch.setenv("WEBSITE_SITE_NAME", "azuresdkqabot-server")
+    monkeypatch.delenv("ALLOWED_DASHBOARD_ROLES", raising=False)
+    monkeypatch.delenv("ALLOWED_DASHBOARD_GROUPS", raising=False)
+
+    transport = httpx.ASGITransport(app=server.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        records_resp = await client.get(
+            "/api/dashboard/qa-records",
+            headers={"x-ms-client-principal": app_principal},
+        )
+        me_resp = await client.get(
+            "/api/dashboard/me",
+            headers={"x-ms-client-principal": app_principal},
+        )
+
+    assert records_resp.status_code == 403
+    assert me_resp.status_code == 403
+
+
+@pytest.mark.asyncio
 async def test_malformed_principal_header_returns_403(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

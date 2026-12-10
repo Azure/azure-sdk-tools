@@ -20,7 +20,7 @@ npm exec --prefix eng/common/brand-keeper --no -- brand-keeper propose \
 
 `Validate-All-Packages.ps1` does this through `eng/common/scripts/Helpers/Package-Naming-Helpers.ps1`
 for .NET, C++, Java, JavaScript and Python packages, passing the repo's `$Language`
-(`dotnet`, `cpp`, `java`, `javascript` or `python`). It needs Node.js 20.19 or newer and a
+(`dotnet`, `cpp`, `java`, `javascript` or `python`). It needs Node.js 22.12 or newer and a
 `COPILOT_GITHUB_TOKEN` (from `eng/common/pipelines/templates/steps/login-to-copilot.yml`).
 Any failure leaves the names as `unknown`; it never fails the build. Each proposal is limited to
 5 minutes and all naming in one run to 15 minutes; a tool that overruns is stopped.

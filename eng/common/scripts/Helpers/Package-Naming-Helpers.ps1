@@ -10,7 +10,7 @@ $BrandKeeperLanguages = @('dotnet', 'cpp', 'java', 'javascript', 'python')
 $BrandKeeperAcceptedConfidence = @('high', 'medium')
 $BrandKeeperDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../brand-keeper'))
 $BrandKeeperCli = Join-Path $BrandKeeperDirectory 'node_modules/@azure-tools/brand-keeper/dist/cli.js'
-$BrandKeeperMinimumNodeVersion = [version]'20.19.0'
+$BrandKeeperMinimumNodeVersion = [version]'22.12.0'
 # Time limits: per proposal, for npm ci, and for all naming work in one script run.
 $BrandKeeperProposalTimeoutSeconds = 300
 $BrandKeeperInstallTimeoutSeconds = 300

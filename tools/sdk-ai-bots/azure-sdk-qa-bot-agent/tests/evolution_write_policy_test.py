@@ -9,7 +9,8 @@ from typing import Any
 
 import pytest
 
-from utils.evolution_write_policy import (
+from middleware.evolution_write_policy import (
+    AI_PROVENANCE_FOOTER,
     AI_PROVENANCE_MARKER,
     EvolutionWritePolicyMiddleware,
 )
@@ -366,6 +367,51 @@ async def test_read_only_tools_pass_through_untouched() -> None:
 
 
 @pytest.mark.asyncio
+async def test_issue_write_create_without_body_sets_provenance_footer() -> None:
+    middleware = _middleware_with_targets()
+    args: dict[str, Any] = {
+        "method": "create",
+        "owner": "Azure",
+        "repo": "azure-sdk-pr",
+        "title": "Title-only issue",
+    }
+    ctx = _make_context("issue_write", args)
+    called = False
+
+    async def _call_next() -> None:
+        nonlocal called
+        called = True
+
+    await middleware.process(ctx, _call_next)
+
+    assert called
+    assert args["body"] == AI_PROVENANCE_FOOTER
+
+
+@pytest.mark.asyncio
+async def test_issue_write_update_without_body_leaves_body_absent() -> None:
+    middleware = _middleware_with_targets()
+    args: dict[str, Any] = {
+        "method": "update",
+        "owner": "Azure",
+        "repo": "azure-sdk-pr",
+        "issue_number": 42,
+        "state": "closed",
+    }
+    ctx = _make_context("issue_write", args)
+    called = False
+
+    async def _call_next() -> None:
+        nonlocal called
+        called = True
+
+    await middleware.process(ctx, _call_next)
+
+    assert called
+    assert "body" not in args
+
+
+@pytest.mark.asyncio
 async def test_get_allowed_issue_targets_extracts_github_and_ado_with_fallback(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -399,7 +445,10 @@ async def test_get_allowed_issue_targets_extracts_github_and_ado_with_fallback(
         ),
     }
 
-    async def _fake_get_cache() -> dict[str, tuple[kc.KbTarget, ...]]:
+    async def _fake_get_cache(
+        *, allow_stale_on_error: bool = True
+    ) -> dict[str, tuple[kc.KbTarget, ...]]:
+        assert allow_stale_on_error is False
         return fake_cache
 
     monkeypatch.setattr(kc, "_get_cache", _fake_get_cache)
@@ -407,4 +456,40 @@ async def test_get_allowed_issue_targets_extracts_github_and_ado_with_fallback(
     allowed = await kc.get_allowed_issue_targets()
     assert allowed.github_repos == frozenset({"azure/azure-sdk-pr", "azure/avocado"})
     assert allowed.ado_projects == frozenset({"internal"})
+
+
+@pytest.mark.asyncio
+async def test_get_allowed_issue_targets_fails_closed_on_expired_cache_refresh_error(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import utils.knowledge_config as kc
+
+    stale_cache = {
+        "sdk": (
+            kc.KbTarget(
+                source_url="https://github.com/Azure/removed-repo",
+                branch="main",
+                path="/",
+                scope="sdk",
+                issue_target=kc.KbIssueTarget(
+                    provider="github", owner="Azure", repo="removed-repo"
+                ),
+            ),
+        ),
+    }
+    monkeypatch.setattr(kc, "_cache", stale_cache)
+    monkeypatch.setattr(kc, "_cache_ts", 0.0)
+
+    async def _failing_refresh() -> dict[str, tuple[kc.KbTarget, ...]]:
+        raise RuntimeError("config endpoint unreachable")
+
+    monkeypatch.setattr(kc, "_refresh_cache", _failing_refresh)
+
+    # Ordinary KB lookups still fall back to stale cache during outages.
+    kb_targets = await kc.get_kb_targets("sdk")
+    assert len(kb_targets) == 1
+
+    # Write authorization fails closed instead of honoring expired permissions.
+    with pytest.raises(RuntimeError, match="config endpoint unreachable"):
+        await kc.get_allowed_issue_targets()
 

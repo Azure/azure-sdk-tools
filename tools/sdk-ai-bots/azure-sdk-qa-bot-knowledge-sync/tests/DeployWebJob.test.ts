@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { beforeAll, beforeEach, afterEach, describe, expect, it, vi } from 'vitest';
 
 const { execFileSync, readFile, delay } = vi.hoisted(() => ({
@@ -65,6 +66,31 @@ describe('WebJob deployment', () => {
             Authorization: 'Bearer secret-token'
         });
         expect(fetchMock).toHaveBeenCalledTimes(5);
+    });
+
+    it('deploys a named WebJob with its custom settings and upload filename', async () => {
+        const wikiEnv = { ...env, WEBJOB_NAME: 'wiki-index', WEBJOB_SETTINGS: 'wiki/settings.job' };
+        const wikiSettings = { ...settings, schedule: '0 0 4 * * *' };
+        const jobUrl = 'https://test-app.scm.azurewebsites.net/api/triggeredwebjobs/wiki-index';
+        const defaultRead = readFile.getMockImplementation()!;
+        readFile.mockImplementation(async (file) => file === resolve(wikiEnv.WEBJOB_SETTINGS)
+            ? JSON.stringify(wikiSettings)
+            : defaultRead(file));
+        fetchMock.mockImplementation(async (_url, options) => {
+            if (fetchMock.mock.calls.length === 1) return new Response(null, { status: 404 });
+            return new Response(options.method === 'PUT' ? null : JSON.stringify({ name: wikiEnv.WEBJOB_NAME, settings: wikiSettings }));
+        });
+
+        await deploy(wikiEnv);
+
+        expect(fetchMock).toHaveBeenCalledWith(jobUrl, expect.objectContaining({
+            method: 'PUT',
+            headers: expect.objectContaining({ 'Content-Disposition': 'attachment; filename="wiki-index.zip"' })
+        }));
+        expect(fetchMock).toHaveBeenCalledWith(`${jobUrl}/settings`, expect.objectContaining({
+            method: 'PUT',
+            body: JSON.stringify(wikiSettings)
+        }));
     });
 
     it.each([400, 401, 403, 500, 503])('reports upload HTTP %i without exposing response contents', async (status) => {
@@ -198,5 +224,78 @@ describe('WebJob deployment', () => {
             .mockImplementationOnce(() => { throw Object.assign(new Error('secret-token'), { status: 1, stderr: 'private settings' }); });
         await expect(deploy(env)).rejects.toThrow('Azure CLI webapp config set failed (exit status 1)');
         expect(fetchMock).toHaveBeenCalledTimes(1);
+    });
+
+    it('trims WEBJOB_SETTINGS and reports invalid settings as DeploymentError', async () => {
+        readFile.mockImplementation(async (file) => file === resolve('wiki/settings.job')
+            ? '{not-json'
+            : Buffer.from('zip'));
+        await expect(deploy({ ...env, WEBJOB_SETTINGS: '  wiki/settings.job  ' })).rejects.toThrow('Invalid or unreadable WebJob settings');
+        expect(fetchMock).not.toHaveBeenCalled();
+    });
+
+    it('does not require BOT_CLIENT_ID for wiki-index', async () => {
+        const normal = execFileSync.getMockImplementation()!;
+        execFileSync.mockImplementation((command, args: string[], options) => {
+            const result = normal(command, args, options);
+            return args.includes('list')
+                ? JSON.stringify(JSON.parse(result).filter((setting: any) => setting.name !== 'BOT_CLIENT_ID'))
+                : result;
+        });
+        fetchMock.mockImplementation(async (_url, options) => {
+            if (fetchMock.mock.calls.length === 1) return new Response(null, { status: 404 });
+            return new Response(options.method === 'PUT' ? null : JSON.stringify({ name: 'wiki-index', settings }), { status: 200 });
+        });
+        await deploy({ ...env, WEBJOB_NAME: 'wiki-index' });
+        expect(fetchMock).toHaveBeenCalledWith(
+            'https://test-app.scm.azurewebsites.net/api/triggeredwebjobs/wiki-index',
+            expect.objectContaining({ method: 'PUT' })
+        );
+    });
+
+    it('skips App Service config writes when Always On, storage, and idle timeout settings are already configured', async () => {
+        execFileSync.mockImplementation((_command, args: string[]) => {
+            if (args[0] === 'account') return JSON.stringify({ accessToken: 'secret-token' });
+            if (args[1] === 'show') {
+                return JSON.stringify({
+                    reserved: true,
+                    kind: 'app,linux,container',
+                    enabledHostNames: ['test-app.scm.azurewebsites.net'],
+                    siteConfig: { alwaysOn: true }
+                });
+            }
+            if (args.includes('list')) {
+                return JSON.stringify([
+                    { name: 'AZURE_APPCONFIG_ENDPOINT', value: 'https://test.azconfig.io' },
+                    { name: 'AZURE_CLIENT_ID', value: 'test-client' },
+                    { name: 'BOT_CLIENT_ID', value: 'bot-client' },
+                    { name: 'WEBSITE_SKIP_RUNNING_KUDUAGENT', value: 'false' },
+                    { name: 'WEBSITES_ENABLE_APP_SERVICE_STORAGE', value: 'true' },
+                    { name: 'WEBJOBS_IDLE_TIMEOUT', value: '7200' },
+                    { name: 'SCM_COMMAND_IDLE_TIMEOUT', value: '3600' }
+                ]);
+            }
+            return '{}';
+        });
+
+        await deploy(env);
+
+        expect(execFileSync).not.toHaveBeenCalledWith('az', expect.arrayContaining(['config', 'set']), expect.anything());
+        expect(execFileSync).not.toHaveBeenCalledWith('az', expect.arrayContaining(['appsettings', 'set']), expect.anything());
+    });
+
+    it('sets WEBJOBS_IDLE_TIMEOUT and SCM_COMMAND_IDLE_TIMEOUT to 3600 when missing', async () => {
+        await deploy(env);
+        expect(execFileSync).toHaveBeenCalledWith(
+            'az',
+            expect.arrayContaining([
+                'appsettings', 'set',
+                'WEBSITE_SKIP_RUNNING_KUDUAGENT=false',
+                'WEBSITES_ENABLE_APP_SERVICE_STORAGE=true',
+                'WEBJOBS_IDLE_TIMEOUT=3600',
+                'SCM_COMMAND_IDLE_TIMEOUT=3600'
+            ]),
+            expect.anything()
+        );
     });
 });

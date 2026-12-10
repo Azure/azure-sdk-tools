@@ -194,7 +194,9 @@ async def _refresh_cache() -> dict[str, tuple[KbTarget, ...]]:
     return _cache
 
 
-async def _get_cache() -> dict[str, tuple[KbTarget, ...]]:
+async def _get_cache(
+    *, allow_stale_on_error: bool = True
+) -> dict[str, tuple[KbTarget, ...]]:
     """Return the cached folder→target dict, refreshing if stale."""
     global _cache
     if _cache is not None and (time.time() - _cache_ts) < _CACHE_TTL_SECS:
@@ -205,9 +207,14 @@ async def _get_cache() -> dict[str, tuple[KbTarget, ...]]:
         try:
             return await _refresh_cache()
         except Exception:
-            logger.exception("Failed to refresh knowledge-config; using stale cache")
-            if _cache is not None:
+            if allow_stale_on_error and _cache is not None:
+                logger.exception(
+                    "Failed to refresh knowledge-config; using stale cache"
+                )
                 return _cache
+            logger.exception(
+                "Failed to refresh knowledge-config; failing closed"
+            )
             raise
 
 
@@ -227,8 +234,10 @@ async def get_allowed_issue_targets() -> AllowedIssueTargets:
 
     Always includes the ``Azure/azure-sdk-pr`` fallback repository in addition
     to every ``issueTracker`` configured in ``knowledge-config.json``.
+    Uses strict cache refresh (no stale-on-error fallback) so authorization
+    fails closed if configuration cannot be refreshed after expiry.
     """
-    cache = await _get_cache()
+    cache = await _get_cache(allow_stale_on_error=False)
     github_repos: set[str] = set(_FALLBACK_GITHUB_REPOS)
     ado_projects: set[str] = set()
     for targets in cache.values():

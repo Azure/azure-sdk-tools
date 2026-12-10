@@ -27,7 +27,8 @@ _SENSITIVE_ATTR_KEY_RE = re.compile(
     r"(?:^|[._-])("
     r"authorization|cookie|set-cookie|token|secret|password|passwd|pwd|"
     r"api[_-]?key|x-functions-key|connection[_-]?string|private[_-]?key|"
-    r"client[_-]?secret|credential|sas|sig"
+    r"client[_-]?secret|credential|account[_-]?key|shared[_-]?access[_-]?(?:key|signature)|"
+    r"sas|sig"
     r")(?:$|[._-])",
     re.IGNORECASE,
 )

@@ -110,10 +110,13 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
         custom_dimensions={
             "authorization": "Bearer supersecretvalue1234",
             "x_api_key": "top-secret-key",
+            "AccountKey": "OpaqueStorageKeyValueABCD",
+            "SharedAccessKey": "OpaqueSharedAccessKey1234",
+            "SharedAccessSignature": "sv=2023-01-01&sig=OpaqueSig",
             "nested": {"client_secret": "do-not-leak", "safe": "ok"},
-            "note": "SharedAccessKey=abcd1234efgh5678;EntityPath=q",
+            "note": "SharedAccessKey=abcd1234efgh5678;EntityPath=q;password=abcdefgh!suffix",
             "blob_url": "https://acct.blob.core.windows.net/c/b?sv=2023-01-01&sig=ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234",
-            "payload": '{"password": "secret-value"}',
+            "payload": '{"password":"P@ssw0rd!","other":{"password":"short"}}',
             "events": [
                 {"authorization": "list-secret-value", "status": "ok"},
                 '{"client_secret": "list-json-secret"}',
@@ -144,11 +147,17 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
     assert "data-secret-val" not in (call.data or "")
     assert call.attributes["authorization"] == "[REDACTED]"
     assert call.attributes["x_api_key"] == "[REDACTED]"
+    assert call.attributes["AccountKey"] == "[REDACTED]"
+    assert call.attributes["SharedAccessKey"] == "[REDACTED]"
+    assert call.attributes["SharedAccessSignature"] == "[REDACTED]"
     assert call.attributes["nested"]["client_secret"] == "[REDACTED]"
     assert call.attributes["nested"]["safe"] == "ok"
     assert "abcd1234efgh5678" not in call.attributes["note"]
+    assert "abcdefgh!suffix" not in call.attributes["note"]
+    assert "suffix" not in call.attributes["note"]
     assert "ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234" not in call.attributes["blob_url"]
-    assert "secret-value" not in call.attributes["payload"]
+    assert "P@ssw0rd!" not in call.attributes["payload"]
+    assert "short" not in call.attributes["payload"]
     assert call.attributes["events"][0]["authorization"] == "[REDACTED]"
     assert call.attributes["events"][0]["status"] == "ok"
     assert "list-json-secret" not in call.attributes["events"][1]

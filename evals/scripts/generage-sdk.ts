@@ -31,10 +31,10 @@ export async function generateSdk(
     );
 
     console.log(`Resolved tspConfig path: ${tspConfig}`);
-    const azsdk = resolve(root, ".artifacts", "mcp", "cli", process.platform === "win32" ? "azsdk.exe" : "azsdk");
-
+    const azsdkcliDll = resolve(root, ".artifacts", "mcp", "cli", "azsdk.dll");
+    console.log(`Resolved azsdkcliDll path: ${azsdkcliDll}`);
     await access(tspConfig);
-    await access(azsdk);
+    await access(azsdkcliDll);
     const userConfig = process.env.AZSDK_EVAL_NPM_USERCONFIG;
 
     // Vally includes setup stderr (not stdout) in its error message.
@@ -54,7 +54,8 @@ export async function generateSdk(
         prefix: resolve(sdkRepo, "eng", "common", "tsp-client"),
         userConfig: userConfig
     });
-    await commands.execFile(azsdk, [
+    await commands.execFile("dotnet", [
+        azsdkcliDll,
         "package", "generate",
         "--local-sdk-repo-path", sdkRepo,
         "--tsp-config-path", tspConfig,

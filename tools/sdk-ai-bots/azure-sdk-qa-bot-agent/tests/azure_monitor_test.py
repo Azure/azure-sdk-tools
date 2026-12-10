@@ -97,7 +97,7 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
     raw_span = TraceSpan(
         timestamp="2026-08-10T19:29:41Z",
         table="dependencies",
-        name='call_api Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload {"password": "span-name-secret"}',
+        name='call_api Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload {"password": "span-name-secret", "AccountKey": "SpanNameAcctKey99", "safe": "KEEP_NAME"}',
         type="HTTP",
         duration_ms=42.0,
         success=True,
@@ -105,7 +105,7 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
         data=(
             "https://acct.blob.core.windows.net/c/b?sv=2023-01-01"
             "&sig=AbCdEfGhIjKlMnOpQrStUvWxYz012345 "
-            'token=ghp_1234567890abcdefghijklmnop1234567890 {"password": "data-secret-val"}'
+            'token=ghp_1234567890abcdefghijklmnop1234567890 {"password": "data-secret-val", "SharedAccessKey": "DataSharedKey99", "safe": "KEEP_DATA"}'
         ),
         custom_dimensions={
             "authorization": "Bearer supersecretvalue1234",
@@ -120,6 +120,7 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
             "escaped_payload": r'{\"password\":\"short\",\"safe\":\"KEEP_SUFFIX\"}',
             "double_json_quote": '"{\\"password\\": \\"head\\\\\\"TAIL_SECRET\\", \\"safe\\": \\"KEEP_QUOTE_SUFFIX\\"}"',
             "double_json_backslash": '"{\\"password\\": \\"trail\\\\\\\\\\", \\"safe\\": \\"KEEP_SLASH_SUFFIX\\"}"',
+            "double_json_azure": '"{\\"AccountKey\\": \\"DoubleAcctKey99\\", \\"SharedAccessSignature\\": \\"DoubleSasSig99\\", \\"safe\\": \\"KEEP_AZURE_SUFFIX\\"}"',
             "events": [
                 {"authorization": "list-secret-value", "status": "ok"},
                 '{"client_secret": "list-json-secret"}',
@@ -145,9 +146,13 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
     call = view.calls[0]
     assert "secretpayload" not in call.name
     assert "span-name-secret" not in call.name
+    assert "SpanNameAcctKey99" not in call.name
+    assert "KEEP_NAME" in call.name
     assert "ghp_" not in (call.data or "")
     assert "AbCdEfGhIjKlMnOpQrStUvWxYz012345" not in (call.data or "")
     assert "data-secret-val" not in (call.data or "")
+    assert "DataSharedKey99" not in (call.data or "")
+    assert "KEEP_DATA" in (call.data or "")
     assert call.attributes["authorization"] == "[REDACTED]"
     assert call.attributes["x_api_key"] == "[REDACTED]"
     assert call.attributes["AccountKey"] == "[REDACTED]"
@@ -172,6 +177,9 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
     assert "KEEP_QUOTE_SUFFIX" in call.attributes["double_json_quote"]
     assert "trail" not in call.attributes["double_json_backslash"]
     assert "KEEP_SLASH_SUFFIX" in call.attributes["double_json_backslash"]
+    assert "DoubleAcctKey99" not in call.attributes["double_json_azure"]
+    assert "DoubleSasSig99" not in call.attributes["double_json_azure"]
+    assert "KEEP_AZURE_SUFFIX" in call.attributes["double_json_azure"]
     assert call.attributes["events"][0]["authorization"] == "[REDACTED]"
     assert call.attributes["events"][0]["status"] == "ok"
     assert "list-json-secret" not in call.attributes["events"][1]

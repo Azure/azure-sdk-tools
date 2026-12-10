@@ -1,5 +1,11 @@
 # Release History
 
+## 0.2.7 (2026-12-10)
+
+### Other Changes
+
+- Disable FastAPI `/docs`, `/redoc`, and `/openapi.json` routes in `server.py`.
+
 ## 0.2.6 (2026-12-09)
 
 ### Features Added

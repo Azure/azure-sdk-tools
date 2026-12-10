@@ -62,6 +62,7 @@ resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
   }
   properties: {
     adminUserEnabled: false
+    // Standard SKU without VNet/Private Endpoints requires public access for App Service pulls and az acr build; auth uses AcrPull MSI.
     publicNetworkAccess: 'Enabled'
     networkRuleBypassOptions: 'AzureServices'
     zoneRedundancy: 'Disabled'
@@ -198,8 +199,9 @@ resource webApp 'Microsoft.Web/sites@2021-02-01' = {
         }
       ]
       ftpsState: 'FtpsOnly'
+      minTlsVersion: '1.2'
       httpLoggingEnabled: true
-      detailedErrorLoggingEnabled: true
+      detailedErrorLoggingEnabled: false
       requestTracingEnabled: true
       logsDirectorySizeLimit: 35
       healthCheckPath: '/health'

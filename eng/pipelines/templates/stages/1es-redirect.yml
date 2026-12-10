@@ -19,6 +19,10 @@ parameters:
 - name: GenerateBaselines
   type: boolean
   default: false
+- name: SdlExcludedRepositories
+  # Additional checked-out repository resources to exclude from SDL source analysis.
+  type: object
+  default: []
 - name: AllowAzureStorage
   # Explicit service-level egress opt-in. Applies to all processes in this pipeline,
   # not just one storage account. Other consumers retain their existing policies.
@@ -55,6 +59,8 @@ extends:
       sourceRepositoriesToScan:
         exclude:
           - repository: azure-sdk-build-tools
+          - ${{ each repository in parameters.SdlExcludedRepositories }}:
+            - repository: ${{ repository }}
       eslint:
         enabled: false
         justificationForDisabling: 'ESLint injected task has failures because it uses an old version of mkdirp. We should not fail for tools not controlled by the repo. See: https://dev.azure.com/azure-sdk/internal/_build/results?buildId=3499746'

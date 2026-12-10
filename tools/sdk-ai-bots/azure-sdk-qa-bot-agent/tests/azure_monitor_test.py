@@ -97,17 +97,27 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
     raw_span = TraceSpan(
         timestamp="2026-08-10T19:29:41Z",
         table="dependencies",
-        name="call_api Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload",
+        name='call_api Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload {"password": "span-name-secret"}',
         type="HTTP",
         duration_ms=42.0,
         success=True,
         result_code="200",
-        data="token=ghp_1234567890abcdefghijklmnop1234567890",
+        data=(
+            "https://acct.blob.core.windows.net/c/b?sv=2023-01-01"
+            "&sig=AbCdEfGhIjKlMnOpQrStUvWxYz012345 "
+            'token=ghp_1234567890abcdefghijklmnop1234567890 {"password": "data-secret-val"}'
+        ),
         custom_dimensions={
             "authorization": "Bearer supersecretvalue1234",
             "x_api_key": "top-secret-key",
             "nested": {"client_secret": "do-not-leak", "safe": "ok"},
             "note": "SharedAccessKey=abcd1234efgh5678;EntityPath=q",
+            "blob_url": "https://acct.blob.core.windows.net/c/b?sv=2023-01-01&sig=ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234",
+            "payload": '{"password": "secret-value"}',
+            "events": [
+                {"authorization": "list-secret-value", "status": "ok"},
+                '{"client_secret": "list-json-secret"}',
+            ],
             "tenant_id": "typespec",
         },
     )
@@ -128,12 +138,20 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
     assert len(view.calls) == 1
     call = view.calls[0]
     assert "secretpayload" not in call.name
+    assert "span-name-secret" not in call.name
     assert "ghp_" not in (call.data or "")
+    assert "AbCdEfGhIjKlMnOpQrStUvWxYz012345" not in (call.data or "")
+    assert "data-secret-val" not in (call.data or "")
     assert call.attributes["authorization"] == "[REDACTED]"
     assert call.attributes["x_api_key"] == "[REDACTED]"
     assert call.attributes["nested"]["client_secret"] == "[REDACTED]"
     assert call.attributes["nested"]["safe"] == "ok"
     assert "abcd1234efgh5678" not in call.attributes["note"]
+    assert "ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234" not in call.attributes["blob_url"]
+    assert "secret-value" not in call.attributes["payload"]
+    assert call.attributes["events"][0]["authorization"] == "[REDACTED]"
+    assert call.attributes["events"][0]["status"] == "ok"
+    assert "list-json-secret" not in call.attributes["events"][1]
     assert call.attributes["tenant_id"] == "typespec"
 
 
@@ -177,7 +195,7 @@ async def test_handle_chat_logs_metadata_only_without_prompt_or_answer(
     assert secret_prompt not in caplog.text
     assert secret_answer not in caplog.text
     assert "Sensitive Person" not in caplog.text
-    assert "content_len=" in caplog.text
+    assert "message_length=" in caplog.text
     assert "answer_len=" in caplog.text
 
 

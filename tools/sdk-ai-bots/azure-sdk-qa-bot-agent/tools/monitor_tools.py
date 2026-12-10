@@ -11,6 +11,7 @@ from pydantic import BaseModel, Field
 from config.app_config import get as cfg
 from tools import tool
 from utils.azure_monitor import is_valid_trace_id, query_spans_by_trace_id
+from utils.content_sanitization import SanitizationPolicy, sanitize_text
 
 logger = logging.getLogger(__name__)
 
@@ -31,26 +32,23 @@ _SENSITIVE_ATTR_KEY_RE = re.compile(
     re.IGNORECASE,
 )
 
-_SECRET_VALUE_PATTERNS = (
-    re.compile(r"(?i)(Bearer|Basic)\s+[A-Za-z0-9._~+/=-]{8,}"),
-    re.compile(r"\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{20,}\b"),
-    re.compile(r"\bgithub_pat_[A-Za-z0-9_]{20,}\b"),
-    re.compile(
-        r"(?i)(SharedAccessKey|AccountKey|client_secret|api[_-]?key|password)\s*=\s*[^;\s&\"']+"
-    ),
-    re.compile(
-        r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
-    ),
-)
-
 
 def _redact_text(text: str | None) -> str | None:
     if text is None:
         return None
-    redacted = text
-    for pattern in _SECRET_VALUE_PATTERNS:
-        redacted = pattern.sub("[REDACTED]", redacted)
-    return redacted
+    return sanitize_text(text, policy=SanitizationPolicy.INTERNAL)
+
+
+def _redact_value(value: Any) -> Any:
+    if isinstance(value, str):
+        return _redact_text(value)
+    if isinstance(value, dict):
+        return _redact_attributes(value)
+    if isinstance(value, list):
+        return [_redact_value(item) for item in value]
+    if isinstance(value, tuple):
+        return [_redact_value(item) for item in value]
+    return value
 
 
 def _redact_attributes(attrs: dict[str, Any]) -> dict[str, Any]:
@@ -58,12 +56,8 @@ def _redact_attributes(attrs: dict[str, Any]) -> dict[str, Any]:
     for key, value in attrs.items():
         if _SENSITIVE_ATTR_KEY_RE.search(str(key)):
             sanitized[key] = "[REDACTED]"
-        elif isinstance(value, str):
-            sanitized[key] = _redact_text(value)
-        elif isinstance(value, dict):
-            sanitized[key] = _redact_attributes(value)
         else:
-            sanitized[key] = value
+            sanitized[key] = _redact_value(value)
     return sanitized
 
 

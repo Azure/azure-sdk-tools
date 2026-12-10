@@ -166,13 +166,19 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
             $script:latest = $null
             $script:proposal = $null
             $script:proposalCalls = 0
-            function FindLatestPackageWorkItem { return $script:latest }
-            function Get-ProposedPackageNames {
+            $script:lookupLanguage = $null
+            $script:toolLanguage = $null
+            function FindLatestPackageWorkItem($lang) {
+                $script:lookupLanguage = $lang
+                return $script:latest
+            }
+            function Get-ProposedPackageNames($Language) {
                 $script:proposalCalls++
+                $script:toolLanguage = $Language
                 return $script:proposal
             }
             $packageInfo = [PSCustomObject]@{ Name = "azure-mgmt-widgets"; Group = ""; ArtifactName = "azure-mgmt-widgets" }
-            $resolveArgs = @{ PackageInfo = $packageInfo; PackageInfoFile = "pkg.json"; Language = "Python"; OutputDirectory = $TestDrive }
+            $resolveArgs = @{ PackageInfo = $packageInfo; PackageInfoFile = "pkg.json"; Language = "python"; LanguageDisplayName = "Python"; OutputDirectory = $TestDrive }
         }
 
         It "uses real names from the latest work item without running brand-keeper" {
@@ -197,6 +203,13 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
             $names.ServiceName | Should -Be $expected
         }
 
+        It "looks up work items by display name and runs brand-keeper with `$Language" {
+            Resolve-PackageWorkItemNames @resolveArgs | Out-Null
+
+            $script:lookupLanguage | Should -Be "Python"
+            $script:toolLanguage | Should -Be "python"
+        }
+
         It "keeps 'unknown' when looking up work items fails" {
             function FindLatestPackageWorkItem { throw "az boards failed" }
             $names = Resolve-PackageWorkItemNames @resolveArgs -WarningAction SilentlyContinue
@@ -206,7 +219,8 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
         }
 
         It "keeps 'unknown' for unsupported languages" {
-            $resolveArgs.Language = "Go"
+            $resolveArgs.Language = "go"
+            $resolveArgs.LanguageDisplayName = "Go"
             $names = Resolve-PackageWorkItemNames @resolveArgs
 
             $names.DisplayName | Should -Be "unknown"
@@ -242,7 +256,7 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
 
         It "returns the proposal written by brand-keeper" {
             $script:toolOutput = '{"DisplayName":"Resource Management - Widgets","ServiceName":"Widgets","Confidence":"high"}'
-            $proposal = Get-ProposedPackageNames -PackageInfoFile "pkg.json" -Language "Python" -OutputFile $outputFile
+            $proposal = Get-ProposedPackageNames -PackageInfoFile "pkg.json" -Language "python" -OutputFile $outputFile
 
             $proposal.ServiceName | Should -Be "Widgets"
             $arguments = $script:toolCalls[0].Arguments
@@ -258,7 +272,7 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
         ) {
             param($DisplayName)
             $script:toolOutput = @{ DisplayName = $DisplayName; ServiceName = "Widgets"; Confidence = "high" } | ConvertTo-Json
-            Get-ProposedPackageNames -PackageInfoFile "pkg.json" -Language "Python" -OutputFile $outputFile -WarningAction SilentlyContinue | Should -Be $null
+            Get-ProposedPackageNames -PackageInfoFile "pkg.json" -Language "python" -OutputFile $outputFile -WarningAction SilentlyContinue | Should -Be $null
         }
 
         It "ignores malformed output under strict mode: <Output>" -TestCases @(
@@ -271,7 +285,7 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
             param($Output)
             Set-StrictMode -Version 3
             $script:toolOutput = $Output
-            Get-ProposedPackageNames -PackageInfoFile "pkg.json" -Language "Python" -OutputFile $outputFile -WarningAction SilentlyContinue | Should -Be $null
+            Get-ProposedPackageNames -PackageInfoFile "pkg.json" -Language "python" -OutputFile $outputFile -WarningAction SilentlyContinue | Should -Be $null
         }
 
         It "returns nothing when brand-keeper fails or is stopped: <ExitCode>" -TestCases @(
@@ -281,12 +295,12 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
             param($ExitCode)
             $script:toolOutput = '{"DisplayName":"Widgets","ServiceName":"Widgets","Confidence":"high"}'
             $script:toolExitCode = $ExitCode
-            Get-ProposedPackageNames -PackageInfoFile "pkg.json" -Language "Python" -OutputFile $outputFile -WarningAction SilentlyContinue | Should -Be $null
+            Get-ProposedPackageNames -PackageInfoFile "pkg.json" -Language "python" -OutputFile $outputFile -WarningAction SilentlyContinue | Should -Be $null
         }
 
         It "skips once the naming time budget is used up" {
             $script:BrandKeeperDeadline = [DateTime]::UtcNow.AddSeconds(45)
-            Get-ProposedPackageNames -PackageInfoFile "pkg.json" -Language "Python" -OutputFile $outputFile -WarningAction SilentlyContinue | Should -Be $null
+            Get-ProposedPackageNames -PackageInfoFile "pkg.json" -Language "python" -OutputFile $outputFile -WarningAction SilentlyContinue | Should -Be $null
             $script:toolCalls.Count | Should -Be 0
         }
 
@@ -296,7 +310,7 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
         ) {
             param($Token)
             $env:COPILOT_GITHUB_TOKEN = $Token
-            Get-ProposedPackageNames -PackageInfoFile "pkg.json" -Language "Python" -OutputFile $outputFile | Should -Be $null
+            Get-ProposedPackageNames -PackageInfoFile "pkg.json" -Language "python" -OutputFile $outputFile | Should -Be $null
             $script:toolCalls.Count | Should -Be 0
         }
     }

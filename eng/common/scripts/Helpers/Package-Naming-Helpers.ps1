@@ -5,7 +5,8 @@
 # Naming is best effort: every failure is logged as a warning and the names stay 'unknown', so
 # it never fails or noticeably delays the build.
 
-$BrandKeeperLanguages = @('.NET', 'C++', 'Java', 'JavaScript', 'Python')
+# $Language values from each repo's eng/scripts/Language-Settings.ps1.
+$BrandKeeperLanguages = @('dotnet', 'cpp', 'java', 'javascript', 'python')
 $BrandKeeperAcceptedConfidence = @('high', 'medium')
 $BrandKeeperDirectory = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../brand-keeper'))
 $BrandKeeperCli = Join-Path $BrandKeeperDirectory 'node_modules/@azure-tools/brand-keeper/dist/cli.js'
@@ -234,6 +235,7 @@ function Resolve-PackageWorkItemNames {
     [Parameter(Mandatory = $true)]$PackageInfo,
     [Parameter(Mandatory = $true)][string]$PackageInfoFile,
     [Parameter(Mandatory = $true)][string]$Language,
+    [Parameter(Mandatory = $true)][string]$LanguageDisplayName,
     [Parameter(Mandatory = $true)][string]$OutputDirectory,
     [string]$RepoRoot
   )
@@ -244,7 +246,7 @@ function Resolve-PackageWorkItemNames {
   }
 
   try {
-    $latest = FindLatestPackageWorkItem -lang $Language -packageName $PackageInfo.Name -groupId $PackageInfo.Group -outputCommand $false
+    $latest = FindLatestPackageWorkItem -lang $LanguageDisplayName -packageName $PackageInfo.Name -groupId $PackageInfo.Group -outputCommand $false
     if ($latest) {
       $latestDisplayName = $latest.fields['Custom.PackageDisplayName']
       $latestServiceName = $latest.fields['Custom.ServiceName']

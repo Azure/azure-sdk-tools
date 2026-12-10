@@ -149,7 +149,8 @@ function CreateUpdatePackageWorkItem($pkgInfo, $packageInfoFile)
     # Use the names already on the package's work items, or propose names for a new package.
     $names = Resolve-PackageWorkItemNames -PackageInfo $pkgInfo `
         -PackageInfoFile $packageInfoFile `
-        -Language $LanguageDisplayName `
+        -Language $Language `
+        -LanguageDisplayName $LanguageDisplayName `
         -OutputDirectory $ArtifactPath `
         -RepoRoot $RepoRoot
 

@@ -58,6 +58,20 @@ async def test_live_pr_gate_order(monkeypatch, labels, expected):
 
 
 @pytest.mark.asyncio
+async def test_sdk_label_in_question_does_not_establish_arm_pr(monkeypatch):
+    fetch = AsyncMock(return_value={"breakingchangereviewrequired"})
+    monkeypatch.setattr(review, "get_spec_pull_request_labels", fetch)
+
+    answer = await review.sdk_breaking_change_review_hold(_request(f"{_QUESTION} {_PR}"))
+
+    fetch.assert_awaited_once_with("azure-rest-api-specs", 42)
+    assert answer is not None
+    assert "Next Steps to Merge" in answer
+    assert "ARM signoff" not in answer
+    assert "ARMSignedOff" not in answer
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     "question",
     [f"Can you summarize {_PR}?", _QUESTION, f"{_QUESTION} https://github.com/Azure/azure-sdk-for-go/pull/42"],

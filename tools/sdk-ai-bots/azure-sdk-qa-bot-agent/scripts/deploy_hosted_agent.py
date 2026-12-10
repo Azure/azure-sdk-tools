@@ -278,8 +278,8 @@ def main() -> None:
         agent = project.agents.create_version(
             agent_name=image_name,
             definition=HostedAgentDefinition(
-                cpu="2",
-                memory="4Gi",
+                cpu="1",
+                memory="2Gi",
                 container_configuration=ContainerConfiguration(image=image),
                 protocol_versions=[
                     ProtocolVersionRecord(

@@ -31,6 +31,14 @@ param logAnalyticsName string = resourceBaseName
 param location string = resourceGroup().location
 param webAppSKU string
 
+@allowed([
+  'Basic'
+  'Standard'
+  'Premium'
+])
+@description('SKU for the Azure Container Registry')
+param acrSku string = 'Basic'
+
 // Docker Configuration
 param dockerImageTag string
 param dockerContainerName string
@@ -58,7 +66,7 @@ resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
   name: resourceBaseName
   location: location
   sku: {
-    name: 'Standard'
+    name: acrSku
   }
   properties: {
     adminUserEnabled: false

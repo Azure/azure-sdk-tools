@@ -183,12 +183,14 @@ namespace Azure.Sdk.Tools.GitHubEventProcessor.EventProcessing
                     if (prEventPayload.PullRequest.State == ItemState.Open &&
                         prEventPayload.AutoMergeEnabled)
                     {
-                        bool hasAdminOrWritePermission = await gitHubEventClient.DoesUserHaveAdminOrWritePermission(prEventPayload.Repository.Id, prEventPayload.PullRequest.User.Login);
-                        // The sender will only have Write or Admin permssion if they are a collaborator
+                        bool hasAdminOrWritePermission = await gitHubEventClient.DoesUserHaveAdminOrWritePermission(prEventPayload.Repository.Id, prEventPayload.Sender.Login);
+                        // The sender (the actor who pushed this synchronize event) will only have Write or Admin permission
+                        // if they are a collaborator. Check the sender, not the PR author, since anyone the author has
+                        // allowed to push to the PR branch can trigger a synchronize event.
                         if (!hasAdminOrWritePermission)
                         {
                             Logger.LogInformation("ResetApprovalsForUntrustedChanges: Untrusted user {User} pushed changes to auto-merge PR #{PullRequestNumber}. Resetting approvals.",
-                                prEventPayload.PullRequest.User.Login, prEventPayload.PullRequest.Number);
+                                prEventPayload.Sender.Login, prEventPayload.PullRequest.Number);
                             // In this case, get all of the reviews 
                             var reviews = await gitHubEventClient.GetReviewsForPullRequest(prEventPayload.Repository.Id, prEventPayload.PullRequest.Number);
                             foreach (var review in reviews)

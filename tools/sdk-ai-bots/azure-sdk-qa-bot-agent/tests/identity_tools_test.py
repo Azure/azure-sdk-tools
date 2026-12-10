@@ -180,3 +180,169 @@ async def test_invalid_requests_fail_before_authentication(monkeypatch, username
         await IdentityTools().resolve_github_users(usernames=usernames)
     credential.get_token.assert_not_awaited()
     assert requests == []
+
+
+def test_resolve_microsoft_users_is_registered_in_tool_registry():
+    from models.identity import ResolveMicrosoftUsersResult
+    from tools import TOOL_REGISTRY
+
+    assert "resolve_github_users" not in TOOL_REGISTRY
+    assert TOOL_REGISTRY["resolve_microsoft_users"] is ResolveMicrosoftUsersResult
+
+
+def _portal_router(monkeypatch, handler):
+    requests = []
+
+    def handle(request):
+        requests.append(request)
+        return handler(request)
+
+    client_type = httpx.AsyncClient
+    monkeypatch.setattr(
+        identity_tools.httpx,
+        "AsyncClient",
+        lambda **kwargs: client_type(transport=httpx.MockTransport(handle), **kwargs),
+    )
+    credential = SimpleNamespace(
+        get_token=AsyncMock(return_value=SimpleNamespace(token="test-token"))
+    )
+    monkeypatch.setattr(identity_tools, "get_credential", lambda: credential)
+    return credential, requests
+
+
+@pytest.mark.asyncio
+async def test_resolve_microsoft_users_supports_aad_id_upn_at_tag_and_alias(monkeypatch):
+    link = {
+        "github": {"login": "Linked-User"},
+        "aad": {
+            "id": "11111111-2222-3333-4444-555555555555",
+            "preferredName": "Linked Person",
+            "userPrincipalName": "linked.person@microsoft.com",
+            "alias": "linkedp",
+        },
+    }
+
+    def handle(request):
+        if request.url.path in {
+            "/api/people/links/aad/11111111-2222-3333-4444-555555555555",
+            "/api/people/links/aad/userPrincipalName/linked.person@microsoft.com",
+            "/api/people/links/aad/mailNickname/linkedp",
+        }:
+            return httpx.Response(200, json=[link])
+        return httpx.Response(404, json={})
+
+    credential, requests = _portal_router(monkeypatch, handle)
+
+    result = await IdentityTools().resolve_microsoft_users(
+        identifiers=[
+            "11111111-2222-3333-4444-555555555555",
+            "<at>linked.person@microsoft.com</at>",
+            "linked.person@microsoft.com",
+            "@linkedp",
+        ]
+    )
+
+    credential.get_token.assert_awaited_once_with(
+        "api://2efaf292-00a0-426c-ba7d-f5d2b214b8fc/.default"
+    )
+    assert len(requests) == 3
+    assert result.errors == {}
+    for key in (
+        "11111111-2222-3333-4444-555555555555",
+        "linked.person@microsoft.com",
+        "linkedp",
+    ):
+        user = result.users[key]
+        assert user.github_usernames == ["Linked-User"]
+        assert user.aad_id == "11111111-2222-3333-4444-555555555555"
+        assert user.name == "Linked Person"
+        assert user.upn == "linked.person@microsoft.com"
+        assert user.alias == "linkedp"
+
+
+@pytest.mark.asyncio
+async def test_resolve_microsoft_users_falls_back_from_upn_to_mail(monkeypatch):
+    link = {
+        "github": {"login": "mail-user"},
+        "aad": {
+            "id": "11111111-2222-3333-4444-555555555555",
+            "preferredName": "Mail Person",
+            "userPrincipalName": "alias@microsoft.com",
+            "alias": "alias",
+        },
+    }
+
+    def handle(request):
+        if request.url.path == "/api/people/links/aad/userPrincipalName/first.last@microsoft.com":
+            return httpx.Response(200, json=[])
+        if request.url.path == "/api/people/links/aad/mail/first.last@microsoft.com":
+            return httpx.Response(200, json=[link])
+        return httpx.Response(404, json={})
+
+    _, requests = _portal_router(monkeypatch, handle)
+    result = await IdentityTools().resolve_microsoft_users(
+        identifiers=["first.last@microsoft.com"]
+    )
+    assert [r.url.path for r in requests] == [
+        "/api/people/links/aad/userPrincipalName/first.last@microsoft.com",
+        "/api/people/links/aad/mail/first.last@microsoft.com",
+    ]
+    assert result.errors == {}
+    assert result.users["first.last@microsoft.com"].github_usernames == ["mail-user"]
+
+
+@pytest.mark.asyncio
+async def test_resolve_microsoft_users_skips_service_accounts_and_handles_missing(monkeypatch):
+    def handle(request):
+        if request.url.path.endswith("/svc"):
+            return httpx.Response(200, json=[{**_link(), "isServiceAccount": True}])
+        if request.url.path.endswith("/mixed"):
+            return httpx.Response(
+                200,
+                json=[{**_link(), "isServiceAccount": True}, _link()],
+            )
+        return httpx.Response(404, json={})
+
+    _portal_router(monkeypatch, handle)
+    result = await IdentityTools().resolve_microsoft_users(
+        identifiers=["svc", "mixed", "missing"]
+    )
+    assert result.users["mixed"].github_usernames == ["Linked-User"]
+    assert "service account" in result.errors["svc"]
+    assert "No linked GitHub account" in result.errors["missing"]
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "payload",
+    [
+        {"not": "a-list"},
+        [{"github": {"login": "valid-user"}, "aad": {**_link()["aad"], "id": "22222222-2222-3333-4444-555555555555"}}],
+        [{"github": {"login": "bad/login"}, "aad": _link()["aad"]}],
+    ],
+)
+async def test_resolve_microsoft_users_rejects_invalid_mappings(monkeypatch, payload):
+    _portal(monkeypatch, payload=payload)
+    result = await IdentityTools().resolve_microsoft_users(
+        identifiers=["11111111-2222-3333-4444-555555555555"]
+    )
+    assert result.users == {}
+    assert (
+        result.errors["11111111-2222-3333-4444-555555555555"]
+        == "The portal returned an invalid Microsoft account mapping."
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "identifiers",
+    [[], ["a"] * 11, [""], ["../escape"], ["foo/bar"], ["bad user"], ["<at> </at>"]],
+)
+async def test_resolve_microsoft_users_invalid_identifiers_fail_before_auth(
+    monkeypatch, identifiers
+):
+    credential, requests = _portal(monkeypatch)
+    with pytest.raises(ValueError):
+        await IdentityTools().resolve_microsoft_users(identifiers=identifiers)
+    credential.get_token.assert_not_awaited()
+    assert requests == []

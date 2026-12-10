@@ -8,7 +8,8 @@ from pydantic import BaseModel
 
 from config.tenant_config import TenantID
 from models.chat import ChatRequest, Message
-from models.conversation import Role
+from models.conversation import ConversationType, Role
+from models.identity import TeamsMention
 from tools import tool
 
 if TYPE_CHECKING:
@@ -18,6 +19,7 @@ if TYPE_CHECKING:
 class ChatResult(BaseModel):
     answer: str
     trace_id: str | None = None
+    mentions: list[TeamsMention] | None = None
 
 
 class ChatAgentTools:
@@ -47,6 +49,10 @@ class ChatAgentTools:
             Literal["candidate", "prod"],
             "Use 'candidate' only during analysis after updating the candidate knowledge base. Use 'prod' only during validation after the issue is closed.",
         ] = "candidate",
+        conversation_type: Annotated[
+            str | None,
+            "Optional conversation type from the original thread (e.g. 'teams_channel') so channel-scoped features such as Teams mentions are exercised during validation.",
+        ] = None,
     ) -> ChatResult:
         """Send a question to a deployed Chat Agent and return its evidence."""
         if not question.strip():
@@ -56,6 +62,15 @@ class ChatAgentTools:
         except ValueError as exc:
             raise ValueError(f"Unknown tenant_id: {tenant_id}") from exc
 
+        resolved_conversation_type: ConversationType | None = None
+        if conversation_type is not None:
+            try:
+                resolved_conversation_type = ConversationType(conversation_type)
+            except ValueError as exc:
+                raise ValueError(
+                    f"Unknown conversation_type: {conversation_type}"
+                ) from exc
+
         chat_service = (
             self._candidate_chat_service
             if target == "candidate"
@@ -64,10 +79,12 @@ class ChatAgentTools:
         response = await chat_service.chat(
             ChatRequest(
                 tenant_id=tenant,
+                conversation_type=resolved_conversation_type,
                 message=Message(role=Role.User, content=question),
             )
         )
         return ChatResult(
             answer=response.answer,
             trace_id=response.trace_id,
+            mentions=response.mentions,
         )

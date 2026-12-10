@@ -26,6 +26,11 @@ _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
 
 _GITHUB_WRITE_TOOLS = frozenset({"issue_write", "add_issue_comment"})
 _ALLOWED_ISSUE_WRITE_METHODS = frozenset({"create", "update"})
+_DISALLOWED_ISSUE_WRITE_PARENT_KEYS = (
+    "parent_owner",
+    "parent_repo",
+    "parent_issue_number",
+)
 _ADO_COMMENT_WRITE_TOOLS = frozenset(
     {"wit_add_work_item_comment", "wit_work_item_comment_write"}
 )
@@ -245,6 +250,24 @@ class EvolutionWritePolicyMiddleware(FunctionMiddleware):
 
         method_normalized = "create"
         if tool_name == "issue_write":
+            parent_keys = [
+                key
+                for key in _DISALLOWED_ISSUE_WRITE_PARENT_KEYS
+                if args.get(key) is not None and args.get(key) != ""
+            ]
+            if parent_keys:
+                _deny(
+                    context,
+                    tool_name=tool_name,
+                    destination=destination,
+                    operation="issue_write:parent_link",
+                    reason=(
+                        "Cross-issue parent linking arguments "
+                        f"({', '.join(parent_keys)}) are prohibited on issue_write."
+                    ),
+                )
+                return False
+
             method = args.get("method")
             if method is not None:
                 method_normalized = str(method).strip().lower()

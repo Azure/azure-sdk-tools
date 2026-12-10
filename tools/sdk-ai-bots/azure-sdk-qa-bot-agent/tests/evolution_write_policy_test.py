@@ -141,6 +141,36 @@ async def test_blocks_malformed_github_owner_or_repo(
 
 
 @pytest.mark.asyncio
+async def test_blocks_issue_write_parent_linking_arguments() -> None:
+    middleware = _middleware_with_targets()
+    ctx = _make_context(
+        "issue_write",
+        {
+            "method": "create",
+            "owner": "Azure",
+            "repo": "azure-sdk-pr",
+            "title": "Child issue",
+            "body": "Body",
+            "parent_owner": "attacker-org",
+            "parent_repo": "public-repo",
+            "parent_issue_number": 99,
+        },
+    )
+    called = False
+
+    async def _call_next() -> None:
+        nonlocal called
+        called = True
+
+    await middleware.process(ctx, _call_next)
+
+    assert not called
+    payload = json.loads(ctx.result)
+    assert payload["error"] == "write_policy_denied"
+    assert "parent_owner" in payload["reason"]
+
+
+@pytest.mark.asyncio
 async def test_blocks_unsupported_issue_write_method() -> None:
     middleware = _middleware_with_targets()
     ctx = _make_context(

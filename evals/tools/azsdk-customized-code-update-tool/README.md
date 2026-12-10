@@ -127,7 +127,7 @@ The scenario tables use the following columns:
 
 |Scenarios| editScope| Supported language | Grader| Status|
 |--------------|----------------|----------------------|--------------------------------------------|-------|
-|002001-naming-convention-feedback, e.g. Model name doesn't follow .NET casing conventions ("Id" vs "ID").|SpecInputs|net| add @@clientName customization code in client.tsp|➖|
+|002001-naming-convention-feedback, e.g. Model name doesn't follow .NET casing conventions ("Id" vs "ID").|SpecInputs|net| add @@clientName customization code in client.tsp|✅|
 || CustomCode|net| verify customization code snippet|➖|
 || All| net| add @@clientName customization code in client.tsp|➖|
 
@@ -136,10 +136,10 @@ The scenario tables use the following columns:
 
 |Scenarios| editScope| Supported language|  Grader| Status|
 |--------------|----------------|-------------------|--------------------------------------------|-------|
-|003001-AZC0030-build-failure, e.g. MAZC0030: Model name ends with 'Parameters'.| SpecInputs|net| add @@clientName customization code in client.tsp|➖|
+|003001-AZC0030-build-failure, e.g. MAZC0030: Model name ends with 'Parameters'.| SpecInputs|net| add @@clientName customization code in client.tsp|✅|
 || CustomCode| net|verify customization code snippet|➖|
 || All| net|add @@clientName customization code in client.tsp|➖|
-|003002-AZC0012-build-failure, e.g. Type name 'Tasks' too generic.| SpecInputs|net| add @@clientName customization code in client.tsp|➖|
+|003002-AZC0012-build-failure, e.g. Type name 'Tasks' too generic.| SpecInputs|net| add @@clientName customization code in client.tsp|✅|
 || CustomCode|net| verify customization code snippet|➖|
 || All|net| add @@clientName customization code in client.tsp|➖|
 

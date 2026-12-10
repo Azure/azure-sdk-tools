@@ -13,7 +13,7 @@ const packageFiles = new Map<string, string[]>([
 ]);
 
 export async function generateSdk(
-    sdkRepoName = "azure-sdk-for-js",
+    sdkRepoName: string,
     cloneRepo = true,
     commands = { execFile, execNpm },
 ): Promise<void> {

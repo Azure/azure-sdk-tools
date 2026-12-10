@@ -223,14 +223,14 @@ class AllowedIssueTargets:
     """Authoritative destination allowlists derived from knowledge-config.json."""
 
     github_repos: frozenset[str]
-    ado_projects: frozenset[str]
+    ado_org_projects: frozenset[tuple[str, str]]
 
 
 _FALLBACK_GITHUB_REPOS: frozenset[str] = frozenset({"azure/azure-sdk-pr"})
 
 
 async def get_allowed_issue_targets() -> AllowedIssueTargets:
-    """Return lowercased allowed GitHub ``owner/repo`` targets and ADO projects.
+    """Return lowercased allowed GitHub ``owner/repo`` targets and ADO ``(org, project)`` pairs.
 
     Always includes the ``Azure/azure-sdk-pr`` fallback repository in addition
     to every ``issueTracker`` configured in ``knowledge-config.json``.
@@ -239,7 +239,7 @@ async def get_allowed_issue_targets() -> AllowedIssueTargets:
     """
     cache = await _get_cache(allow_stale_on_error=False)
     github_repos: set[str] = set(_FALLBACK_GITHUB_REPOS)
-    ado_projects: set[str] = set()
+    ado_org_projects: set[tuple[str, str]] = set()
     for targets in cache.values():
         for target in targets:
             issue_target = target.issue_target
@@ -255,12 +255,18 @@ async def get_allowed_issue_targets() -> AllowedIssueTargets:
                 )
             elif (
                 issue_target.provider == "azure-devops"
+                and issue_target.organization
                 and issue_target.project
             ):
-                ado_projects.add(issue_target.project.lower())
+                ado_org_projects.add(
+                    (
+                        issue_target.organization.lower(),
+                        issue_target.project.lower(),
+                    )
+                )
     return AllowedIssueTargets(
         github_repos=frozenset(github_repos),
-        ado_projects=frozenset(ado_projects),
+        ado_org_projects=frozenset(ado_org_projects),
     )
 
 

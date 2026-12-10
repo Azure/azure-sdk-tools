@@ -34,6 +34,7 @@ _BLOCKED_ADO_WRITE_TOOLS = frozenset(
 )
 
 _FALSY_VALUES = frozenset({"0", "false", "no", "off"})
+_DEFAULT_ADO_ORG = "azure-sdk"
 
 AI_PROVENANCE_MARKER = "<!-- ai-generated-by: azure-sdk-chatbot-evolution-agent -->"
 AI_PROVENANCE_FOOTER = (
@@ -368,30 +369,40 @@ class EvolutionWritePolicyMiddleware(FunctionMiddleware):
             )
             return False
 
+        ado_org = (_read_setting("ADO_ORG", _DEFAULT_ADO_ORG) or _DEFAULT_ADO_ORG).lower()
+        destination = f"{ado_org}/{project}#{work_item_id}"
+
         try:
             allowed = await self._get_allowed_targets()
         except Exception as exc:
             _deny(
                 context,
                 tool_name=tool_name,
-                destination=f"{project}#{work_item_id}",
+                destination=destination,
                 operation=tool_name,
                 reason=f"Unable to verify configured ADO project allowlist: {exc}",
             )
             return False
 
-        extra_projects = _parse_repo_set(
+        extra_org_projects: set[tuple[str, str]] = set()
+        for entry in _parse_repo_set(
             _read_setting("EVOLUTION_EXTRA_ALLOWED_ADO_PROJECTS")
-        )
-        allowed_projects = allowed.ado_projects | extra_projects
-        if project.lower() not in allowed_projects:
+        ):
+            if "/" in entry:
+                org_part, proj_part = entry.split("/", 1)
+                if org_part and proj_part:
+                    extra_org_projects.add((org_part, proj_part))
+            else:
+                extra_org_projects.add((ado_org, entry))
+        allowed_org_projects = allowed.ado_org_projects | extra_org_projects
+        if (ado_org, project.lower()) not in allowed_org_projects:
             _deny(
                 context,
                 tool_name=tool_name,
-                destination=f"{project}#{work_item_id}",
+                destination=destination,
                 operation=tool_name,
                 reason=(
-                    f"ADO project '{project}' is not in the configured "
+                    f"ADO target '{ado_org}/{project}' is not in the configured "
                     "knowledge-source issueTracker allowlist."
                 ),
             )
@@ -404,7 +415,7 @@ class EvolutionWritePolicyMiddleware(FunctionMiddleware):
 
         _allow_audit(
             tool_name=tool_name,
-            destination=f"{project}#{work_item_id}",
+            destination=destination,
             operation=tool_name,
         )
         return True

@@ -27,7 +27,7 @@ def _make_context(tool_name: str, arguments: Any) -> Any:
 
 def _middleware_with_targets(
     github_repos: set[str] | None = None,
-    ado_projects: set[str] | None = None,
+    ado_org_projects: set[tuple[str, str]] | None = None,
 ) -> EvolutionWritePolicyMiddleware:
     targets = AllowedIssueTargets(
         github_repos=frozenset(
@@ -39,8 +39,10 @@ def _middleware_with_targets(
                 "azure/avocado",
             }
         ),
-        ado_projects=frozenset(
-            ado_projects if ado_projects is not None else {"internal"}
+        ado_org_projects=frozenset(
+            ado_org_projects
+            if ado_org_projects is not None
+            else {("azure-sdk", "internal")}
         ),
     )
 
@@ -266,7 +268,7 @@ async def test_kill_switch_requires_explicit_internal_repos_and_blocks_external(
 
 @pytest.mark.asyncio
 async def test_blocks_ado_comment_with_missing_or_unauthorized_project() -> None:
-    middleware = _middleware_with_targets(ado_projects={"internal"})
+    middleware = _middleware_with_targets(ado_org_projects={("azure-sdk", "internal")})
 
     for bad_args in (
         {"workItemId": 42, "comment": "Missing project"},
@@ -287,8 +289,31 @@ async def test_blocks_ado_comment_with_missing_or_unauthorized_project() -> None
 
 
 @pytest.mark.asyncio
+async def test_blocks_ado_comment_when_mcp_organization_differs_from_allowlist(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setenv("ADO_ORG", "other-org")
+    middleware = _middleware_with_targets(ado_org_projects={("azure-sdk", "internal")})
+    ctx = _make_context(
+        "wit_add_work_item_comment",
+        {"project": "internal", "workItemId": 555, "comment": "Wrong org"},
+    )
+    called = False
+
+    async def _call_next() -> None:
+        nonlocal called
+        called = True
+
+    await middleware.process(ctx, _call_next)
+    assert not called
+    payload = json.loads(ctx.result)
+    assert payload["error"] == "write_policy_denied"
+    assert payload["destination"] == "other-org/internal#555"
+
+
+@pytest.mark.asyncio
 async def test_allows_ado_comment_in_configured_project_and_adds_provenance() -> None:
-    middleware = _middleware_with_targets(ado_projects={"internal"})
+    middleware = _middleware_with_targets(ado_org_projects={("azure-sdk", "internal")})
     args = {
         "project": "internal",
         "workItemId": 555,
@@ -507,7 +532,7 @@ async def test_get_allowed_issue_targets_extracts_github_and_ado_with_fallback(
 
     allowed = await kc.get_allowed_issue_targets()
     assert allowed.github_repos == frozenset({"azure/azure-sdk-pr", "azure/avocado"})
-    assert allowed.ado_projects == frozenset({"internal"})
+    assert allowed.ado_org_projects == frozenset({("azure-sdk", "internal")})
 
 
 @pytest.mark.asyncio

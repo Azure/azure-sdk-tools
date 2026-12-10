@@ -114,7 +114,8 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
             "SharedAccessKey": "OpaqueSharedAccessKey1234",
             "SharedAccessSignature": "sv=2023-01-01&sig=OpaqueSig",
             "nested": {"client_secret": "do-not-leak", "safe": "ok"},
-            "note": "SharedAccessKey=abcd1234efgh5678;EntityPath=q;password=abcdefgh!suffix",
+            "note": "SharedAccessKey=abcd1234efgh5678;EntityPath=q;password=abcdefgh!suffix;Password=prefix&EXPOSED_AMP,EXPOSED_COMMA;Encrypt=true",
+            "query_url": "https://example.invalid/auth?password=query_secret&keep=KEEP_QUERY",
             "blob_url": "https://acct.blob.core.windows.net/c/b?sv=2023-01-01&sig=ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234",
             "payload": '{"password":"P@ssw0rd!","other":{"password":"short"},"AccountKey":"JsonOpaqueStorageKey1234","SharedAccessKey":"JsonOpaqueSharedKey5678","safe":"KEEP_JSON"}',
             "escaped_payload": r'{\"password\":\"short\",\"safe\":\"KEEP_SUFFIX\"}',
@@ -163,6 +164,11 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
     assert "abcd1234efgh5678" not in call.attributes["note"]
     assert "abcdefgh!suffix" not in call.attributes["note"]
     assert "suffix" not in call.attributes["note"]
+    assert "EXPOSED_AMP" not in call.attributes["note"]
+    assert "EXPOSED_COMMA" not in call.attributes["note"]
+    assert "Encrypt=true" in call.attributes["note"]
+    assert "query_secret" not in call.attributes["query_url"]
+    assert "keep=KEEP_QUERY" in call.attributes["query_url"]
     assert "ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234" not in call.attributes["blob_url"]
     assert isinstance(call.attributes["payload"], str)
     assert "P@ssw0rd!" not in call.attributes["payload"]

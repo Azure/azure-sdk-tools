@@ -85,6 +85,11 @@
 /tools/stress-cluster/                  @richardpark-msft
 
 ###########
+# Docs
+###########
+/eng/common/scripts/docs/               @XiaofeiCao @live1206 @azure/azure-sdk-eng
+
+###########
 # .NET Client Tools
 ###########
 /src/dotnet/                            @azure/azsdknet @JonathanGiles

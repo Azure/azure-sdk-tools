@@ -77,7 +77,7 @@ Set-StrictMode -Version 3
 # Import resource management helpers and override its Log function.
 . (Join-Path $PSScriptRoot .. common scripts Helpers Resource-Helpers.ps1)
 # Import helpers for querying repos.opensource.microsoft.com API
-. (Join-Path $PSScriptRoot .. common scripts Helpers Metadata-Helpers.ps1)
+. (Join-Path $PSScriptRoot .. common scripts docs Metadata-Helpers.ps1)
 
 $OwnerAliasCache = @{}
 $IsProvisionerApp = $PSCmdlet.ParameterSetName -eq "Provisioner"

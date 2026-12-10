@@ -722,7 +722,7 @@ def test_output_items_to_rows_unwraps_file_item_envelope():
     assert rows[0]["inputs.query"] == "q3"
 
 
-def test_output_items_to_rows_raises_for_grader_error():
+def test_output_items_to_rows_records_grader_error_without_aborting():
     output_items = [
         {
             "datasource_item": {"testcase": "t4"},
@@ -736,13 +736,51 @@ def test_output_items_to_rows_raises_for_grader_error():
         }
     ]
 
-    try:
-        output_items_to_rows(output_items, ["similarity"])
-    except RuntimeError as exc:
-        assert "similarity" in str(exc)
-        assert "Missing inputs" in str(exc)
-    else:
-        raise AssertionError("Expected grader errors to fail the evaluation")
+    rows = output_items_to_rows(output_items, ["similarity"])["rows"]
+    assert len(rows) == 1
+    assert rows[0]["outputs.similarity.similarity"] == 0.0
+    assert rows[0]["outputs.similarity.similarity_result"] == "fail"
+    assert "Missing inputs" in rows[0]["outputs.similarity.similarity_error"]
+
+
+def test_output_items_to_rows_forces_bot_evals_fail_on_component_error():
+    output_items = [
+        {
+            "datasource_item": {"testcase": "t_comp_err"},
+            "results": [
+                {"name": "similarity", "score": 5.0, "passed": True},
+                {
+                    "name": "response_completeness",
+                    "status": "error",
+                    "sample": {"error": {"message": "Grader timeout"}},
+                },
+            ],
+        }
+    ]
+
+    rows = output_items_to_rows(output_items, ["bot_evals"], threshold=3.0)["rows"]
+    assert len(rows) == 1
+    assert rows[0]["outputs.bot_evals.bot_evals_result"] == "fail"
+    assert "response_completeness: Grader timeout" in rows[0]["outputs.bot_evals.bot_evals_error"]
+
+
+def test_output_items_to_rows_fails_explicitly_on_unnamed_error():
+    output_items = [
+        {
+            "datasource_item": {"testcase": "t_unnamed_err"},
+            "results": [
+                {
+                    "status": "error",
+                    "sample": {"error": {"message": "Internal grader failure"}},
+                },
+            ],
+        }
+    ]
+
+    rows = output_items_to_rows(output_items, ["relevance"])["rows"]
+    assert len(rows) == 1
+    assert rows[0]["outputs.relevance.relevance_result"] == "fail"
+    assert "Internal grader failure" in rows[0]["outputs.relevance.relevance_error"]
 
 
 def test_build_testing_criteria_all_builtins():

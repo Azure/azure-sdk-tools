@@ -12,7 +12,7 @@ vi.mock('../src/common/shared.js', () => ({
 
 vi.mock('../src/config/config.js', () => ({
   default: {
-    MicrosoftAppId: 'test-bot-id',
+    clientId: 'test-bot-id',
     azureBlobStorageUrl: 'https://test.blob.core.windows.net',
     blobContainerName: 'bot-configs',
   },

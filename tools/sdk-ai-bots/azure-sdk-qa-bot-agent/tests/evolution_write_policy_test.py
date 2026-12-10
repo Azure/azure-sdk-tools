@@ -193,11 +193,36 @@ async def test_allows_configured_github_repo_and_adds_provenance_once(
 
 
 @pytest.mark.asyncio
-async def test_kill_switch_blocks_external_github_repos_but_allows_internal(
+async def test_kill_switch_requires_explicit_internal_repos_and_blocks_external(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     monkeypatch.setenv("EVOLUTION_ALLOW_EXTERNAL_GITHUB_WRITES", "false")
+    monkeypatch.delenv("EVOLUTION_INTERNAL_GITHUB_REPOS", raising=False)
     middleware = _middleware_with_targets()
+
+    # Without explicit EVOLUTION_INTERNAL_GITHUB_REPOS, kill switch fails closed.
+    unset_ctx = _make_context(
+        "issue_write",
+        {
+            "method": "create",
+            "owner": "Azure",
+            "repo": "azure-sdk-pr",
+            "title": "Internal issue",
+            "body": "Details",
+        },
+    )
+    unset_called = False
+
+    async def _call_unset() -> None:
+        nonlocal unset_called
+        unset_called = True
+
+    await middleware.process(unset_ctx, _call_unset)
+    assert not unset_called
+    assert json.loads(unset_ctx.result)["error"] == "write_policy_denied"
+    assert "EVOLUTION_INTERNAL_GITHUB_REPOS" in json.loads(unset_ctx.result)["reason"]
+
+    monkeypatch.setenv("EVOLUTION_INTERNAL_GITHUB_REPOS", "Azure/azure-sdk-pr")
 
     external_ctx = _make_context(
         "issue_write",
@@ -218,7 +243,6 @@ async def test_kill_switch_blocks_external_github_repos_but_allows_internal(
     await middleware.process(external_ctx, _call_external)
     assert not external_called
     assert json.loads(external_ctx.result)["error"] == "write_policy_denied"
-    assert "Azure/azure-sdk-pr" in json.loads(external_ctx.result)["reason"]
 
     internal_ctx = _make_context(
         "issue_write",
@@ -314,6 +338,34 @@ async def test_fails_closed_when_allowlist_loader_errors() -> None:
             "owner": "Azure",
             "repo": "azure-sdk-pr",
             "body": "Body",
+        },
+    )
+    called = False
+
+    async def _call_next() -> None:
+        nonlocal called
+        called = True
+
+    await middleware.process(ctx, _call_next)
+
+    assert not called
+    assert json.loads(ctx.result)["error"] == "write_policy_denied"
+
+
+@pytest.mark.asyncio
+async def test_create_ado_issue_fails_closed_when_allowlist_loader_errors() -> None:
+    async def _failing_provider() -> AllowedIssueTargets:
+        raise RuntimeError("config unreachable")
+
+    middleware = EvolutionWritePolicyMiddleware(
+        allowed_targets_provider=_failing_provider
+    )
+    ctx = _make_context(
+        "create_ado_issue",
+        {
+            "source_id": "qa-bot-docs",
+            "title": "Fix doc",
+            "description": "Missing section",
         },
     )
     called = False

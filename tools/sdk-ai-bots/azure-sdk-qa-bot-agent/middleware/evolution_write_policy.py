@@ -33,9 +33,6 @@ _BLOCKED_ADO_WRITE_TOOLS = frozenset(
     {"wit_create_work_item", "wit_update_work_item", "wit_update_work_items_batch"}
 )
 
-_DEFAULT_INTERNAL_GITHUB_REPOS = frozenset(
-    {"azure/azure-sdk-pr", "azure/typespec-azure-pr"}
-)
 _FALSY_VALUES = frozenset({"0", "false", "no", "off"})
 
 AI_PROVENANCE_MARKER = "<!-- ai-generated-by: azure-sdk-chatbot-evolution-agent -->"
@@ -169,11 +166,27 @@ class EvolutionWritePolicyMiddleware(FunctionMiddleware):
             return
 
         if tool_name == "create_ado_issue":
+            source_id = (
+                str(args.get("source_id") or "")
+                if isinstance(args, MutableMapping)
+                else ""
+            )
+            try:
+                await self._get_allowed_targets()
+            except Exception as exc:
+                _deny(
+                    context,
+                    tool_name=tool_name,
+                    destination=f"ado-source:{source_id}",
+                    operation="create_ado_issue",
+                    reason=f"Unable to verify configured destination allowlist: {exc}",
+                )
+                return
+
             if isinstance(args, MutableMapping):
                 desc = args.get("description")
                 if isinstance(desc, str):
                     args["description"] = _append_provenance(desc)
-                source_id = str(args.get("source_id") or "")
                 _allow_audit(
                     tool_name=tool_name,
                     destination=f"ado-source:{source_id}",
@@ -276,20 +289,20 @@ class EvolutionWritePolicyMiddleware(FunctionMiddleware):
 
         allow_external = _read_setting("EVOLUTION_ALLOW_EXTERNAL_GITHUB_WRITES", "true").lower()
         if allow_external in _FALSY_VALUES:
-            internal_override = _parse_repo_set(
+            internal_repos = _parse_repo_set(
                 _read_setting("EVOLUTION_INTERNAL_GITHUB_REPOS")
             )
-            internal_repos = internal_override or _DEFAULT_INTERNAL_GITHUB_REPOS
-            if destination_key not in internal_repos:
+            if not internal_repos or destination_key not in internal_repos:
                 _deny(
                     context,
                     tool_name=tool_name,
                     destination=destination,
                     operation=tool_name,
                     reason=(
-                        f"External/public repository '{destination}' requires human "
-                        "approval while EVOLUTION_ALLOW_EXTERNAL_GITHUB_WRITES=false; "
-                        "file the remediation issue in Azure/azure-sdk-pr instead."
+                        f"Repository '{destination}' is not permitted while "
+                        "EVOLUTION_ALLOW_EXTERNAL_GITHUB_WRITES=false; configure "
+                        "EVOLUTION_INTERNAL_GITHUB_REPOS with approved internal "
+                        "destination repositories."
                     ),
                 )
                 return False

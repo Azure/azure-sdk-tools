@@ -594,7 +594,7 @@ _TENANT_CONFIG_MAP: dict[TenantID, TenantConfig] = {
             "Creating new service based on TypeSpec or OpenAPI (Swagger)",
         ],
         exclusions=[
-            "API specification authoring, PR review, validation, or merge questions — route to api_spec_review_bot",
+            "API specification authoring, PR review, validation, or merge questions — route to api_spec_review_bot, except repository access and protected ARM label authorization questions, which stay in sdk-onboarding",
         ],
         sources=_sources(
             SRC_AZURE_SDK_DOCS_ENG,

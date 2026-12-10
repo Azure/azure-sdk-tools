@@ -23,6 +23,7 @@ from config.tenant_config import (
     TenantID,
     get_knowledge_source,
     get_tenant_config,
+    get_tenant_scope_description,
 )
 from skills.tenant_skills import (
     build_skill_content,
@@ -76,6 +77,15 @@ def test_api_spec_review_preserves_other_source_filters() -> None:
     assert config.source_filter == {
         SRC_STATIC_CPEX_DOCS: "search.ismatch('/.*breaking.*/', 'title', 'full', 'any')",
     }
+
+
+def test_onboarding_scope_exempts_access_and_protected_label_authorization() -> None:
+    scope = get_tenant_scope_description(TenantID.AZURE_SDK_ONBOARDING)
+
+    assert (
+        "except repository access and protected ARM label authorization questions, "
+        "which stay in sdk-onboarding"
+    ) in scope
 
 
 def test_chat_agent_exposes_github_actions_log_retrieval() -> None:

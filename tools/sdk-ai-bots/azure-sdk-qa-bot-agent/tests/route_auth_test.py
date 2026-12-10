@@ -353,6 +353,59 @@ async def test_app_only_caller_receives_403_on_dashboard_with_default_config(
 
 
 @pytest.mark.asyncio
+async def test_local_run_without_easyauth_bypasses_auth_even_with_shared_allowlists(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Local runs (evaluation.yml, local dev) using shared dev App Config must not 401 without EasyAuth."""
+    import server
+
+    monkeypatch.delenv("WEBSITE_SITE_NAME", raising=False)
+    monkeypatch.delenv("AUTH_ENFORCE_ROUTE_AUTH", raising=False)
+    monkeypatch.setenv("ALLOWED_SERVICE_CALLER_APP_IDS", "frontend-app-id")
+    monkeypatch.setenv("ALLOWED_SERVICE_CALLER_OBJECT_IDS", "logicapp-oid-1")
+    monkeypatch.setenv("ALLOWED_DASHBOARD_ROLES", "Dashboard.Reader")
+
+    bot_config_service = AsyncMock()
+    bot_config_service.get_channel_config.return_value = ChannelConfigResponse(
+        channel_id="c1",
+        tenant_id="typespec_channel_qa_bot",
+    )
+
+    with patch.object(server, "_bot_config_service", bot_config_service):
+        transport = httpx.ASGITransport(app=server.app)
+        async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+            service_resp = await client.get("/config/channel?channel_id=c1")
+            dashboard_resp = await client.get("/api/dashboard/me")
+            # Sending an EasyAuth header locally still enforces route authorization.
+            rejected_resp = await client.get(
+                "/config/channel?channel_id=c1",
+                headers={"x-ms-client-principal": _BROWSER_USER_PRINCIPAL},
+            )
+
+    assert service_resp.status_code == 200
+    assert dashboard_resp.status_code == 200
+    assert rejected_resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_local_run_enforces_auth_when_explicitly_enabled(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import server
+
+    monkeypatch.delenv("WEBSITE_SITE_NAME", raising=False)
+    monkeypatch.setenv("AUTH_ENFORCE_ROUTE_AUTH", "true")
+
+    transport = httpx.ASGITransport(app=server.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        service_resp = await client.get("/config/channel?channel_id=c1")
+        dashboard_resp = await client.get("/api/dashboard/me")
+
+    assert service_resp.status_code == 401
+    assert dashboard_resp.status_code == 401
+
+
+@pytest.mark.asyncio
 async def test_malformed_principal_header_returns_403(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

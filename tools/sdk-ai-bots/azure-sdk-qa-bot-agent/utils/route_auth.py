@@ -61,13 +61,6 @@ _ALLOWED_SERVICE_CALLER_OBJECT_IDS_KEY = "ALLOWED_SERVICE_CALLER_OBJECT_IDS"
 _ALLOWED_SERVICE_CALLER_ROLES_KEY = "ALLOWED_SERVICE_CALLER_ROLES"
 _ALLOWED_DASHBOARD_ROLES_KEY = "ALLOWED_DASHBOARD_ROLES"
 _ALLOWED_DASHBOARD_GROUPS_KEY = "ALLOWED_DASHBOARD_GROUPS"
-_ALL_AUTH_ALLOWLIST_KEYS = (
-    _ALLOWED_SERVICE_CALLER_APP_IDS_KEY,
-    _ALLOWED_SERVICE_CALLER_OBJECT_IDS_KEY,
-    _ALLOWED_SERVICE_CALLER_ROLES_KEY,
-    _ALLOWED_DASHBOARD_ROLES_KEY,
-    _ALLOWED_DASHBOARD_GROUPS_KEY,
-)
 
 
 @dataclass(frozen=True)
@@ -105,22 +98,21 @@ def _is_hosted_app_service() -> bool:
 def _is_enforcement_active(has_principal_header: bool) -> bool:
     """Return True when route authorization must be enforced for this request.
 
-    Enforcement is always active when:
+    Enforcement is active when:
     - Running on Azure App Service (``WEBSITE_SITE_NAME`` is set), OR
     - ``AUTH_ENFORCE_ROUTE_AUTH`` is enabled, OR
-    - Any service caller allowlist is configured, OR
     - The request includes an EasyAuth ``x-ms-client-principal`` header.
 
-    Local development without EasyAuth and without configured allowlists
-    continues to work without breaking local runs or unit tests.
+    Local runs without ``WEBSITE_SITE_NAME`` and without EasyAuth headers
+    (such as evaluation pipelines and local debugging pointing at shared dev
+    App Configuration) bypass route authorization even when allowlists are
+    configured.
     """
-    if _is_hosted_app_service():
-        return True
-    if _read_setting(_AUTH_ENFORCE_ROUTE_AUTH_KEY).lower() in _TRUTHY_VALUES:
-        return True
-    if has_principal_header:
-        return True
-    return any(_read_setting(key) for key in _ALL_AUTH_ALLOWLIST_KEYS)
+    return (
+        _is_hosted_app_service()
+        or _read_setting(_AUTH_ENFORCE_ROUTE_AUTH_KEY).lower() in _TRUTHY_VALUES
+        or has_principal_header
+    )
 
 
 def parse_easyauth_principal(client_principal: str | None) -> CallerPrincipal | None:
@@ -273,13 +265,7 @@ async def require_service_caller(request: Request) -> CallerPrincipal | None:
 async def require_dashboard_caller(request: Request) -> CallerPrincipal | None:
     """FastAPI dependency governing read-only dashboard routes."""
     raw_header = request.headers.get("x-ms-client-principal")
-    enforce_dashboard = (
-        _is_hosted_app_service()
-        or _read_setting(_AUTH_ENFORCE_ROUTE_AUTH_KEY).lower() in _TRUTHY_VALUES
-        or bool(_read_setting(_ALLOWED_DASHBOARD_ROLES_KEY))
-        or bool(_read_setting(_ALLOWED_DASHBOARD_GROUPS_KEY))
-    )
-    if not enforce_dashboard and raw_header is None:
+    if not _is_enforcement_active(has_principal_header=raw_header is not None):
         return None
 
     if not raw_header:

@@ -558,13 +558,29 @@ def output_items_to_rows(
         }
 
         per_metric: dict[str, float] = {}
+        errored_metrics: dict[str, str] = {}
+        unnamed_errors: list[str] = []
         for r in results:
             name = _get(r, "name", None)
             if _get(r, "status", None) == "error":
                 sample = _get(r, "sample", {}) or {}
                 error = _get(sample, "error", {}) or {}
                 message = _get(error, "message", "Unknown grader error")
-                raise RuntimeError(f"Eval grader {name or 'unknown'} failed: {message}")
+                logging.warning(
+                    "Eval grader %s failed for testcase %s: %s",
+                    name or "unknown",
+                    row["inputs.testcase"],
+                    message,
+                )
+                if name:
+                    errored_metrics[name] = message
+                    per_metric[name] = 0.0
+                    row[f"outputs.{name}.{name}"] = 0.0
+                    row[f"outputs.{name}.{name}_result"] = "fail"
+                    row[f"outputs.{name}.{name}_error"] = message
+                else:
+                    unnamed_errors.append(message)
+                continue
             if not name:
                 continue
             score = _coerce_score(_get(r, "score", 0.0))
@@ -572,6 +588,14 @@ def output_items_to_rows(
             per_metric[name] = score
             row[f"outputs.{name}.{name}"] = score
             row[f"outputs.{name}.{name}_result"] = "pass" if passed else "fail"
+
+        if unnamed_errors:
+            combined_error = "; ".join(unnamed_errors)
+            for ev in evaluators:
+                if f"outputs.{ev}.{ev}_result" not in row:
+                    row[f"outputs.{ev}.{ev}"] = 0.0
+                row[f"outputs.{ev}.{ev}_result"] = "fail"
+                row[f"outputs.{ev}.{ev}_error"] = combined_error
 
         if want_bot_evals and ("similarity" in per_metric or "response_completeness" in per_metric):
             composite = (
@@ -583,7 +607,18 @@ def output_items_to_rows(
             row["outputs.bot_evals.bot_evals_response_completeness"] = per_metric.get(
                 "response_completeness", 0.0
             )
-            row["outputs.bot_evals.bot_evals_result"] = "pass" if composite >= threshold else "fail"
+            bot_evals_errors = [
+                f"{m}: {errored_metrics[m]}"
+                for m in ("similarity", "response_completeness")
+                if m in errored_metrics
+            ]
+            if bot_evals_errors or unnamed_errors:
+                row["outputs.bot_evals.bot_evals_result"] = "fail"
+                row["outputs.bot_evals.bot_evals_error"] = "; ".join(
+                    bot_evals_errors or unnamed_errors
+                )
+            else:
+                row["outputs.bot_evals.bot_evals_result"] = "pass" if composite >= threshold else "fail"
 
         if want_route_channel and "expected_route_channel" in item:
             expected_channel = (item.get("expected_route_channel") or "").strip() or None

@@ -234,6 +234,7 @@ class ChatbotEvolutionAgentService:
                 feedback_status in (
                     FeedbackStatus.pending_validation,
                     FeedbackStatus.failed,
+                    FeedbackStatus.validation_failed,
                 )
                 and bool(record.feedback and record.feedback.issue_url)
             )

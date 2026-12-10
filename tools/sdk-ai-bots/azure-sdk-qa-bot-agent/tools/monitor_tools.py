@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import logging
 import re
 from typing import Annotated, Any
@@ -42,6 +43,14 @@ def _redact_text(text: str | None) -> str | None:
 
 def _redact_value(value: Any) -> Any:
     if isinstance(value, str):
+        stripped = value.lstrip()
+        if stripped.startswith(("{", "[")):
+            try:
+                parsed = json.loads(value)
+            except ValueError:
+                parsed = None
+            if isinstance(parsed, (dict, list)):
+                return json.dumps(_redact_value(parsed), ensure_ascii=False)
         return _redact_text(value)
     if isinstance(value, dict):
         return _redact_attributes(value)

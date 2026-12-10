@@ -116,7 +116,8 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
             "nested": {"client_secret": "do-not-leak", "safe": "ok"},
             "note": "SharedAccessKey=abcd1234efgh5678;EntityPath=q;password=abcdefgh!suffix",
             "blob_url": "https://acct.blob.core.windows.net/c/b?sv=2023-01-01&sig=ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234",
-            "payload": '{"password":"P@ssw0rd!","other":{"password":"short"}}',
+            "payload": '{"password":"P@ssw0rd!","other":{"password":"short"},"AccountKey":"JsonOpaqueStorageKey1234","SharedAccessKey":"JsonOpaqueSharedKey5678","safe":"KEEP_JSON"}',
+            "escaped_payload": r'{\"password\":\"short\",\"safe\":\"KEEP_SUFFIX\"}',
             "events": [
                 {"authorization": "list-secret-value", "status": "ok"},
                 '{"client_secret": "list-json-secret"}',
@@ -156,8 +157,14 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
     assert "abcdefgh!suffix" not in call.attributes["note"]
     assert "suffix" not in call.attributes["note"]
     assert "ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234" not in call.attributes["blob_url"]
+    assert isinstance(call.attributes["payload"], str)
     assert "P@ssw0rd!" not in call.attributes["payload"]
     assert "short" not in call.attributes["payload"]
+    assert "JsonOpaqueStorageKey1234" not in call.attributes["payload"]
+    assert "JsonOpaqueSharedKey5678" not in call.attributes["payload"]
+    assert "KEEP_JSON" in call.attributes["payload"]
+    assert "short" not in call.attributes["escaped_payload"]
+    assert "KEEP_SUFFIX" in call.attributes["escaped_payload"]
     assert call.attributes["events"][0]["authorization"] == "[REDACTED]"
     assert call.attributes["events"][0]["status"] == "ok"
     assert "list-json-secret" not in call.attributes["events"][1]

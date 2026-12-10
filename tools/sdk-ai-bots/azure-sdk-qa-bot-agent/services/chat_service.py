@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Sequence
 from datetime import datetime, timezone
 import json
 import logging
@@ -13,6 +14,7 @@ from uuid import uuid4
 
 import httpx
 from azure.core.exceptions import AzureError
+from pydantic import ValidationError
 
 from config.app_config import Settings, get as cfg
 from config.tenant_config import (
@@ -24,6 +26,8 @@ from models.chat import (
     AdditionalInfo,
     AdditionalInfoType,
     AgentReferenceType,
+    ChatAgentOutput,
+    ChatAgentReference,
     ChatRequest,
     ChatResponse,
     ConversationItem,
@@ -31,14 +35,14 @@ from models.chat import (
 )
 from models.conversation import ConversationMessage, ConversationType
 from models.knowledge import DocumentContext, Reference, SearchKnowledgeBaseResult
-from models.identity import ResolveGitHubUsersResult
+from models.support_channel import get_support_channel
 from services.conversation_service import ConversationService
 from services.sdk_breaking_change_review import sdk_breaking_change_review_hold
+from services.teams_mention_service import resolve_answer_mentions
 from tools import TOOL_REGISTRY
 from skills.tenant_skills import (
     build_skill_content,
     get_skill_name_for_tenant,
-    get_skill_to_tenant_map,
 )
 from utils.azure_ai_foundry import (
     get_branch_agent_version,
@@ -48,7 +52,12 @@ from utils.azure_ai_foundry import (
     set_stateless_session_id,
 )
 from utils.teams_image import get_image_data_uri
-from utils.text_util import BRANCH_PREFIX_RE, preprocess_message, preprocess_html_content
+from utils.text_util import (
+    BRANCH_PREFIX_RE,
+    preprocess_html_content,
+    preprocess_message,
+    strip_markdown_links,
+)
 from utils.azure_memory_store import sanitize_scope
 from azure.ai.projects.aio import AIProjectClient
 from azure.ai.projects.models import AgentVersionDetails
@@ -84,6 +93,7 @@ AGENT_ROUTING_ENABLED = "true"
 AGENT_ROUTING_DISABLED = "false"
 
 _CITATION_RE = re.compile(r"[^\w\s]*cite[^\w\s]*turn\d+\S*")
+_CHANNEL_PLACEHOLDER_RE = re.compile(r"\{\{channel:([^}\n]+)\}\}")
 
 
 class AgentRoutingError(ValueError):
@@ -184,7 +194,9 @@ class ChatService:
                 openai_client, req
             )
             agent_session_id = None
-        tenant_system_msg = self._build_tenant_system_message(req.tenant_id)
+        tenant_system_msg = self._build_tenant_system_message(
+            req.tenant_id, req.channel_name
+        )
         tenant_system_item = cast(
             ResponseInputItemParam,
             ConversationItem(
@@ -313,6 +325,9 @@ class ChatService:
             )
 
         chat_response = self._postprocess(req, response, agent_conversation_id)
+        chat_response.answer, chat_response.mentions = await resolve_answer_mentions(
+            chat_response.answer, enabled=self._teams_mentions_enabled(req),
+        )
         chat_response.agent_name = agent.name
         chat_response.trace_id = trace_id
         BackgroundTaskTracker.instance().track(
@@ -626,9 +641,14 @@ class ChatService:
             )
         return items
 
-    def _build_tenant_system_message(self, tenant_id: TenantID) -> str:
+    def _build_tenant_system_message(
+        self, tenant_id: TenantID, channel_name: str | None = None
+    ) -> str:
         """Inject tenant context + the default skill so the agent can route itself."""
-        parts: list[str] = [f"[tenant_context] original_tenant_id={tenant_id.value}"]
+        context_line = f"[tenant_context] original_tenant_id={tenant_id.value}"
+        if channel_name and channel_name.strip():
+            context_line += f" current_channel={channel_name.strip()}"
+        parts: list[str] = [context_line]
 
         scope_desc = get_tenant_scope_description(tenant_id)
         if scope_desc:
@@ -652,7 +672,7 @@ class ChatService:
         user_id = getattr(req.message, "user_id", None)
         if user_id and user_id.strip():
             scope = sanitize_scope(f"user_{user_id.strip()}")
-            logger.info("Memory scope resolved: user_id=%s -> scope=%s", user_id, scope)
+            logger.info("Memory scope resolved: scope=%s", scope)
             return scope
         logger.info("Memory scope not resolved: no user_id in request message")
         return None
@@ -676,17 +696,29 @@ class ChatService:
             if isinstance(result, SearchKnowledgeBaseResult)
             for ref in result.results
         ]
-        tenant = self._extract_routed_tenant(response.output)
 
         output_text = response.output_text or ""
+        structured_output = self._parse_structured_output(output_text)
+        answer = (
+            structured_output.answer
+            if structured_output is not None
+            else output_text
+        )
 
         # Strip model citation artifacts (e.g. "citeturn0search0").
-        output_text = _CITATION_RE.sub("", output_text)
+        answer = _CITATION_RE.sub("", answer)
 
-        # Extract structured references from the agent's markdown output
-        # and strip the references section from the answer text.
-        answer, references = self._extract_references_from_text(
-            output_text, retrieved_references
+        # Extract any explicit {{channel:<key>}} handoff placeholder.
+        answer, route_channel_name, route_channel_link = (
+            self._extract_support_channel_from_text(answer)
+        )
+
+        references = (
+            self._enrich_references(
+                structured_output.references, retrieved_references
+            )
+            if structured_output is not None
+            else []
         )
 
         # Build full_context from every KB and wiki search when requested.
@@ -713,40 +745,71 @@ class ChatService:
             full_context=full_context,
             agent_conversation_id=agent_conversation_id,
         )
-        if req.tenant_id != tenant:
-            resp.route_tenant = tenant
-        if req.conversation_type == ConversationType.teams_channel:
-            identities = ResolveGitHubUsersResult()
-            for result in tool_results.get("resolve_github_users", []):
-                if isinstance(result, ResolveGitHubUsersResult):
-                    for login in result.errors:
-                        identities.mentions.pop(login, None)
-                    identities.mentions.update(result.mentions)
-            resp.mentions = [
-                mention for mention in identities.mentions.values()
-                if mention.text in answer
-            ] or None
+        if (
+            route_channel_name
+            and route_channel_link
+            and (
+                not req.channel_name
+                or route_channel_name.strip().casefold()
+                != req.channel_name.strip().casefold()
+            )
+        ):
+            resp.route_channel_name = route_channel_name
+            resp.route_channel_link = route_channel_link
         return resp
 
     @staticmethod
-    def _extract_references_from_text(
-        text: str, retrieved_references: list[Reference] | None = None
-    ) -> tuple[str, list[Reference]]:
-        """Parse the **References** section from agent output text.
+    def _parse_structured_output(raw_text: str) -> ChatAgentOutput | None:
+        """Parse structured JSON agent output when present."""
+        stripped = raw_text.strip()
+        if not stripped.startswith("{"):
+            return None
+        try:
+            return ChatAgentOutput.model_validate_json(stripped)
+        except ValidationError:
+            logger.warning(
+                "Agent output started with '{' but did not match ChatAgentOutput"
+            )
+            return None
 
-        Returns ``(answer_without_references, extracted_references)``.
-        The extracted references are enriched with ``source`` and ``content``
-        from *retrieved_references* when a matching link or title is found,
-        preserving compatibility with the old backend response shape.
-        """
-        # Locate the **References** header
-        header_match = re.search(r"\n*\*\*References\*\*\s*\n", text)
-        if not header_match:
-            return text, []
+    def _teams_mentions_enabled(self, req: ChatRequest) -> bool:
+        return req.conversation_type == ConversationType.teams_channel and (
+            self._settings("ENABLE_TEAMS_MENTION", "true") or "true"
+        ).lower() == "true"
 
-        answer = text[: header_match.start()].rstrip()
-        refs_block = text[header_match.end() :]
+    @staticmethod
+    def _extract_support_channel_from_text(
+        text: str,
+    ) -> tuple[str, str | None, str | None]:
+        """Resolve and strip ``{{channel:<key>}}`` handoff placeholders."""
+        matches = list(_CHANNEL_PLACEHOLDER_RE.finditer(text))
+        if not matches:
+            return text, None, None
 
+        resolved_name: str | None = None
+        resolved_link: str | None = None
+        for match in matches:
+            raw_target = match.group(1).strip()
+            channel = get_support_channel(raw_target)
+            if channel is None:
+                logger.warning(
+                    "Ignoring unrecognized support channel placeholder: %s",
+                    raw_target,
+                )
+            else:
+                resolved_name = channel.name
+                resolved_link = channel.link
+
+        cleaned = _CHANNEL_PLACEHOLDER_RE.sub("", text)
+        cleaned = re.sub(r"\n{3,}", "\n\n", cleaned).strip()
+        return cleaned, resolved_name, resolved_link
+
+    @staticmethod
+    def _enrich_references(
+        raw_references: Sequence[ChatAgentReference],
+        retrieved_references: list[Reference] | None = None,
+    ) -> list[Reference]:
+        """Enrich agent references with metadata from retrieved KB/wiki results."""
         # Build lookups from the tool results for enrichment
         link_title_lookup: dict[tuple[str, str], Reference] = {}
         link_lookup: dict[str, Reference] = {}
@@ -754,14 +817,15 @@ class ChatService:
         title_lookup: dict[str, Reference] = {}
         if retrieved_references:
             for ref in retrieved_references:
+                ref_title = strip_markdown_links(ref.title)
                 if ref.link:
-                    link_title_lookup[(ref.link, ref.title)] = ref
+                    link_title_lookup[(ref.link, ref_title)] = ref
                     link_lookup[ref.link] = ref
                     path = urlparse(ref.link).path.rstrip("/")
                     if path:
                         path_lookup[path] = ref
-                if ref.title:
-                    title_lookup[ref.title] = ref
+                if ref_title:
+                    title_lookup[ref_title] = ref
 
         def _match_reference(link: str, title: str) -> Reference | None:
             """Prefer matching sections, then fall back to link, title, or path."""
@@ -778,18 +842,15 @@ class ChatService:
                     return matched
             return None
 
-        # Extract markdown links: - [title](link)
         extracted: list[Reference] = []
-        for m in re.finditer(r"-\s*\[([^\]]+)\]\(([^)]+)\)", refs_block):
-            title = m.group(1).strip()
-            link = m.group(2)
+        for item in raw_references:
+            title = strip_markdown_links(item.title)
+            link = item.link.strip()
+            if not title or not link:
+                continue
             matched = _match_reference(link, title)
             source = matched.source if matched else ""
             content = matched.content if matched else ""
-            # When the title from the knowledge base includes source info
-            # (e.g. "topic | source"), prefer that over the agent's title.
-            if matched and matched.title and matched.source:
-                title = matched.title
             extracted.append(
                 Reference(
                     title=title,
@@ -799,7 +860,7 @@ class ChatService:
                 )
             )
 
-        return answer, extracted
+        return extracted
 
     @staticmethod
     def _unwrap_json(raw_output) -> str | None:
@@ -873,34 +934,3 @@ class ChatService:
                 logger.warning("Failed to decode tool output for %s: %s", tool_name, e)
 
         return results
-
-    @staticmethod
-    def _extract_routed_tenant(items: list[ResponseOutputItem]) -> TenantID | None:
-        """Detect the routed tenant from load_skill calls.
-
-        When the agent calls ``load_skill("<skill-name>")``, map the skill
-        name back to a tenant ID using the reverse skill→tenant map.
-        """
-        if not items:
-            return None
-
-        skill_to_tenant = get_skill_to_tenant_map()
-
-        for item in items:
-            if isinstance(item, ResponseFunctionToolCall) and item.name == "load_skill":
-                try:
-                    args = (
-                        json.loads(item.arguments)
-                        if isinstance(item.arguments, str)
-                        else item.arguments
-                    )
-                    skill_name = args.get("skill_name", "")
-                    tenant_id = skill_to_tenant.get(skill_name)
-                    if tenant_id:
-                        logger.info(
-                            "Routed via skill %s → tenant %s", skill_name, tenant_id
-                        )
-                        return tenant_id
-                except (json.JSONDecodeError, AttributeError):
-                    pass
-        return None

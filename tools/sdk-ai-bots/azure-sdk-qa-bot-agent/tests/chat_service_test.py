@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import json
 import sys
 from pathlib import Path
 from types import SimpleNamespace
@@ -12,7 +13,15 @@ import pytest
 from azure.ai.projects.models import AgentVersionDetails
 from azure.core.async_paging import AsyncItemPaged
 
-from models.chat import AdditionalInfo, ChatRequest, Message as ChatMessage
+from config.app_config import AppConfigSnapshot
+from models.chat import (
+    AdditionalInfo,
+    ChatAgentOutput,
+    ChatAgentReference,
+    ChatRequest,
+    Message as ChatMessage,
+)
+from models.knowledge import Reference
 from services import chat_service
 from services.chat_service import ChatService
 
@@ -78,94 +87,214 @@ async def test_image_attempt_limit_keeps_failure_and_limit_notices(monkeypatch, 
     assert "additional images were not read" in items[-1]["content"]
 
 
-@pytest.mark.parametrize("conversation_type, include_tag, lookup_outcome", [
-    ("teams_channel", True, "success"), ("teams_channel", False, "success"),
-    (None, True, "success"), ("teams_channel", True, "failure"),
-    ("teams_channel", True, "recovery"),
-])
-@pytest.mark.parametrize("output_type", ["function_call_output", "message"])
-def test_mentions_come_from_verified_tool_results_and_explicit_markup_only(
-    conversation_type, include_tag, lookup_outcome, output_type
+@pytest.fixture
+def placeholder_chat(monkeypatch):
+    from models.identity import ResolvedGitHubUser, ResolveGitHubUsersResult, TeamsUser
+    from services.teams_mention_service import IdentityTools
+
+    user = ResolvedGitHubUser(
+        text="<at>reviewer@example.test</at>",
+        mentioned=TeamsUser(id="11111111-2222-3333-4444-555555555555", name="Reviewer"),
+        plain_text="Reviewer (reviewer@example.test)",
+    )
+    lookup = AsyncMock(return_value=ResolveGitHubUsersResult(users={"reviewer-a": user}))
+    monkeypatch.setattr(IdentityTools, "resolve_github_users", lookup)
+    service = ChatService(
+        settings=lambda key, default=None: default,
+        project_client=MagicMock(), openai_client=MagicMock(),
+    )
+    service._get_agent = AsyncMock(
+        return_value=SimpleNamespace(name="chat-agent", version="1"),
+    )
+    service._resolve_agent_configuration = MagicMock(return_value=("chat-agent", "1"))
+    service._resolve_conversation = AsyncMock(return_value=("hosted-conversation", True))
+    service._save_bot_answer_to_conversation = AsyncMock()
+    invoke = AsyncMock(return_value=("trace-id", SimpleNamespace(
+        id="response-1", status="completed", output=[],
+        output_text=ChatAgentOutput(
+            answer="{{mention:reviewer-a}}, please help. Contact: {{contact:reviewer-a}}.",
+            references=[
+                ChatAgentReference(title="Guide", link="https://example.test/guide"),
+            ],
+        ).model_dump_json(),
+    )))
+    monkeypatch.setattr(chat_service, "HostedAgentClient", lambda _: SimpleNamespace(invoke=invoke))
+    tasks = []
+    monkeypatch.setattr(
+        chat_service.BackgroundTaskTracker, "instance",
+        lambda: SimpleNamespace(track=tasks.append),
+    )
+    return SimpleNamespace(
+        service=service, lookup=lookup, user=user, invoke=invoke, tasks=tasks,
+    )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("endpoint", ["/completion", "/agent/chat"])
+@pytest.mark.parametrize("conversation_type", ["teams_channel", None])
+@pytest.mark.parametrize("flag_value", [None, "true", "TRUE", "false", "FALSE", " TRUE ", "", "yes"])
+async def test_backend_resolves_before_returning_and_saving_the_answer(
+    monkeypatch, placeholder_chat, endpoint, conversation_type, flag_value,
+):
+    import httpx
+    import server
+
+    state = placeholder_chat
+    settings = AppConfigSnapshot(
+        endpoint="https://test.azconfig.io",
+        settings={} if flag_value is None else {"ENABLE_TEAMS_MENTION": flag_value},
+    )
+    state.service._settings = settings.get
+    monkeypatch.setattr(server, "_chat_service", state.service)
+    request = ChatRequest(
+        tenant_id="typespec_channel_qa_bot", conversation_id="thread",
+        conversation_type=conversation_type,
+        message=ChatMessage(role="user", content="Who can help?"),
+    )
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=server.app), base_url="http://test",
+    ) as client:
+        response = await client.post(endpoint, json=request.model_dump(mode="json"))
+    assert response.status_code == 200
+    result = response.json()
+    enabled = conversation_type == "teams_channel" and (flag_value or "true").lower() == "true"
+    expected = (
+        f"{state.user.text if enabled else state.user.plain_text}, please help. "
+        f"Contact: {state.user.plain_text}."
+    )
+    assert result["answer"] == expected
+    assert result["mentions"] == (
+        [{"text": state.user.text, "mentioned": state.user.mentioned.model_dump()}]
+        if enabled else None
+    )
+    assert result["references"][0]["link"] == "https://example.test/guide"
+    assert result["trace_id"] == "trace-id"
+    assert result["agent_name"] == "chat-agent"
+    assert result["has_result"]
+    state.lookup.assert_awaited_once_with(usernames=["reviewer-a"])
+    state.invoke.assert_awaited_once()
+    await asyncio.gather(*state.tasks)
+    state.service._save_bot_answer_to_conversation.assert_awaited_once_with(
+        request, "response-1", expected, "trace-id",
+    )
+
+
+@pytest.mark.asyncio
+async def test_failed_backend_lookup_saves_plain_handles(placeholder_chat):
+    from models.identity import ResolveGitHubUsersResult
+
+    state = placeholder_chat
+    state.lookup.return_value = ResolveGitHubUsersResult(
+        errors={"reviewer-a": "Unable to authenticate to the Microsoft Open Source portal."},
+    )
+    result = await state.service.chat(ChatRequest(
+        tenant_id="azure_sdk_qa_bot", conversation_id="thread",
+        conversation_type="teams_channel",
+        message=ChatMessage(role="user", content="Who can help?"),
+    ))
+    await asyncio.gather(*state.tasks)
+    assert result.answer == "@reviewer-a, please help. Contact: @reviewer-a."
+    assert result.mentions is None
+    assert state.service._save_bot_answer_to_conversation.await_args.args[2] == result.answer
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("with_placeholder", [False, True])
+async def test_backend_mentions_come_only_from_placeholders_not_identity_tool_output(
+    placeholder_chat, with_placeholder,
 ):
     import json
 
-    from openai.types.responses import (
-        Response, ResponseFunctionToolCall, ResponseFunctionToolCallOutputItem,
-        ResponseOutputMessage, ResponseOutputText,
-    )
+    from openai.types.responses import ResponseFunctionToolCall, ResponseFunctionToolCallOutputItem
+    from models.identity import ResolveGitHubUsersResult, TeamsMention
 
-    from models.identity import ResolveGitHubUsersResult, TeamsMention, TeamsUser
-
-    mention = TeamsMention(
-        text="<at>linked.person@microsoft.com</at>",
-        mentioned=TeamsUser(
-            name="Linked Person",
-            id="11111111-2222-3333-4444-555555555555",
+    state = placeholder_chat
+    user = state.user
+    answer = f"{user.text}, please help."
+    if with_placeholder:
+        answer += " {{mention:reviewer-a}}, please confirm."
+    output = [
+        ResponseFunctionToolCall.model_construct(
+            type="function_call", name="resolve_github_users", call_id="identity-1",
+            arguments=json.dumps({"usernames": ["reviewer-a"]}),
         ),
-    )
-    output = []
-    # Separate tool calls must not discard the previously resolved reviewer.
-    lookups = [
-        ResolveGitHubUsersResult(mentions={"linked-user": mention}),
-        ResolveGitHubUsersResult(errors={"unlinked": "No linked Microsoft account was found."}),
-        ResolveGitHubUsersResult(errors={"service": "Not a person."}),
+        ResponseFunctionToolCallOutputItem.model_construct(
+            type="function_call_output", id="identity-1", call_id="identity-1",
+            status="completed",
+            output=ResolveGitHubUsersResult(users={"reviewer-a": user}).model_dump_json(),
+        ),
     ]
-    if lookup_outcome in ("failure", "recovery"):
-        lookups.append(ResolveGitHubUsersResult(errors={"linked-user": "HTTP 403"}))
-    if lookup_outcome == "recovery":
-        lookups.append(ResolveGitHubUsersResult(mentions={"linked-user": mention}))
-    for index, result in enumerate(lookups):
-        call_id = f"lookup-{index}"
-        tool_output: ResponseFunctionToolCallOutputItem | ResponseOutputMessage
-        if output_type == "function_call_output":
-            tool_output = ResponseFunctionToolCallOutputItem.model_construct(
-                type=output_type, id=call_id, call_id=call_id,
-                output=result.model_dump_json(), status="completed",
-            )
-        else:
-            tool_output = ResponseOutputMessage.model_construct(
-                type="message", id=call_id, role="assistant", status="completed", content=[],
-                call_id=call_id,
-                output=json.dumps([result.model_dump_json()]),
-            )
+    state.invoke.return_value = ("trace-id", SimpleNamespace(
+        id="response-1", status="completed", output=output, output_text=answer,
+    ))
+    result = await state.service.chat(ChatRequest(
+        tenant_id="azure_sdk_qa_bot", conversation_id="thread",
+        conversation_type="teams_channel",
+        message=ChatMessage(role="user", content="Who can help?"),
+    ))
+    await asyncio.gather(*state.tasks)
+    assert result.mentions == (
+        [TeamsMention(text=user.text, mentioned=user.mentioned)] if with_placeholder else None
+    )
+    assert state.service._extract_tool_results(output) == {}
+    assert result.answer == answer.replace("{{mention:reviewer-a}}", user.text)
+    assert state.lookup.await_count == int(with_placeholder)
+
+
+@pytest.mark.asyncio
+async def test_backend_mentions_preserve_all_retrieved_evidence(placeholder_chat):
+    import json
+
+    from openai.types.responses import ResponseFunctionToolCall, ResponseFunctionToolCallOutputItem
+
+    from models.knowledge import Reference, SearchKnowledgeBaseResult
+
+    state = placeholder_chat
+    references = [
+        Reference(
+            title="Guide", source="azure-sdk-docs-eng",
+            link="https://example.test/guide", content="KB evidence",
+        ),
+        Reference(
+            title="Wiki", source="azure-sdk-docs-eng",
+            link="https://example.test/wiki", content="Wiki evidence",
+        ),
+    ]
+    output = []
+    for name, reference in zip(["search_knowledge_base", "wiki_search"], references):
         output.extend([
             ResponseFunctionToolCall.model_construct(
-                type="function_call",
-                name="resolve_github_users",
-                call_id=call_id,
-                arguments=json.dumps({"usernames": [*result.mentions, *result.errors]}),
+                type="function_call", name=name, call_id=name, arguments="{}",
             ),
-            tool_output,
+            ResponseFunctionToolCallOutputItem.model_construct(
+                type="function_call_output", id=name, call_id=name, status="completed",
+                output=SearchKnowledgeBaseResult(results=[reference]).model_dump_json(),
+            ),
         ])
-    answer = f"Ping {mention.text if include_tag else '@linked-user'} or <at>unverified@microsoft.com</at>."
-    output.append(ResponseOutputMessage.model_construct(
-        type="message", id="answer", role="assistant", status="completed",
-        content=[ResponseOutputText.model_construct(
-            type="output_text", text=answer, annotations=[],
-        )],
+    state.invoke.return_value = ("trace-id", SimpleNamespace(
+        id="response-1", status="completed", output=output,
+        output_text=ChatAgentOutput(
+            answer="{{mention:reviewer-a}}, please help.",
+            references=[
+                ChatAgentReference(title="Guide", link="https://example.test/guide"),
+                ChatAgentReference(title="Wiki", link="https://example.test/wiki"),
+            ],
+        ).model_dump_json(),
     ))
-    response = Response.model_construct(id="reply", output=output)
-    request = ChatRequest(
-        tenant_id="azure_sdk_qa_bot",
-        conversation_type=conversation_type,
-        message=ChatMessage(role="user", content="Who can review?"),
-    )
-
-    service = ChatService()
-    decoded_results = service._extract_tool_results(output)
-    assert decoded_results["resolve_github_users"] == lookups
-
-    result = service._postprocess(request, response, None)
-
-    assert result.answer == answer
-    assert result.mentions == (
-        [mention] if conversation_type and include_tag and lookup_outcome != "failure" else None
-    )
-    if result.mentions:
-        assert result.model_dump(mode="json")["mentions"] == [{
-            "text": mention.text,
-            "mentioned": {"id": mention.mentioned.id, "name": "Linked Person"},
-        }]
+    result = await state.service.chat(ChatRequest(
+        tenant_id="azure_sdk_qa_bot", conversation_id="thread",
+        conversation_type="teams_channel", with_full_context=True,
+        message=ChatMessage(role="user", content="Who can help?"),
+    ))
+    await asyncio.gather(*state.tasks)
+    assert result.answer == f"{state.user.text}, please help."
+    assert result.mentions is not None and len(result.mentions) == 1
+    assert result.mentions[0].mentioned == state.user.mentioned
+    assert result.references == references
+    assert [item["document_content"] for item in json.loads(result.full_context)] == [
+        "KB evidence", "Wiki evidence",
+    ]
+    assert state.service._save_bot_answer_to_conversation.await_args.args[2] == result.answer
 
 
 @pytest.mark.parametrize("output_type", ["function_call_output", "message"])
@@ -240,14 +369,16 @@ def test_references_and_full_context_use_all_search_calls(
             ),
             tool_output,
         ])
-    text = (
-        "Answer using retrieved evidence.\n\n**References**\n"
-        "- [Earlier section](https://example.test/shared)\n"
-        "- [Wiki guidance](https://example.test/wiki)\n"
-        "- [Repeated document](https://example.test/repeated)\n"
-        "- [Later section](https://example.test/shared)\n"
-        "- [Unmatched document](https://example.test/unmatched)"
-    )
+    text = ChatAgentOutput(
+        answer="Answer using retrieved evidence.",
+        references=[
+            ChatAgentReference(title="Earlier section", link="https://example.test/shared"),
+            ChatAgentReference(title="Wiki guidance", link="https://example.test/wiki"),
+            ChatAgentReference(title="Repeated document", link="https://example.test/repeated"),
+            ChatAgentReference(title="Later section", link="https://example.test/shared"),
+            ChatAgentReference(title="Unmatched document", link="https://example.test/unmatched"),
+        ],
+    ).model_dump_json()
     output.append(ResponseOutputMessage.model_construct(
         type="message", id="answer", role="assistant", status="completed",
         content=[ResponseOutputText.model_construct(
@@ -278,8 +409,8 @@ def test_references_and_full_context_use_all_search_calls(
         for ref in cited
     ]
     if searches == "last_empty":
-        # Keep link-only fallback when the cited section was not retrieved.
-        expected_references[3] = earlier
+        # Keep link-only fallback for source/content while preserving the agent's title.
+        expected_references[3] = earlier.model_copy(update={"title": "Later section"})
 
     result = service._postprocess(request, response, "conversation")
 
@@ -442,6 +573,154 @@ def test_stateless_session_ids_are_isolated_by_agent() -> None:
     service._set_stateless_session_id("azure-sdk-agent", "1", None)
     assert service._get_stateless_session_id("azure-sdk-agent", "1") is None
     assert service._get_stateless_session_id("azure-sdk-agent", "2") == "sdk-session-v2"
+
+
+def test_postprocess_parses_structured_output_and_enriches_references() -> None:
+    from openai.types.responses import ResponseFunctionToolCall, ResponseFunctionToolCallOutputItem
+
+    from models.knowledge import SearchKnowledgeBaseResult
+
+    kb_ref = Reference(
+        title="Release Gate | Engineering Docs",
+        source="azure-sdk-docs-eng",
+        link="https://example.com/release-gate",
+        content="A 403 insufficientAppRole error means the calling identity lacks the ARH role.",
+    )
+    output = [
+        ResponseFunctionToolCall.model_construct(
+            type="function_call",
+            name="search_knowledge_base",
+            call_id="kb-1",
+            arguments="{}",
+        ),
+        ResponseFunctionToolCallOutputItem.model_construct(
+            type="function_call_output",
+            id="kb-1",
+            call_id="kb-1",
+            status="completed",
+            output=json.dumps([SearchKnowledgeBaseResult(results=[kb_ref]).model_dump_json()]),
+        ),
+    ]
+    structured = ChatAgentOutput(
+        answer=(
+            "Check the pipeline service connection role."
+            " \ue200cite\ue202turn0search0\ue201\n\n{{channel:sdk_release_support}}"
+        ),
+        references=[
+            ChatAgentReference(
+                title="Release Gate",
+                link="https://example.com/release-gate",
+            ),
+            ChatAgentReference(
+                title="GitHub Issue",
+                link="https://github.com/Azure/azure-sdk-tools/issues/16652",
+            ),
+            ChatAgentReference(
+                title="Empty link",
+                link="",
+            ),
+        ],
+    )
+    response = SimpleNamespace(
+        id="response-structured",
+        output_text=structured.model_dump_json(),
+        output=output,
+    )
+    request = ChatRequest(
+        tenant_id="azure_sdk_onboarding",
+        channel_name="Azure SDK Onboarding",
+        message=ChatMessage(role="user", content="Why did GA release fail with 403?"),
+    )
+
+    result = ChatService()._postprocess(request, response, "conv-1")
+
+    assert result.answer == "Check the pipeline service connection role."
+    assert result.route_channel_name == "SDK release support"
+    assert result.route_channel_link is not None
+    assert result.references == [
+        kb_ref.model_copy(update={"title": "Release Gate"}),
+        Reference(
+            title="GitHub Issue",
+            source="",
+            link="https://github.com/Azure/azure-sdk-tools/issues/16652",
+            content="",
+        ),
+    ]
+
+
+def test_postprocess_handles_plain_text_output_without_extracting_references() -> None:
+    response = SimpleNamespace(
+        id="response-1",
+        output_text="I'm sorry, I can't assist with that.",
+        output=[],
+    )
+    request = ChatRequest(
+        tenant_id="azure_mcp_server",
+        message=ChatMessage(role="user", content="Question"),
+    )
+
+    result = ChatService()._postprocess(request, response, None)
+
+    assert result.answer == "I'm sorry, I can't assist with that."
+    assert result.references is None
+
+
+def test_enrich_references_preserves_agent_title_and_strips_markdown_links() -> None:
+    kb_ref = Reference(
+        title="API Review Workflow | [](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call",
+        source="static_arm_docs",
+        link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
+        content="ARM on-call review guidance.",
+    )
+    enriched = ChatService._enrich_references(
+        [
+            ChatAgentReference(
+                title="API Review Workflow",
+                link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
+            ),
+            ChatAgentReference(
+                title="API Review Workflow | [](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call",
+                link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call",
+            ),
+            ChatAgentReference(
+                title="See [SDK guidelines](https://azure.github.io/azure-sdk/)",
+                link="https://azure.github.io/azure-sdk/",
+            ),
+        ],
+        [kb_ref],
+    )
+
+    assert enriched == [
+        Reference(
+            title="API Review Workflow",
+            source="static_arm_docs",
+            link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
+            content="ARM on-call review guidance.",
+        ),
+        Reference(
+            title="API Review Workflow | API-Review On-Call",
+            source="static_arm_docs",
+            link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call",
+            content="ARM on-call review guidance.",
+        ),
+        Reference(
+            title="See SDK guidelines",
+            source="",
+            link="https://azure.github.io/azure-sdk/",
+            content="",
+        ),
+    ]
+
+
+def test_chat_agent_structured_output_schema_is_strict() -> None:
+    from openai.lib._parsing._responses import type_to_text_format_param
+
+    format_param = type_to_text_format_param(ChatAgentOutput)
+    assert format_param["type"] == "json_schema"
+    assert format_param["strict"] is True
+    schema = format_param["schema"]
+    assert schema["additionalProperties"] is False
+    assert set(schema["required"]) == {"answer", "references"}
 
 
 def _version(version, branch="feature/foo", status="active"):
@@ -844,6 +1123,197 @@ async def test_chat_selects_request_version_before_configured_version(
     else:
         project.agents.get_version.assert_awaited_once_with("agent", expected)
         project.agents.get.assert_not_called()
+
+
+def test_loaded_skills_never_set_route_tenant() -> None:
+    import json
+
+    from openai.types.responses import (
+        Response,
+        ResponseFunctionToolCall,
+        ResponseFunctionToolCallOutputItem,
+        ResponseOutputMessage,
+        ResponseOutputText,
+    )
+
+    output = []
+    for index, skill_name in enumerate(
+        ("api-stewardship-board", "typespec", "support-channels", "pr-review", "find-owner")
+    ):
+        call_id = f"skill-{index}"
+        output.extend([
+            ResponseFunctionToolCall.model_construct(
+                type="function_call",
+                name="load_skill",
+                call_id=call_id,
+                arguments=json.dumps({"skill_name": skill_name}),
+            ),
+            ResponseFunctionToolCallOutputItem.model_construct(
+                type="function_call_output",
+                id=call_id,
+                call_id=call_id,
+                output=f"Loaded {skill_name}",
+                status="completed",
+            ),
+        ])
+    output.append(
+        ResponseOutputMessage.model_construct(
+            type="message",
+            id="answer",
+            role="assistant",
+            status="completed",
+            content=[
+                ResponseOutputText.model_construct(
+                    type="output_text",
+                    text="Use Azure.ResourceManager ArmResourceCreateOrReplaceAsync for ARM PUT.",
+                    annotations=[],
+                )
+            ],
+        )
+    )
+    response = Response.model_construct(id="reply", output=output)
+    request = ChatRequest(
+        tenant_id="api_spec_review_bot",
+        message=ChatMessage(role="user", content="ARM PUT TypeSpec pattern?"),
+    )
+
+    result = ChatService()._postprocess(request, response, None)
+
+    assert result.has_result is True
+    assert result.route_tenant is None
+    assert result.route_channel_name is None
+    assert result.route_channel_link is None
+
+
+@pytest.mark.parametrize(
+    ("current_channel", "expected_name"),
+    [
+        ("Azure SDK Onboarding", "SDK release support"),
+        ("SDK release support", None),
+    ],
+)
+def test_channel_placeholder_maps_to_route_fields_without_breaking_references(
+    current_channel, expected_name
+) -> None:
+    from openai.types.responses import Response, ResponseOutputMessage, ResponseOutputText
+
+    channel_link = (
+        "https://teams.microsoft.com/l/channel/"
+        "19%3A084875bb626242ed95f3ac8dddfaa12a%40thread.skype/"
+        "SDK%20release%20support?groupId=3e17dcb0-4257-4a30-b843-77f47f1d4121"
+        "&tenantId=72f988bf-86f1-41af-91ab-2d7cd011db47"
+    )
+    placeholder = "{{channel:sdk_release_support}}"
+    structured = ChatAgentOutput(
+        answer=f"Please follow up with release support.\n\n{placeholder}",
+        references=[
+            ChatAgentReference(title="Release Guide", link="https://example.test/release"),
+        ],
+    ).model_dump_json()
+
+    response = Response.model_construct(
+        id="reply",
+        output=[
+            ResponseOutputMessage.model_construct(
+                type="message",
+                id="answer",
+                role="assistant",
+                status="completed",
+                content=[
+                    ResponseOutputText.model_construct(
+                        type="output_text",
+                        text=structured,
+                        annotations=[],
+                    )
+                ],
+            ),
+        ],
+    )
+    request = ChatRequest(
+        tenant_id="azure_sdk_onboarding",
+        channel_name=current_channel,
+        message=ChatMessage(role="user", content="Release help"),
+    )
+
+    service = ChatService()
+    assert f"current_channel={current_channel}" in service._build_tenant_system_message(
+        request.tenant_id, request.channel_name
+    )
+
+    result = service._postprocess(request, response, None)
+
+    assert result.answer == "Please follow up with release support."
+    assert len(result.references or []) == 1
+    assert result.references[0].link == "https://example.test/release"
+    assert result.route_tenant is None
+    assert result.route_channel_name == expected_name
+    assert result.route_channel_link == (channel_link if expected_name else None)
+
+
+def test_unrecognized_channel_placeholder_is_stripped_without_routing() -> None:
+    from openai.types.responses import Response, ResponseOutputMessage, ResponseOutputText
+
+    response = Response.model_construct(
+        id="reply",
+        output=[
+            ResponseOutputMessage.model_construct(
+                type="message",
+                id="answer",
+                role="assistant",
+                status="completed",
+                content=[
+                    ResponseOutputText.model_construct(
+                        type="output_text",
+                        text="Answer.\n\n{{channel:nonexistent_channel}}",
+                        annotations=[],
+                    )
+                ],
+            ),
+        ],
+    )
+    request = ChatRequest(
+        tenant_id="api_spec_review_bot",
+        message=ChatMessage(role="user", content="Help"),
+    )
+
+    result = ChatService()._postprocess(request, response, None)
+
+    assert result.answer == "Answer."
+    assert result.route_channel_name is None
+    assert result.route_channel_link is None
+
+
+@pytest.mark.asyncio
+async def test_support_channel_catalog_loads_and_injects_into_skill() -> None:
+    from models.support_channel import get_support_channel, parse_support_channel_catalog
+    from skills.support_channels import create_support_channels_skill
+
+    skill = create_support_channels_skill()
+    assert skill is not None
+    assert skill.frontmatter.name == "support-channels"
+    content = (
+        await skill.get_content()
+        if hasattr(skill, "get_content")
+        else skill.content
+    )
+    assert "{{channel:<key>}}" in content
+    assert "sdk_release_support" in content
+    assert "https://teams.microsoft.com" not in content
+    assert get_support_channel("language_mobile") is None
+
+    empty = parse_support_channel_catalog(b"support_channels: []")
+    assert empty.support_channels == []
+
+    with pytest.raises(ValueError):
+        parse_support_channel_catalog(
+            b"""
+support_channels:
+  - key: bad
+    name: "Bad"
+    description: "Desc"
+    link: "https://example.com/not-teams"
+"""
+        )
 
 
 @pytest.mark.asyncio

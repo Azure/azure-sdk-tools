@@ -19,6 +19,7 @@ import asyncio
 import json
 import logging
 import os
+import re
 import subprocess
 import time
 from contextlib import ExitStack
@@ -73,25 +74,65 @@ COMPLETION_ITEM_SCHEMA: dict[str, Any] = {
         "expected_knowledges": {"type": "array", "items": {"type": "object"}},
         "references": {"type": "array", "items": {"type": "object"}},
         "knowledges": {"type": "array", "items": {"type": "object"}},
+        "expected_route_channel": {"type": ["string", "null"]},
+        "route_channel_name": {"type": ["string", "null"]},
+        "route_channel_link": {"type": ["string", "null"]},
     },
     "required": ["query", "response"],
 }
 
 
+_MARKDOWN_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\((?:[^()\r\n]|\([^()\r\n]*\))*\)")
+_UNCLOSED_MARKDOWN_IMAGE_RE = re.compile(r"!\[([^\]]*)\]\((?:https?://|data:)[^)\s\"'\\]*", re.IGNORECASE)
+_HTML_IMAGE_RE = re.compile(r"<img\b[^>]*>", re.IGNORECASE)
+_UNCLOSED_HTML_IMAGE_RE = re.compile(r"<img\b[^>]*(?:https?://|data:)[^>]*", re.IGNORECASE)
+_HTML_IMAGE_ALT_RE = re.compile(
+    r"""alt\s*=\s*(?:\\"([^\\"]*)\\"|\"([^\"]*)\"|'([^']*)')""",
+    re.IGNORECASE,
+)
+
+
+def _strip_image_tags(text: str) -> str:
+    """Replace markdown and HTML image tags with plain-text placeholders."""
+    if not text:
+        return text
+
+    def _replace_markdown(match: re.Match[str]) -> str:
+        alt = match.group(1).strip()
+        return f"[Image: {alt}]" if alt else "[Image]"
+
+    def _replace_html(match: re.Match[str]) -> str:
+        alt_match = _HTML_IMAGE_ALT_RE.search(match.group(0))
+        alt = ""
+        if alt_match:
+            alt = next((g for g in alt_match.groups() if g is not None), "").strip()
+        return f"[Image: {alt}]" if alt else "[Image]"
+
+    text = _MARKDOWN_IMAGE_RE.sub(_replace_markdown, text)
+    text = _UNCLOSED_MARKDOWN_IMAGE_RE.sub(_replace_markdown, text)
+    text = _HTML_IMAGE_RE.sub(_replace_html, text)
+    return _UNCLOSED_HTML_IMAGE_RE.sub(_replace_html, text)
+
+
 def _completion_item(it: dict[str, Any]) -> dict[str, Any]:
     """Project a collected record into the eval ``item`` payload (JSON-safe)."""
-    return {
+    item = {
         "testcase": it.get("testcase", "unknown"),
-        "query": it.get("query", ""),
-        "ground_truth": it.get("ground_truth", ""),
-        "response": it.get("response", ""),
-        "context": it.get("context", "") or "",
+        "query": _strip_image_tags(it.get("query", "") or ""),
+        "ground_truth": _strip_image_tags(it.get("ground_truth", "") or ""),
+        "response": _strip_image_tags(it.get("response", "") or ""),
+        "context": _strip_image_tags(it.get("context", "") or ""),
         "response_id": it.get("response_id", "") or "",
         "expected_references": it.get("expected_references", []),
         "expected_knowledges": it.get("expected_knowledges", []),
         "references": it.get("references", []),
         "knowledges": it.get("knowledges", []),
+        "route_channel_name": it.get("route_channel_name"),
+        "route_channel_link": it.get("route_channel_link"),
     }
+    if "expected_route_channel" in it:
+        item["expected_route_channel"] = it["expected_route_channel"]
+    return item
 
 
 def _retry_foundry_call(
@@ -230,14 +271,26 @@ class CompletionCollector:
         if self._agent_branch is not None:
             self._agent_branch = self._agent_branch.removeprefix("refs/heads/")
 
-    def collect(self, records: list[dict[str, Any]], tenant_id: str | None) -> list[dict[str, Any]]:
+    def collect(
+        self,
+        records: list[dict[str, Any]],
+        tenant_id: str | None,
+        *,
+        channel_name: str | None = None,
+    ) -> list[dict[str, Any]]:
         """Return enriched items (one per input record) in original order.
 
         Records whose bot call fails are dropped (logged).
         """
-        return asyncio.run(self._collect_async(records, tenant_id))
+        return asyncio.run(self._collect_async(records, tenant_id, channel_name=channel_name))
 
-    async def _collect_async(self, records: list[dict[str, Any]], tenant_id: str | None) -> list[dict[str, Any]]:
+    async def _collect_async(
+        self,
+        records: list[dict[str, Any]],
+        tenant_id: str | None,
+        *,
+        channel_name: str | None = None,
+    ) -> list[dict[str, Any]]:
         import aiohttp
 
         semaphore = asyncio.Semaphore(self._max_concurrency)
@@ -253,14 +306,16 @@ class CompletionCollector:
             async with semaphore:
                 start = time.time()
                 try:
-                    api_response = await self._call_bot_api(record["query"], tenant_id, session)
+                    api_response = await self._call_bot_api(
+                        record["query"], tenant_id, session, channel_name=channel_name
+                    )
                 except Exception as exc:  # noqa: BLE001
                     logger.error("❌ collect failed for %s: %s", record.get("testcase", "?"), exc)
                     return
                 answer = api_response.get("answer", "")
                 full_context = api_response.get("full_context", "") or ""
                 references = api_response.get("references", []) or []
-                results[index] = {
+                item_result = {
                     "testcase": record.get("testcase", "unknown"),
                     "query": record["query"],
                     "ground_truth": record.get("ground_truth", ""),
@@ -274,7 +329,12 @@ class CompletionCollector:
                     "references": extract_title_and_link_from_references(references),
                     "expected_knowledges": record.get("expected_knowledges", []),
                     "knowledges": extract_title_and_link_from_context(full_context),
+                    "route_channel_name": api_response.get("route_channel_name"),
+                    "route_channel_link": api_response.get("route_channel_link"),
                 }
+                if "expected_route_channel" in record:
+                    item_result["expected_route_channel"] = record["expected_route_channel"]
+                results[index] = item_result
 
         timeout = aiohttp.ClientTimeout(total=self._timeout_seconds)
         async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -284,7 +344,14 @@ class CompletionCollector:
         logger.info("Collected %d/%d bot responses.", len(collected), len(records))
         return collected
 
-    async def _call_bot_api(self, question: str, tenant_id: str | None, session: Any) -> Any:
+    async def _call_bot_api(
+        self,
+        question: str,
+        tenant_id: str | None,
+        session: Any,
+        *,
+        channel_name: str | None = None,
+    ) -> Any:
         import aiohttp
 
         headers = {"Content-Type": "application/json; charset=utf8"}
@@ -292,11 +359,13 @@ class CompletionCollector:
             headers["Authorization"] = f"Bearer {self._access_token}"
         if self._agent_branch is not None:
             question = f"[branch:{self._agent_branch}] {question}"
-        payload = {
+        payload: dict[str, Any] = {
             "tenant_id": tenant_id if tenant_id is not None else "general_qa_bot",
             "message": {"role": "user", "content": question},
             "with_full_context": True,
         }
+        if channel_name:
+            payload["channel_name"] = channel_name
         last_status: int | None = None
         for attempt in range(self._max_retries):
             try:
@@ -458,6 +527,7 @@ def output_items_to_rows(
     """
     rows: list[dict[str, Any]] = []
     want_bot_evals = "bot_evals" in evaluators
+    want_route_channel = "route_channel" in evaluators
 
     for oi in output_items:
         item = _get(oi, "datasource_item", {}) or {}
@@ -474,6 +544,7 @@ def output_items_to_rows(
             "inputs.ground_truth": item.get("ground_truth", ""),
             "inputs.expected_references": item.get("expected_references", []),
             "inputs.expected_knowledges": item.get("expected_knowledges", []),
+            "inputs.expected_route_channel": item.get("expected_route_channel"),
             "inputs.response": item.get("response", ""),
             "inputs.context": context,
             "inputs.execution": {
@@ -482,16 +553,34 @@ def output_items_to_rows(
             },
             "inputs.references": item.get("references", []) or [],
             "inputs.knowledges": item.get("knowledges", []) or [],
+            "inputs.route_channel_name": item.get("route_channel_name"),
+            "inputs.route_channel_link": item.get("route_channel_link"),
         }
 
         per_metric: dict[str, float] = {}
+        errored_metrics: dict[str, str] = {}
+        unnamed_errors: list[str] = []
         for r in results:
             name = _get(r, "name", None)
             if _get(r, "status", None) == "error":
                 sample = _get(r, "sample", {}) or {}
                 error = _get(sample, "error", {}) or {}
                 message = _get(error, "message", "Unknown grader error")
-                raise RuntimeError(f"Eval grader {name or 'unknown'} failed: {message}")
+                logging.warning(
+                    "Eval grader %s failed for testcase %s: %s",
+                    name or "unknown",
+                    row["inputs.testcase"],
+                    message,
+                )
+                if name:
+                    errored_metrics[name] = message
+                    per_metric[name] = 0.0
+                    row[f"outputs.{name}.{name}"] = 0.0
+                    row[f"outputs.{name}.{name}_result"] = "fail"
+                    row[f"outputs.{name}.{name}_error"] = message
+                else:
+                    unnamed_errors.append(message)
+                continue
             if not name:
                 continue
             score = _coerce_score(_get(r, "score", 0.0))
@@ -499,6 +588,14 @@ def output_items_to_rows(
             per_metric[name] = score
             row[f"outputs.{name}.{name}"] = score
             row[f"outputs.{name}.{name}_result"] = "pass" if passed else "fail"
+
+        if unnamed_errors:
+            combined_error = "; ".join(unnamed_errors)
+            for ev in evaluators:
+                if f"outputs.{ev}.{ev}_result" not in row:
+                    row[f"outputs.{ev}.{ev}"] = 0.0
+                row[f"outputs.{ev}.{ev}_result"] = "fail"
+                row[f"outputs.{ev}.{ev}_error"] = combined_error
 
         if want_bot_evals and ("similarity" in per_metric or "response_completeness" in per_metric):
             composite = (
@@ -510,7 +607,31 @@ def output_items_to_rows(
             row["outputs.bot_evals.bot_evals_response_completeness"] = per_metric.get(
                 "response_completeness", 0.0
             )
-            row["outputs.bot_evals.bot_evals_result"] = "pass" if composite >= threshold else "fail"
+            bot_evals_errors = [
+                f"{m}: {errored_metrics[m]}"
+                for m in ("similarity", "response_completeness")
+                if m in errored_metrics
+            ]
+            if bot_evals_errors or unnamed_errors:
+                row["outputs.bot_evals.bot_evals_result"] = "fail"
+                row["outputs.bot_evals.bot_evals_error"] = "; ".join(
+                    bot_evals_errors or unnamed_errors
+                )
+            else:
+                row["outputs.bot_evals.bot_evals_result"] = "pass" if composite >= threshold else "fail"
+
+        if want_route_channel and "expected_route_channel" in item:
+            expected_channel = (item.get("expected_route_channel") or "").strip() or None
+            actual_channel = (item.get("route_channel_name") or "").strip() or None
+            if expected_channel is None:
+                route_passed = actual_channel is None
+            else:
+                route_passed = (
+                    actual_channel is not None
+                    and actual_channel.casefold() == expected_channel.casefold()
+                )
+            row["outputs.route_channel.route_channel"] = 1.0 if route_passed else 0.0
+            row["outputs.route_channel.route_channel_result"] = "pass" if route_passed else "fail"
 
         rows.append(row)
 
@@ -672,7 +793,9 @@ class FoundryEvalsRunner:
             access_token=self._access_token,
             max_concurrency=self._max_concurrency,
         )
-        items = collector.collect(records, tenant_id)
+        items = collector.collect(
+            records, tenant_id, channel_name=SCENARIO_TO_CHANNEL.get(scenario)
+        )
 
         # Cases whose /completion call failed must still count as failures so the
         # gate is not blind to collection errors (agent mode grades every row).
@@ -700,7 +823,7 @@ class FoundryEvalsRunner:
         testing_criteria = build_testing_criteria(
             self._evaluators, model=self._model, threshold=self._threshold
         )
-        if not testing_criteria:
+        if not testing_criteria and "route_channel" not in self._evaluators:
             logger.warning("No testing criteria built for evaluators=%s", self._evaluators)
             return {}
 
@@ -715,6 +838,17 @@ class FoundryEvalsRunner:
         # 3) Retrieve the exact stored Agent responses. Tool history remains local
         # and is joined back into cached results after Foundry grading.
         tool_calls_by_response_id = self._retrieve_tool_calls(project_client, items)
+
+        if not testing_criteria:
+            raw = output_items_to_rows(
+                [{"datasource_item": it, "results": []} for it in items],
+                self._evaluators,
+                threshold=float(self._threshold),
+                tool_calls_by_response_id=tool_calls_by_response_id,
+            )
+            if failed_rows:
+                raw["rows"].extend(failed_rows)
+            return {f"{scenario}_local": self._evals_result.record_run_result(raw)}
 
         data_source_config = DataSourceConfigCustom(
             type="custom", item_schema=COMPLETION_ITEM_SCHEMA, include_sample_schema=False
@@ -757,7 +891,7 @@ def resolve_records(dataset_spec: str, *, script_dir: Path) -> tuple[list[dict[s
 
     Accepts:
       * ``<path>.jsonl``              -> read that file; scenario = file stem.
-      * ``qa-bot-<target>-<scenario>[:version]`` -> read ``evaluation_datasets/<target>/<scenario>.jsonl``.
+      * ``qa-bot-<scenario>[:version]`` -> read ``evaluation_datasets/<scenario>.jsonl``.
     """
     candidate = Path(dataset_spec)
     if dataset_spec.endswith(".jsonl") or candidate.exists():
@@ -765,15 +899,13 @@ def resolve_records(dataset_spec: str, *, script_dir: Path) -> tuple[list[dict[s
         scenario = path.stem
     else:
         name = dataset_spec.split(":", 1)[0]
-        # name form: qa-bot-<target>-<scenario>
         parts = name.split("-")
-        if len(parts) < 4 or parts[0] != "qa" or parts[1] != "bot":
+        if len(parts) < 3 or parts[0] != "qa" or parts[1] != "bot":
             raise ValueError(
-                f"--dataset {dataset_spec!r} not a local path and not a qa-bot-<target>-<scenario> name"
+                f"--dataset {dataset_spec!r} not a local path and not a qa-bot-<scenario> name"
             )
-        target = parts[2]
-        scenario = "-".join(parts[3:])
-        path = script_dir / "evaluation_datasets" / target / f"{scenario}.jsonl"
+        scenario = "-".join(parts[2:])
+        path = script_dir / "evaluation_datasets" / f"{scenario}.jsonl"
 
     if not path.exists():
         raise FileNotFoundError(f"Dataset file not found for completion mode: {path}")

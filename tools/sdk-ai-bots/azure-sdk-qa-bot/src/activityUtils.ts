@@ -1,22 +1,23 @@
-import { Activity, TurnContext } from 'botbuilder';
+import type { ActivityLike, ActivityParams } from '@microsoft/teams.api';
+import type { IActivityContext } from '@microsoft/teams.apps';
 import { logger } from './logging/logger.js';
 
 /**
  * Send Teams activity with retry
- * 
- * @param turnContext The context for a turn of a bot
+ *
+ * @param context The activity context for the current turn.
  * @param activityOrText The activity or text to send.
  * @param maxRetries The max retry times.
- * @returns A promise with a ResourceResponse.
+ * @returns A promise with the sent activity.
  */
 export async function sendActivityWithRetry(
-  turnContext: TurnContext,
-  activityOrText: string | Partial<Activity>,
+  context: Pick<IActivityContext, 'send'>,
+  activityOrText: ActivityLike,
   maxRetries: number = 5
 ) {
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      return await turnContext.sendActivity(activityOrText);
+      return await context.send(activityOrText);
     } catch (e: any) {
       const status = e?.statusCode ?? e?.response?.status ?? e?.status;
       if (status !== 429) throw e;
@@ -29,20 +30,20 @@ export async function sendActivityWithRetry(
 
 /**
  * Update Teams activity with retry
- * 
- * @param turnContext The context for a turn of a bot
- * @param activity The replacement for the original activity.
+ *
+ * @param context The activity context for the current turn.
+ * @param activity The replacement for the original activity (must include id).
  * @param maxRetries The max retry times.
- * @returns A promise with a ResourceResponse.
+ * @returns A promise with the updated resource.
  */
 export async function updateActivityWithRetry(
-  turnContext: TurnContext,
-  activity: Partial<Activity>,
+  context: Pick<IActivityContext, 'api' | 'activity'>,
+  activity: ActivityParams & { id: string },
   maxRetries: number = 5
 ) {
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
     try {
-      return await turnContext.updateActivity(activity);
+      return await context.api.conversations.activities(context.activity.conversation.id).update(activity.id, activity);
     } catch (e: any) {
       const status = e?.statusCode ?? e?.response?.status ?? e?.status;
       if (status !== 429) throw e;

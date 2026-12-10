@@ -3,7 +3,7 @@ pr: none
 
 schedules:
   - cron: "0 0 1 * *"
-    displayName: Monthly past-due release plan cleanup
+    displayName: Monthly past-due release plan cleanup (first day at 00:00 UTC)
     branches:
       include:
         - main

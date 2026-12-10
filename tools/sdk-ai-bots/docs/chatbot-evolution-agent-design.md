@@ -55,7 +55,7 @@ The Chatbot Evolution Agent is built on the `agent_framework` library and deploy
 | Component | Purpose |
 | --- | --- |
 | **Instruction** | System prompt that tells the agent how to act as a feedback analyst: what the root-cause categories are, how to back up findings with evidence, and how to propose a safely testable fix. |
-| **Tools** | Analysis: `fetch_chat_trace`, `fetch_conversation`, `search_knowledge_base` (reused), `web_fetch` (reused), and `resolve_kb_source`. Validation: guarded `update_knowledge` and `validate_agent_response`, explicitly routed to `candidate` or `prod`. Issue lifecycle: GitHub MCP, ADO MCP, and provider-neutral state polling. |
+| **Tools** | Analysis: `fetch_chat_trace`, `fetch_conversation`, `search_knowledge_base` (reused), `web_search` (Foundry hosted Bing grounding with `config/web-search-domains.yaml` allowlist), and `resolve_kb_source`. Validation: guarded `update_knowledge` and `validate_agent_response`, explicitly routed to `candidate` or `prod`. Issue lifecycle: GitHub MCP, ADO MCP, and provider-neutral state polling. |
 
 #### 2.2.1 Tools
 
@@ -64,7 +64,7 @@ The Chatbot Evolution Agent is built on the `agent_framework` library and deploy
 | `fetch_chat_trace` | `tools/monitor_tools.py` (new) | `FunctionTool` | Fetches the Chat Agent's App Insights trace by `trace_id` and returns the trace details: ordered tool calls (name, args summary, results summary, duration), retrieved chunks, final answer, prompt. |
 | `fetch_conversation` | `tools/conversation_tools.py` (new) | `FunctionTool` | Returns the full thread transcript for the conversation under analysis (Cosmos `conversation-messages`); each bot message includes its `trace_id`. |
 | `search_knowledge_base` | `tools/knowledge_tools.py` | `FunctionTool` | Re-runs targeted KB searches to confirm what is/isn't indexed today. Reused unchanged from the Chat Agent. |
-| `web_fetch` | `tools/web_tools.py` | `FunctionTool` | Fetches the source-of-truth doc URL to detect drift between KB content and upstream docs. Reused unchanged from the Chat Agent. |
+| `web_search` | `utils/azure_ai_foundry.py` | Built-in | Foundry-hosted Bing web search (with on-demand page opening) restricted by `config/web-search-domains.yaml` to check upstream public docs for drift. |
 | `resolve_kb_source` | `tools/knowledge_tools.py` (extend) | `FunctionTool` | Maps a chunk's `source` folder and optional exact `blob_path` to authoritative GitHub or ADO ownership plus the optional `issueTracker` configured in `knowledge-config.json`. The blob path disambiguates folders backed by different sources; missing-content cases may omit it when all configured paths share ownership. |
 | `issue_write`, `search_issues`, `issue_read`, `add_issue_comment` | `tools/github_mcp_tools.py` | MCP Server | Creates, reuses, reads, and comments on GitHub issues in the configured source repository or the fallback repository. |
 | `create_ado_issue` | `tools/ado_mcp_tools.py` | `FunctionTool` | Re-resolves the exact knowledge-source identity and URL, selects its configured ADO project, and creates only the `Issue` work-item type. |
@@ -115,8 +115,8 @@ A JSON payload with `mode`, `tenant_id`, `conversation_id`,
    `fetch_chat_trace(trace_id)` using the failed bot turn from the
    transcript.
 4. **Reproduce the retrieval.** Call `search_knowledge_base` with the user's
-   intent to confirm what is indexed today. If a chunk looks stale, call
-   `web_fetch` on its source URL to check for drift.
+   intent to confirm what is indexed today. If a chunk looks stale, use
+   `web_search` on its public source URL to check for drift.
 5. **Classify** the case into exactly one root cause (see taxonomy below).
 6. **Select the owning source.** Extract every document or documentation
   issue linked by the expert. Prefer the official document named there,
@@ -176,19 +176,21 @@ The feedback loop is driven by a **daily batch job** over a durable status table
 | Layer | Field | States | Meaning |
 | --- | --- | --- | --- |
 | **1 — QA lifecycle** | `qa_status` | `ongoing` → `finished` \| `failed` | `ongoing` while the thread is still open; `finished` once it concluded with a **correct** bot answer (archived); `failed` once it concluded with an **incorrect/unknown** bot answer (worth a feedback analysis). |
-| **2 — Feedback lifecycle** | `feedback.status` | `created` → `running` → `done` \| `pending_validation` → `validation_passed` \| `validation_failed`; operational errors → `failed` | Tracks Agent execution, issue remediation, and post-close validation. `done` and both validation outcomes are terminal; `failed` is retryable. |
+| **2 — Feedback lifecycle** | `feedback.status` | `created` → `running` → `done` \| `pending_validation` → `validation_passed` \| `validation_failed` \| `validation_skipped`; operational errors → `failed` | Tracks Agent execution, issue remediation, and post-close validation. `done`, `validation_passed`, and `validation_skipped` are terminal; `failed` is retryable; `validation_failed` reopens the linked item and remains eligible for re-validation once closed again. |
 
-#### Daily scan (`scripts/run_feedback_jobs.py`, `pipelines/feedback-job.yml`)
+#### Daily scan (`scripts/run_feedback_jobs.py`)
+
+The production backend App Service runs `feedback-jobs` daily at 00:00 UTC. The backend CD pipeline deploys it as part of `all` in prod or through the prod-only `feedback-jobs` target.
 
 1. **Ingest** — read conversation messages active in the window, aggregate them by `conversation_id` into threads, and upsert one QA record per thread (new threads start `ongoing`). Threads in **testing channels** identified from their configured `channel.yaml` display names are excluded so the loop never files issues for test traffic.
-2. **Closed-item scan and validation** — read `pending_validation` records and retryable `failed` records with an issue URL, dispatch to GitHub or ADO according to the stored canonical URL, and find items in the provider's closed state. Item state, not labels or tags, determines validation eligibility. Validate each closed item's original bad case, comment with evidence through the matching provider, update presentation labels only for `Azure/azure-sdk-pr`, and persist terminal `feedback.status=validation_passed` or `feedback.status=validation_failed`; operational failures remain retryable. This relies on the successful knowledge-sync WebJob run scheduled after the previous feedback batch.
+2. **Closed-item scan and validation** — read `pending_validation`, `failed`, and `validation_failed` records with an issue URL, dispatch to GitHub or ADO according to the stored canonical URL, and find items in the provider's closed state. Item state, not labels or tags, determines validation eligibility. Validate each closed item's original bad case, comment with evidence through the matching provider, update presentation labels only for `Azure/azure-sdk-pr`, persist `feedback.status=validation_passed`, `validation_failed`, or `validation_skipped`, and automatically reopen the linked item when validation returns `validation_failed`; operational failures remain retryable. This relies on the successful knowledge-sync WebJob run scheduled after the previous feedback batch.
 3. **Analyze** — invoke the hosted Evolution Agent for every eligible `ongoing` record. The Agent first decides whether the thread has **finished**, then whether the bot answer has a real problem:
     - still ongoing → clear transient feedback state and stay `ongoing`;
     - finished + correct → `qa_status=finished`, `feedback.status=done`;
     - finished + problem → set `qa_status=failed`, run diagnosis and the KB candidate-validation loop when applicable, then create the remediation issue and set `feedback.status=pending_validation`.
     - finished + problem + remediation blocker → keep `qa_status=failed`, persist the Agent's failure reason, and set `feedback.status=failed`.
     - processing failure before a verdict → set `qa_status=failed` with an unknown verdict and `feedback.status=failed`; the Dashboard distinguishes this from an incorrect bot answer.
-4. **Restore** — before `update_knowledge` writes, its wrapper sets the run-scoped `restore_required` Azure Pipelines output variable to `true`. The knowledge-sync WebJob is scheduled after the feedback job (02:00 UTC after the feedback job's 00:00 UTC schedule), so it restores mutations before the next feedback batch validates closed items. The WebJob runs as a separate scheduled job; the feedback pipeline does not trigger or wait for it. If a required sync fails or is missed, defer closed-item validation until a successful sync has completed.
+4. **Restore** — the independently scheduled knowledge-sync WebJob runs at 02:00 UTC to restore candidate KB mutations before the next feedback scan. The Feedback WebJob does not trigger Knowledge Sync or verify that it succeeded before validating closed items.
 
 The whole feature is gated by `CHATBOT_EVOLUTION_AGENT_ENABLED` so it can be disabled without a code rollback.
 
@@ -196,9 +198,9 @@ The whole feature is gated by `CHATBOT_EVOLUTION_AGENT_ENABLED` so it can be dis
 
 The production daily batch job (`scripts/run_feedback_jobs.py`) invokes `ChatbotEvolutionAgentService` synchronously in `analysis` or `validation` mode. Analysis starts with the completion and correctness gates. For a confirmed KB issue, the hosted Agent performs the existing bounded loop: it gathers evidence, proposes a candidate, writes it to the dev knowledge source, calls the dev Chat Agent, interprets the result, and revises the candidate when needed. The Agent creates or reuses a provider item only after the original bad case passes. Chatbot self-issues skip candidate validation and use the fallback GitHub repository after diagnosis. In validation mode, the same Agent calls the production Chat Agent to validate closed agent-created items without proposing another fix.
 
-The Agent is invoked through the Responses API (`store=True`) with bounded analysis and iteration limits. Its fixed-schema result drives the production Cosmos status transition. The guarded tools own dev-storage writes, indexing, explicitly routed chatbot invocation, and evidence collection. No public issue is created for an unvalidated KB candidate. Records in `failed` are retried automatically: a record with an issue URL retries validation, while one without an issue URL retries analysis. Records in `done`, `validation_passed`, or `validation_failed` are terminal and are not retried.
+The Agent is invoked through the Responses API (`store=True`) with bounded analysis and iteration limits. Its fixed-schema result drives the production Cosmos status transition. The guarded tools own dev-storage writes, indexing, explicitly routed chatbot invocation, and evidence collection. No public issue is created for an unvalidated KB candidate. Records in `failed` are retried automatically: a record with an issue URL retries validation, while one without an issue URL retries analysis. Records in `done`, `validation_passed`, or `validation_skipped` are terminal and are not retried; records in `validation_failed` automatically reopen their linked issue and wait while `open` until closed again for re-validation.
 
-The feedback orchestrator runs mutating sessions serially and validates each case immediately after its candidate update. Before `update_knowledge` writes anything, its wrapper sets a run-scoped `restore_required` Azure Pipelines output variable to `true`, ensuring that partial writes or later failures are marked for cleanup without adding fields to `QARecord`. When `restore_required` is `true` or a closed KB item needs validation, restoration must complete before that item's validation. The knowledge-sync WebJob is scheduled separately after the feedback job (02:00 UTC after the feedback job's 00:00 UTC schedule), restoring mutations before closed-item validation in the next feedback batch; the feedback pipeline does not trigger or wait for the WebJob. If the required sync fails or is missed, defer validation until a successful sync has completed. The daily feedback/sync cycle is complete only after required restoration and the subsequent closed-item validation finish.
+The feedback orchestrator runs mutating sessions serially and validates each case immediately after its candidate update. The separate Knowledge Sync schedule restores the candidate KB from authoritative sources between feedback scans.
 
 #### QA record
 
@@ -302,15 +304,13 @@ The existing `conversation-eval` pipeline remains an independent reporting workf
 
 ### 2.5 KB validation loop
 
-Only KB classifications enter the automated validation loop. A knowledge-gap issue cannot be validated by rerunning the current production bot because the missing content is still absent. In the isolated dev environment, the Agent therefore writes candidate markdown into the existing tenant-configured knowledge folder, refreshes the dev index, and calls the dev Chat Agent.
+Only KB classifications that pass the doc-worthiness gate (durable, reusable guidance rather than product/pipeline bugs, transient infrastructure failures, isolated one-off workarounds, or unconfirmed thread opinions) enter the automated validation loop. Before mutating dev knowledge, the Agent reuses `list_knowledge_sources`, topic-level `search_knowledge_base` queries, `resolve_kb_source`, and `read_knowledge` across candidate documents to match document purpose, audience depth, domain/layer scope, and primary maintained provenance.
 
-The Evolution agent owns the loop through two guarded tools:
+In the isolated dev environment, the Agent reads the full target document structure, weaves concise generalized guidance (with explicit applicability conditions) into the owning section, refreshes the dev index, and calls the dev Chat Agent:
 
 1. Call `update_knowledge` to write the candidate to the dev knowledge source and refresh the index.
 2. Call `validate_agent_response` with `target="candidate"` and the original bad case.
-3. If validation fails, revise the candidate and repeat within the attempt limit. If it passes, create the issue with the answer and trace ID as evidence.
-
-After all agent sessions finish, fail, or time out, the feedback pipeline triggers the knowledge-sync pipeline once if any session mutated the KB. The feedback job waits for restoration from the authoritative sources and is marked failed if restoration does not succeed.
+3. If validation fails, refine genuine ambiguity without adding Q&A-specific steering bloat; if a clean edit in the owning document still fails, re-evaluate whether the bottleneck is `retrieval_mismatch` or `reasoning_gap`. When validation passes, create the goal-oriented issue with candidate validation reference proof.
 
 ### 2.6 Issue creation
 
@@ -318,21 +318,15 @@ The Evolution Agent may prepare issue content during analysis, but it must compl
 
 Before creation, the Agent searches the selected tracker for a stable HTML marker containing the source, classification, and scope. It reuses only an item representing the same defect and adds the new conversation and validation evidence as a comment. ADO creation is source-bound: the creation tool accepts the exact source identity and URL, re-resolves them against knowledge configuration, derives the configured project, and fixes the work-item type to `Issue`.
 
-Every Agent-created item includes concise expected behavior, detailed fixed-document provenance, and validation evidence. It does not duplicate the complete conversation or validated answer. Before persisting a KB issue, the backend re-resolves its exact source identity and URL against the authoritative knowledge configuration and requires the issue destination to match the configured tracker or the explicit `Azure/azure-sdk-pr` fallback. Registered static sources without repository configuration use their stable source identity and may route only to the fallback. The backend stores the canonical issue URL and `feedback.status=pending_validation` so the daily job can validate the item after closure. Labels are presentation metadata written only in `Azure/azure-sdk-pr`; they never control routing, deduplication, scheduling, validation, persistence, retries, or dashboard reporting. For KB issues (`missing_content` / `outdated_content` / `insufficient_content`), the Agent cites the exact KB document or proposed missing-content location and authoritative source:
+Every Agent-created KB item frames a goal-oriented `Documentation goal` (reusable guidance, owning document/section rationale, and upstream provenance) plus a `Candidate validation reference` marked as reference proof rather than a verbatim copy-paste patch, alongside grounded `Expected behavior`. It does not duplicate the complete conversation or validated answer. Before persisting a KB issue, the backend re-resolves its exact source identity and URL against the authoritative knowledge configuration and requires the issue destination to match the configured tracker or the explicit `Azure/azure-sdk-pr` fallback. Registered static sources without repository configuration use their stable source identity and may route only to the fallback. The backend stores the canonical issue URL and `feedback.status=pending_validation` so the daily job can validate the item after closure. Labels are presentation metadata written only in `Azure/azure-sdk-pr`; they never control routing, deduplication, scheduling, validation, persistence, retries, or dashboard reporting. For KB issues (`missing_content` / `outdated_content` / `insufficient_content`), the Agent cites the owning KB document or proposed location and authoritative source:
 
-> **Title:** [Doc] No guidance on the TypeSpec `@added` versioning decorator
+> **Title:** `[Teams Chatbot]: Document TypeSpec @added versioning decorator usage`
 >
 > **Marker:** `<!-- chatbot-evolution source="typespec_docs" classification="missing_content" scope="documentation/typespec/versioning.md" -->`
 >
-> **Fixed document:** `typespec_docs/documentation/typespec/versioning.md`
+> **Documentation goal:** Explain when and how TypeSpec authors apply `@added` and `@removed` across versioned namespaces, integrated into the decorator section of `typespec_docs/documentation/typespec/versioning.md` (`Azure/azure-rest-api-specs-pr @ main: documentation/typespec/versioning.md`, [TypeSpec versioning decorators](https://typespec.io/docs/libraries/versioning/reference/decorators)).
 >
-> **Upstream:** `Azure/azure-rest-api-specs-pr @ main: documentation/typespec/versioning.md`
->
-> **Gap:** There is no documentation covering the `@added` decorator; the bot answered with a generic versioning explanation that did not address the question.
->
-> **Suggested change:** Add a section to `versioning.md` documenting `@added`/`@removed`, with an example. Source: [TypeSpec versioning decorators](https://typespec.io/docs/libraries/versioning/reference/decorators)
->
-> **Validation:** The dev Chat Agent passed the original bad case. Trace ID: `abc123def456`.
+> **Candidate validation reference:** Validated on `typespec_docs/documentation/typespec/versioning.md` (reference proof — integrate cleanly with the target document's structure and style). Passed on the dev Chat Agent; Trace ID: `abc123def456`.
 
 For `missing_content`, the Agent chooses the best maintained location using tenant scope, verified ownership, related evidence, expert corrections, and provenance even when no exact blob path exists. `resolve_kb_source` can resolve a folder without a blob path when every configured path shares the same source and tracker ownership. Unknown source folders, blob paths outside configured roots, and folders spanning different owners without a disambiguating path return `resolved=false`. Chatbot self-issues include the diagnosis and suggested fix but no candidate-validation evidence and use the fallback repository.
 
@@ -340,4 +334,8 @@ For `missing_content`, the Agent chooses the best maintained location using tena
 
 The daily feedback job reads production `pending_validation` QA records and checks each stored GitHub issue or ADO work item through a provider-neutral state dispatcher; labels and tags do not gate validation eligibility. For a KB issue, it first waits for the configured knowledge-sync or rollout pipeline so the production Chat Agent uses authoritative fixed content rather than the temporary candidate. The Evolution Agent reads the item and all provider comments, identifies the latest maintainer disposition, refetches the production conversation, recovers the original question, and calls `validate_agent_response` with `target="prod"`.
 
-The Agent comments the returned answer, trace ID, and pass/fail evidence through the matching provider. Only an item in `Azure/azure-sdk-pr` receives a presentation-only `fix-validation:passed`, `fix-validation:failed`, or `fix-validation:skipped` label; a rejected validation does not automatically reopen it. The backend persists terminal `feedback.status=validation_passed`, `feedback.status=validation_failed`, or `feedback.status=validation_skipped`. Operational failures use retryable `feedback.status=failed`, and the stored canonical URL routes the next daily run back to the correct provider. The historical `qa_status` remains `failed` because the original answer was wrong. The terminal Cosmos status, not a provider label or tag, prevents repeated validation.
+The Agent comments the returned answer, trace ID, and pass/fail evidence through the matching provider; when validation fails, it also inspects the failed production `trace_id` via `fetch_chat_trace` (and KB tools if needed) to include the remaining root-cause diagnosis and concrete next fix in the comment. Only an item in `Azure/azure-sdk-pr` receives a presentation-only `fix-validation:passed`, `fix-validation:failed`, or `fix-validation:skipped` label. When validation returns `validation_failed`, the daily job keeps `feedback.status=validation_failed` in Cosmos DB and automatically reopens the linked GitHub issue or ADO work item (`ADO_ISSUE_REOPEN_STATE`, defaulting to `Active`); `validation_skipped` leaves the item closed. Because `list_pending_validation()` polls `pending_validation`, `failed`, and `validation_failed` records, a reopened item waits while `open` and automatically re-validates once closed again. Operational failures use retryable `feedback.status=failed`, and the stored canonical URL routes the next daily run back to the correct provider. The historical `qa_status` remains `failed` because the original answer was wrong. The Cosmos status (`validation_passed` / `validation_skipped`) and the provider `open` state prevent repeated validation.
+
+### 2.8 Periodic learning
+
+Periodic optimization from closed or merged Evolution items and linked PR review comments/diffs is captured in `.github/skills/sdk-ai-bot-evolution-distill`. Rather than modifying prompts automatically at runtime, maintainers (or future scheduled distillation runs) invoke the skill to enumerate tracked `feedback.issue_url` items from `qa-records`, contrast each item's `Documentation goal` and `Candidate validation reference` against human rejections, relocations, and merged PR diffs, and promote recurring general meta-rules into human-reviewed PRs updating `agents/chatbot_evolution_agent/instruction.md`.

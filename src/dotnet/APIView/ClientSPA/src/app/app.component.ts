@@ -9,6 +9,7 @@ import { SignalRService } from './_services/signal-r/signal-r.service';
 import { getAIReviewNotificationInfo } from './_helpers/common-helpers';
 import { NotificationsService } from './_services/notifications/notifications.service';
 import { ThemeHelper } from './_helpers/theme.helper';
+import { environment } from 'src/environments/environment';
 
 @Component({
     selector: 'app-root',
@@ -60,7 +61,7 @@ export class AppComponent  implements OnInit{
     }
     const linkElement = document.createElement('link');
     linkElement.rel = 'stylesheet';
-    linkElement.href = `https://cdnjs.cloudflare.com/ajax/libs/highlight.js/11.3.1/styles/${theme}.min.css`;
+    linkElement.href = `${environment.assetsPath}/highlight.js/styles/${theme}.min.css`;
     linkElement.id = 'highlight-theme';
     document.head.appendChild(linkElement);
   }

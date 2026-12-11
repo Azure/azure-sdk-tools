@@ -1,7 +1,9 @@
 
 @import '../node_modules/ngx-simplemde/index.less';
 
-@simplemde-icon-url: '//at.alicdn.com/t/font_700857_mnodkd1cp9l766r';
+// Icon font from simplemde-antd's icon.zip, served locally instead of at.alicdn.com.
+// Less rewrites this URL relative to node_modules/ngx-simplemde/styles/icon.less, where it is used.
+@simplemde-icon-url: '../../../src/fonts/simplemde/iconfont';
 @simplemde-statusbar-lines: 'Lines:';
 @simplemde-statusbar-words: 'words:';
 @simplemde-statusbar-characters: 'Characters:';

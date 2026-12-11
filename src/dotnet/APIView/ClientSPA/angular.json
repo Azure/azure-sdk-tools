@@ -34,6 +34,11 @@
                 "input": "node_modules/monaco-editor",
                 "output": "./assets/monaco"
               },
+              {
+                "glob": "*.min.css",
+                "input": "node_modules/highlight.js/styles",
+                "output": "./assets/highlight.js/styles"
+              },
               "src/manifest.webmanifest",
               "src/staticwebapp.config.json"
             ],

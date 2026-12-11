@@ -4,6 +4,7 @@ npm-debug.log*
 yarn-debug.log*
 yarn-error.log*
 .npm
+.npmrc
 .pnpm-debug.log*
 
 # TypeScript source files (we only need compiled lib)

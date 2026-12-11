@@ -16,6 +16,7 @@ COPY --chown=appuser:appuser . .
 
 USER appuser
 
-RUN npm ci --omit=dev
+ARG NPM_REGISTRY=https://registry.npmjs.org/
+RUN npm ci --omit=dev --registry="$NPM_REGISTRY"
 
 CMD [ "npm", "run", "start" ]

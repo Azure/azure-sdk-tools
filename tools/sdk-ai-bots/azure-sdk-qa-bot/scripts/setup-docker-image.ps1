@@ -10,14 +10,16 @@ param(
     [Parameter(Mandatory=$true)]
     [string]$AcrName, # azure container registry 
     
-    [string]$ImageName = "azure-sdk-qa-bot"
+    [string]$ImageName = "azure-sdk-qa-bot",
+
+    [string]$NpmRegistry = "https://pkgs.dev.azure.com/azure-sdk/public/_packaging/azure-sdk-for-js/npm/registry/"
 )
 
 # prepare node server
-Write-Host "Running npm install..."
-npm install
+Write-Host "Running npm ci..."
+npm ci --registry="$NpmRegistry"
 if ($LASTEXITCODE -ne 0) {
-    Write-Error "npm install failed with exit code $LASTEXITCODE"
+    Write-Error "npm ci failed with exit code $LASTEXITCODE"
     exit $LASTEXITCODE
 }
 
@@ -29,7 +31,11 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # setup docker
-docker build . -t ${ImageName}:local
+docker build --build-arg "NPM_REGISTRY=$NpmRegistry" -t "${ImageName}:local" .
+
+if ($LASTEXITCODE -ne 0) {
+    throw "Docker build failed with exit code $LASTEXITCODE"
+}
 
 if ($Push) {
     Write-Host "Push flag is enabled, logging into ACR and pushing image..."

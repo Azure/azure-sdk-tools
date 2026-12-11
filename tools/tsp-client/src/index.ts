@@ -1,7 +1,7 @@
 import { createInterface } from "node:readline/promises";
 import yargs from "yargs/yargs";
 import { hideBin } from "yargs/helpers";
-import { checkDebugLogging, Logger, printBanner, usageText } from "./log.js";
+import { checkDebugLogging, Logger, printBanner, usageText } from "./log.ts";
 import {
   convertCommand,
   generateCommand,
@@ -12,9 +12,9 @@ import {
   sortSwaggerCommand,
   syncCommand,
   updateCommand,
-} from "./commands.js";
+} from "./commands.ts";
 import { normalizePath, resolvePath } from "@typespec/compiler";
-import { getPackageJson } from "./utils.js";
+import { getPackageJson } from "./utils.ts";
 
 const packageJson = await getPackageJson();
 
@@ -232,13 +232,13 @@ const parser = yargs(hideBin(process.argv))
   )
   .command(
     "convert",
-    "Convert a swagger specification to TypeSpec",
+    // Hide from --help; kept registered so invoking it prints removal guidance
+    false,
     (yargs: any) => {
       return yargs
         .option("swagger-readme", {
           type: "string",
           description: "Path to the swagger readme file",
-          demandOption: true,
         })
         .option("arm", {
           type: "boolean",
@@ -250,7 +250,6 @@ const parser = yargs(hideBin(process.argv))
         });
     },
     async (argv: any) => {
-      argv["output-dir"] = await resolveOutputDir(argv);
       await convertCommand(argv);
     },
   )
@@ -308,8 +307,9 @@ const parser = yargs(hideBin(process.argv))
     },
   )
   .command(
-    "sort-swagger <swagger-file>",
-    "Sort a swagger file to be the same content order with TypeSpec generated swagger",
+    "sort-swagger [swagger-file]",
+    // Hide from --help; kept registered so invoking it prints removal guidance
+    false,
     (yargs: any) => {
       return yargs.positional("swagger-file", {
         type: "string",
@@ -317,7 +317,6 @@ const parser = yargs(hideBin(process.argv))
       });
     },
     async (argv: any) => {
-      commandPreamble(argv);
       await sortSwaggerCommand(argv);
     },
   )

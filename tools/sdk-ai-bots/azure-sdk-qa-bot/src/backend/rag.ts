@@ -130,10 +130,11 @@ export interface CompletionResponsePayload {
 export function isCompletionResponsePayload(
   response: CompletionResponsePayload | RagApiError | undefined
 ): response is CompletionResponsePayload {
-  const completionResponse = response as CompletionResponsePayload;
+  const completionResponse = response as CompletionResponsePayload | undefined;
   return (
-    completionResponse.id !== undefined &&
-    completionResponse.answer !== undefined
+    Boolean(completionResponse) &&
+    completionResponse!.id !== undefined &&
+    completionResponse!.answer !== undefined
   );
 }
 
@@ -198,14 +199,13 @@ export async function getRAGReply(
     meta
   );
   try {
-    logger.info('Completion payload:', {
-      payload: {
-        ...payload,
-        additional_infos: payload.additional_infos?.map((info) => ({
-          ...info,
-          link: info.link.startsWith('data:') ? '[inline image omitted]' : info.link,
-        })),
-      },
+    logger.info('Sending completion request to RAG', {
+      tenantId: payload.tenant_id,
+      conversationId: payload.conversation_id,
+      conversationType: payload.conversation_type,
+      messageLength: payload.message.content?.length ?? 0,
+      additionalInfoCount: payload.additional_infos?.length ?? 0,
+      meta,
     });
     let headers: Record<string, string> = {
         'Content-Type': 'application/json; charset=utf-8',
@@ -221,7 +221,15 @@ export async function getRAGReply(
       logger.warn(`Failed to fetch data from RAG backend. Status: ${response.status}`, { meta });
       return response.data;
     }
-    logger.info('Get response from RAG', { responseBody: response.data, meta });
+    const responsePayload = isCompletionResponsePayload(response.data) ? response.data : undefined;
+    logger.info('Get response from RAG', {
+      status: response.status,
+      responseId: responsePayload?.id,
+      hasResult: responsePayload?.has_result,
+      referenceCount: responsePayload?.references?.length ?? 0,
+      traceId: responsePayload?.trace_id,
+      meta,
+    });
     return response.data;
   } catch (error) {
     logger.warn('Failed to get reply from RAG:', {
@@ -238,13 +246,17 @@ export async function sendFeedback(payload: FeedbackRequestPayload, options: RAG
   const validatedUrl = validateBackendEndpoint(options.endpoint);
   const targetUrl = `${validatedUrl.origin}${ragApiPaths.feedback}`;
   logger.info(
-    `Post feedback to RAG on endpoint ${targetUrl} with tenant ${
-      payload.tenant_id
-    } from user ${payload.user_name || 'unknown'}`,
-    { meta }
+    `Post feedback to RAG on endpoint ${targetUrl} with tenant ${payload.tenant_id}`,
+    {
+      tenantId: payload.tenant_id,
+      conversationId: payload.conversation_id,
+      reaction: payload.reaction,
+      hasComment: Boolean(payload.comment),
+      reasonCount: payload.reasons?.length ?? 0,
+      meta,
+    }
   );
   try {
-    logger.info('Feedback payload:', { payload, meta });
     let headers: Record<string, string> = {
         'Content-Type': 'application/json; charset=utf-8',
     };

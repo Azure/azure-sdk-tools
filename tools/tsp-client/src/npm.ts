@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { spawn, execFile } from "node:child_process";
 import { joinPaths } from "@typespec/compiler";
-import { Logger } from "./log.js";
+import { Logger } from "./log.ts";
 
 /**
  * Queries the npm registry for a published package's devDependencies.
@@ -71,28 +71,6 @@ export async function npmCommand(workingDir: string, args: string[]): Promise<vo
     });
     npm.once("error", (err) => {
       reject(new Error(`npm ${args[0]} failed with error: ${err}`));
-    });
-  });
-}
-
-export async function npxCommand(workingDir: string, args: string[]): Promise<void> {
-  Logger.debug("npx " + args.join(" "));
-
-  return new Promise((resolve, reject) => {
-    const npx = spawn("npx", args, {
-      cwd: workingDir,
-      stdio: "inherit",
-      shell: true,
-    });
-    npx.once("exit", (code) => {
-      if (code === 0) {
-        resolve();
-      } else {
-        reject(new Error(`npx ${args[0]} failed exited with code ${code}`));
-      }
-    });
-    npx.once("error", (err) => {
-      reject(new Error(`npx ${args[0]} failed with error: ${err}`));
     });
   });
 }

@@ -93,8 +93,8 @@ stimuli:
           dest: eng/common/knowledge/customizing-client-tsp.md
         - src: ../../../artifacts/mcp/cli
           dest: .artifacts/mcp/cli
-        - src: ../../scripts/generage-sdk.ts
-          dest: evals/scripts/generage-sdk.ts
+        - src: ../../scripts/generate-sdk.ts
+          dest: evals/scripts/generate-sdk.ts
         - src: ../../../eng/common/scripts/eval/lib/exec.ts
           dest: eng/common/scripts/eval/lib/exec.ts
         - src: ../../scripts/link-node-modules.cjs
@@ -103,7 +103,7 @@ stimuli:
         - git init
         - node evals/scripts/link-node-modules.cjs
         - git remote add origin https://github.com/Azure/azure-rest-api-specs.git
-        - node evals/scripts/generage-sdk.ts azure-sdk-for-js
+        - node evals/scripts/generate-sdk.ts azure-sdk-for-js
     constraints:
       max_turns: 20
       max_tokens: 50000
@@ -141,8 +141,8 @@ stimuli:
           dest: eng/common/knowledge/customizing-client-tsp.md
         - src: ../../../artifacts/mcp/cli
           dest: .artifacts/mcp/cli
-        - src: ../../scripts/generage-sdk.ts
-          dest: evals/scripts/generage-sdk.ts
+        - src: ../../scripts/generate-sdk.ts
+          dest: evals/scripts/generate-sdk.ts
         - src: ../../../eng/common/scripts/eval/lib/exec.ts
           dest: eng/common/scripts/eval/lib/exec.ts
         - src: ../../scripts/link-node-modules.cjs
@@ -151,7 +151,7 @@ stimuli:
         - git init
         - node evals/scripts/link-node-modules.cjs
         - git remote add origin https://github.com/Azure/azure-rest-api-specs.git
-        - node evals/scripts/generage-sdk.ts azure-sdk-for-java
+        - node evals/scripts/generate-sdk.ts azure-sdk-for-java
     constraints:
       max_turns: 20
       max_tokens: 50000
@@ -191,8 +191,8 @@ stimuli:
           dest: eng/common/knowledge/customizing-client-tsp.md
         - src: ../../../artifacts/mcp/cli
           dest: .artifacts/mcp/cli
-        - src: ../../scripts/generage-sdk.ts
-          dest: evals/scripts/generage-sdk.ts
+        - src: ../../scripts/generate-sdk.ts
+          dest: evals/scripts/generate-sdk.ts
         - src: ../../../eng/common/scripts/eval/lib/exec.ts
           dest: eng/common/scripts/eval/lib/exec.ts
         - src: ../../scripts/link-node-modules.cjs
@@ -201,7 +201,7 @@ stimuli:
         - git init
         - node evals/scripts/link-node-modules.cjs
         - git remote add origin https://github.com/Azure/azure-rest-api-specs.git
-        - node evals/scripts/generage-sdk.ts azure-sdk-for-java
+        - node evals/scripts/generate-sdk.ts azure-sdk-for-java
     constraints:
       max_turns: 20
       max_tokens: 50000

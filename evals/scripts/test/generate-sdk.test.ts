@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { test } from "node:test";
 import type { ExecNpmOptions, ExecOptions } from "../../../eng/common/scripts/eval/lib/exec.ts";
-import { generateSdk } from "../generage-sdk.ts";
+import { generateSdk } from "../generate-sdk.ts";
 
 const repositories = [
     { name: "azure-sdk-for-js", packageFile: ["sdk", "widget", "arm-widget", "package.json"] },

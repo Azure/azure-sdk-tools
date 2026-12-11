@@ -237,8 +237,9 @@ export async function importTsp(baseDir: string): Promise<typeof import("@typesp
     return import(pathToFileURL(resolved.path).toString());
   } catch (err: any) {
     if (err.code === "MODULE_NOT_FOUND") {
-      // Resolution from cwd failed: use current package.
-      return import("@typespec/compiler");
+      throw new Error(
+        `Unable to resolve @typespec/compiler from ${baseDir}. Make sure @typespec/compiler is listed in the emitter-package.json used for generation.`,
+      );
     } else {
       throw err;
     }

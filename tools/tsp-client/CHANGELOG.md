@@ -3,6 +3,8 @@
 ## 2026-10-02 - 0.33.2
 
 - Prefer `main.tsp` over `client.tsp` when discovering a project entrypoint while preserving support for projects containing only `client.tsp`.
+- Ship tsp-client as a self-contained bundle with no runtime dependencies. Installing it no longer pulls in a dependency tree, so lockfiles that pin tsp-client (such as `eng/common/tsp-client/package-lock.json`) contain a single package.
+- Remove the `@typespec/compiler` peer dependency. Compilation always uses the compiler installed from `emitter-package.json`, and tsp-client now reports an error instead of falling back to its own copy when that compiler can't be found.
 
 ## 2026-04-30 - 0.33.1
 

@@ -46,15 +46,10 @@ _SKILL_DESCRIPTIONS: dict[TenantID, str] = {
         "azure-rest-api-specs repos. Best suited for PR validation checks, "
         "breaking-change approvals, or merge blockers; for TypeSpec authoring, "
         "API/resource modeling, spec folder layout, or TypeSpec PR design "
-        "reviews, prefer `typespec` even if a PR link or check exposed the issue. "
-        "Do not use this skill for repository access, permission requests, or "
-        "protected ARM label authorization; use sdk-onboarding instead, even "
-        "when presented as a PR review blocker."
+        "reviews, prefer `typespec` even if a PR link or check exposed the issue."
     ),
     TenantID.AZURE_SDK_ONBOARDING: (
         "Azure SDK onboarding process: service onboarding phases, SDK lifecycle, "
-        "repository access and permissions (including specification repositories), "
-        "protected ARM label authorization (ARMSignedOff and suppression approval), "
         "Azure SDK Tools Agent usage, and release plan creation, status, readiness, "
         "lifecycle, and troubleshooting. Use typespec instead for specification "
         "service-folder organization or RPaaS registration paths coupled to that "

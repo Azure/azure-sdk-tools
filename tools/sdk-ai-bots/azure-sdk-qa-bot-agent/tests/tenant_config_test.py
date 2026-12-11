@@ -23,7 +23,6 @@ from config.tenant_config import (
     TenantID,
     get_knowledge_source,
     get_tenant_config,
-    get_tenant_scope_description,
 )
 from skills.tenant_skills import (
     build_skill_content,
@@ -77,15 +76,6 @@ def test_api_spec_review_preserves_other_source_filters() -> None:
     assert config.source_filter == {
         SRC_STATIC_CPEX_DOCS: "search.ismatch('/.*breaking.*/', 'title', 'full', 'any')",
     }
-
-
-def test_onboarding_scope_exempts_access_and_protected_label_authorization() -> None:
-    scope = get_tenant_scope_description(TenantID.AZURE_SDK_ONBOARDING)
-
-    assert (
-        "except repository access and protected ARM label authorization questions, "
-        "which stay in sdk-onboarding"
-    ) in scope
 
 
 def test_chat_agent_exposes_github_actions_log_retrieval() -> None:
@@ -671,41 +661,6 @@ def test_tenant_skills_are_partitioned_by_agent() -> None:
     assert len(sdk_skills) > 1
     assert len(mcp_skills) == 1
     assert mcp_skills[0].frontmatter.name == "azure-mcp-server"
-
-
-def test_protected_arm_label_authorization_routes_to_onboarding() -> None:
-    skills = {
-        skill.frontmatter.name: skill
-        for skill in create_tenant_skills("azure-sdk-chat-agent")
-    }
-    review = skills["api-spec-review"].frontmatter.description
-    onboarding = skills["sdk-onboarding"].frontmatter.description
-    assert "protected ARM label authorization" in review
-    assert "use sdk-onboarding instead" in review
-    assert "protected ARM label authorization" in onboarding
-    assert "ARMSignedOff" in onboarding
-    assert "suppression approval" in onboarding
-    assert "validation errors" in review
-    assert "breaking changes" in review
-
-
-def test_onboarding_includes_api_spec_sources() -> None:
-    config = get_tenant_config(TenantID.AZURE_SDK_ONBOARDING)
-
-    assert config is not None
-    sources = {source.name for source in config.sources}
-    assert SRC_AZURE_REST_API_SPECS_DOCS in sources
-
-
-def test_chat_instruction_routes_label_permissions_despite_pr_context() -> None:
-    instruction = (
-        Path(__file__).resolve().parents[1]
-        / "agents" / "chat_agent" / "instruction.md"
-    ).read_text(encoding="utf-8")
-    assert "load `sdk-onboarding`, not `api-spec-review`" in instruction
-    assert "even when the question includes a PR or merge blocker" in instruction
-    assert "`ARMSignedOff` or suppression approval" in instruction
-    assert "**Authoring tenant lock (overrides rules below)**" in instruction
 
 
 def test_chat_agent_pr_review_skill_is_discoverable_and_registered(

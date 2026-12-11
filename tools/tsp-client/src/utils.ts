@@ -3,11 +3,11 @@ import { randomUUID } from "node:crypto";
 import { access, constants, mkdir, readFile, writeFile } from "node:fs/promises";
 import { dirname, join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
-import { Logger } from "./log.js";
-import { TspLocation } from "./typespec.js";
-import { normalizeDirectory, readTspLocation } from "./fs.js";
+import { Logger } from "./log.ts";
+import type { TspLocation } from "./typespec.ts";
+import { normalizeDirectory, readTspLocation } from "./fs.ts";
 import { parse as parseYaml } from "yaml";
-import { getRepoRoot } from "./git.js";
+import { getRepoRoot } from "./git.ts";
 
 const defaultTspClientConfigPath = joinPaths("eng", "tsp-client-config.yaml");
 

@@ -1,7 +1,7 @@
 import { writeFile } from "node:fs/promises";
 import { spawn, execFile } from "node:child_process";
 import { joinPaths } from "@typespec/compiler";
-import { Logger } from "./log.js";
+import { Logger } from "./log.ts";
 
 /**
  * Queries the npm registry for a published package's devDependencies.

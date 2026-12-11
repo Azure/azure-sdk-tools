@@ -10,7 +10,7 @@ namespace PipelineGenerator
     {
         Task<IReadOnlyList<PipelineGenerationResult>> PrepareAsync(PreparePostMergeOptions options,
             DescriptorRequest[] descriptors, string branch, CancellationToken cancellationToken);
-        Task<Build> FindBuildAsync(int definitionId, string repository, string sha, string branch, CancellationToken cancellationToken);
+        Task<Build> FindBuildAsync(int definitionId, string sha, string branch, CancellationToken cancellationToken);
         Task<Build> GetBuildAsync(int runId, CancellationToken cancellationToken);
         Task<Build> QueueBuildAsync(int definitionId, string repository, string sha, string branch, CancellationToken cancellationToken);
     }

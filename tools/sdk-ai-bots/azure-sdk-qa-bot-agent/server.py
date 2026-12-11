@@ -273,8 +273,14 @@ async def handle_chat(req: ChatRequest):
         elapsed = time.perf_counter() - start
         record_chat_duration(tenant, elapsed, success=True)
         logger.info(
-            "Chat response: %s",
-            resp.model_dump_json(exclude={"full_context"}),
+            "Chat response: tenant=%s, conversation=%s, trace_id=%s, has_result=%s, answer_len=%d, references=%d, elapsed=%.2fs",
+            tenant,
+            req.conversation_id,
+            resp.trace_id,
+            resp.has_result,
+            len(resp.answer),
+            len(resp.references) if resp.references else 0,
+            elapsed,
         )
         return resp
     except AgentRoutingError as exc:
@@ -302,9 +308,9 @@ async def handle_chat(req: ChatRequest):
 async def handle_feedback(req: FeedbackRequest):
     """Process user feedback through the feedback workflow."""
     logger.info(
-        "Feedback request: tenant=%s, link=%s, reaction=%s, conversation_id=%s, conversation_type=%s",
+        "Feedback request: tenant=%s, has_link=%s, reaction=%s, conversation_id=%s, conversation_type=%s",
         req.tenant_id,
-        req.link,
+        bool(req.link),
         req.reaction,
         req.conversation_id,
         req.conversation_type,
@@ -316,9 +322,9 @@ async def handle_feedback(req: FeedbackRequest):
 async def handle_intention(req: IntentionRequest):
     """Classify whether the bot should auto-reply to a message."""
     logger.info(
-        "Intention request: conversation=%s, message=%s",
+        "Intention request: conversation=%s, content_len=%d",
         req.conversation_id,
-        req.message.content[:200],
+        len(req.message.content),
     )
     return await _intention_service.classify(req)
 
@@ -338,10 +344,10 @@ async def convert_activity(req: dict[str, Any]):
 async def save_conversation(req: ConversationMessage):
     """Save a conversation message and trigger background tenant memory update."""
     logger.info(
-        "Save conversation request: tenant=%s, conversation=%s, message=%s",
+        "Save conversation request: tenant=%s, conversation=%s, content_len=%d",
         req.tenant_id,
         req.conversation_id,
-        req.content[:200],
+        len(req.content),
     )
     await _conversation_service.save_conversation(req)
     # Fire-and-forget background task to feed the thread to tenant memory
@@ -354,9 +360,9 @@ async def save_conversation(req: ConversationMessage):
 async def retrieve_knowledge(req: KnowledgeRetrieveRequest):
     """Retrieve knowledge for a request using search_knowledge_base tool."""
     logger.info(
-        "Retrieve knowledge request: tenant=%s, message=%s",
+        "Retrieve knowledge request: tenant=%s, query_len=%d",
         req.tenant_id,
-        req.query,
+        len(req.query),
     )
     try:
         resp = await _knowledge_service.retrieve(req)

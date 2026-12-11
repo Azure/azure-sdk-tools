@@ -203,7 +203,7 @@ foreach ($packageInfoLocation in $PackageInfoJsonLocations) {
 
     if (!$isValid) {
       $packageIdentity = "$($packageInfo.Name)@$($packageInfo.Version)"
-      LogError "Package validation failed for package: $packageIdentity ($packageInfoLocation)"
+      LogWarning "Package validation failed for package: $packageIdentity ($packageInfoLocation)"
       $failedPackages += $packageIdentity
       $allSucceeded = $false
 

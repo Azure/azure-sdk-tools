@@ -41,8 +41,8 @@ Describe "Docs metadata validation reporting" -Tag "UnitTest" {
     It "Annotates each failure and reports only failed package identities" {
         $output = (& $script:ScriptPath -PackageInfoJsonLocations $script:PackagePaths -DocRepoLocation $TestDrive 6>&1) -join "`n"
 
-        $output | Should -Match '##vso\[task.LogIssue type=error;\].*@azure/failed-one@1.0.0'
-        $output | Should -Match '##vso\[task.LogIssue type=error;\].*@azure/failed-two@1.0.0'
+        $output | Should -Match '##vso\[task.LogIssue type=warning;\].*@azure/failed-one@1.0.0'
+        $output | Should -Match '##vso\[task.LogIssue type=warning;\].*@azure/failed-two@1.0.0'
         $output | Should -Match '##vso\[task.setvariable variable=DocsMsFailedPackages\]@azure/failed-one@1.0.0,@azure/failed-two@1.0.0'
         $output | Should -Match '##vso\[task.setvariable variable=DocsMsPackagesAllValid\]False'
         Test-Path (Join-Path $TestDrive 'metadata\latest\valid.json') | Should -BeTrue
@@ -54,7 +54,7 @@ Describe "Docs metadata validation reporting" -Tag "UnitTest" {
 
         $output | Should -Match '(?m)^##vso\[task.setvariable variable=DocsMsFailedPackages\]\r?$'
         $output | Should -Match '##vso\[task.setvariable variable=DocsMsPackagesAllValid\]True'
-        $output | Should -Not -Match 'task.LogIssue type=error'
+        $output | Should -Not -Match 'task.LogIssue type=warning;\]Package validation failed'
     }
 }
 

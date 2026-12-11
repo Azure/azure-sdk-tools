@@ -4,6 +4,8 @@
 param(
     [switch]$Push = $false,
 
+    [switch]$UseLocalDocker = $false,
+
     [Parameter(Mandatory=$true)]
     [string]$Tag, # image tag, e.g. dev-0.0.1
 
@@ -31,20 +33,43 @@ if ($LASTEXITCODE -ne 0) {
 }
 
 # setup docker
-docker build --build-arg "NPM_REGISTRY=$NpmRegistry" -t "${ImageName}:local" .
+if ($Push -and -not $UseLocalDocker) {
+    Write-Host "Push flag is enabled, building and pushing image remotely via ACR..."
+    $acrBuildArgs = @("acr", "build", "--registry", $AcrName, "--image", "${ImageName}:${Tag}")
+    if ($PSBoundParameters.ContainsKey("NpmRegistry")) {
+        $acrBuildArgs += @("--build-arg", "NPM_REGISTRY=$NpmRegistry")
+    }
+    $acrBuildArgs += "."
 
-if ($LASTEXITCODE -ne 0) {
-    throw "Docker build failed with exit code $LASTEXITCODE"
-}
-
-if ($Push) {
-    Write-Host "Push flag is enabled, logging into ACR and pushing image..."
-    az acr login --name ${AcrName}
-    docker tag "${ImageName}:local" "${AcrName}.azurecr.io/${ImageName}:${Tag}"
-    docker push  "${AcrName}.azurecr.io/${ImageName}:${Tag}"
-    Write-Host "Image successfully pushed to ${AcrName}.azurecr.io/${ImageName}:${Tag}"
+    & az @acrBuildArgs
+    if ($LASTEXITCODE -ne 0) {
+        throw "ACR build failed with exit code $LASTEXITCODE"
+    }
+    Write-Host "Image successfully built and pushed to ${AcrName}.azurecr.io/${ImageName}:${Tag}"
 } else {
-    Write-Host "Push flag is disabled, skipping ACR login and push operations."
-    Write-Host "Local image built: $ImageName:local"
-    Write-Host "To push later, use: ./scripts/build-tag-push-docker-image.ps1 -Push"
+    docker build --build-arg "NPM_REGISTRY=$NpmRegistry" -t "${ImageName}:local" .
+    if ($LASTEXITCODE -ne 0) {
+        throw "Docker build failed with exit code $LASTEXITCODE"
+    }
+
+    if ($Push) {
+        Write-Host "Push flag is enabled, logging into ACR and pushing image..."
+        az acr login --name "$AcrName"
+        if ($LASTEXITCODE -ne 0) {
+            throw "ACR login failed with exit code $LASTEXITCODE"
+        }
+        docker tag "${ImageName}:local" "${AcrName}.azurecr.io/${ImageName}:${Tag}"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Docker tag failed with exit code $LASTEXITCODE"
+        }
+        docker push "${AcrName}.azurecr.io/${ImageName}:${Tag}"
+        if ($LASTEXITCODE -ne 0) {
+            throw "Docker push failed with exit code $LASTEXITCODE"
+        }
+        Write-Host "Image successfully pushed to ${AcrName}.azurecr.io/${ImageName}:${Tag}"
+    } else {
+        Write-Host "Push flag is disabled, skipping ACR login and push operations."
+        Write-Host "Local image built: ${ImageName}:local"
+        Write-Host "To push later, use: ./scripts/setup-docker-image.ps1 -Tag $Tag -AcrName $AcrName -Push"
+    }
 }

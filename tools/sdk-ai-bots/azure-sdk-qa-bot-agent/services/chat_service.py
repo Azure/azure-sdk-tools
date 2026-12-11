@@ -32,10 +32,12 @@ from models.chat import (
     ConversationItem,
     Role,
 )
+from models.evidence_assessment import EvidenceAssessment
 from models.conversation import ConversationMessage, ConversationType
 from models.knowledge import DocumentContext, Reference, SearchKnowledgeBaseResult
 from models.support_channel import get_support_channel
 from services.conversation_service import ConversationService
+from services.evidence_assessment_service import provisional_band
 from services.teams_mention_service import resolve_answer_mentions
 from tools import TOOL_REGISTRY
 from skills.tenant_skills import (
@@ -64,13 +66,14 @@ from openai import (
     NotFoundError,
 )
 from openai.types.responses import Response as OpenAIResponse
-from utils.azure_ai_foundry_agent import HostedAgentClient, ConversationBrokenError
 from openai.types.responses import (
     ResponseFunctionToolCall,
     ResponseOutputItem,
     ResponseOutputMessage,
 )
 from openai.types.responses.response_input_item_param import ResponseInputItemParam
+from pydantic import ValidationError
+from utils.azure_ai_foundry_agent import HostedAgentClient, ConversationBrokenError
 from config.tenant_config import TenantID
 from typing import cast
 from utils.background_tasks import BackgroundTaskTracker
@@ -686,11 +689,49 @@ class ChatService:
         ]
 
         output_text = response.output_text or ""
-        structured_output = self._parse_structured_output(output_text)
+        assessment = None
+        structured_output = None
+        stripped = output_text.strip()
+        if stripped.startswith("{"):
+            payload = None
+            try:
+                payload = json.loads(stripped)
+            except json.JSONDecodeError:
+                logger.warning(
+                    "Agent output started with '{' but did not match ChatAgentOutput"
+                )
+            if isinstance(payload, dict) and payload.get("aspects") is not None:
+                try:
+                    structured_output = ChatAgentOutput.model_validate(payload)
+                except ValidationError:
+                    logger.error("Invalid evidence assessment: response_id=%s", response.id)
+                    raise
+                if structured_output.aspects is not None:
+                    assessment = EvidenceAssessment(
+                        aspects=structured_output.aspects,
+                        provisional_band=provisional_band(structured_output.aspects),
+                    )
+                    logger.info(
+                        "Evidence assessment: response_id=%s, assessment=%s",
+                        response.id, assessment.model_dump_json(),
+                    )
+            elif payload is not None:
+                try:
+                    structured_output = ChatAgentOutput.model_validate(payload)
+                except ValidationError:
+                    logger.warning(
+                        "Agent output started with '{' but did not match ChatAgentOutput"
+                    )
+
         answer = (
             structured_output.answer
             if structured_output is not None
             else output_text
+        )
+        raw_references = (
+            structured_output.references
+            if structured_output is not None
+            else []
         )
 
         # Strip model citation artifacts (e.g. "citeturn0search0").
@@ -702,10 +743,8 @@ class ChatService:
         )
 
         references = (
-            self._enrich_references(
-                structured_output.references, retrieved_references
-            )
-            if structured_output is not None
+            self._enrich_references(raw_references, retrieved_references)
+            if raw_references
             else []
         )
 
@@ -732,6 +771,7 @@ class ChatService:
             references=references if references else None,
             full_context=full_context,
             agent_conversation_id=agent_conversation_id,
+            assessment=assessment,
         )
         if (
             route_channel_name

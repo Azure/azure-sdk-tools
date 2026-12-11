@@ -7,9 +7,10 @@ See: tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tsp/models.tsp
 from __future__ import annotations
 
 from enum import Enum
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, ConfigDict, Field
 from config.tenant_config import TenantID
 from models.conversation import ConversationType, Role
+from models.evidence_assessment import EvidenceAspects, EvidenceAssessment
 from models.knowledge import Reference
 from models.identity import TeamsMention
 
@@ -98,6 +99,7 @@ class ChatResponse(BaseModel):
     route_channel_link: str | None = None
     agent_conversation_id: str | None = None
     trace_id: str | None = None
+    assessment: EvidenceAssessment | None = None
     mentions: list[TeamsMention] | None = None
     agent_name: str | None = None
 
@@ -112,5 +114,8 @@ class ChatAgentReference(BaseModel):
 class ChatAgentOutput(BaseModel):
     """Structured output returned by the hosted chat agent."""
 
+    model_config = ConfigDict(extra="forbid")
+
     answer: str
     references: list[ChatAgentReference]
+    aspects: EvidenceAspects | None = None

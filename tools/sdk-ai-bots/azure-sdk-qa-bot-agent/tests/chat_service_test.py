@@ -720,7 +720,7 @@ def test_chat_agent_structured_output_schema_is_strict() -> None:
     assert format_param["strict"] is True
     schema = format_param["schema"]
     assert schema["additionalProperties"] is False
-    assert set(schema["required"]) == {"answer", "references"}
+    assert set(schema["required"]) == {"answer", "references", "aspects"}
 
 
 def _version(version, branch="feature/foo", status="active"):

@@ -126,6 +126,58 @@ model ChatRequest {
   additional_infos?: AdditionalInfo[];
 }
 
+@doc("An evidence sufficiency rating, not a correctness probability")
+union AspectValue {
+  @doc("The evidence meets this aspect's requirement")
+  Pass: "pass",
+
+  @doc("A material, bounded limitation remains")
+  Limited: "limited",
+
+  @doc("An essential requirement remains unmet")
+  Fail: "fail",
+
+  @doc("The aspect is irrelevant to the request, not merely missing evidence")
+  NotApplicable: "not_applicable",
+}
+
+@doc("An aspect rating and its short explanation")
+model AspectResult {
+  @doc("The evidence sufficiency rating")
+  value: AspectValue;
+
+  @doc("One nonblank, single-line sentence identifying the decisive evidence or gap")
+  @minLength(1)
+  reason: string;
+}
+
+@doc("The answering model's five evidence aspects")
+model EvidenceAspects {
+  @doc("Whether the answer's claims are supported by the gathered evidence")
+  support: AspectResult;
+
+  @doc("Whether the guidance applies to the user's stated situation")
+  fit: AspectResult;
+
+  @doc("Whether the evidence has the required provenance and authority")
+  source_quality: AspectResult;
+
+  @doc("Whether relevant evidence disagreements remain unresolved")
+  consistency: AspectResult;
+
+  @doc("Whether the original requested outcomes are resolved, not merely whether the response is useful")
+  coverage: AspectResult;
+}
+
+@doc("Assessment metadata returned alongside the processed answer")
+model EvidenceAssessment {
+  @doc("All five value/reason pairs")
+  aspects: EvidenceAspects;
+
+  @doc("Application-derived provisional evidence band; null when all aspects are not applicable")
+  provisional_band: "High" | "Medium" | "Low" | null;
+}
+
 @doc("Response from chat completion")
 model ChatResponse {
   @doc("The unique ID of the response")
@@ -136,6 +188,9 @@ model ChatResponse {
 
   @doc("The answer from the agent")
   answer: string;
+
+  @doc("The answering model's assessment and derived band; omitted for older agents without assessment output")
+  assessment?: EvidenceAssessment | null;
 
   @doc("The references to the documents used to generate the answer")
   references?: Reference[];

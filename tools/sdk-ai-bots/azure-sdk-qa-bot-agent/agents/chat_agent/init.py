@@ -89,6 +89,7 @@ async def main() -> None:
     )
     agent_dir = Path(__file__).parent
     instructions = _load_instructions(agent_dir / "instruction.md")
+    instructions += "\n\n" + _load_instructions(agent_dir / "evidence_assessment.md")
     with open(agent_dir / "agent.yaml", encoding="utf-8") as f:
         agent_config = yaml.safe_load(f)
     agent_name = agent_config["name"]

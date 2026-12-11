@@ -109,6 +109,28 @@ export interface IntensionResult {
   category: QuestionCategory;
 }
 
+export type AspectValue = 'pass' | 'limited' | 'fail' | 'not_applicable';
+
+export interface AspectResult {
+  value: AspectValue;
+  reason: string;
+}
+
+export interface EvidenceAspects {
+  support: AspectResult;
+  fit: AspectResult;
+  source_quality: AspectResult;
+  consistency: AspectResult;
+  coverage: AspectResult;
+}
+
+export type ProvisionalBand = 'High' | 'Medium' | 'Low';
+
+export interface EvidenceAssessment {
+  aspects: EvidenceAspects;
+  provisional_band: ProvisionalBand | null;
+}
+
 // Completion response interface
 export interface CompletionResponsePayload {
   id: string;
@@ -124,6 +146,7 @@ export interface CompletionResponsePayload {
   route_channel_name?: string;
   route_channel_link?: string;
   trace_id?: string;
+  assessment?: EvidenceAssessment | null;
   mentions?: TeamsMention[] | null;
 }
 

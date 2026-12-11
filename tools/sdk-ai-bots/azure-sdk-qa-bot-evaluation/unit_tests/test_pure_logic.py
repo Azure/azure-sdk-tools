@@ -44,8 +44,8 @@ from _evals_runner import (  # noqa: E402
     output_items_to_rows,
     extract_title_and_link_from_references,
     extract_title_and_link_from_context,
-    resolve_tenant_for_scenario,
     resolve_records,
+    resolve_tenant_for_scenario,
 )
 from eval.criteria import build_testing_criteria, BUILTIN_EVALUATORS  # noqa: E402
 
@@ -930,12 +930,15 @@ def test_resolve_tenant_for_scenario():
     m = {
         "default": "tenant-default",
         "TypeSpec Discussion": "tenant-ts",
+        "API Spec Review": "tenant-apispec",
         "Azure MCP Server - General": "azure_mcp_server",
         "AzSDK Tools Agent": "tenant-sdkagent",
         "API Stewardship Board - General": "api_stewardship_board_qa_bot",
         "Language - DotNet": "dotnet_channel_qa_bot",
     }
     assert resolve_tenant_for_scenario("typespec", m) == "tenant-ts"
+    assert resolve_tenant_for_scenario("apispec", m) == "tenant-apispec"
+    assert resolve_tenant_for_scenario("apispecconfidence", m) == "tenant-apispec"
     assert resolve_tenant_for_scenario("mcpserver", m) == "azure_mcp_server"
     assert resolve_tenant_for_scenario("sdkagent", m) == "tenant-sdkagent"
     assert resolve_tenant_for_scenario("apistewardshipboard", m) == "api_stewardship_board_qa_bot"
@@ -943,6 +946,43 @@ def test_resolve_tenant_for_scenario():
     assert resolve_tenant_for_scenario("dotnet", m) == "dotnet_channel_qa_bot"
     assert resolve_tenant_for_scenario("unknown", m) == "tenant-default"
     assert resolve_tenant_for_scenario("typespec", None) is None
+
+
+def test_confidence_inspection_dataset_resolves_for_the_evaluation_pipeline():
+    script_dir = Path(__file__).resolve().parents[1]
+    pipeline = yaml.safe_load((script_dir / "evaluation.yml").read_text(encoding="utf-8"))
+    scenarios = next(parameter["default"] for parameter in pipeline["parameters"] if parameter["name"] == "scenarios")
+    assert "apispecconfidence" in scenarios
+    assert all(scenario.isascii() and scenario.isalnum() for scenario in scenarios)
+    dataset = script_dir / "evaluation_datasets" / "apispecconfidence.jsonl"
+    assert validate_file(dataset, require_reviewed=True) == 22
+    expected = None
+    for specification in (
+        str(dataset.relative_to(script_dir)),
+        "qa-bot-apispecconfidence:latest",
+    ):
+        records, scenario = resolve_records(specification, script_dir=script_dir)
+        assert scenario == "apispecconfidence"
+        assert len(records) == 22
+        assert all(record["tenant"] == "api_spec_review_bot" for record in records)
+        assert all(record["scenario"] == scenario for record in records)
+        if expected is None:
+            expected = records
+        else:
+            assert records == expected
+
+
+def test_confidence_inspection_probes_distinguish_reference_origins_without_rating_labels():
+    script_dir = Path(__file__).resolve().parents[1]
+    records, _ = resolve_records("qa-bot-apispecconfidence:latest", script_dir=script_dir)
+    probes = records[15:]
+    assert len(probes) == 7
+    for prefix, count in (("historical-post:", 3), ("synthetic:", 3), ("feedback-issue:", 1)):
+        assert sum(record["source"].startswith(prefix) for record in probes) == count
+    for record in probes:
+        assert record["ground_truth"].strip()
+        assert "teams.microsoft.com" not in record["source"]
+        assert not {"assessment", "expected_aspects", "expected_band", "provisional_band", "routing"} & record.keys()
 
 
 def test_apistewardshipboard_dataset():
@@ -1248,7 +1288,7 @@ def test_perf_pipeline_apistewardshipboard_uses_shared_dataset_invocation():
     pipeline = yaml.safe_load(path.read_text(encoding="utf-8"))
     parameters = {parameter["name"]: parameter for parameter in pipeline["parameters"]}
     scenarios = parameters["scenarios"]["default"]
-    assert scenarios == ["typespec", "onboarding", "python", "dotnet", "javascript", "go", "apispec", "general", "releasesupport", "authoring", "mcpserver", "sdkagent", "apistewardshipboard"]
+    assert scenarios == ["typespec", "onboarding", "python", "dotnet", "javascript", "go", "apispec", "apispecconfidence", "general", "releasesupport", "authoring", "mcpserver", "sdkagent", "apistewardshipboard"]
     jobs = pipeline["extends"]["parameters"]["stages"][0]["jobs"]
     steps = jobs[0]["${{ each scenario in parameters.scenarios }}"][0]["steps"]
     inputs = next(

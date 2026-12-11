@@ -9,6 +9,7 @@ import { CompletionResponsePayload, isCompletionResponsePayload, RagApiError } f
 import { logger } from '../logging/logger.js';
 import { sendActivityWithRetry } from '../activityUtils.js';
 import { getTeamsMentionEntities } from '../common/mentions.js';
+import { parseConversationId } from '../common/shared.js';
 
 export type ReplyContext = Pick<IActivityContext<IMessageActivity>, 'activity' | 'send'>;
 
@@ -30,6 +31,20 @@ export class ReplyHandler {
   }
 
   public async sendReply(replyStartTime: Date, reply: CompletionResponsePayload | RagApiError, currentPrompt: Prompt, conversationMessages: ConversationMessage[], currentChannelTenant?: string) {
+    if (
+      isCompletionResponsePayload(reply) &&
+      reply.assessment?.provisional_band === 'Low' &&
+      this.isFollowUpMessage(conversationMessages) &&
+      !this.isDirectBotMention()
+    ) {
+      logger.info('Suppressing Low-band automatic follow-up reply', {
+        responseId: reply.id,
+        provisionalBand: reply.assessment.provisional_band,
+        meta: this.meta,
+      });
+      return;
+    }
+
     await this.trySendContactCard(conversationMessages);
     const { answer, isError } = this.generateAnswer(reply);
     const routeTenant = isCompletionResponsePayload(reply) ? reply.route_tenant : undefined;
@@ -73,6 +88,25 @@ export class ReplyHandler {
         this.meta
       );
     }
+  }
+
+  private isFollowUpMessage(conversationMessages: ConversationMessage[]): boolean {
+    const conversationId = this.context.activity.conversation?.id;
+    const { postId } = conversationId ? parseConversationId(conversationId) : { postId: undefined };
+    if (postId && this.context.activity.id && postId !== this.context.activity.id) {
+      return true;
+    }
+    return conversationMessages.some((msg) => Boolean(msg.reply || msg.prompt || msg.text));
+  }
+
+  private isDirectBotMention(): boolean {
+    const recipientId = this.context.activity.recipient?.id;
+    if (!recipientId) {
+      return false;
+    }
+    return (this.context.activity.entities ?? []).some(
+      (entity) => entity.type === 'mention' && entity.mentioned?.id === recipientId
+    );
   }
 
   private generateAnswer(reply: CompletionResponsePayload | RagApiError): { answer: string; isError: boolean } {

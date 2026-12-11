@@ -374,6 +374,123 @@ describe('ReplyHandler', () => {
     });
   });
 
+  describe('Low-band follow-up display rule', () => {
+    const lowAssessment = {
+      aspects: {
+        support: { value: 'pass' as const, reason: 'Supported.' },
+        fit: { value: 'pass' as const, reason: 'In scope.' },
+        source_quality: { value: 'pass' as const, reason: 'Authoritative.' },
+        consistency: { value: 'pass' as const, reason: 'Consistent.' },
+        coverage: { value: 'fail' as const, reason: 'Main outcome unresolved.' },
+      },
+      provisional_band: 'Low' as const,
+    };
+
+    const basePrompt: Prompt = {
+      textWithoutMention: 'Follow-up question',
+      userName: 'TestUser',
+      userID: 'user-123',
+      timestamp: new Date(),
+      conversationID: '19:channel@thread.tacv2;messageid=root-1',
+    };
+
+    it('suppresses automatic follow-up replies when provisional_band is Low', async () => {
+      (mockContext as any).activity = {
+        conversation: { id: '19:channel@thread.tacv2;messageid=root-1' },
+        id: 'followup-2',
+        recipient: { id: 'bot-id', name: 'Azure SDK Q&A Bot' },
+        entities: [],
+      };
+
+      const reply: CompletionResponsePayload = {
+        id: 'reply-low',
+        answer: 'Low-confidence follow-up',
+        has_result: true,
+        assessment: lowAssessment,
+      };
+
+      await replyHandler.sendReply(new Date(), reply, basePrompt, existingConversationMessages);
+
+      expect(mockContext.send).not.toHaveBeenCalled();
+      expect(mockConversationHandler.saveMessage).not.toHaveBeenCalled();
+    });
+
+    it('displays Low-band follow-up replies when the user directly @mentions the bot', async () => {
+      (mockContext as any).activity = {
+        conversation: { id: '19:channel@thread.tacv2;messageid=root-1' },
+        id: 'followup-2',
+        recipient: { id: 'bot-id', name: 'Azure SDK Q&A Bot' },
+        entities: [
+          {
+            type: 'mention',
+            text: '<at>Azure SDK Q&A Bot</at>',
+            mentioned: { id: 'bot-id', name: 'Azure SDK Q&A Bot' },
+          },
+        ],
+      };
+
+      const reply: CompletionResponsePayload = {
+        id: 'reply-low-mention',
+        answer: 'Please share the PR link.',
+        has_result: true,
+        assessment: lowAssessment,
+      };
+
+      await replyHandler.sendReply(new Date(), reply, basePrompt, existingConversationMessages);
+
+      expect(mockContext.send).toHaveBeenCalledTimes(1);
+      expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
+        text: 'Please share the PR link.',
+      }));
+    });
+
+    it('displays Low-band replies on the root post', async () => {
+      (mockContext as any).activity = {
+        conversation: { id: '19:channel@thread.tacv2;messageid=root-1' },
+        id: 'root-1',
+        recipient: { id: 'bot-id', name: 'Azure SDK Q&A Bot' },
+        entities: [],
+      };
+
+      const reply: CompletionResponsePayload = {
+        id: 'reply-low-root',
+        answer: 'Root reply needing more details.',
+        has_result: true,
+        assessment: lowAssessment,
+      };
+
+      await replyHandler.sendReply(new Date(), reply, basePrompt, existingConversationMessages);
+
+      expect(mockContext.send).toHaveBeenCalledTimes(1);
+      expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
+        text: 'Root reply needing more details.',
+      }));
+    });
+
+    it.each(['High', 'Medium', null] as const)(
+      'displays automatic follow-up replies when provisional_band is %s',
+      async (band) => {
+        (mockContext as any).activity = {
+          conversation: { id: '19:channel@thread.tacv2;messageid=root-1' },
+          id: 'followup-2',
+          recipient: { id: 'bot-id', name: 'Azure SDK Q&A Bot' },
+          entities: [],
+        };
+
+        const reply: CompletionResponsePayload = {
+          id: `reply-${String(band)}`,
+          answer: 'Follow-up answer',
+          has_result: true,
+          assessment: { ...lowAssessment, provisional_band: band },
+        };
+
+        await replyHandler.sendReply(new Date(), reply, basePrompt, existingConversationMessages);
+
+        expect(mockContext.send).toHaveBeenCalledTimes(1);
+      }
+    );
+  });
+
   describe('sendReply', () => {
     it('delivers verified mentions alongside the existing AI and trace entities', async () => {
       const reply: CompletionResponsePayload = {

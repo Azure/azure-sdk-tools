@@ -28,6 +28,7 @@ from typing import Any, Callable, Optional
 
 from openai import APIConnectionError, APIError, APIStatusError, APITimeoutError
 
+from _assessment_report import AssessmentReport
 from _evals_result import EvalsResult
 from eval.criteria import build_testing_criteria
 
@@ -41,6 +42,7 @@ SCENARIO_TO_CHANNEL: dict[str, str] = {
     "advocacy": "Advocacy",
     "ai": "AI Discussion",
     "apispec": "API Spec Review",
+    "apispecconfidence": "API Spec Review",
     "apiview": "APIView",
     "onboarding": "Azure SDK Onboarding",
     "go": "Language - Go",
@@ -130,6 +132,8 @@ def _completion_item(it: dict[str, Any]) -> dict[str, Any]:
         "route_channel_name": it.get("route_channel_name"),
         "route_channel_link": it.get("route_channel_link"),
     }
+    if "case_id" in it:
+        item["case_id"] = it["case_id"]
     if "expected_route_channel" in it:
         item["expected_route_channel"] = it["expected_route_channel"]
     return item
@@ -261,12 +265,14 @@ class CompletionCollector:
         max_concurrency: int = 8,
         timeout_seconds: int = 600,
         max_retries: int = 4,
+        assessment_report: AssessmentReport | None = None,
     ) -> None:
         self._api_url = api_url
         self._access_token = access_token
         self._max_concurrency = max(1, max_concurrency)
         self._timeout_seconds = timeout_seconds
         self._max_retries = max_retries
+        self._assessment_report = assessment_report
         self._agent_branch = os.environ.get("EVAL_AGENT_BRANCH")
         if self._agent_branch is not None:
             self._agent_branch = self._agent_branch.removeprefix("refs/heads/")
@@ -294,6 +300,7 @@ class CompletionCollector:
         import aiohttp
 
         semaphore = asyncio.Semaphore(self._max_concurrency)
+        checkpoint_lock = asyncio.Lock()
         results: list[dict[str, Any] | None] = [None] * len(records)
         logger.info(
             "🚀 Collecting %d bot responses with concurrency=%d via %s",
@@ -311,6 +318,9 @@ class CompletionCollector:
                     )
                 except Exception as exc:  # noqa: BLE001
                     logger.error("❌ collect failed for %s: %s", record.get("testcase", "?"), exc)
+                    if self._assessment_report is not None:
+                        async with checkpoint_lock:
+                            await asyncio.to_thread(self._assessment_report.collection_failed, index)
                     return
                 answer = api_response.get("answer", "")
                 full_context = api_response.get("full_context", "") or ""
@@ -335,6 +345,12 @@ class CompletionCollector:
                 if "expected_route_channel" in record:
                     item_result["expected_route_channel"] = record["expected_route_channel"]
                 results[index] = item_result
+                if self._assessment_report is not None:
+                    item_result["case_id"] = self._assessment_report.case_id(index)
+                    async with checkpoint_lock:
+                        await asyncio.to_thread(
+                            self._assessment_report.collected, index, api_response
+                        )
 
         timeout = aiohttp.ClientTimeout(total=self._timeout_seconds)
         async with aiohttp.ClientSession(timeout=timeout) as session:
@@ -516,6 +532,7 @@ def output_items_to_rows(
     *,
     threshold: float = 3.0,
     tool_calls_by_response_id: dict[str, list[dict[str, Any]]] | None = None,
+    assessment_report: AssessmentReport | None = None,
 ) -> dict[str, Any]:
     """Adapt OpenAI-evals ``output_items`` into the legacy ``{"rows": [...]}`` shape.
 
@@ -633,6 +650,8 @@ def output_items_to_rows(
             row["outputs.route_channel.route_channel"] = 1.0 if route_passed else 0.0
             row["outputs.route_channel.route_channel_result"] = "pass" if route_passed else "fail"
 
+        if assessment_report is not None:
+            assessment_report.attach_row(item.get("case_id", ""), row)
         rows.append(row)
 
     return {"rows": rows}
@@ -653,6 +672,7 @@ class FoundryEvalsRunner:
         max_concurrency: int = 8,
         completion_url: str | None = None,
         access_token: str | None = None,
+        assessment_report: AssessmentReport | None = None,
     ) -> None:
         self._evaluators = evaluators
         self._evals_result = evals_result
@@ -663,6 +683,7 @@ class FoundryEvalsRunner:
         self._max_concurrency = max_concurrency
         self._completion_url = completion_url
         self._access_token = access_token
+        self._assessment_report = assessment_report
 
     @property
     def evals_result(self) -> EvalsResult:
@@ -715,6 +736,7 @@ class FoundryEvalsRunner:
             self._evaluators,
             threshold=float(self._threshold),
             tool_calls_by_response_id=tool_calls_by_response_id,
+            assessment_report=self._assessment_report,
         )
         if extra_failed_rows:
             raw["rows"].extend(extra_failed_rows)
@@ -724,6 +746,7 @@ class FoundryEvalsRunner:
     def _retrieve_tool_calls(
         project_client: Any,
         items: list[dict[str, Any]],
+        assessment_report: AssessmentReport | None = None,
     ) -> dict[str, list[dict[str, Any]]]:
         """Retrieve and normalize tool calls from stored responses."""
         tool_calls_by_response_id: dict[str, list[dict[str, Any]]] = {}
@@ -733,26 +756,39 @@ class FoundryEvalsRunner:
                 response_id = item.get("response_id", "") or ""
                 testcase = item.get("testcase", "unknown")
                 if not response_id:
+                    if assessment_report is not None:
+                        assessment_report.retrieval(item["case_id"], "retrieval_failed")
                     raise ValueError(f"Bot response for testcase {testcase!r} has no response ID")
                 if response_id == "content-filter":
                     tool_calls_by_response_id[response_id] = []
+                    if assessment_report is not None:
+                        assessment_report.retrieval(item["case_id"], "not_applicable")
                     continue
                 agent_name = item.get("agent_name")
                 if not isinstance(agent_name, str) or not agent_name.strip():
+                    if assessment_report is not None:
+                        assessment_report.retrieval(item["case_id"], "retrieval_failed")
                     raise ValueError(f"Bot response for testcase {testcase!r} has no agent name")
                 if agent_name not in response_clients:
                     response_clients[agent_name] = stack.enter_context(
                         project_client.get_openai_client(agent_name=agent_name)
                     )
-                response = response_clients[agent_name].responses.retrieve(
-                    response_id,
-                    include=["web_search_call.action.sources"],
-                )
-                output_items = [
-                    _serialize_response_item(output_item)
-                    for output_item in (_get(response, "output", []) or [])
-                ]
-                tool_calls_by_response_id[response_id] = _extract_tool_calls(output_items)
+                try:
+                    response = response_clients[agent_name].responses.retrieve(
+                        response_id,
+                        include=["web_search_call.action.sources"],
+                    )
+                    output_items = [
+                        _serialize_response_item(output_item)
+                        for output_item in (_get(response, "output", []) or [])
+                    ]
+                    tool_calls_by_response_id[response_id] = _extract_tool_calls(output_items)
+                except Exception:
+                    if assessment_report is not None:
+                        assessment_report.retrieval(item["case_id"], "retrieval_failed")
+                    raise
+                if assessment_report is not None:
+                    assessment_report.retrieval(item["case_id"], "retrieved")
         logger.info("Retrieved %d stored Agent responses.", len(tool_calls_by_response_id))
         return tool_calls_by_response_id
 
@@ -773,6 +809,8 @@ class FoundryEvalsRunner:
         for name in self._evaluators:
             row[f"outputs.{name}.{name}"] = 0.0
             row[f"outputs.{name}.{name}_result"] = "fail"
+        if self._assessment_report is not None:
+            self._assessment_report.attach_row(record["case_id"], row)
         return row
 
     def evaluate_run_completion(
@@ -792,7 +830,10 @@ class FoundryEvalsRunner:
             api_url=self._completion_url or resolve_completion_url(),
             access_token=self._access_token,
             max_concurrency=self._max_concurrency,
+            assessment_report=self._assessment_report,
         )
+        if self._assessment_report is not None:
+            self._assessment_report.phase("collecting")
         items = collector.collect(
             records, tenant_id, channel_name=SCENARIO_TO_CHANNEL.get(scenario)
         )
@@ -810,6 +851,13 @@ class FoundryEvalsRunner:
                 seen[rkey] -= 1
             else:
                 dropped.append(record)
+        if self._assessment_report is not None:
+            collected_ids = {item["case_id"] for item in items}
+            dropped = [
+                {**record, "case_id": self._assessment_report.case_id(index)}
+                for index, record in enumerate(records)
+                if self._assessment_report.case_id(index) not in collected_ids
+            ]
         if dropped:
             logger.error(
                 "❌ %d/%d cases had no bot response (counted as failures): %s",
@@ -837,7 +885,11 @@ class FoundryEvalsRunner:
 
         # 3) Retrieve the exact stored Agent responses. Tool history remains local
         # and is joined back into cached results after Foundry grading.
-        tool_calls_by_response_id = self._retrieve_tool_calls(project_client, items)
+        if self._assessment_report is not None:
+            self._assessment_report.phase("retrieving_tools")
+        tool_calls_by_response_id = self._retrieve_tool_calls(
+            project_client, items, self._assessment_report
+        )
 
         if not testing_criteria:
             raw = output_items_to_rows(
@@ -845,14 +897,24 @@ class FoundryEvalsRunner:
                 self._evaluators,
                 threshold=float(self._threshold),
                 tool_calls_by_response_id=tool_calls_by_response_id,
+                assessment_report=self._assessment_report,
             )
             if failed_rows:
                 raw["rows"].extend(failed_rows)
             return {f"{scenario}_local": self._evals_result.record_run_result(raw)}
 
+        item_schema = COMPLETION_ITEM_SCHEMA
+        if self._assessment_report is not None:
+            item_schema = {
+                **COMPLETION_ITEM_SCHEMA,
+                "properties": {**COMPLETION_ITEM_SCHEMA["properties"], "case_id": {"type": "string"}},
+                "required": [*COMPLETION_ITEM_SCHEMA["required"], "case_id"],
+            }
         data_source_config = DataSourceConfigCustom(
-            type="custom", item_schema=COMPLETION_ITEM_SCHEMA, include_sample_schema=False
+            type="custom", item_schema=item_schema, include_sample_schema=False
         )
+        if self._assessment_report is not None:
+            self._assessment_report.phase("creating_evaluation")
         name = evaluation_name or f"qa-bot-{scenario}"
         eval_object = _retry_foundry_call(
             lambda: openai_client.evals.create(
@@ -862,19 +924,27 @@ class FoundryEvalsRunner:
             ),
             "Evaluation creation",
         )
+        if self._assessment_report is not None:
+            self._assessment_report.evaluation(eval_object.id)
         logger.info("Evaluation created (id=%s, name=%s)", eval_object.id, name)
 
         # 4) Upload and grade the pre-collected answers (no agent target).
         run_name = f"{name}-run"
         data_source = _upload_eval_items(openai_client, items, scenario)
         file_id = data_source["source"]["id"]
+        if self._assessment_report is not None:
+            self._assessment_report.phase("creating_run")
         run = _retry_foundry_call(
             lambda: openai_client.evals.runs.create(
                 eval_id=eval_object.id, name=run_name, data_source=data_source
             ),
             "Evaluation run creation",
         )
+        if self._assessment_report is not None:
+            self._assessment_report.evaluation(eval_object.id, run.id)
         logger.info("Evaluation run created (id=%s)", run.id)
+        if self._assessment_report is not None:
+            self._assessment_report.phase("grading")
         return self._poll_and_adapt(
             openai_client,
             eval_object.id,

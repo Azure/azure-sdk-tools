@@ -2,7 +2,7 @@
 
 Hybrid approach:
 1. Rule-based pre-filters handle clear-cut cases (zero latency).
-2. Lightweight LLM call for ambiguous cases (post author, no expert reply yet).
+2. Lightweight LLM call for ambiguous cases (including follow-ups after humans join).
 """
 
 from __future__ import annotations
@@ -88,17 +88,6 @@ class IntentionService:
         """
         history: list[ConversationMessageItem] = []
 
-        if req.message.user_id and req.conversation_id and req.conversation_type:
-            if await self._conversation_service.has_expert_reply(
-                req.conversation_id,
-                req.conversation_type,
-                req.message.user_id,
-            ):
-                return IntentionResponse(
-                    should_respond=False,
-                    reason="expert_already_replied",
-                )
-
         if req.conversation_id and req.conversation_type:
             history = await self._conversation_service.get_messages_by_conversation_id(
                 req.conversation_id,
@@ -122,22 +111,8 @@ class IntentionService:
                 reason="no_history_and_not_root_message",
             )
 
-        if req.message.user_id and self._has_expert_reply(history, req.message.user_id):
-            return IntentionResponse(
-                should_respond=False,
-                reason="expert_already_replied",
-            )
-
-        # Ambiguous case: post author message, no expert reply yet → ask LLM
+        # Classify with thread context, including follow-ups after humans join.
         return await self._classify_with_llm(req, history)
-
-    def _has_expert_reply(
-        self, history: Sequence[ConversationMessageItem], user_id: str
-    ) -> bool:
-        return any(
-            item.sender_role == Role.User and item.sender_id != user_id
-            for item in history
-        )
 
     async def _classify_with_llm(
         self,
@@ -166,13 +141,25 @@ class IntentionService:
             # Include conversation history when available
             if history:
                 for item in history:
+                    if req.message.id and item.id == req.message.id:
+                        continue
                     if item.sender_role in (Role.Assistant, Role.System):
                         messages.append({"role": "assistant", "content": item.content})
                     else:
-                        messages.append({"role": "user", "content": item.content})
+                        sender_label = (
+                            f"[sender: {item.sender_name}; id: {item.sender_id}]\n"
+                            if item.sender_name or item.sender_id
+                            else ""
+                        )
+                        messages.append({"role": "user", "content": f"{sender_label}{item.content}"})
 
             # Append current message (may not be saved yet)
-            messages.append({"role": "user", "content": req.message.content})
+            current_sender = (
+                f"[sender: {req.message.user_name}; id: {req.message.user_id}]\n"
+                if req.message.user_name or req.message.user_id
+                else ""
+            )
+            messages.append({"role": "user", "content": f"{current_sender}{req.message.content}"})
 
             response = await openai_client.chat.completions.create(
                 model=model,

@@ -3,7 +3,7 @@ Import-Module Pester
 Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
     BeforeAll {
         . (Join-Path $PSScriptRoot "../../common/scripts/Helpers/DevOps-WorkItem-Helpers.ps1")
-        . (Join-Path $PSScriptRoot "../../common/scripts/Helpers/Package-Naming-Helpers.ps1")
+        . (Join-Path $PSScriptRoot "../../common/brand-keeper/Package-Naming-Helpers.ps1")
     }
 
     Context "Test-SafePackageName" {

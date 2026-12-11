@@ -1,5 +1,5 @@
 # Proposes DisplayName and ServiceName for brand-new packages with the pinned
-# @azure-tools/brand-keeper tool (see eng/common/brand-keeper/README.md). The tool is installed by
+# @azure-tools/brand-keeper tool (see README.md). The tool is installed by
 # eng/common/pipelines/templates/steps/validate-all-packages.yml. Requires
 # DevOps-WorkItem-Helpers.ps1 to be dot-sourced first.
 #
@@ -7,7 +7,7 @@
 
 # $Language values from each repo's eng/scripts/Language-Settings.ps1.
 $BrandKeeperLanguages = @('dotnet', 'cpp', 'java', 'javascript', 'python')
-$BrandKeeperCli = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot '../../brand-keeper/node_modules/@azure-tools/brand-keeper/dist/cli.js'))
+$BrandKeeperCli = [System.IO.Path]::GetFullPath((Join-Path $PSScriptRoot 'node_modules/@azure-tools/brand-keeper/dist/cli.js'))
 
 # Names can potentially be interpolated into WIQL queries or shell commands so they are checked
 # against a list of valid characters that are low risk in those contexts. brand-keeper applies

@@ -19,7 +19,7 @@ npm exec --prefix eng/common/brand-keeper --no -- brand-keeper propose \
 ```
 
 `eng/common/pipelines/templates/steps/validate-all-packages.yml` installs the tool, and
-`Validate-All-Packages.ps1` runs it through `eng/common/scripts/Helpers/Package-Naming-Helpers.ps1`
+`Validate-All-Packages.ps1` runs it through [`Package-Naming-Helpers.ps1`](Package-Naming-Helpers.ps1)
 for brand-new .NET, C++, Java, JavaScript and Python packages (ones with no work item yet),
 passing the repo's `$Language` (`dotnet`, `cpp`, `java`, `javascript` or `python`). It needs
 Node.js 22.12 or newer and a `COPILOT_GITHUB_TOKEN` (from

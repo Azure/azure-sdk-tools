@@ -184,7 +184,12 @@ function parseCommandLine(args: string[]) {
 }
 
 function getOptionNames(command: Command): OptionName[] {
-  return [...globalOptions, ...(command.options ?? [])];
+  return [
+    ...globalOptions.filter(
+      (name) => name !== "output-dir" || command.name !== "install-dependencies",
+    ),
+    ...(command.options ?? []),
+  ];
 }
 
 function formatRows(rows: [string, string][]): string[] {

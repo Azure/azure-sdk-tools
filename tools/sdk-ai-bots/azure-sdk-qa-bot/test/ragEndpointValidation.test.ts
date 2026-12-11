@@ -204,7 +204,7 @@ describe('RAGModel token acquisition guard', () => {
     } as any;
 
     await expect(
-      model.completePrompt(context, {} as any, {} as any, {} as any, {} as any)
+      model.handleMessage(context)
     ).rejects.toThrow(/not in the allowed backend hosts list/);
 
     expect(getAccessTokenByManagedIdentity).not.toHaveBeenCalled();

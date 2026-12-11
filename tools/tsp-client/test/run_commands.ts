@@ -10,27 +10,26 @@
 import { spawn } from "child_process";
 import { cp, unlink, readFile } from "fs/promises";
 import { join, resolve } from "path";
-import { getRepoRoot } from "../src/git";
+import { getRepoRoot } from "../src/git.ts";
 
 export async function runCommand(workingDir: string, args: string[]): Promise<void> {
-  const baseArgs = ["tsx", "./src/index.ts", "--no-prompt"];
+  const baseArgs = ["./src/index.ts", "--no-prompt"];
   const commandArgs = baseArgs.concat(args);
   return new Promise((resolve, reject) => {
-    const npm = spawn("npx", commandArgs, {
+    const child = spawn(process.execPath, commandArgs, {
       cwd: workingDir,
       stdio: "inherit",
-      shell: true,
     });
-    npm.once("exit", (code) => {
+    child.once("exit", (code) => {
       if (code === 0) {
         console.log(`${args[0]} ---------------> RAN SUCCESSFULLY`);
         resolve();
       } else {
-        reject(new Error(`npx ${args[0]} failed exited with code ${code}`));
+        reject(new Error(`node ${args[0]} failed exited with code ${code}`));
       }
     });
-    npm.once("error", (err) => {
-      reject(new Error(`npx ${args[0]} failed with error: ${err}`));
+    child.once("error", (err) => {
+      reject(new Error(`node ${args[0]} failed with error: ${err}`));
     });
   });
 }

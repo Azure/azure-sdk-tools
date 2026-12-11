@@ -2,12 +2,12 @@
 // Licensed under the MIT License.
 
 using Azure.Sdk.Tools.Cli.CopilotAgents;
-using GitHub.Copilot;
+using Microsoft.Copilot;
 
 namespace Azure.Sdk.Tools.Cli.Tests.TestHelpers;
 
 /// <summary>
-/// Helper for testing with the GitHub Copilot SDK.
+/// Helper for testing with the Microsoft Copilot SDK.
 /// </summary>
 public static class CopilotTestHelper
 {
@@ -21,7 +21,8 @@ public static class CopilotTestHelper
         {
             var copilotClient = new CopilotClient(new CopilotClientOptions
             {
-                Connection = RuntimeConnection.ForStdio()
+                Mode = CopilotClientMode.CodingAgent,
+                Runtime = RuntimeConnection.ForSpawnedStdio()
             });
             var wrapper = new CopilotClientWrapper(copilotClient);
             var authStatus = await wrapper.GetAuthStatusAsync(ct);

@@ -43,17 +43,9 @@ jobs:
         with:
           node-version: ${{ matrix.node-version }}.x
 
-      - name: Provision pnpm for emitter tests
+      - name: Install pnpm for emitter tests
         shell: pwsh
-        env:
-          COREPACK_ENABLE_NETWORK: "0"
-        run: |
-          npm install --global pnpm@12.6.0
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $version = pnpm --version
-          if ($LASTEXITCODE -ne 0 -or $version.Trim() -ne "12.6.0") {
-            throw "Expected provisioned pnpm 12.6.0; got $version"
-          }
+        run: npm install --global pnpm
 
       - run: npm ci
         shell: pwsh

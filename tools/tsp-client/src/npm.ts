@@ -75,6 +75,26 @@ export async function npmCommand(workingDir: string, args: string[]): Promise<vo
   });
 }
 
+export async function pnpmCommand(workingDir: string, args: string[]): Promise<void> {
+  return new Promise((resolve, reject) => {
+    const pnpm = spawn("pnpm", args, {
+      cwd: workingDir,
+      stdio: "inherit",
+      shell: true,
+    });
+    pnpm.once("exit", (code) => {
+      if (code === 0) {
+        resolve();
+      } else {
+        reject(new Error(`pnpm ${args[0]} failed exited with code ${code}`));
+      }
+    });
+    pnpm.once("error", (err) => {
+      reject(new Error(`pnpm ${args[0]} failed with error: ${err}`));
+    });
+  });
+}
+
 export async function npxCommand(workingDir: string, args: string[]): Promise<void> {
   Logger.debug("npx " + args.join(" "));
 

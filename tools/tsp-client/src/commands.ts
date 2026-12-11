@@ -13,31 +13,8 @@ import {
   readTspLocation,
   removeDirectory,
 } from "./fs.js";
-import {
-  chmod,
-  cp,
-  lstat,
-  mkdir,
-  mkdtemp,
-  readFile,
-  realpath,
-  rm,
-  stat,
-  unlink,
-  writeFile,
-} from "fs/promises";
-import { tmpdir } from "node:os";
-import { isDeepStrictEqual } from "node:util";
-import { npmCommand, npxCommand, npmViewPackageDevDependencies } from "./npm.js";
-import {
-  auditPnpmDependencies,
-  pnpmCommand,
-  pnpmEmitterLockPath,
-  pnpmLockExists,
-  pnpmWorkspaceContent,
-  preparePnpmCommand,
-  publishEmitterFile,
-} from "./pnpm.js";
+import { cp, mkdir, readFile, rm, stat, unlink, writeFile } from "fs/promises";
+import { npmCommand, npxCommand, npmViewPackageDevDependencies, pnpmCommand } from "./npm.js";
 import {
   compileTsp,
   discoverEntrypointFile,
@@ -422,27 +399,25 @@ export async function syncCommand(argv: any) {
     await removeDirectory(cloneDir);
   }
 
-  const pnpmLock = pnpmEmitterLockPath(emitterPackageJsonPath);
-  if (await pnpmLockExists(pnpmLock)) {
-    const workspace = await pnpmWorkspaceContent(emitterPackageJsonPath);
-    for (const name of ["package.json", "pnpm-lock.yaml", "pnpm-workspace.yaml"]) {
-      await pnpmLockExists(joinPaths(tempRoot, name));
-    }
-    await removeStaleWorkspaceFile(joinPaths(tempRoot, "package-lock.json"));
-    await cp(pnpmLock, joinPaths(tempRoot, "pnpm-lock.yaml"));
-    await writeFile(joinPaths(tempRoot, "pnpm-workspace.yaml"), workspace);
+  const pnpmLockPath = getEmitterPnpmLockPath(emitterPackageJsonPath);
+  if (await doesFileExist(pnpmLockPath)) {
+    await rm(joinPaths(tempRoot, "package-lock.json"), { force: true });
+    await cp(pnpmLockPath, joinPaths(tempRoot, "pnpm-lock.yaml"), { dereference: true });
+    await writeFile(
+      joinPaths(tempRoot, "pnpm-workspace.yaml"),
+      await getPnpmWorkspaceContent(emitterPackageJsonPath),
+    );
   } else {
     // A previous --save-inputs run may have left a different manager's lock behind.
-    for (const name of ["pnpm-lock.yaml", "pnpm-workspace.yaml"]) {
-      await removeStaleWorkspaceFile(joinPaths(tempRoot, name));
-    }
+    await rm(joinPaths(tempRoot, "pnpm-lock.yaml"), { force: true });
+    await rm(joinPaths(tempRoot, "pnpm-workspace.yaml"), { force: true });
     const emitterLockPath = getEmitterLockPath(emitterPackageJsonPath);
     const stagedLockPath = joinPaths(tempRoot, "package-lock.json");
     try {
       await cp(emitterLockPath, stagedLockPath, { dereference: true });
     } catch (error: any) {
       if (error.code !== "ENOENT") throw error;
-      await removeStaleWorkspaceFile(stagedLockPath);
+      await rm(stagedLockPath, { force: true });
     }
   }
   try {
@@ -476,9 +451,7 @@ export async function generateCommand(argv: any) {
   }
   const srcDir = joinPaths(tempRoot, projectName);
   const emitterPackageJsonPath = getEmitterPackageJsonPath(repoRoot, tspLocation);
-  const pnpmLock = pnpmEmitterLockPath(emitterPackageJsonPath);
-  const usePnpm = await pnpmLockExists(pnpmLock);
-  if (usePnpm) await pnpmLockExists(emitterPackageJsonPath);
+  const usePnpm = await doesFileExist(getEmitterPnpmLockPath(emitterPackageJsonPath));
   const emitter = await getEmitterFromRepoConfig(emitterPackageJsonPath);
   if (!emitter) {
     throw new Error("emitter is undefined");
@@ -507,39 +480,14 @@ export async function generateCommand(argv: any) {
   if (skipInstall) {
     Logger.info("Skipping installation of dependencies");
   } else if (usePnpm) {
-    const manifest = await readFile(emitterPackageJsonPath, "utf8");
-    const workspace = await pnpmWorkspaceContent(emitterPackageJsonPath, manifest);
-    const readStaged = async (name: string) => {
-      const path = joinPaths(tempRoot, name);
-      return (await pnpmLockExists(path)) ? readFile(path, "utf8") : undefined;
-    };
-    if (
-      (await readStaged("pnpm-lock.yaml")) !== (await readFile(pnpmLock, "utf8")) ||
-      (await readStaged("package.json")) !== manifest ||
-      (await readStaged("pnpm-workspace.yaml")) !== workspace
-    ) {
-      throw new Error(
-        "Staged emitter inputs are missing or out of date; run tsp-client sync before generate",
-      );
-    }
     Logger.info("Installing emitter dependencies with pnpm...");
     loadRepoEnv(repoRoot);
     const args = ["install", "--frozen-lockfile"];
-    if (process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true") args.push("--force");
-    await pnpmCommand(tempRoot, args);
-    await auditPnpmDependencies(tempRoot);
-  } else {
-    if (
-      await lstat(joinPaths(tempRoot, "pnpm-lock.yaml")).then(
-        (entry) => entry.isFile() || entry.isSymbolicLink(),
-        (error) => {
-          if (error.code !== "ENOENT") throw error;
-          return false;
-        },
-      )
-    ) {
-      throw new Error("Emitter package manager changed; run tsp-client sync before generate");
+    if (process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true") {
+      args.push("--force");
     }
+    await pnpmCommand(tempRoot, args);
+  } else {
     Logger.info("Installing dependencies from npm...");
     const args: string[] = [];
     try {
@@ -743,9 +691,6 @@ export async function generateConfigFilesCommand(argv: any) {
       "--overrides uses npm override semantics; configure pnpm overrides in the emitter pnpm workspace file instead",
     );
   }
-  if (manager === "pnpm" && (await doesFileExist(emitterPath))) {
-    await pnpmWorkspaceContent(emitterPath);
-  }
 
   // Start with the existing emitter-package.json if it exists, otherwise create a new one
   let emitterPackageJson: Record<string, any>;
@@ -814,27 +759,25 @@ export async function generateConfigFilesCommand(argv: any) {
     emitterPackageJson["overrides"] = overrideJson;
   }
 
-  const contents = JSON.stringify(emitterPackageJson, null, 2);
-  if (manager === "pnpm") {
-    await generateLockFileCommandCore(outputDir, emitterPath, [], manager, contents);
-  } else {
-    await writeFile(emitterPath, contents);
-    await generateEmitterLock(outputDir, emitterPath, argv);
-  }
+  await writeFile(emitterPath, JSON.stringify(emitterPackageJson, null, 2));
+  await generateEmitterLock(outputDir, emitterPath, argv);
   Logger.info(`${basename(emitterPath)} file generated in '${dirname(emitterPath)}' directory`);
 }
 
 async function resolveEmitterManager(emitterPath: string, argv: any): Promise<"npm" | "pnpm"> {
-  const hasPnpmLock = await pnpmLockExists(pnpmEmitterLockPath(emitterPath));
+  const hasPnpmLock = await doesFileExist(getEmitterPnpmLockPath(emitterPath));
   const manager = argv["package-manager"] ?? (hasPnpmLock ? "pnpm" : "npm");
-  if (manager !== "npm" && manager !== "pnpm")
+  if (manager !== "npm" && manager !== "pnpm") {
     throw new Error(`Unknown package manager: ${manager}`);
-  if (manager === "npm" && hasPnpmLock)
+  }
+  if (manager === "npm" && hasPnpmLock) {
     throw new Error("Remove the emitter pnpm lock before switching to npm");
-  if (manager === "pnpm" && argv["npm-args"])
+  }
+  if (manager === "pnpm" && argv["npm-args"]) {
     throw new Error(
       "--npm-args cannot be used with pnpm; configure the registry in your user .npmrc",
     );
+  }
   return manager;
 }
 
@@ -862,10 +805,12 @@ export async function generateLockFileCommandCore(
   emitterPackageJsonPath: string,
   npmArgs: string[] = [],
   manager: "npm" | "pnpm" = "npm",
-  pendingManifest?: string,
 ) {
   Logger.info("Generating lock file...");
   const args: string[] = ["install"];
+  if (manager === "pnpm") {
+    args.push("--lockfile-only", "--no-frozen-lockfile");
+  }
   if (process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true") {
     args.push("--force");
   }
@@ -873,67 +818,37 @@ export async function generateLockFileCommandCore(
   if (npmArgs.length > 0) {
     Logger.info(`Passing additional ${manager} flags to the install command.`);
   }
-  if (manager === "pnpm") {
-    await pnpmLockExists(emitterPackageJsonPath);
-    const contents = pendingManifest ?? (await readFile(emitterPackageJsonPath, "utf8"));
-    const workspace = await pnpmWorkspaceContent(emitterPackageJsonPath, contents);
-    const emitterLockPath = pnpmEmitterLockPath(emitterPackageJsonPath);
-    const repoRoot = await getRepoRoot(outputDir ?? process.cwd()).catch(() => undefined);
-    if (repoRoot) loadRepoEnv(repoRoot);
-    const tempRoot = await mkdtemp(joinPaths(tmpdir(), "tsp-emitter-lock-"));
-    try {
-      await writeFile(joinPaths(tempRoot, "package.json"), contents);
-      await writeFile(joinPaths(tempRoot, "pnpm-workspace.yaml"), workspace);
-      const previousLock = (await pnpmLockExists(emitterLockPath))
-        ? await readFile(emitterLockPath, "utf8")
-        : undefined;
-      if (previousLock !== undefined) {
-        await writeFile(joinPaths(tempRoot, "pnpm-lock.yaml"), previousLock);
-      }
-      await pnpmCommand(tempRoot, ["install", "--no-frozen-lockfile", ...args.slice(1)]);
-      const resultingPolicy = await readFile(joinPaths(tempRoot, "pnpm-workspace.yaml"), "utf8");
-      if (!isDeepStrictEqual(parseYaml(resultingPolicy), parseYaml(workspace))) {
-        throw new Error(
-          "pnpm changed the workspace policy while resolving dependencies; the emitter lockfile was not published",
-        );
-      }
-      await auditPnpmDependencies(tempRoot);
-      await publishEmitterFile(
-        emitterLockPath,
-        await readFile(joinPaths(tempRoot, "pnpm-lock.yaml"), "utf8"),
-      );
-      if (pendingManifest !== undefined) {
-        try {
-          await publishEmitterFile(emitterPackageJsonPath, pendingManifest);
-        } catch (error) {
-          try {
-            if (previousLock === undefined) await rm(emitterLockPath, { force: true });
-            else await publishEmitterFile(emitterLockPath, previousLock);
-          } catch (rollbackError) {
-            throw new AggregateError(
-              [error, rollbackError],
-              `Could not publish emitter manifest or restore ${emitterLockPath}`,
-            );
-          }
-          throw error;
-        }
-      }
-    } finally {
-      await removeDirectory(tempRoot).catch((error) => {
-        Logger.warn(`Could not clean up pnpm lock generation workspace: ${error}`);
-      });
-    }
-    Logger.info(`Lock file generated in ${emitterLockPath}`);
-    return;
-  }
   const tempRoot = await createTempDirectory(outputDir);
-  await cp(emitterPackageJsonPath, joinPaths(tempRoot, "package.json"));
-  await npmCommand(tempRoot, args);
-  const lockFile = await stat(joinPaths(tempRoot, "package-lock.json"));
-  const emitterLockPath = getEmitterLockPath(emitterPackageJsonPath);
-  if (lockFile.isFile()) await cp(joinPaths(tempRoot, "package-lock.json"), emitterLockPath);
-  await removeDirectory(tempRoot);
-  Logger.info(`Lock file generated in ${emitterLockPath}`);
+  try {
+    await cp(emitterPackageJsonPath, joinPaths(tempRoot, "package.json"));
+    if (manager === "pnpm") {
+      const repoRoot = await getRepoRoot(outputDir ?? process.cwd()).catch(() => undefined);
+      if (repoRoot) loadRepoEnv(repoRoot);
+      await writeFile(
+        joinPaths(tempRoot, "pnpm-workspace.yaml"),
+        await getPnpmWorkspaceContent(emitterPackageJsonPath),
+      );
+      const emitterLockPath = getEmitterPnpmLockPath(emitterPackageJsonPath);
+      const stagedLockPath = joinPaths(tempRoot, "pnpm-lock.yaml");
+      if (await doesFileExist(emitterLockPath)) {
+        await cp(emitterLockPath, stagedLockPath, { dereference: true });
+      } else {
+        await rm(stagedLockPath, { force: true });
+      }
+      await pnpmCommand(tempRoot, args);
+      const lockFile = await stat(joinPaths(tempRoot, "pnpm-lock.yaml"));
+      if (lockFile.isFile()) await cp(joinPaths(tempRoot, "pnpm-lock.yaml"), emitterLockPath);
+      Logger.info(`Lock file generated in ${emitterLockPath}`);
+    } else {
+      await npmCommand(tempRoot, args);
+      const lockFile = await stat(joinPaths(tempRoot, "package-lock.json"));
+      const emitterLockPath = getEmitterLockPath(emitterPackageJsonPath);
+      if (lockFile.isFile()) await cp(joinPaths(tempRoot, "package-lock.json"), emitterLockPath);
+      Logger.info(`Lock file generated in ${emitterLockPath}`);
+    }
+  } finally {
+    await removeDirectory(tempRoot);
+  }
 }
 
 export async function installDependencies(argv: any) {
@@ -949,101 +864,31 @@ export async function installDependencies(argv: any) {
 
   const args: string[] = [];
   const emitterManifest = joinPaths(repoRoot, "eng", "emitter-package.json");
-  const pnpmLock = pnpmEmitterLockPath(emitterManifest);
-  if (await pnpmLockExists(pnpmLock)) {
-    const workspace = await pnpmWorkspaceContent(emitterManifest);
-    const lockContents = await readFile(pnpmLock, "utf8");
-    await pnpmLockExists(joinPaths(installPath, "package.json"));
+  const pnpmLockPath = getEmitterPnpmLockPath(emitterManifest);
+  if (await doesFileExist(pnpmLockPath)) {
+    const workspace = await getPnpmWorkspaceContent(emitterManifest);
+    const lockContents = await readFile(pnpmLockPath, "utf8");
     // Never overwrite an unrelated repository workspace or lockfile.
     for (const [file, expected] of [
       [joinPaths(installPath, "pnpm-workspace.yaml"), workspace],
       [joinPaths(installPath, "pnpm-lock.yaml"), lockContents],
     ] as const) {
-      if ((await pnpmLockExists(file)) && (await readFile(file, "utf8")) !== expected) {
+      if ((await doesFileExist(file)) && (await readFile(file, "utf8")) !== expected) {
         throw new Error(
           `Refusing to overwrite an existing ${file}; choose a separate install path`,
         );
       }
     }
+    await cp(emitterManifest, joinPaths(installPath, "package.json"));
+    await writeFile(joinPaths(installPath, "pnpm-workspace.yaml"), workspace);
+    await cp(pnpmLockPath, joinPaths(installPath, "pnpm-lock.yaml"), { dereference: true });
     loadRepoEnv(repoRoot);
-    const destinationManifest = joinPaths(installPath, "package.json");
-    const files = [
-      { path: destinationManifest, next: await readFile(emitterManifest) },
-      { path: joinPaths(installPath, "pnpm-workspace.yaml"), next: Buffer.from(workspace) },
-      { path: joinPaths(installPath, "pnpm-lock.yaml"), next: Buffer.from(lockContents) },
-    ];
-    // Corepack searches ancestors for packageManager. A sibling of the real
-    // destination has the same ancestors without seeing the old manifest.
-    const physicalInstallPath = await realpath(installPath);
-    const preflightParent = dirname(physicalInstallPath);
-    let preflightDir: string;
-    if (preflightParent === physicalInstallPath) {
-      preflightDir = await mkdtemp(joinPaths(installPath, ".tsp-pnpm-preflight-"));
-    } else {
-      try {
-        preflightDir = await mkdtemp(joinPaths(preflightParent, ".tsp-pnpm-preflight-"));
-      } catch (error: any) {
-        // Preserve the previous behavior when the destination is writable but
-        // its parent cannot be used for a sibling preflight.
-        if (!["EACCES", "EPERM", "EROFS"].includes(error.code)) throw error;
-        preflightDir = await mkdtemp(joinPaths(installPath, ".tsp-pnpm-preflight-"));
-      }
-    }
-    try {
-      for (const file of files)
-        await writeFile(joinPaths(preflightDir, basename(file.path)), file.next);
-      await preparePnpmCommand(preflightDir, installPath);
-    } finally {
-      await rm(preflightDir, { recursive: true, force: true }).catch((error) =>
-        Logger.warn(`Could not clean up pnpm preflight directory: ${error}`),
-      );
-    }
-    const originals = await Promise.all(
-      files.map(async ({ path, next }) => {
-        if (!(await pnpmLockExists(path)))
-          return { path, next, contents: undefined, mode: undefined };
-        return {
-          path,
-          next,
-          contents: await readFile(path),
-          mode: (await stat(path)).mode & 0o7777,
-        };
-      }),
-    );
-    const touched: typeof originals = [];
-    let runPnpm: (args: string[]) => Promise<void>;
-    try {
-      for (const original of originals) {
-        if (!original.contents?.equals(original.next)) {
-          touched.push(original);
-          if (original.path === destinationManifest) await cp(emitterManifest, original.path);
-          else await writeFile(original.path, original.next);
-        }
-      }
-      // A shim such as Corepack can select a different version after staging
-      // package.json, so recheck in the final context before running install.
-      runPnpm = await preparePnpmCommand(installPath);
-    } catch (error) {
-      try {
-        for (const original of touched.reverse()) {
-          if (original.contents === undefined) await rm(original.path, { force: true });
-          else {
-            await writeFile(original.path, original.contents);
-            await chmod(original.path, original.mode!);
-          }
-        }
-      } catch (rollbackError) {
-        throw new AggregateError(
-          [error, rollbackError],
-          "Could not restore the standalone pnpm inputs",
-        );
-      }
-      throw error;
-    }
     const pnpmArgs = ["install", "--frozen-lockfile"];
-    if (process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true") pnpmArgs.push("--force");
-    await runPnpm(pnpmArgs);
-    await auditPnpmDependencies(installPath);
+    if (process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true") {
+      pnpmArgs.push("--force");
+    }
+    Logger.info("Installing dependencies from pnpm...");
+    await pnpmCommand(installPath, pnpmArgs);
     return;
   }
   await cp(emitterManifest, joinPaths(installPath, "package.json"));
@@ -1087,14 +932,7 @@ function getEmitterPackageJsonPath(repoRoot: string, tspLocation: TspLocation): 
   return joinPaths(repoRoot, relativePath);
 }
 
-async function removeStaleWorkspaceFile(path: string): Promise<void> {
-  try {
-    const entry = await lstat(path);
-    if (entry.isFile() || entry.isSymbolicLink()) await rm(path, { force: true });
-  } catch (error: any) {
-    if (error.code !== "ENOENT") throw error;
-  }
-}
+const defaultPnpmWorkspaceContent = "packages: []\n";
 
 function getEmitterLockPath(emitterPackageJsonPath: string): string {
   const emitterPackageJsonFileName = basename(
@@ -1102,6 +940,33 @@ function getEmitterLockPath(emitterPackageJsonPath: string): string {
     extname(emitterPackageJsonPath),
   );
   return joinPaths(dirname(emitterPackageJsonPath), `${emitterPackageJsonFileName}-lock.json`);
+}
+
+function getEmitterPnpmLockPath(emitterPackageJsonPath: string): string {
+  const emitterPackageJsonFileName = basename(
+    emitterPackageJsonPath,
+    extname(emitterPackageJsonPath),
+  );
+  return joinPaths(dirname(emitterPackageJsonPath), `${emitterPackageJsonFileName}-pnpm-lock.yaml`);
+}
+
+function getEmitterPnpmWorkspacePath(emitterPackageJsonPath: string): string {
+  const emitterPackageJsonFileName = basename(
+    emitterPackageJsonPath,
+    extname(emitterPackageJsonPath),
+  );
+  return joinPaths(
+    dirname(emitterPackageJsonPath),
+    `${emitterPackageJsonFileName}-pnpm-workspace.yaml`,
+  );
+}
+
+async function getPnpmWorkspaceContent(emitterPackageJsonPath: string): Promise<string> {
+  const sidecarPath = getEmitterPnpmWorkspacePath(emitterPackageJsonPath);
+  if (await doesFileExist(sidecarPath)) {
+    return readFile(sidecarPath, "utf8");
+  }
+  return defaultPnpmWorkspaceContent;
 }
 
 function resolveEmitterPathFromArgs(argv: any): string | undefined {

@@ -11,6 +11,21 @@ See language specific guidelines:
 
 - [PowerShell](https://github.com/Azure/azure-sdk-tools/blob/main/doc/development/powershell.md)
 
+## Inactive pull requests
+
+Microsoft GitHub Policy Service checks for inactive pull requests daily using
+[the stale PR policy](https://github.com/Azure/azure-sdk-tools/blob/main/.github/policies/pr.stale.yml). After 14 days without activity,
+it adds `no-recent-activity` and a warning comment. After another 14 days without
+activity, it closes the PR. Ready-to-review PRs whose titles start with `[AutoPR `
+are exempt; draft automation PRs are not. The policy tracks these PRs with the
+`auto-pr` label.
+
+The GitHub Event Processor continues to remove the label when the author or a
+maintainer comments, or when changes are pushed, a review is requested, or the PR
+is reopened. Bot activity and `/azp` or `/check-enforcer` comments do not clear it.
+You can also remove the label manually. After closure, the author or a maintainer
+can comment `/reopen` to reopen the PR and clear the label.
+
 ## Codeowners
 
 Add code owner in [CODEOWNERS](https://github.com/Azure/azure-sdk-tools/blob/main/.github/CODEOWNERS) with following format:

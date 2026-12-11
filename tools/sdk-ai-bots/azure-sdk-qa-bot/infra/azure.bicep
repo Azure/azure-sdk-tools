@@ -172,8 +172,9 @@ resource webApp 'Microsoft.Web/sites@2021-02-01' = {
         }
       ]
       ftpsState: 'FtpsOnly'
+      minTlsVersion: '1.2'
       httpLoggingEnabled: true
-      detailedErrorLoggingEnabled: true
+      detailedErrorLoggingEnabled: false
       requestTracingEnabled: true
       logsDirectorySizeLimit: 35
       healthCheckPath: '/health'

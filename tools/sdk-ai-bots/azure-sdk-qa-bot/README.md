@@ -103,7 +103,7 @@ This section describes how to update bot service logic in Azure web app
 >   - ACR: Azure container register for docker image
 
 1. Run `az login`
-2. Run `./scripts/setup-docker-image.ps1 -Tag <env>-<version> -Push -AcrName <acr-name-for-env>` to build and push the Docker image (defaults to the public Azure SDK ADO npm feed; pass `-NpmRegistry <url>` to override).
+2. Run `./scripts/setup-docker-image.ps1 -Tag <env>-<version> -Push -AcrName <acr-name-for-env>` to build and push docker image
 3. Update `DOCKER_IMAGE_TAG` in `.env.<env>`
 4. Run `teamsapp provision --env <env>` (or click the `Provision` button in the Teams Toolkit VS Code extension) to update the Docker image tag.
 

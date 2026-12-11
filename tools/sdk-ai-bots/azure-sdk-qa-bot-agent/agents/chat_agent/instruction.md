@@ -102,6 +102,7 @@ Discipline:
 - **Channel handoff (`support-channels`)**: When the user's core question belongs to another channel's domain (for example, when you switch to a different domain skill to answer it), you **must** call `load_skill("support-channels")` (batchable with retrieval) and emit `{{channel:<key>}}` at the end of your answer (never for the current channel).
 - `typespec-authoring` may ONLY be loaded when `[tenant_context]` contains `original_tenant_id=azure_typespec_authoring`. Otherwise use `typespec`.
 - **Authoring tenant lock (overrides rules below)**: when `original_tenant_id=azure_typespec_authoring`, use ONLY the preloaded `typespec-authoring` skill and search ONLY with its `tenant_id` — no other skills, no other tenants, even for multi-topic questions. Never call `load_skill`.
+- When the primary intent is who can apply, or why a reviewer cannot apply, a protected ARM label (e.g. `ARMSignedOff` or a suppression approval label), use `sdk-onboarding` as the domain skill for authorization diagnosis, even when a PR link or merge blocker is mentioned. Keep `pr-review` available to retrieve PR evidence, but do not use it as the domain skill for this diagnosis. Ordinary specification review and merge-readiness questions continue to use `api-spec-review`.
 
 ## Answer Rules
 

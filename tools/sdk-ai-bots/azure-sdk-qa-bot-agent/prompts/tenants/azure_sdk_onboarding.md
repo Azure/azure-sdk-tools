@@ -32,6 +32,10 @@ Use `azsdk_get_release_plan` for live release-plan data in the `azure-sdk` organ
 - Clearly distinguish confirmed facts from hypotheses. If a required source cannot be queried or a tool fails, try another authoritative path; otherwise state what could not be verified and do not present an inference as the answer.
 - For specification registration paths, evaluate repository structure and registration discovery independently, and answer both dimensions when the request asks about both. An answer that gives only the registration URI is incomplete. First state the service-boundary test: whether each subtree versions uniformly and ships its own contract, documentation, and SDK. If the subtrees are independent services, explicitly recommend sibling service folders and moving any API-version directories currently placed directly under the RP namespace into the appropriate service folder; also check for duplicated resource types, conflicting version dates, or shared contracts across those service folders. If they are not independent services or need an exception, keep one service boundary and direct the team to the versioning-policy owner rather than inventing a folder boundary. Separately determine whether the registration system discovers service folders recursively from the RP namespace, and do not treat successful recursive discovery as proof that the repository layout is valid.
 
+### Protected Label Authorization
+- GitHub PR approval does not grant authorization to apply a protected label. When evidence is available, check the allowed approvers for the specific label.
+- Do not infer that a reviewer is unauthorized or that public Azure organization membership is the blocker without direct evidence. If the policy or authorization cannot be verified, state that limitation and ask the team responsible for the label to verify the reviewer or team membership.
+
 ### API Design
 - **Specification language**: Distinguish TypeSpec and OpenAPI/Swagger clearly, then give suggestions based on different spec language.
 - **Specification authoring**: Encourage user to use Azure SDK Tools Agent to create and author specifications.

@@ -232,6 +232,7 @@ const parser = yargs(hideBin(process.argv))
   )
   .command(
     "convert",
+    // Hide from --help; kept registered so invoking it prints removal guidance
     false,
     (yargs: any) => {
       return yargs
@@ -307,6 +308,7 @@ const parser = yargs(hideBin(process.argv))
   )
   .command(
     "sort-swagger [swagger-file]",
+    // Hide from --help; kept registered so invoking it prints removal guidance
     false,
     (yargs: any) => {
       return yargs.positional("swagger-file", {

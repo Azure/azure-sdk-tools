@@ -13,8 +13,8 @@ import {
   readTspLocation,
   removeDirectory,
 } from "./fs.ts";
-import { cp, mkdir, readFile, stat, unlink, writeFile } from "fs/promises";
-import { npmCommand, npxCommand, npmViewPackageDevDependencies } from "./npm.ts";
+import { cp, mkdir, readFile, stat, writeFile } from "fs/promises";
+import { npmCommand, npmViewPackageDevDependencies } from "./npm.ts";
 import {
   compileTsp,
   discoverEntrypointFile,
@@ -33,7 +33,6 @@ import {
 import { parse as parseYaml } from "yaml";
 import { basename, dirname, extname, relative, resolve } from "node:path";
 import { doesFileExist } from "./network.ts";
-import { sortOpenAPIDocument } from "@azure-tools/typespec-autorest";
 import { createTspClientMetadata } from "./metadata.ts";
 import { parse as parseShell } from "shell-quote";
 
@@ -597,56 +596,46 @@ export async function updateCommand(argv: any) {
 }
 
 export async function convertCommand(argv: any): Promise<void> {
-  const outputDir = argv["output-dir"];
-  const swaggerReadme = argv["swagger-readme"];
-  const arm = argv["arm"];
-  const fullyCompatible = argv["fully-compatible"];
-  const debug = argv["debug"];
-  let rootUrl = resolvePath(outputDir);
+  const outputDir = argv["output-dir"] ?? ".";
+  const swaggerReadme = argv["swagger-readme"] ?? "<path-to-readme.md>";
+  const autorestArgs = [
+    "npx autorest",
+    "--openapi-to-typespec",
+    "--csharp=false",
+    "--use=@autorest/openapi-to-typespec",
+    `--output-folder="${outputDir}"`,
+    `"${swaggerReadme}"`,
+  ];
 
-  Logger.info("Converting swagger to typespec...");
-  let readme = swaggerReadme!;
-  if (await doesFileExist(readme)) {
-    readme = normalizePath(resolve(readme));
+  if (argv["arm"]) {
+    autorestArgs.push("--isArm");
   }
-  try {
-    // Build the command to convert to typespec
-    const args = [
-      "autorest",
-      "--openapi-to-typespec",
-      "--csharp=false",
-      "--use=@autorest/openapi-to-typespec",
-      `--output-folder="${outputDir}"`,
-      `"${readme}"`,
-    ];
-
-    if (arm) {
-      args.push("--isArm");
-    }
-
-    if (fullyCompatible) {
-      args.push("--isFullCompatible");
-    }
-
-    if (debug) {
-      args.push("--debug");
-    }
-    await npxCommand(outputDir, args);
-
-    if (arm) {
-      try {
-        await unlink(joinPaths(rootUrl, "resources.json"));
-      } catch (err) {
-        Logger.error(`Error occurred while attempting to delete resources.json: ${err}`);
-        process.exit(1);
-      }
-    }
-  } catch (err) {
-    Logger.error(
-      `An error occurred during convert command. Verify that autorest is accessible via npx (or installed globally) and try again. Error: ${err}`,
-    );
-    process.exit(1);
+  if (argv["fully-compatible"]) {
+    autorestArgs.push("--isFullCompatible");
   }
+  if (argv["debug"]) {
+    autorestArgs.push("--debug");
+  }
+
+  const lines = [
+    "The 'convert' command has been removed from tsp-client.",
+    "",
+    "To convert a Swagger specification to TypeSpec directly using AutoRest, run:",
+    `  ${autorestArgs.join(" ")}`,
+  ];
+  if (!argv["arm"] && !argv["fully-compatible"]) {
+    lines.push("  (Add --isArm for ARM specs and/or --isFullCompatible for full compatibility.)");
+  } else if (argv["arm"]) {
+    lines.push("  (Remove the generated 'resources.json' file afterward if not needed.)");
+  }
+  lines.push(
+    "",
+    "For Swagger-to-TypeSpec migration guidance, see:",
+    "  https://azure.github.io/typespec-azure/docs/migrate-swagger/01-get-started/",
+  );
+
+  Logger.error(lines.join("\n"));
+  process.exitCode = 1;
 }
 
 export async function generateConfigFilesCommand(argv: any) {
@@ -810,18 +799,16 @@ export async function installDependencies(argv: any) {
 }
 
 export async function sortSwaggerCommand(argv: any): Promise<void> {
-  Logger.info("Sorting a swagger content...");
-  let swaggerFile = argv["swagger-file"];
-  if (swaggerFile === undefined || !(await doesFileExist(swaggerFile))) {
-    throw new Error(`Swagger file not found: ${swaggerFile ?? "[Not Specified]"}`);
-  }
-  swaggerFile = normalizePath(resolve(swaggerFile));
+  const swaggerFileArg = argv["swagger-file"] ? `"${argv["swagger-file"]}"` : "<swagger-file>";
+  const lines = [
+    "The 'sort-swagger' command has been removed from tsp-client.",
+    "",
+    "To sort an OpenAPI/Swagger document, use an older version of tsp-client or GitHub Copilot instead:",
+    `  npx @azure-tools/typespec-client-generator-cli@0.33.2 sort-swagger ${swaggerFileArg}`,
+  ];
 
-  const content = await readFile(swaggerFile);
-  const document = JSON.parse(content.toString());
-  const sorted = sortOpenAPIDocument(document);
-  await writeFile(swaggerFile, JSON.stringify(sorted, null, 2));
-  Logger.info(`${swaggerFile} has been sorted.`);
+  Logger.error(lines.join("\n"));
+  process.exitCode = 1;
 }
 
 function getEmitterPackageJsonPath(repoRoot: string, tspLocation: TspLocation): string {

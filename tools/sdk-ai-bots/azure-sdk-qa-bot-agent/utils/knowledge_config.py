@@ -194,7 +194,9 @@ async def _refresh_cache() -> dict[str, tuple[KbTarget, ...]]:
     return _cache
 
 
-async def _get_cache() -> dict[str, tuple[KbTarget, ...]]:
+async def _get_cache(
+    *, allow_stale_on_error: bool = True
+) -> dict[str, tuple[KbTarget, ...]]:
     """Return the cached folder→target dict, refreshing if stale."""
     global _cache
     if _cache is not None and (time.time() - _cache_ts) < _CACHE_TTL_SECS:
@@ -205,10 +207,67 @@ async def _get_cache() -> dict[str, tuple[KbTarget, ...]]:
         try:
             return await _refresh_cache()
         except Exception:
-            logger.exception("Failed to refresh knowledge-config; using stale cache")
-            if _cache is not None:
+            if allow_stale_on_error and _cache is not None:
+                logger.exception(
+                    "Failed to refresh knowledge-config; using stale cache"
+                )
                 return _cache
+            logger.exception(
+                "Failed to refresh knowledge-config; failing closed"
+            )
             raise
+
+
+@dataclass(frozen=True)
+class AllowedIssueTargets:
+    """Authoritative destination allowlists derived from knowledge-config.json."""
+
+    github_repos: frozenset[str]
+    ado_org_projects: frozenset[tuple[str, str]]
+
+
+_FALLBACK_GITHUB_REPOS: frozenset[str] = frozenset({"azure/azure-sdk-pr"})
+
+
+async def get_allowed_issue_targets() -> AllowedIssueTargets:
+    """Return lowercased allowed GitHub ``owner/repo`` targets and ADO ``(org, project)`` pairs.
+
+    Always includes the ``Azure/azure-sdk-pr`` fallback repository in addition
+    to every ``issueTracker`` configured in ``knowledge-config.json``.
+    Uses strict cache refresh (no stale-on-error fallback) so authorization
+    fails closed if configuration cannot be refreshed after expiry.
+    """
+    cache = await _get_cache(allow_stale_on_error=False)
+    github_repos: set[str] = set(_FALLBACK_GITHUB_REPOS)
+    ado_org_projects: set[tuple[str, str]] = set()
+    for targets in cache.values():
+        for target in targets:
+            issue_target = target.issue_target
+            if issue_target is None:
+                continue
+            if (
+                issue_target.provider == "github"
+                and issue_target.owner
+                and issue_target.repo
+            ):
+                github_repos.add(
+                    f"{issue_target.owner}/{issue_target.repo}".lower()
+                )
+            elif (
+                issue_target.provider == "azure-devops"
+                and issue_target.organization
+                and issue_target.project
+            ):
+                ado_org_projects.add(
+                    (
+                        issue_target.organization.lower(),
+                        issue_target.project.lower(),
+                    )
+                )
+    return AllowedIssueTargets(
+        github_repos=frozenset(github_repos),
+        ado_org_projects=frozenset(ado_org_projects),
+    )
 
 
 async def get_kb_targets(folder: str) -> tuple[KbTarget, ...]:

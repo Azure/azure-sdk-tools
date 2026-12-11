@@ -19,6 +19,10 @@ from dotenv import load_dotenv
 
 load_dotenv(override=False)
 
+from utils.runtime_env import scrub_prohibited_runtime_env
+
+scrub_prohibited_runtime_env()
+
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from channel_mirror_routes import router as channel_mirror_router

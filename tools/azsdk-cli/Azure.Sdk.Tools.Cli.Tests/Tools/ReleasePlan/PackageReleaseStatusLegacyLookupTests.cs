@@ -38,6 +38,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 .ReturnsAsync((int workItemId, CancellationToken _) => ReadCurrentPlan(workItemId));
             logger = new TestLogger<PackageReleaseStatusTool>();
             mockNotificationService = new Mock<INotificationService>();
+            mockNotificationService.SetupGet(x => x.IsEnabled).Returns(true);
             mockNotificationService
                 .Setup(x => x.SendEmailNotificationAsync(It.IsAny<EmailPayload>(), It.IsAny<CancellationToken>()))
                 .ReturnsAsync(new NotificationResult(NotificationStatus.Sent));

@@ -7,10 +7,10 @@ ENV PIP_DISABLE_PIP_VERSION_CHECK=1
 ENV PIP_DEFAULT_TIMEOUT=100
 ENV PIP_RETRIES=5
 
-RUN tdnf install -y ca-certificates tar gzip git openssh-clients shadow-utils && \
+RUN tdnf install -y ca-certificates tar gzip git shadow-utils && \
   groupadd --gid 10001 appuser && \
   useradd --uid 10001 --gid 10001 --create-home --shell /sbin/nologin appuser && \
-  git --version && ssh -V && command -v ssh-keyscan && \
+  git --version && \
     tdnf clean all
 
 # Install dependencies first (layer caching)

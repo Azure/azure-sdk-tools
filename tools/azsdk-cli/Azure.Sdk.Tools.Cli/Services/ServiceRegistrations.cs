@@ -7,7 +7,7 @@ using System.ClientModel;
 using Microsoft.Extensions.Azure;
 using ModelContextProtocol.Server;
 using OpenAI;
-using GitHub.Copilot;
+using Microsoft.Copilot;
 using Azure.Sdk.Tools.Cli.Commands;
 using Azure.Sdk.Tools.Cli.CopilotAgents;
 using Azure.Sdk.Tools.Cli.Helpers;
@@ -226,10 +226,11 @@ namespace Azure.Sdk.Tools.Cli.Services
             var githubToken = ResolveGitHubToken(logger);
             return new CopilotClientOptions
             {
-                Connection = RuntimeConnection.ForStdio(
+                Mode = CopilotClientMode.CodingAgent,
+                Runtime = RuntimeConnection.ForSpawnedStdio(
                     string.IsNullOrWhiteSpace(cliPath) ? null : cliPath.Trim()),
-                GitHubToken = githubToken,
-                Logger = logger
+                GitHub = new ClientGitHubOptions { Token = githubToken },
+                Observability = new ClientObservabilityOptions { Logger = logger }
             };
         }
 

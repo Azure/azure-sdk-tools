@@ -1,4 +1,4 @@
-<Project Sdk="Microsoft.NET.Sdk.Web">
+﻿<Project Sdk="Microsoft.NET.Sdk.Web">
 
   <PropertyGroup>
     <TargetFramework>net8.0</TargetFramework>
@@ -24,7 +24,7 @@
   </PropertyGroup>
 
   <ItemGroup>
-    <PackageReference Include="GitHub.Copilot.SDK" Version="1.0.8" />
+    <PackageReference Include="Microsoft.Copilot.SDK" Version="2.0.1" />
     <PackageReference Include="Azure.Monitor.OpenTelemetry.Exporter" Version="1.5.0" />
     <PackageReference Include="MessagePack" Version="3.1.12" />
     <PackageReference Include="Microsoft.Bcl.Memory" Version="10.0.10" />
@@ -86,7 +86,7 @@
   </PropertyGroup>
 
   <Target Name="RemoveStaticWebAssetsEndpointsManifest" AfterTargets="Publish">
-  <Delete Files="$(PublishDir)$(AssemblyName).staticwebassets.endpoints.json" Condition="Exists('$(PublishDir)$(AssemblyName).staticwebassets.endpoints.json')" />
+    <Delete Files="$(PublishDir)$(AssemblyName).staticwebassets.endpoints.json" Condition="Exists('$(PublishDir)$(AssemblyName).staticwebassets.endpoints.json')" />
   </Target>
   <!-- END Exclude asp net configs from release archives -->
 
@@ -96,22 +96,39 @@
     <CopilotSkipCliDownload>true</CopilotSkipCliDownload>
   </PropertyGroup>
 
-  <!-- On managed devices where npmjs.org is blocked (e.g. 1ES policy), redirect
-       the Copilot CLI download to whatever registry npm is configured to use.
-       NPM_CONFIG_REGISTRY env var takes priority; if not set, we read from npm config. -->
-  <PropertyGroup Condition="'$(NPM_CONFIG_REGISTRY)' != ''">
+  <!-- The SDK downloads release assets, not npm packages. Use the configured npm
+       mirror to acquire the matching standalone CLI when no release mirror is set. -->
+  <PropertyGroup Condition="'$(CopilotNpmRegistryUrl)' == '' And '$(NPM_CONFIG_REGISTRY)' != ''">
     <CopilotNpmRegistryUrl>$(NPM_CONFIG_REGISTRY)</CopilotNpmRegistryUrl>
   </PropertyGroup>
 
-  <Target Name="_GetNpmRegistryUrl" BeforeTargets="_DownloadCopilotCli"
-          Condition="'$(CopilotNpmRegistryUrl)' == '' And '$(CopilotSkipCliDownload)' != 'true' And '$(TF_BUILD)' != 'True'">
-    <Exec Command="npm config get registry" ConsoleToMSBuild="true" StandardOutputImportance="low" IgnoreExitCode="true" EchoOff="true">
+  <Target Name="_AcquireCopilotCliFromNpm" BeforeTargets="BeforeBuild;GetCopyToOutputDirectoryItems;GetCopyToPublishDirectoryItems;_DownloadCopilotCli"
+          Condition="'$(TargetFramework)' != '' And '$(CopilotSkipCliDownload)' != 'true' And '$(CopilotCliBinaryPath)' == '' And '$(CopilotCliReleaseBaseUrl)' == '' And '$(COPILOT_CLI_DOWNLOAD_BASE_URL)' == '' And '$(_CopilotPlatform)' != ''">
+    <Exec Command="npm config get registry" ConsoleToMSBuild="true" StandardOutputImportance="low" IgnoreExitCode="true" EchoOff="true"
+          Condition="'$(CopilotNpmRegistryUrl)' == ''">
       <Output TaskParameter="ConsoleOutput" PropertyName="_NpmConfigRegistry" />
       <Output TaskParameter="ExitCode" PropertyName="_NpmExitCode" />
     </Exec>
-    <PropertyGroup Condition="'$(_NpmExitCode)' == '0' And '$(_NpmConfigRegistry)' != '' And !$(_NpmConfigRegistry.Contains('registry.npmjs.org'))">
+    <PropertyGroup Condition="'$(CopilotNpmRegistryUrl)' == '' And '$(_NpmExitCode)' == '0' And '$(_NpmConfigRegistry)' != '' And !$(_NpmConfigRegistry.Contains('registry.npmjs.org'))">
       <CopilotNpmRegistryUrl>$(_NpmConfigRegistry.Trim())</CopilotNpmRegistryUrl>
     </PropertyGroup>
+    <PropertyGroup Condition="'$(CopilotNpmRegistryUrl)' != ''">
+      <_CopilotNpmDir>$(IntermediateOutputPath)copilot-npm\$(CopilotCliVersion)\$(_CopilotPlatform)</_CopilotNpmDir>
+      <CopilotCliBinaryPath>$(_CopilotNpmDir)\node_modules\@github\copilot-$(_CopilotPlatform)\$(_CopilotBinary)</CopilotCliBinaryPath>
+      <_CopilotCliBinaryPath>$(CopilotCliBinaryPath)</_CopilotCliBinaryPath>
+      <_CopilotCacheDir>$(_CopilotNpmDir)</_CopilotCacheDir>
+      <_CopilotNpmComplete>$(_CopilotNpmDir)\.copilot-npm-complete</_CopilotNpmComplete>
+      <_CopilotNpmMissing Condition="!Exists('$(CopilotCliBinaryPath)') Or !Exists('$(_CopilotNpmComplete)')">true</_CopilotNpmMissing>
+    </PropertyGroup>
+    <Error Condition="'$(CopilotNpmRegistryUrl)' != '' And '$(CopilotCliVersion)' == ''"
+           Text="CopilotCliVersion is not set by the Microsoft.Copilot.SDK package." />
+    <MakeDir Directories="$(_CopilotNpmDir)" Condition="'$(_CopilotNpmMissing)' == 'true'" />
+    <Exec Command="npm install --prefix &quot;$(_CopilotNpmDir)&quot; --no-save --no-package-lock --ignore-scripts --no-audit --no-fund --force --registry &quot;$(CopilotNpmRegistryUrl)&quot; &quot;@github/copilot-$(_CopilotPlatform)@$(CopilotCliVersion)&quot;"
+          Condition="'$(_CopilotNpmMissing)' == 'true'" />
+    <Error Condition="'$(CopilotNpmRegistryUrl)' != '' And !Exists('$(CopilotCliBinaryPath)')"
+           Text="The npm package did not provide the Copilot CLI at '$(CopilotCliBinaryPath)'." />
+    <WriteLinesToFile File="$(_CopilotNpmComplete)" Lines="$(CopilotCliVersion)" Overwrite="true"
+                      Condition="'$(_CopilotNpmMissing)' == 'true'" />
   </Target>
 
 </Project>

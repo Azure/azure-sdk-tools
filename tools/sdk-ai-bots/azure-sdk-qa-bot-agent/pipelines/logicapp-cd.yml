@@ -8,6 +8,13 @@ trigger: none
 pr: none
 
 parameters:
+  - name: deploymentType
+    displayName: 'Logic App Type'
+    type: string
+    default: listener
+    values:
+      - listener
+      - mirror
   - name: team
     displayName: 'Production Teams Team (dev/test use azure_sdk)'
     type: string
@@ -45,7 +52,7 @@ extends:
     Use1ESOfficial: true
     stages:
       - stage: DeployLogicApp
-        displayName: 'Deploy ${{ variables.listenerTeam }} Logic App (${{ parameters.environment }})'
+        displayName: 'Deploy ${{ parameters.deploymentType }} Logic App (${{ parameters.environment }})'
         jobs:
           - job: Deploy
             displayName: 'ARM Template Deployment'
@@ -67,9 +74,32 @@ extends:
                   inlineScript: |
                     set -euo pipefail
 
-                    TEMPLATE_FILE="pipelines/logicapp/template.json"
-                    PARAMS_FILE="pipelines/logicapp/parameters.${{ variables.listenerTeam }}.${{ parameters.environment }}.json"
+                    if [ "${{ parameters.deploymentType }}" = "mirror" ]; then
+                      if [ "${{ parameters.environment }}" != "prod" ]; then
+                        echo "Mirror Logic Apps can only be deployed to prod."
+                        exit 1
+                      fi
 
+                      case "${{ parameters.team }}" in
+                        azure_sdk|azure_mcp_server)
+                          MIRROR_TEAM="${{ parameters.team }}"
+                          ;;
+                        *)
+                          echo "Mirror Logic Apps are not configured for team '${{ parameters.team }}'."
+                          exit 1
+                          ;;
+                      esac
+
+                      TEMPLATE_FILE="pipelines/logicapp-mirror/template.json"
+                      PARAMS_FILE="pipelines/logicapp-mirror/parameters.${MIRROR_TEAM}.prod.json"
+                      DEPLOYMENT_NAME="logicapp-mirror-${MIRROR_TEAM}-$(Build.BuildId)"
+                    else
+                      TEMPLATE_FILE="pipelines/logicapp/template.json"
+                      PARAMS_FILE="pipelines/logicapp/parameters.${{ variables.listenerTeam }}.${{ parameters.environment }}.json"
+                      DEPLOYMENT_NAME="logicapp-${{ variables.listenerTeam }}-$(Build.BuildId)"
+                    fi
+
+                    echo "Deployment type: ${{ parameters.deploymentType }}"
                     echo "Listener team: ${{ variables.listenerTeam }} (selected: ${{ parameters.team }})"
                     echo "Deploying Logic App to resource group: $(RESOURCE_GROUP)"
                     echo "Template: $TEMPLATE_FILE"
@@ -79,7 +109,7 @@ extends:
                       --resource-group "$(RESOURCE_GROUP)" \
                       --template-file "$TEMPLATE_FILE" \
                       --parameters "@$PARAMS_FILE" \
-                      --name "logicapp-${{ variables.listenerTeam }}-$(Build.BuildId)" \
+                      --name "$DEPLOYMENT_NAME" \
                       --verbose
 
                     echo "Logic App deployment completed successfully."

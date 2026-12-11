@@ -25,6 +25,7 @@ scrub_prohibited_runtime_env()
 
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from channel_mirror_routes import router as channel_mirror_router
 from models.bot_config import ChannelConfigResponse
 from models.chat import ChatRequest, ChatResponse
 from models.conversation import ConversationMessage, SaveConversationMessageResponse
@@ -141,6 +142,7 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+app.include_router(channel_mirror_router)
 
 
 @app.get("/ping")

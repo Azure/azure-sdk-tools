@@ -19,8 +19,8 @@ steps:
       displayName: "Set as release build"
       condition: and(succeededOrFailed(), eq(variables['SetAsReleaseBuild'], ''))
 
-    # Token for brand-keeper, which proposes names for new packages. Failure only means new
-    # packages keep 'unknown' names.
+    # brand-keeper proposes names for brand-new packages. Failure in any of these steps only means
+    # new packages keep 'unknown' names.
     - template: /eng/common/pipelines/templates/steps/login-to-copilot.yml
       parameters:
         ContinueOnError: true
@@ -29,6 +29,28 @@ steps:
             succeededOrFailed(),
             not(endsWith(variables['Build.Repository.Name'], '-pr'))
           )
+
+    - task: UseNode@1
+      displayName: Use Node.js 24.x for brand-keeper
+      continueOnError: true
+      inputs:
+        version: 24.x
+      condition: >-
+        and(
+          succeededOrFailed(),
+          not(endsWith(variables['Build.Repository.Name'], '-pr'))
+        )
+
+    - pwsh: npm ci --prefix eng/common/brand-keeper --no-audit --no-fund
+      displayName: Install brand-keeper
+      workingDirectory: $(Build.SourcesDirectory)
+      continueOnError: true
+      timeoutInMinutes: 5
+      condition: >-
+        and(
+          succeededOrFailed(),
+          not(endsWith(variables['Build.Repository.Name'], '-pr'))
+        )
 
     - task: AzureCLI@2
       inputs:

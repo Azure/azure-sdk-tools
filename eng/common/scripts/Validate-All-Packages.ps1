@@ -146,12 +146,11 @@ function CreateUpdatePackageWorkItem($pkgInfo, $packageInfoFile)
         $plannedDate = "unknown"
     }
 
-    # Use the names already on the package's work items, or propose names for a new package.
+    # Propose names for a brand-new package; otherwise 'unknown', and existing names are copied.
     $names = Resolve-PackageWorkItemNames -PackageInfo $pkgInfo `
         -PackageInfoFile $packageInfoFile `
         -Language $Language `
         -LanguageDisplayName $LanguageDisplayName `
-        -OutputDirectory $ArtifactPath `
         -RepoRoot $RepoRoot
 
     # Create or update package work item

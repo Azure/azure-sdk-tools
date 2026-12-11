@@ -6,7 +6,8 @@ Manually reproduces the Docs.MS metadata update step for a failed Azure DevOps b
 Creates an isolated temporary workspace, clones the SDK and docs repositories needed
 for the build, downloads requested PackageInfo json files from the build artifacts,
 installs any language-specific validation prerequisites into the workspace, and then
-runs the cloned repo's eng/common/scripts/Update-DocsMsMetadata.ps1 script.
+runs the cloned repo's eng/common/scripts/docs/Update-DocsMsMetadata.ps1 script (falling back to
+eng/common/scripts/Update-DocsMsMetadata.ps1 for older commits).
 
 .PARAMETER PackageNames
 One or more package names to update. For JavaScript, either the scoped package name
@@ -1057,7 +1058,10 @@ function Invoke-DocsMetadataUpdate {
         [string] $PackageSourceOverride
     )
 
-    $updateScriptPath = [System.IO.Path]::Combine($SdkRoot, "eng", "common", "scripts", "Update-DocsMsMetadata.ps1")
+    $updateScriptPath = [System.IO.Path]::Combine($SdkRoot, "eng", "common", "scripts", "docs", "Update-DocsMsMetadata.ps1")
+    if (-not (Test-Path $updateScriptPath)) {
+        $updateScriptPath = [System.IO.Path]::Combine($SdkRoot, "eng", "common", "scripts", "Update-DocsMsMetadata.ps1")
+    }
     if (-not (Test-Path $updateScriptPath)) {
         Throw-ScriptFailure "Could not find Update-DocsMsMetadata.ps1 at '$updateScriptPath'." 6
     }

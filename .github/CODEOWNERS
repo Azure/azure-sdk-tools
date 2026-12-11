@@ -85,6 +85,14 @@
 /tools/stress-cluster/                  @richardpark-msft
 
 ###########
+# Docs
+###########
+# Microsoft Learn docs scripts
+/eng/common/scripts/docs/               @XiaofeiCao @live1206 @azure/azure-sdk-eng
+# GitHub.io docs scripts and assets
+/eng/common/docgeneration/              @XiaofeiCao @live1206 @azure/azure-sdk-eng
+
+###########
 # .NET Client Tools
 ###########
 /src/dotnet/                            @azure/azsdknet @JonathanGiles

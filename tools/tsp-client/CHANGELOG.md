@@ -1,5 +1,12 @@
 # Release
 
+## Unreleased
+
+- Replace tsp-client's direct `yargs` dependency with Node.js argument parsing.
+- **Breaking:** report unknown commands, unknown or unsupported options, unexpected positional arguments, and values passed to boolean flags (e.g. `--save-inputs=false`) as errors.
+- **Breaking:** pass multiple trace filters by repeating the flag (`--trace a --trace b`) instead of `--trace a b`.
+- Remove the unreachable output directory confirmation prompt; `--no-prompt`/`-y` are still accepted.
+
 ## 2026-10-02 - 0.33.2
 
 - Prefer `main.tsp` over `client.tsp` when discovering a project entrypoint while preserving support for projects containing only `client.tsp`.

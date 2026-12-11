@@ -1,5 +1,10 @@
 # Release
 
+## 2026-12-11 - 0.34.0
+
+- **Breaking:** Require Node.js `>=22.13.0`.
+- **Breaking:** Retire the autorest-based `convert` and `sort-swagger` commands. Invoking them now prints a message explaining the removal and suggested alternatives.
+
 ## 2026-10-02 - 0.33.2
 
 - Prefer `main.tsp` over `client.tsp` when discovering a project entrypoint while preserving support for projects containing only `client.tsp`.

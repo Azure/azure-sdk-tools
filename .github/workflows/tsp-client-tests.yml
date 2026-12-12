@@ -12,6 +12,9 @@ on:
       - .github/workflows/tsp-client-tests.yml
       - tools/tsp-client/**
 
+permissions:
+  contents: read
+
 jobs:
   tsp-client:
     strategy:
@@ -39,6 +42,10 @@ jobs:
         uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: ${{ matrix.node-version }}.x
+
+      - name: Install pnpm for emitter tests
+        shell: pwsh
+        run: npm install --global pnpm
 
       - run: npm ci
         shell: pwsh

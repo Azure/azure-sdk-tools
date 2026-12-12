@@ -12,7 +12,7 @@
 npm install -g @azure-tools/typespec-client-generator-cli
 ```
 
-> NOTE: Repo owners should follow the steps in the [tsp-client repo setup](./repo_setup.md) doc.
+> NOTE: Repo owners should follow the steps in the [tsp-client repo setup](https://github.com/Azure/azure-sdk-tools/blob/main/tools/tsp-client/repo_setup.md) doc.
 
 ## Usage
 
@@ -96,7 +96,7 @@ tsp-client generate
 
 ### generate-config-files
 
-This command generates the default configuration files used by tsp-client. Run this command to generate the `emitter-package.json` and `emitter-package-lock.json` under the **eng/** directory of your current repository.
+This command generates the default configuration files used by tsp-client. Run it to generate `emitter-package.json` and its npm or pnpm lockfile under the **eng/** directory of your current repository.
 
 **Required: Use the `--package-json` flag to specify the path to the package.json file of the emitter you will use to generate client libraries.**
 
@@ -195,7 +195,7 @@ Example `emitter-package.json` generated using overrides:
 
 ### generate-lock-file
 
-Generate an emitter-package-lock.json under the eng/ directory based on existing `<repo-root>/eng/emitter-package.json`.
+Generate an npm or pnpm emitter lockfile under the eng/ directory based on existing `<repo-root>/eng/emitter-package.json`.
 
 Example:
 
@@ -209,9 +209,21 @@ Any additional npm flags can be forwarded to the underlying `npm install` comman
 tsp-client generate-lock-file --npm-args="--registry=https://my-registry --legacy-peer-deps"
 ```
 
+#### Using pnpm for emitter dependencies
+
+Repositories may migrate an emitter to pnpm by creating and committing its pnpm lockfile:
+
+```bash
+tsp-client generate-lock-file --package-manager pnpm
+```
+
+This produces `eng/emitter-package-pnpm-lock.yaml`. For a custom `eng/example.json`, the lock is `eng/example-pnpm-lock.yaml`. `generate-config-files` also accepts `--package-manager pnpm`. Once the pnpm lock exists, sync and generation select it over an npm lock and install with `--frozen-lockfile`. Existing repositories without a pnpm lock continue using npm and do not need pnpm. Lock generation defaults to pnpm when a pnpm lock already exists; remove it before explicitly switching back to npm. npm-specific `--npm-args` and `--overrides` cannot be combined with pnpm.
+
+For pnpm operations, ensure `pnpm` is available on `PATH` (including on CI agents); `tsp-client` does not install it. Optional per-emitter pnpm workspace settings may be committed as `eng/emitter-package-pnpm-workspace.yaml` (or `eng/example-pnpm-workspace.yaml` for a custom manifest) and are copied verbatim into the staged workspace. When no sidecar exists, `tsp-client` writes a minimal `packages: []` workspace file so pnpm stays isolated from any enclosing repository workspace.
+
 ### install-dependencies
 
-Install the dependencies pinned in emitter-package.json and emitter-package-lock.json (if it exists) at the root of the repository by default. The command supports a positional path parameter if the dependencies need to be installed in an alternate directory.
+Install the dependencies from the default `eng/emitter-package.json` and corresponding pnpm or npm lock (if present). The destination defaults to the repository root; a positional path can select an alternate directory. This command writes `package.json` in the destination. For pnpm, it refuses to overwrite an existing different `pnpm-lock.yaml` or `pnpm-workspace.yaml`; choose a separate install path when running in a pnpm repository.
 
 > IMPORTANT: The node_modules/ directory needs to be installed in a path where basic npm commands will be able to use it. Typically within the same directory path as the target TypeSpec project to compile.
 

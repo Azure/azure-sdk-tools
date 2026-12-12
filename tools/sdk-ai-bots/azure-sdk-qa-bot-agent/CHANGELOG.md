@@ -1,5 +1,11 @@
 # Release History
 
+## 0.2.8 (2026-12-10)
+
+### Features Added
+
+- Enforce route-level caller authorization in `server.py` via `utils/route_auth.py` on top of Azure App Service EasyAuth: service routes require an allowlisted app-only Entra ID principal (`idtyp=app`), dashboard routes require a verified user identity (with optional role/group allowlists), and local runs without `WEBSITE_SITE_NAME` bypass enforcement unless `AUTH_ENFORCE_ROUTE_AUTH` or `x-ms-client-principal` is present.
+
 ## 0.2.7 (2026-12-09)
 
 ### Features Added

@@ -1,4 +1,4 @@
-using GitHub.Copilot;
+using Microsoft.Copilot;
 
 namespace Azure.Sdk.Tools.Cli.CopilotAgents;
 

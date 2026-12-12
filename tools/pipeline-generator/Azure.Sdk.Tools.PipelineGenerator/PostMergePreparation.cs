@@ -48,7 +48,7 @@ namespace PipelineGenerator
                 var sha = options.MergeCommitSha;
                 // Build history is the source of truth: a run created by normal CI or an earlier attempt
                 // (even one whose queue response was lost) is recognized here instead of queued again.
-                var build = await _operations.FindBuildAsync(id, repository, sha, branch, cancellationToken);
+                var build = await _operations.FindBuildAsync(id, sha, branch, cancellationToken);
                 if (build == null)
                 {
                     // Never automatically retry this POST within an attempt.
@@ -64,7 +64,7 @@ namespace PipelineGenerator
                     }
                     build = await _operations.GetBuildAsync(build.Id, cancellationToken);
                 }
-                var result = GetRunResult(build, definition, repository, sha, branch);
+                var result = GetRunResult(build, definition);
                 runs.Add(result);
                 WriteResults(options, repository, runs);
             }
@@ -73,23 +73,21 @@ namespace PipelineGenerator
         private static bool HasWebLink(Build build) =>
             build?.Links?.Links.TryGetValue("web", out var link) == true && link is ReferenceLink { Href: not null };
 
-        public static bool Matches(Build build, int definitionId, string repository, string sha, string branch) =>
-            build?.Definition?.Id == definitionId && build.SourceVersion == sha &&
-            build.SourceBranch == $"refs/heads/{branch}" && build.Reason == BuildReason.IndividualCI &&
-            string.Equals(build.Repository?.Name, repository, StringComparison.OrdinalIgnoreCase);
+        // Identifies an existing run found in build history. That search already filters by definition, branch and
+        // CI reason but not by commit, so the merged SHA must match exactly.
+        public static bool Matches(Build build, int definitionId, string sha) =>
+            build?.Definition?.Id == definitionId && build.SourceVersion == sha;
 
-        public static ReleaseRunResult GetRunResult(Build build, PipelineGenerationResult definition,
-            string repository, string sha, string branch)
+        // The queued run echoes the request this tool sent, so only the run ID and web link are required.
+        public static ReleaseRunResult GetRunResult(Build build, PipelineGenerationResult definition)
         {
-            if (build?.Id is not > 0 || !Matches(build, definition.DefinitionId, repository, sha, branch))
+            if (build?.Id is not > 0)
             {
-                throw new InvalidOperationException("Returned run does not match the requested definition/repository/commit/CI reason.");
+                throw new InvalidOperationException("Azure DevOps did not return a run ID; submission outcome is uncertain.");
             }
-            if (!HasWebLink(build) || !Uri.TryCreate(((ReferenceLink)build.Links.Links["web"]).Href, UriKind.Absolute, out var url) ||
-                url.Scheme != "https" || url.UserInfo.Length != 0 ||
-                (url.Host != "dev.azure.com" && url.Host != "azure-sdk.visualstudio.com"))
+            if (!HasWebLink(build) || !Uri.TryCreate(((ReferenceLink)build.Links.Links["web"]).Href, UriKind.Absolute, out var url))
             {
-                throw new InvalidOperationException($"Run {build.Id} did not return a supported web link.");
+                throw new InvalidOperationException($"Run {build.Id} did not return a web link.");
             }
             return new ReleaseRunResult(definition.DescriptorPath, definition.DefinitionId, build.Id, url.AbsoluteUri);
         }

@@ -161,8 +161,8 @@ contains `release-runs.json`:
 ```
 
 IDs and URLs come from actual API responses. The web link is resolved from the returned
-build ID when necessary; an API self URL is not presented as a run link. Matching existing
-`IndividualCI` runs for the exact definition/repository/branch/SHA are recognized without
+build ID when necessary; an API self URL is not presented as a run link. An existing
+`IndividualCI` run on `main` for the exact definition and SHA is recognized without
 another submission, including completed or failed runs. Preparation does not retry failed releases.
 The artifact is updated after each successful submission/recognition, and publication uses
 `always()` so later errors preserve partial results while the agent remains alive. Queue
@@ -172,7 +172,7 @@ cannot guarantee artifact availability.
 
 The preparation deployment job holds a sequential Azure DevOps environment lock. Build history
 is the only source of truth for submissions: before each POST, preparation looks for an existing
-`IndividualCI` run for the exact definition/repository/branch/SHA and records it instead of
+`IndividualCI` run on `main` for the exact definition and SHA and records it instead of
 queueing again. Each queued build also receives a stable `postMergePreparation` correlation
 property. The POST is sent once per attempt and never retried automatically. If its response is
 lost, the attempt fails; a replay finds the run in history if Azure DevOps created it, and queues

@@ -40,6 +40,6 @@ export function isAzureAppService(): boolean {
   return !isLocal;
 }
 
-export function getAzureCredential(botId: string): TokenCredential {
-  return isAzureAppService() ? new ManagedIdentityCredential(botId) : new AzureCliCredential();
+export function getAzureCredential(clientId: string): TokenCredential {
+  return isAzureAppService() ? new ManagedIdentityCredential(clientId) : new AzureCliCredential();
 }

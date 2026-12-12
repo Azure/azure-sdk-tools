@@ -1,4 +1,4 @@
-using GitHub.Copilot;
+using Microsoft.Copilot;
 
 namespace Azure.Sdk.Tools.Cli.CopilotAgents;
 
@@ -14,7 +14,7 @@ public record CopilotAuthStatus(bool IsAuthenticated);
 public interface ICopilotClientWrapper
 {
     Task<ICopilotSessionWrapper> CreateSessionAsync(
-        SessionConfig config,
+        CreateSessionOptions options,
         CancellationToken cancellationToken = default);
 
     /// <summary>

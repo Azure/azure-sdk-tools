@@ -195,27 +195,6 @@
     },
     {
       "repository": {
-        "url": "git@github-microsoft:cloud-and-ai-microsoft/resource-provider-contract.git",
-        "path": "resource-provider-contract",
-        "branch": "master",
-        "authType": "ssh",
-        "sshHost": "github-microsoft"
-      },
-      "paths": [
-        {
-          "description": "Azure Resource Manager resource provider contract documentation",
-          "path": "/v1.0",
-          "folder": "azure_resource_manager_rpc",
-          "relativeByRepoPath": true,
-          "metadata": {
-            "scope": "branded",
-            "service_type": "management-plane"
-          }
-        }
-      ]
-    },
-    {
-      "repository": {
         "url": "https://dev.azure.com/azure-sdk/internal/_git/azure-sdk-docs-eng.ms",
         "branch": "main",
         "authType": "azure-devops",

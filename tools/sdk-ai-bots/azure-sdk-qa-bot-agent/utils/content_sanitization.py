@@ -67,7 +67,7 @@ _CREDENTIAL_PATTERNS: tuple[Pattern, ...] = (
     ),
     Pattern(
         name="password_or_key_value",
-        regex=r"(?i)\b(?:password|passwd|account[_-]?key|shared[_-]?access[_-]?(?:key|signature))\b['\"]?\s*[:=]\s*(?:\"[^\"]*(?:\"|\Z)|'[^']*(?:'|\Z)|[^\s;&\"'}{]+)",
+        regex=r"(?i)\b(?:password|passwd|account[_-]?key|shared[_-]?access[_-]?(?:key|signature))\b['\"]?\s*[:=]\s*(?:\"(?:[^\"\\]|\\.)*(?:\"|\\?\Z)|'(?:[^'\\]|\\.)*(?:'|\\?\Z)|[^\s;&\"'}{]+)",
         score=0.9,
     ),
     Pattern(

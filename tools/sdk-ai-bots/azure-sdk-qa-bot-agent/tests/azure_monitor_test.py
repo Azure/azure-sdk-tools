@@ -164,7 +164,7 @@ async def test_fetch_chat_trace_redacts_json_and_keyed_secrets() -> None:
     raw_span = TraceSpan(
         timestamp="2026-08-10T19:29:41Z",
         table="dependencies",
-        name='{"password": "span-name-secret", "AccountKey": "SpanNameAcctKey99", "safe": "KEEP_NAME"}',
+        name=r'{"password": "span\"name-secret", "AccountKey": "SpanNameAcctKey99", "safe": "KEEP_NAME"}',
         type="HTTP",
         duration_ms=42.0,
         success=True,
@@ -179,7 +179,7 @@ async def test_fetch_chat_trace_redacts_json_and_keyed_secrets() -> None:
     )
 
     call = await _fetch_single_span(raw_span)
-    assert "span-name-secret" not in call.name
+    assert "name-secret" not in call.name
     assert "SpanNameAcctKey99" not in call.name
     assert "KEEP_NAME" in call.name
     assert "data-secret-val" not in (call.data or "")

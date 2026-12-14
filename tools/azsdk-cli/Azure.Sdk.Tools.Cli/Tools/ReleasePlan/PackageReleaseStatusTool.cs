@@ -356,6 +356,31 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             return response;
         }
 
+        // Email delivery is best effort: failures, including cancellation, become warnings and never fail the release update.
+        private async Task NotifyReleasePlanFinishedAsync(ReleasePlanWorkItem releasePlan, ReleaseStatusUpdateResponse response, CancellationToken ct)
+        {
+            if (releasePlan.ApiReleaseType is not (ApiReleaseType.PublicPreview or ApiReleaseType.GA) || !notificationService.IsEnabled)
+            {
+                return;
+            }
+
+            try
+            {
+                var result = await notificationService.SendEmailNotificationAsync(new FinishedReleasePlanEmail(releasePlan, DateTimeOffset.UtcNow), ct);
+                if (result.IsFailure || result.Status == NotificationStatus.SkippedNoRecipients)
+                {
+                    var error = result.ErrorMessage ?? "No valid release plan owner email address was recorded.";
+                    logger.LogWarning("Release plan {releasePlanId} is Finished, but its completion email failed: {error}",
+                        releasePlan.ReleasePlanId, error);
+                    (response.Warnings ??= []).Add($"Release plan is Finished, but its completion email was not sent: {error}");
+                }
+            }
+            catch (Exception ex)
+            {
+                logger.LogWarning(ex, "Failed to send the completion email for release plan {releasePlanId}.", releasePlan.ReleasePlanId);
+                (response.Warnings ??= []).Add($"Release plan is Finished, but its completion email failed: {ex.Message}");
+            }
+        }
         private async Task QueueNextReleasePlanAsync(ReleasePlanWorkItem finishedReleasePlan, ReleaseStatusUpdateResponse response, CancellationToken ct)
         {
             if (!IsReleasePlanAutomationEnabled(finishedReleasePlan))
@@ -580,6 +605,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     }, currentPlan.Revision, ct);
                     response.ReleasePlanFinished = true;
                     await QueueNextReleasePlanAsync(currentPlan, response, ct);
+                    await NotifyReleasePlanFinishedAsync(currentPlan, response, ct);
                 }
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)

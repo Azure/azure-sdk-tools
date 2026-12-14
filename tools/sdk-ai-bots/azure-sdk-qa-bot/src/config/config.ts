@@ -1,12 +1,26 @@
 // Storage account name
 const storageAccountName = process.env.STORAGE_ACCOUNT_NAME;
 
+const clientId = process.env.CLIENT_ID || process.env.BOT_ID;
+
 const config = {
   // Teams app
-  MicrosoftAppId: process.env.BOT_ID,
-  MicrosoftAppType: process.env.BOT_TYPE,
-  MicrosoftAppTenantId: process.env.BOT_TENANT_ID,
-  MicrosoftAppPassword: process.env.BOT_PASSWORD,
+  clientId,
+  tenantId: process.env.TENANT_ID || process.env.BOT_TENANT_ID,
+  clientSecret: process.env.CLIENT_SECRET || process.env.BOT_PASSWORD,
+  // Entra caller app IDs allowed to POST inbound activities (e.g., Logic App managed identity)
+  allowedEntraCallerAppIds: Array.from(
+    new Set(
+      [
+        clientId,
+        ...(process.env.ALLOWED_ENTRA_CALLER_APP_IDS ?? '')
+          .split(',')
+          .map((id) => id.trim()),
+      ]
+        .filter((id): id is string => Boolean(id))
+        .map((id) => id.toLowerCase())
+    )
+  ),
   // RAG
   ragApiKey: process.env.RAG_API_KEY,
   allowedBackendHosts: (process.env.ALLOWED_BACKEND_HOSTS ?? '')
@@ -14,7 +28,6 @@ const config = {
     .map((host) => host.trim().toLowerCase())
     .filter(Boolean),
   // auth
-  userManagedIdentityClientID: process.env.BOT_ID,
   ragScope: process.env.RAG_SERVICE_SCOPE,
   // Computer Vision
   azureComputerVisionEndpoint: process.env.AZURE_COMPUTER_VISION_ENDPOINT,

@@ -15,17 +15,22 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 
 from models.conversation import ConversationMessage, ConversationMessageItem, Role
 from models.episode import Episode, EpisodeDocument
 from utils.azure_ai_foundry import get_embedding_client, get_project_client
 from utils.azure_cosmosdb import save_episode
+from utils.content_sanitization import SanitizationPolicy, sanitize_text
 from config.app_config import get as cfg
 
 logger = logging.getLogger(__name__)
 
 _EPISODE_EXTRACTION_TEMPERATURE = 0.2
+_SPOOFED_SPEAKER_LINE_RE = re.compile(
+    r"(?m)^(\[(?:Trusted User|Bot|User):)", re.IGNORECASE
+)
 
 _EPISODE_PROMPT_PATH = (
     Path(__file__).resolve().parent.parent / "prompts" / "episode_extraction.md"
@@ -88,7 +93,7 @@ class ThreadMemoryService:
         source_thread_id = message.conversation_id or "unknown"
         current_length = len(thread_messages)
 
-        # Format the thread as a transcript
+        # Format the thread as a sanitized transcript
         formatted = self._format_thread(raw_messages)
 
         # Call LLM — it returns null if the thread is unresolved
@@ -103,12 +108,33 @@ class ThreadMemoryService:
             )
             return
 
+        episode = self._sanitize_episode(episode)
+
+        seen_experts: set[str] = set()
+        expert_names: list[str] = []
+        for candidate in (
+            *(
+                m.sender_name
+                for m in thread_messages
+                if m.is_trusted_team_member and m.sender_name
+            ),
+            *(
+                (message.sender_name,)
+                if message.is_trusted_team_member and message.sender_name
+                else ()
+            ),
+        ):
+            if candidate not in seen_experts:
+                seen_experts.add(candidate)
+                expert_names.append(candidate)
+
         # Build document with deterministic ID (upsert replaces previous)
         doc = EpisodeDocument.from_episode(
             episode,
             tenant_id=tenant_id,
             source_thread_id=source_thread_id,
             message_count=current_length,
+            expert_names=expert_names,
         )
 
         # Generate embedding
@@ -182,8 +208,8 @@ class ThreadMemoryService:
     ) -> bool:
         """Check whether a thread qualifies for episode extraction.
 
-        Qualifies when the latest message is from an expert — someone
-        other than the original poster or the bot.
+        Qualifies when the latest message is from a verified trusted team member
+        who is neither the original poster nor the bot.
         """
         first_human = next(
             (m for m in thread_messages if m.get("sender_role") == Role.User.value),
@@ -208,6 +234,15 @@ class ThreadMemoryService:
             )
             return False
 
+        if not message.is_trusted_team_member:
+            logger.debug(
+                "Episode extraction skipped: sender is not a verified trusted team member "
+                "(conversation=%s, sender=%s)",
+                message.conversation_id,
+                message.sender_id,
+            )
+            return False
+
         return True
 
     # ------------------------------------------------------------------
@@ -228,21 +263,53 @@ class ThreadMemoryService:
             "content": item.content,
             "conversation_id": item.conversation_id,
             "conversation_partition": getattr(item, "conversation_partition", None),
+            "is_trusted_team_member": bool(getattr(item, "is_trusted_team_member", False)),
         }
 
     @staticmethod
     def _format_thread(thread_messages: list[dict]) -> str:
-        """Format a thread into a readable transcript for the LLM."""
+        """Format a thread into a sanitized transcript for the LLM."""
         lines: list[str] = []
         for msg in thread_messages:
             role = msg.get("sender_role", "unknown")
-            name = msg.get("sender_name", "Unknown")
+            raw_name = (msg.get("sender_name") or "Unknown").replace("\r", " ").replace("\n", " ")
+            name = raw_name.replace("[", "(").replace("]", ")").strip() or "Unknown"
             content = (msg.get("content") or "").strip()
             if not content:
                 continue
-            label = f"[Bot: {name}]" if role == Role.System.value else f"[{name}]"
-            lines.append(f"{label}\n{content}")
+            sanitized = sanitize_text(content, policy=SanitizationPolicy.INTERNAL)
+            sanitized = _SPOOFED_SPEAKER_LINE_RE.sub(r"\\\1", sanitized)
+            if role == Role.System.value:
+                label = f"[Bot: {name}]"
+            elif msg.get("is_trusted_team_member"):
+                label = f"[Trusted User: {name}]"
+            else:
+                label = f"[User: {name}]"
+            lines.append(f"{label}\n{sanitized}")
         return "\n\n".join(lines)
+
+    @staticmethod
+    def _sanitize_episode(episode: Episode) -> Episode:
+        """Redact secrets and sensitive PII from all persisted episode fields."""
+        return episode.model_copy(
+            update={
+                "trigger": sanitize_text(episode.trigger, policy=SanitizationPolicy.INTERNAL),
+                "symptoms": [
+                    sanitize_text(s, policy=SanitizationPolicy.INTERNAL)
+                    for s in episode.symptoms
+                ],
+                "reasoning_chain": [
+                    sanitize_text(step, policy=SanitizationPolicy.INTERNAL)
+                    for step in episode.reasoning_chain
+                ],
+                "resolution": sanitize_text(
+                    episode.resolution, policy=SanitizationPolicy.INTERNAL
+                ),
+                "key_insight": sanitize_text(
+                    episode.key_insight, policy=SanitizationPolicy.INTERNAL
+                ),
+            }
+        )
 
     @staticmethod
     def _parse_episode(raw: str) -> Episode | None:

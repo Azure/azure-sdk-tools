@@ -230,7 +230,7 @@ namespace PipelineGenerator
         public async Task<JsonNode> GetPipelinePermissionsAsync(Guid serviceConnectionId, CancellationToken cancellationToken)
             => await GetPipelinePermissionsAsync("endpoint", serviceConnectionId.ToString(), cancellationToken);
 
-        public async Task<JsonNode> GetPipelinePermissionsAsync(string resourceType, string resourceId, CancellationToken cancellationToken)
+        public virtual async Task<JsonNode> GetPipelinePermissionsAsync(string resourceType, string resourceId, CancellationToken cancellationToken)
         {
             var url = GetPipelinePermissionsUrl(resourceType, resourceId);
             var client = await GetRawHttpClient(cancellationToken);
@@ -250,7 +250,7 @@ namespace PipelineGenerator
         public async Task UpdatePipelinePermissionsAsync(Guid serviceConnectionId, JsonNode serviceConnectionPermissions, CancellationToken cancellationToken)
             => await UpdatePipelinePermissionsAsync("endpoint", serviceConnectionId.ToString(), serviceConnectionPermissions, cancellationToken);
 
-        public async Task UpdatePipelinePermissionsAsync(string resourceType, string resourceId, JsonNode serviceConnectionPermissions, CancellationToken cancellationToken)
+        public virtual async Task UpdatePipelinePermissionsAsync(string resourceType, string resourceId, JsonNode serviceConnectionPermissions, CancellationToken cancellationToken)
         {
             var url = GetPipelinePermissionsUrl(resourceType, resourceId);
             var client = await GetRawHttpClient(cancellationToken);

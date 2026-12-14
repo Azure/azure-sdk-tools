@@ -1,4 +1,4 @@
-using GitHub.Copilot;
+using Microsoft.Copilot;
 
 namespace Azure.Sdk.Tools.Cli.CopilotAgents;
 
@@ -8,10 +8,10 @@ namespace Azure.Sdk.Tools.Cli.CopilotAgents;
 public class CopilotClientWrapper(CopilotClient client) : ICopilotClientWrapper
 {
     public async Task<ICopilotSessionWrapper> CreateSessionAsync(
-        SessionConfig config,
+        CreateSessionOptions options,
         CancellationToken cancellationToken = default)
     {
-        var session = await client.CreateSessionAsync(config, cancellationToken);
+        var session = await client.CreateSessionAsync(options, cancellationToken);
         return new CopilotSessionWrapper(session);
     }
 

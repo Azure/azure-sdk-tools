@@ -59,6 +59,25 @@ Describe 'Mark-ReleasePlanCompletion' -Tag 'UnitTest' {
         Get-CapturedArgument $call '--sdk-release-type' | Should -Be 'stable'
     }
 
+    It 'classifies provisioning packages case-insensitively for <Name>' -TestCases @(
+        @{ Name = '@azure/provisioning-test'; Expected = $true },
+        @{ Name = '@Azure/Provisioning-test'; Expected = $true },
+        @{ Name = 'Azure.ProVisioning.Test'; Expected = $true },
+        @{ Name = 'Foo.Azure.Provisioning.Test'; Expected = $false },
+        @{ Name = 'Azure.ProvisioningTest'; Expected = $false },
+        @{ Name = 'azure-test'; Expected = $false },
+        @{ Name = 'Azure.ResourceManager.DeviceProvisioningServices'; Expected = $false }
+    ) {
+        param($Name, $Expected)
+        $script:packageInfo.Name = $Name
+        $script:packageInfo | ConvertTo-Json | Set-Content -LiteralPath $script:packageInfoPath
+
+        Invoke-CompletionTest $script:packageInfoPath
+
+        $global:ReleaseStatusTestCalls.Count | Should -Be 1
+        ($global:ReleaseStatusTestCalls[0] -contains '--is-provisioning') | Should -Be $Expected
+    }
+
     It 'does not inherit an ID or API version from a previous package build' {
         $script:packageInfo.ReleasePlanId = 999
         $script:packageInfo.ApiVersion = '2026-07-01'

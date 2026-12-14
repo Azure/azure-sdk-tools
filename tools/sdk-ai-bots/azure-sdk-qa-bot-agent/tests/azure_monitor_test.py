@@ -91,45 +91,8 @@ async def test_fetch_chat_trace_rejects_kql_injection_without_querying() -> None
     query_mock.assert_not_awaited()
 
 
-@pytest.mark.asyncio
-async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> None:
+async def _fetch_single_span(raw_span: TraceSpan):
     tools = MonitorTools()
-    raw_span = TraceSpan(
-        timestamp="2026-08-10T19:29:41Z",
-        table="dependencies",
-        name='call_api Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload {"password": "span-name-secret", "AccountKey": "SpanNameAcctKey99", "safe": "KEEP_NAME"}',
-        type="HTTP",
-        duration_ms=42.0,
-        success=True,
-        result_code="200",
-        data=(
-            "https://acct.blob.core.windows.net/c/b?sv=2023-01-01"
-            "&sig=AbCdEfGhIjKlMnOpQrStUvWxYz012345 "
-            'token=ghp_1234567890abcdefghijklmnop1234567890 {"password": "data-secret-val", "SharedAccessKey": "DataSharedKey99", "safe": "KEEP_DATA"}'
-        ),
-        custom_dimensions={
-            "authorization": "Bearer supersecretvalue1234",
-            "x_api_key": "top-secret-key",
-            "AccountKey": "OpaqueStorageKeyValueABCD",
-            "SharedAccessKey": "OpaqueSharedAccessKey1234",
-            "SharedAccessSignature": "sv=2023-01-01&sig=OpaqueSig",
-            "nested": {"client_secret": "do-not-leak", "safe": "ok"},
-            "note": "SharedAccessKey=abcd1234efgh5678;EntityPath=q;password=abcdefgh!suffix;Password=prefix&EXPOSED_AMP,EXPOSED_COMMA;Encrypt=true",
-            "query_url": "https://example.invalid/auth?password=query_secret&keep=KEEP_QUERY",
-            "blob_url": "https://acct.blob.core.windows.net/c/b?sv=2023-01-01&sig=ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234",
-            "payload": '{"password":"P@ssw0rd!","other":{"password":"short"},"AccountKey":"JsonOpaqueStorageKey1234","SharedAccessKey":"JsonOpaqueSharedKey5678","safe":"KEEP_JSON"}',
-            "escaped_payload": r'{\"password\":\"short\",\"safe\":\"KEEP_SUFFIX\"}',
-            "double_json_quote": '"{\\"password\\": \\"head\\\\\\"TAIL_SECRET\\", \\"safe\\": \\"KEEP_QUOTE_SUFFIX\\"}"',
-            "double_json_backslash": '"{\\"password\\": \\"trail\\\\\\\\\\", \\"safe\\": \\"KEEP_SLASH_SUFFIX\\"}"',
-            "double_json_azure": '"{\\"AccountKey\\": \\"DoubleAcctKey99\\", \\"SharedAccessSignature\\": \\"DoubleSasSig99\\", \\"safe\\": \\"KEEP_AZURE_SUFFIX\\"}"',
-            "events": [
-                {"authorization": "list-secret-value", "status": "ok"},
-                '{"client_secret": "list-json-secret"}',
-            ],
-            "tenant_id": "typespec",
-        },
-    )
-
     with (
         patch(
             "tools.monitor_tools._get_agent_appinsights_resource_id",
@@ -141,41 +104,101 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
         ),
     ):
         view = await tools.fetch_chat_trace(trace_id=_VALID_TRACE_ID)
-
     assert view.found is True
     assert len(view.calls) == 1
-    call = view.calls[0]
+    return view.calls[0]
+
+
+@pytest.mark.asyncio
+async def test_fetch_chat_trace_redacts_sensitive_attributes_and_urls() -> None:
+    raw_span = TraceSpan(
+        timestamp="2026-08-10T19:29:41Z",
+        table="dependencies",
+        name="call_api Bearer eyJhbGciOiJIUzI1NiJ9.secretpayload",
+        type="HTTP",
+        duration_ms=42.0,
+        success=True,
+        result_code="200",
+        data=(
+            "https://acct.blob.core.windows.net/c/b?sv=2023-01-01"
+            "&sig=AbCdEfGhIjKlMnOpQrStUvWxYz012345 "
+            "token=ghp_1234567890abcdefghijklmnop1234567890"
+        ),
+        custom_dimensions={
+            "authorization": "Bearer supersecretvalue1234",
+            "x_api_key": "top-secret-key",
+            "AccountKey": "OpaqueStorageKeyValueABCD",
+            "SharedAccessKey": "OpaqueSharedAccessKey1234",
+            "SharedAccessSignature": "sv=2023-01-01&sig=OpaqueSig",
+            "nested": {"client_secret": "do-not-leak", "safe": "ok"},
+            "blob_url": "https://acct.blob.core.windows.net/c/b?sv=2023-01-01&sig=ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234",
+            "query_url": "https://example.invalid/auth?password=query_secret&keep=KEEP_QUERY",
+            "events": [
+                {"authorization": "list-secret-value", "status": "ok"},
+                '{"client_secret": "list-json-secret"}',
+            ],
+            "tenant_id": "typespec",
+        },
+    )
+
+    call = await _fetch_single_span(raw_span)
     assert "secretpayload" not in call.name
-    assert "span-name-secret" not in call.name
-    assert "SpanNameAcctKey99" not in call.name
-    assert "KEEP_NAME" in call.name
     assert "ghp_" not in (call.data or "")
     assert "AbCdEfGhIjKlMnOpQrStUvWxYz012345" not in (call.data or "")
-    assert "data-secret-val" not in (call.data or "")
-    assert "DataSharedKey99" not in (call.data or "")
-    assert "KEEP_DATA" in (call.data or "")
     assert call.attributes["authorization"] == "[REDACTED]"
     assert call.attributes["x_api_key"] == "[REDACTED]"
     assert call.attributes["AccountKey"] == "[REDACTED]"
     assert call.attributes["SharedAccessKey"] == "[REDACTED]"
     assert call.attributes["SharedAccessSignature"] == "[REDACTED]"
-    assert call.attributes["nested"]["client_secret"] == "[REDACTED]"
-    assert call.attributes["nested"]["safe"] == "ok"
-    assert "abcd1234efgh5678" not in call.attributes["note"]
-    assert "abcdefgh!suffix" not in call.attributes["note"]
-    assert "suffix" not in call.attributes["note"]
-    assert "EXPOSED_AMP" not in call.attributes["note"]
-    assert "EXPOSED_COMMA" not in call.attributes["note"]
-    assert "Encrypt=true" in call.attributes["note"]
+    assert call.attributes["nested"] == {"client_secret": "[REDACTED]", "safe": "ok"}
+    assert "ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234" not in call.attributes["blob_url"]
     assert "query_secret" not in call.attributes["query_url"]
     assert "keep=KEEP_QUERY" in call.attributes["query_url"]
-    assert "ZzYyXxWwVvUuTtSsRrQqPpOoNnMm1234" not in call.attributes["blob_url"]
-    assert isinstance(call.attributes["payload"], str)
-    assert "P@ssw0rd!" not in call.attributes["payload"]
-    assert "short" not in call.attributes["payload"]
-    assert "JsonOpaqueStorageKey1234" not in call.attributes["payload"]
-    assert "JsonOpaqueSharedKey5678" not in call.attributes["payload"]
-    assert "KEEP_JSON" in call.attributes["payload"]
+    assert call.attributes["events"][0] == {"authorization": "[REDACTED]", "status": "ok"}
+    assert "list-json-secret" not in call.attributes["events"][1]
+    assert call.attributes["tenant_id"] == "typespec"
+
+
+@pytest.mark.asyncio
+async def test_fetch_chat_trace_redacts_json_and_connection_string_secrets() -> None:
+    raw_span = TraceSpan(
+        timestamp="2026-08-10T19:29:41Z",
+        table="dependencies",
+        name='{"password": "span-name-secret", "AccountKey": "SpanNameAcctKey99", "safe": "KEEP_NAME"}',
+        type="HTTP",
+        duration_ms=42.0,
+        success=True,
+        result_code="200",
+        data='{"password": "data-secret-val", "SharedAccessKey": "DataSharedKey99", "safe": "KEEP_DATA"}',
+        custom_dimensions={
+            "conn_str": "SharedAccessKey=abcd1234efgh5678;EntityPath=q;password=abcdefgh!suffix;Password=prefix&EXPOSED_AMP,EXPOSED_COMMA;Encrypt=true",
+            "payload": '{"password":"P@ssw0rd!","other":{"password":"short"},"AccountKey":"JsonOpaqueStorageKey1234","SharedAccessKey":"JsonOpaqueSharedKey5678","safe":"KEEP_JSON"}',
+            "escaped_payload": r'{\"password\":\"short\",\"safe\":\"KEEP_SUFFIX\"}',
+            "double_json_quote": '"{\\"password\\": \\"head\\\\\\"TAIL_SECRET\\", \\"safe\\": \\"KEEP_QUOTE_SUFFIX\\"}"',
+            "double_json_backslash": '"{\\"password\\": \\"trail\\\\\\\\\\", \\"safe\\": \\"KEEP_SLASH_SUFFIX\\"}"',
+            "double_json_azure": '"{\\"AccountKey\\": \\"DoubleAcctKey99\\", \\"SharedAccessSignature\\": \\"DoubleSasSig99\\", \\"safe\\": \\"KEEP_AZURE_SUFFIX\\"}"',
+        },
+    )
+
+    call = await _fetch_single_span(raw_span)
+    assert "span-name-secret" not in call.name
+    assert "SpanNameAcctKey99" not in call.name
+    assert "KEEP_NAME" in call.name
+    assert "data-secret-val" not in (call.data or "")
+    assert "DataSharedKey99" not in (call.data or "")
+    assert "KEEP_DATA" in (call.data or "")
+
+    conn = call.attributes["conn_str"]
+    for leaked in ("abcd1234efgh5678", "abcdefgh!suffix", "EXPOSED_AMP", "EXPOSED_COMMA"):
+        assert leaked not in conn
+    assert "Encrypt=true" in conn
+
+    payload = call.attributes["payload"]
+    assert isinstance(payload, str)
+    for leaked in ("P@ssw0rd!", "short", "JsonOpaqueStorageKey1234", "JsonOpaqueSharedKey5678"):
+        assert leaked not in payload
+    assert "KEEP_JSON" in payload
+
     assert "short" not in call.attributes["escaped_payload"]
     assert "KEEP_SUFFIX" in call.attributes["escaped_payload"]
     assert "head" not in call.attributes["double_json_quote"]
@@ -186,10 +209,6 @@ async def test_fetch_chat_trace_redacts_secrets_and_sensitive_attributes() -> No
     assert "DoubleAcctKey99" not in call.attributes["double_json_azure"]
     assert "DoubleSasSig99" not in call.attributes["double_json_azure"]
     assert "KEEP_AZURE_SUFFIX" in call.attributes["double_json_azure"]
-    assert call.attributes["events"][0]["authorization"] == "[REDACTED]"
-    assert call.attributes["events"][0]["status"] == "ok"
-    assert "list-json-secret" not in call.attributes["events"][1]
-    assert call.attributes["tenant_id"] == "typespec"
 
 
 @pytest.mark.asyncio
@@ -234,5 +253,3 @@ async def test_handle_chat_logs_metadata_only_without_prompt_or_answer(
     assert "Sensitive Person" not in caplog.text
     assert "message_length=" in caplog.text
     assert "answer_len=" in caplog.text
-
-

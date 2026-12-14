@@ -17,6 +17,8 @@
 - `release-plan create` and `azsdk_create_release_plan` no longer treat finished release plans as duplicates. A new plan can be created for an API version whose existing plans are all finished. An unfinished plan for the same TypeSpec project, API version, and release type is still returned instead of creating a new one. Finished plans remain available through release-plan lookup.
 - KPI attestation lookup by TypeSpec project path now checks all plans for the resolved product and release type, including finished plans, and returns an error when the resolved plan has no product ID or release plan type.
 
+- Migrated to `Microsoft.Copilot.SDK` 2.0.1. When using an external GitHub Copilot CLI, use a version that supports Copilot SDK protocol v4, such as 1.0.114.
+
 ## 0.6.59 (2026-12-02)
 
 ### Features Added

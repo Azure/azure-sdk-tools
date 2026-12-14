@@ -29,8 +29,7 @@ describe('WebJob deployment', () => {
             if (args[1] === 'show') return JSON.stringify({ reserved: true, kind: 'app,linux,container', enabledHostNames: ['test-app.scm.azurewebsites.net'] });
             if (args.includes('list')) return JSON.stringify([
                 { name: 'AZURE_APPCONFIG_ENDPOINT', value: 'https://test.azconfig.io' },
-                { name: 'AZURE_CLIENT_ID', value: 'test-client' },
-                { name: 'BOT_CLIENT_ID', value: 'bot-client' }
+                { name: 'AZURE_CLIENT_ID', value: 'test-client' }
             ]);
             return '{}';
         });
@@ -50,10 +49,10 @@ describe('WebJob deployment', () => {
         execFileSync.mockImplementation((command, args: string[], options) => {
             const result = normal(command, args, options);
             return args.includes('list')
-                ? JSON.stringify(JSON.parse(result).filter((setting: any) => setting.name !== 'BOT_CLIENT_ID'))
+                ? JSON.stringify(JSON.parse(result).filter((setting: any) => setting.name !== 'AZURE_CLIENT_ID'))
                 : result;
         });
-        await expect(deploy(env)).rejects.toThrow('Required existing app setting missing: BOT_CLIENT_ID');
+        await expect(deploy(env)).rejects.toThrow('Required existing app setting missing: AZURE_CLIENT_ID');
         expect(fetchMock).not.toHaveBeenCalled();
     });
 
@@ -217,8 +216,7 @@ describe('WebJob deployment', () => {
         execFileSync.mockImplementationOnce(() => JSON.stringify({ reserved: true, kind: 'container', enabledHostNames: ['test-app.scm.azurewebsites.net'] }))
             .mockImplementationOnce(() => JSON.stringify([
                 { name: 'AZURE_APPCONFIG_ENDPOINT', value: 'endpoint' },
-                { name: 'AZURE_CLIENT_ID', value: 'client' },
-                { name: 'BOT_CLIENT_ID', value: 'bot-client' }
+                { name: 'AZURE_CLIENT_ID', value: 'client' }
             ]))
             .mockImplementationOnce(() => JSON.stringify({ accessToken: 'secret-token' }))
             .mockImplementationOnce(() => { throw Object.assign(new Error('secret-token'), { status: 1, stderr: 'private settings' }); });
@@ -232,25 +230,6 @@ describe('WebJob deployment', () => {
             : Buffer.from('zip'));
         await expect(deploy({ ...env, WEBJOB_SETTINGS: '  wiki/settings.job  ' })).rejects.toThrow('Invalid or unreadable WebJob settings');
         expect(fetchMock).not.toHaveBeenCalled();
-    });
-
-    it('does not require BOT_CLIENT_ID for wiki-index', async () => {
-        const normal = execFileSync.getMockImplementation()!;
-        execFileSync.mockImplementation((command, args: string[], options) => {
-            const result = normal(command, args, options);
-            return args.includes('list')
-                ? JSON.stringify(JSON.parse(result).filter((setting: any) => setting.name !== 'BOT_CLIENT_ID'))
-                : result;
-        });
-        fetchMock.mockImplementation(async (_url, options) => {
-            if (fetchMock.mock.calls.length === 1) return new Response(null, { status: 404 });
-            return new Response(options.method === 'PUT' ? null : JSON.stringify({ name: 'wiki-index', settings }), { status: 200 });
-        });
-        await deploy({ ...env, WEBJOB_NAME: 'wiki-index' });
-        expect(fetchMock).toHaveBeenCalledWith(
-            'https://test-app.scm.azurewebsites.net/api/triggeredwebjobs/wiki-index',
-            expect.objectContaining({ method: 'PUT' })
-        );
     });
 
     it('skips App Service config writes when Always On, storage, and idle timeout settings are already configured', async () => {

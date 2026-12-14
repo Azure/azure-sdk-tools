@@ -43,8 +43,7 @@ def _redact_text(text: str | None) -> str | None:
 
 def _redact_value(value: Any) -> Any:
     if isinstance(value, str):
-        stripped = value.lstrip()
-        if stripped.startswith(("{", "[")):
+        if value.lstrip().startswith(("{", "[")):
             try:
                 parsed = json.loads(value)
             except ValueError:
@@ -54,9 +53,7 @@ def _redact_value(value: Any) -> Any:
         return _redact_text(value)
     if isinstance(value, dict):
         return _redact_attributes(value)
-    if isinstance(value, list):
-        return [_redact_value(item) for item in value]
-    if isinstance(value, tuple):
+    if isinstance(value, (list, tuple)):
         return [_redact_value(item) for item in value]
     return value
 

@@ -39,6 +39,13 @@ class SanitizationPolicy(str, Enum):
     INTERNAL = "internal"
 
 
+_KEYED_SECRET_NAMES = (
+    r"(?:password|passwd|account[_-]?key|shared[_-]?access[_-]?(?:key|signature))"
+)
+# Matches double-serialized JSON string values (\"...\") without eating trailing fields.
+_ESCAPED_JSON_STRING = r'\\"(?:\\\\\\\\|\\\\\\"|\\\\[^\\"]|[^"\\]|\\(?!").)+\\"'
+_QUOTED_STRING = r'"(?:[^"\\]|\\.)+"|\'(?:[^\'\\]|\\.)+\''
+
 _CREDENTIAL_PATTERNS: tuple[Pattern, ...] = (
     Pattern(
         name="github_token",
@@ -66,8 +73,16 @@ _CREDENTIAL_PATTERNS: tuple[Pattern, ...] = (
         score=0.9,
     ),
     Pattern(
-        name="password_value",
-        regex=r'(?i)(?:(?<=[?&])(?:password|passwd|account[_-]?key|shared[_-]?access[_-]?(?:key|signature))\s*=\s*[^\s&;"\'}{]+|\b(?:password|passwd|account[_-]?key|shared[_-]?access[_-]?(?:key|signature))\b(?:\\?["\'])?\s*[:=]\s*(?:\\"(?:\\\\\\\\|\\\\\\"|\\\\[^\\"]|[^"\\]|\\(?!").)+\\"|"(?:[^"\\]|\\.)+"|\'(?:[^\'\\]|\\.)+\'|[^\s;"\'}{]+))',
+        name="query_keyed_secret",
+        regex=rf"(?i)(?<=[?&]){_KEYED_SECRET_NAMES}\s*=\s*[^\s&;\"'}}{{]+",
+        score=0.9,
+    ),
+    Pattern(
+        name="keyed_secret",
+        regex=(
+            rf"(?i)(?<![?&])\b{_KEYED_SECRET_NAMES}\b(?:\\?[\"'])?\s*[:=]\s*"
+            rf"(?:{_ESCAPED_JSON_STRING}|{_QUOTED_STRING}|[^\s;\"'}}{{]+)"
+        ),
         score=0.9,
     ),
     Pattern(

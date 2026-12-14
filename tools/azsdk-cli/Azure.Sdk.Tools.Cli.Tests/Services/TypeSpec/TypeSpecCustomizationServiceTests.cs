@@ -6,7 +6,7 @@ using Azure.Sdk.Tools.Cli.Helpers;
 using Azure.Sdk.Tools.Cli.Services;
 using Azure.Sdk.Tools.Cli.Services.TypeSpec;
 using Azure.Sdk.Tools.Cli.Tests.TestHelpers;
-using GitHub.Copilot;
+using Microsoft.Copilot;
 using Moq;
 
 using static Azure.Sdk.Tools.Cli.Tests.TestHelpers.TestCategories;
@@ -80,7 +80,8 @@ internal class TypeSpecCustomizationServiceTests
         // Create real CopilotClient - this will use GitHub credentials
         var copilotClient = new CopilotClient(new CopilotClientOptions
         {
-            Connection = RuntimeConnection.ForStdio()
+            Mode = CopilotClientMode.CodingAgent,
+            Runtime = RuntimeConnection.ForSpawnedStdio()
         });
         var copilotClientWrapper = new CopilotClientWrapper(copilotClient);
         var copilotAgentRunner = new CopilotAgentRunner(

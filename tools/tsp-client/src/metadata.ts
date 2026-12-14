@@ -1,7 +1,7 @@
 import { writeFile, readFile } from "fs/promises";
-import { Logger } from "./log.js";
+import { Logger } from "./log.ts";
 import { joinPaths, normalizeSlashes } from "@typespec/compiler";
-import { getPackageJson, parseTspClientRepoConfig } from "./utils.js";
+import { getPackageJson, parseTspClientRepoConfig } from "./utils.ts";
 import * as yaml from "yaml";
 import { relative } from "path";
 

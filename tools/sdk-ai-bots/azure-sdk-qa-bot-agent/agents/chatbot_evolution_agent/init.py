@@ -191,8 +191,8 @@ async def main() -> None:
         tools=tools,
         context_providers=context_providers,
         middleware=[
-            EvolutionWritePolicyMiddleware(),
             ToolInputSanitizationMiddleware(),
+            EvolutionWritePolicyMiddleware(),
             ToolOutputSecurityMiddleware(),
         ],
         default_options={

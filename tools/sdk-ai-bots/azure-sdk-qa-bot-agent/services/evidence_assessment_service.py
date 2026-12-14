@@ -5,7 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Literal
 
-from models.evidence_assessment import EvidenceAspects
+from models.chat import EvidenceAspects
 
 EVIDENCE_ASSESSMENT_PROMPT_PATH = (
     Path(__file__).resolve().parent.parent / "prompts" / "evidence_assessment.md"
@@ -13,7 +13,7 @@ EVIDENCE_ASSESSMENT_PROMPT_PATH = (
 
 
 def provisional_band(aspects: EvidenceAspects | None) -> Literal["High", "Medium", "Low"] | None:
-    """Derive a deterministic evidence band from applicable aspect ratings."""
+    """Derive a deterministic evidence band from aspect ratings."""
     if aspects is None:
         return None
     values = {result.value for _, result in aspects.items()}
@@ -21,6 +21,4 @@ def provisional_band(aspects: EvidenceAspects | None) -> Literal["High", "Medium
         return "Low"
     if "limited" in values:
         return "Medium"
-    if "pass" in values:
-        return "High"
-    return None
+    return "High"

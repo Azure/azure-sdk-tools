@@ -139,9 +139,6 @@ union AspectValue {
 
   @doc("An essential requirement remains unmet")
   Fail: "fail",
-
-  @doc("The aspect is irrelevant to the request, not merely missing evidence")
-  NotApplicable: "not_applicable",
 }
 
 @doc("An aspect rating and its short explanation")
@@ -176,8 +173,8 @@ model EvidenceAssessment {
   @doc("All five value/reason pairs")
   aspects: EvidenceAspects;
 
-  @doc("Application-derived provisional evidence band; null when all aspects are not applicable")
-  provisional_band: "High" | "Medium" | "Low" | null;
+  @doc("Application-derived provisional evidence band")
+  provisional_band: "High" | "Medium" | "Low";
 }
 
 @doc("Response from chat completion")

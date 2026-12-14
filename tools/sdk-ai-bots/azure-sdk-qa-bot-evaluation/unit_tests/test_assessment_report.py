@@ -35,7 +35,7 @@ def metadata(value="pass"):
             for name in ASPECTS
         },
         "provisional_band": {
-            "pass": "High", "limited": "Medium", "fail": "Low", "not_applicable": None,
+            "pass": "High", "limited": "Medium", "fail": "Low",
         }[value],
     }
 
@@ -75,7 +75,7 @@ def report(tmp_path, rows=None):
     return result
 
 
-@pytest.mark.parametrize("value", ["pass", "limited", "fail", "not_applicable"])
+@pytest.mark.parametrize("value", ["pass", "limited", "fail"])
 def test_shared_schema_preserves_complete_metadata(value):
     raw = response(value=value)
     state, validated, diagnostic = _assessment(raw)
@@ -136,18 +136,17 @@ def test_markdown_preserves_entire_answers_without_active_content(tmp_path):
     assert data["outcome"] == "passed"
 
 
-def test_absent_assessment_is_not_all_not_applicable_and_invocations_do_not_overwrite(tmp_path):
+def test_absent_assessment_is_unavailable_and_invocations_do_not_overwrite(tmp_path):
     first, second = report(tmp_path), report(tmp_path)
     assert first.directory != second.directory
     first.collected(0, {**response(), "assessment": None})
-    first.collected(1, response(2, "not_applicable"))
+    first.collected(1, response(2, "fail"))
     first.finish(0)
     cases = json.loads((first.directory / "results.json").read_text())["cases"]
     assert cases[0]["state"] == "absent" and cases[0]["assessment"] is None
     assert cases[1]["state"] == "valid" and len(cases[1]["assessment"]["aspects"]) == 5
     section = first.markdown().split("## case-000001", 1)[1].split("## case-000002", 1)[0]
     assert "| support | Unavailable |" in section
-    assert "not\\_applicable" not in section
 
 
 def test_collection_keeps_input_order_and_duplicate_title_failure_identity(tmp_path, monkeypatch):

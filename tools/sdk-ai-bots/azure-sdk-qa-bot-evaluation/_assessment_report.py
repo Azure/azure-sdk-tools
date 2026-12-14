@@ -38,7 +38,7 @@ def _load_assessment_validator() -> tuple[type[Any], Any]:
     agent_dir = str(Path(__file__).resolve().parent.parent / "azure-sdk-qa-bot-agent")
     if agent_dir not in sys.path:
         sys.path.insert(0, agent_dir)
-    from models.evidence_assessment import EvidenceAssessment
+    from models.chat import EvidenceAssessment
     from services.evidence_assessment_service import provisional_band
 
     return EvidenceAssessment, provisional_band

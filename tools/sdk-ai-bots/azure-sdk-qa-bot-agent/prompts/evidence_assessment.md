@@ -8,7 +8,6 @@ Give each aspect one short, single-line sentence as its `reason`, identifying th
 
 - Assess the evidence gathered for this answer; do not retrieve additional evidence solely for assessment.
 - Assess important claims (those that can change the diagnosis, recommendation, next step or expected result) for Support, Fit, Source quality and Consistency, and the full request for Coverage; apply Fail before Limited before Pass without averaging claims.
-- Use `not_applicable` only for an irrelevant aspect and explain why; missing evidence is not irrelevance.
 
 ## Aspect criteria
 

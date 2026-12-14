@@ -310,17 +310,10 @@ async def test_human_approval_request_should_not_respond(
         conversation_partition=f"channel:{conversation_id}",
     )
 
-    async def fake_has_expert_reply(*_args, **_kwargs):
-        return False
 
     async def fake_get_messages_by_conversation(*_args, **_kwargs):
         return [prior_user_msg, prior_bot_reply]
 
-    monkeypatch.setattr(
-        service._conversation_service,
-        "has_expert_reply",
-        fake_has_expert_reply,
-    )
     monkeypatch.setattr(
         service._conversation_service,
         "get_messages_by_conversation_id",
@@ -432,17 +425,10 @@ async def test_bot_no_reply_nudge_should_not_respond(
         conversation_partition=f"channel:{conversation_id}",
     )
 
-    async def fake_has_expert_reply(*_args, **_kwargs):
-        return False
 
     async def fake_get_messages_by_conversation(*_args, **_kwargs):
         return [prior_user_msg]
 
-    monkeypatch.setattr(
-        service._conversation_service,
-        "has_expert_reply",
-        fake_has_expert_reply,
-    )
     monkeypatch.setattr(
         service._conversation_service,
         "get_messages_by_conversation_id",
@@ -593,15 +579,10 @@ async def test_followup_to_bot_reply_respects_scope(
         conversation_partition=f"channel:{conversation_id}",
     )
 
-    async def fake_has_expert_reply(*_args, **_kwargs):
-        return False
 
     async def fake_get_messages_by_conversation(*_args, **_kwargs):
         return [prior_user_msg, prior_bot_reply]
 
-    monkeypatch.setattr(
-        service._conversation_service, "has_expert_reply", fake_has_expert_reply
-    )
     monkeypatch.setattr(
         service._conversation_service,
         "get_messages_by_conversation_id",
@@ -654,15 +635,10 @@ async def test_pushback_on_bot_answer_should_respond(
         conversation_partition=f"channel:{conversation_id}",
     )
 
-    async def fake_has_expert_reply(*_args, **_kwargs):
-        return False
 
     async def fake_get_messages_by_conversation(*_args, **_kwargs):
         return [prior_user_msg, prior_bot_reply]
 
-    monkeypatch.setattr(
-        service._conversation_service, "has_expert_reply", fake_has_expert_reply
-    )
     monkeypatch.setattr(
         service._conversation_service,
         "get_messages_by_conversation_id",
@@ -707,15 +683,10 @@ async def test_thank_you_closure_after_bot_reply_should_not_respond(
         conversation_partition=f"channel:{conversation_id}",
     )
 
-    async def fake_has_expert_reply(*_args, **_kwargs):
-        return False
 
     async def fake_get_messages_by_conversation(*_args, **_kwargs):
         return [prior_bot_reply]
 
-    monkeypatch.setattr(
-        service._conversation_service, "has_expert_reply", fake_has_expert_reply
-    )
     monkeypatch.setattr(
         service._conversation_service,
         "get_messages_by_conversation_id",
@@ -824,15 +795,10 @@ async def test_human_assistance_plea_after_bot_reply_should_not_respond(
         conversation_partition=f"channel:{conversation_id}",
     )
 
-    async def fake_has_expert_reply(*_args, **_kwargs):
-        return False
 
     async def fake_get_messages_by_conversation(*_args, **_kwargs):
         return [prior_user_msg, prior_bot_reply]
 
-    monkeypatch.setattr(
-        service._conversation_service, "has_expert_reply", fake_has_expert_reply
-    )
     monkeypatch.setattr(
         service._conversation_service,
         "get_messages_by_conversation_id",
@@ -892,15 +858,10 @@ async def test_cc_routing_addendum_should_not_respond(
         conversation_partition=f"channel:{conversation_id}",
     )
 
-    async def fake_has_expert_reply(*_args, **_kwargs):
-        return False
 
     async def fake_get_messages_by_conversation(*_args, **_kwargs):
         return [prior_user_msg, prior_bot_reply]
 
-    monkeypatch.setattr(
-        service._conversation_service, "has_expert_reply", fake_has_expert_reply
-    )
     monkeypatch.setattr(
         service._conversation_service,
         "get_messages_by_conversation_id",
@@ -975,15 +936,10 @@ async def test_assistance_plea_after_cc_ping_should_not_respond(
         conversation_partition=f"channel:{conversation_id}",
     )
 
-    async def fake_has_expert_reply(*_args, **_kwargs):
-        return False
 
     async def fake_get_messages_by_conversation(*_args, **_kwargs):
         return [prior_user_msg, prior_bot_reply, cc_ping_msg]
 
-    monkeypatch.setattr(
-        service._conversation_service, "has_expert_reply", fake_has_expert_reply
-    )
     monkeypatch.setattr(
         service._conversation_service,
         "get_messages_by_conversation_id",

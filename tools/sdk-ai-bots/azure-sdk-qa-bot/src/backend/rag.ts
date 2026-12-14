@@ -110,7 +110,7 @@ export interface IntensionResult {
   category: QuestionCategory;
 }
 
-export type AspectValue = 'pass' | 'limited' | 'fail' | 'not_applicable';
+export type AspectValue = 'pass' | 'limited' | 'fail';
 
 export interface AspectResult {
   value: AspectValue;
@@ -129,7 +129,7 @@ export type ProvisionalBand = 'High' | 'Medium' | 'Low';
 
 export interface EvidenceAssessment {
   aspects: EvidenceAspects;
-  provisional_band: ProvisionalBand | null;
+  provisional_band: ProvisionalBand;
 }
 
 // Completion response interface

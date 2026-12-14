@@ -195,17 +195,16 @@ class ConversationService:
             message_id,
         )
 
-    async def has_expert_reply(
+    async def has_other_user_reply(
         self,
         conversation_id: str,
         conversation_type: ConversationType,
         user_id: str,
     ) -> bool:
-        """Check whether a non-author user has replied in a conversation thread.
+        """Check whether another human user has replied in a conversation thread.
 
         Queries saved messages for the given conversation and returns ``True``
-        if any message was sent by a user other than the original post author
-        and the bot itself (assistant role).
+        if any user-role message was sent by a user other than ``user_id``.
         """
         container = await get_conversation_message_container()
         partition_key = f"{conversation_type.value}:{conversation_id}"

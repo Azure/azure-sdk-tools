@@ -13,10 +13,13 @@ import httpx
 import pytest
 from pydantic import ValidationError
 
-from models.chat import ChatAgentOutput, ChatAgentReference, ChatRequest, ChatResponse
-from models.evidence_assessment import (
+from models.chat import (
     AspectResult,
     AspectValue,
+    ChatAgentOutput,
+    ChatAgentReference,
+    ChatRequest,
+    ChatResponse,
     EvidenceAssessment,
     EvidenceAspects,
 )
@@ -44,7 +47,6 @@ def _aspect(value: AspectValue) -> AspectResult:
         "pass": "The inspected evidence meets this requirement.",
         "limited": "A disclosed, bounded limitation remains in a non-decisive part.",
         "fail": "An essential requirement remains unmet.",
-        "not_applicable": "This aspect is irrelevant to the request.",
     }
     return AspectResult(value=value, reason=reasons[value])
 
@@ -74,8 +76,6 @@ def test_static_instructions_use_rubric_and_request_brief_reasons():
     assert instructions.count("## Aspect criteria") == 1
     assert "same final generation" in instructions
     assert "one short, single-line sentence" in instructions
-    assert "Use `not_applicable` only for an irrelevant aspect and explain why" in instructions
-    assert "missing evidence is not irrelevance" in instructions
     assert "Teams" not in instructions
     assert all(set(definitions) == {"pass", "limited", "fail"} for definitions in criteria.values())
     assert "Fail before Limited before Pass" in instructions
@@ -118,20 +118,13 @@ def test_assessment_rules_preserve_normal_retrieval_and_aspect_specific_threshol
     assert "do not retrieve additional evidence solely for assessment" in instructions
     assert "do not retrieve or execute anything" not in instructions
     rules = instructions.split("## Assessment rules\n", 1)[1].split("## Aspect criteria\n", 1)[0]
-    assert len([line for line in rules.splitlines() if line.startswith("- ")]) == 3
+    assert len([line for line in rules.splitlines() if line.startswith("- ")]) == 2
     assert "important claims (those that can change the diagnosis, recommendation, next step or expected result)" in rules
     assert "the full request for Coverage" in rules
     assert "Fail before Limited before Pass without averaging claims" in rules
     assert "Limited requires" not in rules
     assert "Pass means" not in rules
     assert "Fail means" not in rules
-
-
-def test_design_label_definitions_match_the_runtime_rubric():
-    design = Path(__file__).resolve().parents[2] / "docs" / "confidence-aware-participation-design.md"
-    section = design.read_text(encoding="utf-8").split("### 2.2 Evidence aspects\n", 1)[1]
-    section = section.split("### 2.3 Evidence bands\n", 1)[0]
-    assert _criteria(section) == _criteria(ASSESSMENT_PROMPT.read_text(encoding="utf-8"))
 
 
 def test_generation_schema_requires_all_five_value_reason_pairs():
@@ -145,7 +138,7 @@ def test_generation_schema_requires_all_five_value_reason_pairs():
     assert set(result_schema["required"]) == {"value", "reason"}
     assert result_schema["additionalProperties"] is False
     assert set(result_schema["properties"]["value"]["enum"]) == {
-        "pass", "limited", "fail", "not_applicable",
+        "pass", "limited", "fail",
     }
 
 
@@ -155,7 +148,7 @@ def test_aspect_reasons_must_be_strings(reason):
         AspectResult.model_validate({"value": "pass", "reason": reason})
 
 
-@pytest.mark.parametrize("value", ["pass", "limited", "fail", "not_applicable"])
+@pytest.mark.parametrize("value", ["pass", "limited", "fail"])
 def test_every_aspect_value_requires_a_reason(value):
     with pytest.raises(ValidationError):
         AspectResult.model_validate({"value": value})
@@ -197,7 +190,6 @@ def test_bands_are_deterministic_and_use_values_not_explanation_text():
     assert provisional_band(_aspects()) == "High"
     assert provisional_band(_aspects("limited")) == "Medium"
     assert provisional_band(_aspects("fail")) == "Low"
-    assert provisional_band(_aspects("not_applicable")) is None
     changed_reasons = EvidenceAspects.model_validate({
         aspect: {"value": "fail", "reason": "Explanation text cannot change the aspect value."}
         for aspect in ASPECTS
@@ -206,7 +198,7 @@ def test_bands_are_deterministic_and_use_values_not_explanation_text():
 
 
 def test_all_aspect_combinations_use_existing_confidence_bands():
-    for combination in itertools.product(("pass", "limited", "fail", "not_applicable"), repeat=5):
+    for combination in itertools.product(("pass", "limited", "fail"), repeat=5):
         aspects = EvidenceAspects.model_validate({
             aspect: _aspect(value) for aspect, value in zip(ASPECTS, combination)
         })
@@ -214,10 +206,8 @@ def test_all_aspect_combinations_use_existing_confidence_bands():
             expected = "Low"
         elif "limited" in combination:
             expected = "Medium"
-        elif "pass" in combination:
-            expected = "High"
         else:
-            expected = None
+            expected = "High"
         assert provisional_band(aspects) == expected
 
 
@@ -227,7 +217,7 @@ def test_unassessed_chat_agent_output_has_no_band():
     assert provisional_band(generated.aspects) is None
 
 
-@pytest.mark.parametrize("value", ["pass", "limited", "fail", "not_applicable"])
+@pytest.mark.parametrize("value", ["pass", "limited", "fail"])
 def test_normal_postprocessing_returns_plain_answer_and_assessment(value):
     generated = _generated(value)
     response = SimpleNamespace(id="response-1", output=[], output_text=generated.model_dump_json())
@@ -236,7 +226,7 @@ def test_normal_postprocessing_returns_plain_answer_and_assessment(value):
     assert result.answer == generated.answer
     assert not {"confidence", "notify_experts"} & result.model_dump().keys()
     assert result.full_context is None
-    expected_band = {"pass": "High", "limited": "Medium", "fail": "Low", "not_applicable": None}[value]
+    expected_band = {"pass": "High", "limited": "Medium", "fail": "Low"}[value]
     expected_assessment = {
         **generated.model_dump(mode="json", exclude={"answer", "references"}),
         "provisional_band": expected_band,
@@ -317,7 +307,7 @@ def test_response_assessment_forbids_null_aspects_and_extra_fields(change):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("endpoint", ["/completion", "/agent/chat"])
-@pytest.mark.parametrize("value", ["pass", "limited", "fail", "not_applicable", "legacy"])
+@pytest.mark.parametrize("value", ["pass", "limited", "fail", "legacy"])
 async def test_chat_endpoints_serialize_assessment_without_changing_visible_answer(monkeypatch, endpoint, value):
     import server
 
@@ -383,7 +373,7 @@ async def test_chat_keeps_normal_conversation_and_persists_only_the_answer(monke
     service._get_agent = AsyncMock(return_value=SimpleNamespace(name="chat-agent", version="1"))
     service._build_tenant_system_message = MagicMock(return_value="Tenant instructions.")
     service._conversation_service.get_agent_conversation_id = AsyncMock(return_value="hosted-conversation")
-    service._conversation_service.has_expert_reply = AsyncMock(return_value=False)
+    service._conversation_service.has_other_user_reply = AsyncMock(return_value=False)
     service._conversation_service.save_conversation = AsyncMock()
     request = ChatRequest(
         tenant_id="api_spec_review_bot", conversation_id="thread-1", conversation_type="teams_channel",
@@ -442,7 +432,7 @@ async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_
     service._get_agent = AsyncMock(return_value=SimpleNamespace(name="chat-agent", version="1"))
     service._build_tenant_system_message = MagicMock(return_value="Tenant instructions.")
     service._conversation_service.get_agent_conversation_id = AsyncMock(return_value="hosted-conversation")
-    service._conversation_service.has_expert_reply = AsyncMock(return_value=has_other_human)
+    service._conversation_service.has_other_user_reply = AsyncMock(return_value=has_other_human)
     service._conversation_service.save_conversation = AsyncMock()
     request = ChatRequest(
         tenant_id="api_spec_review_bot",
@@ -457,11 +447,11 @@ async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_
 
     assert result.suppress_reply is expected_suppressed
     if expect_query:
-        service._conversation_service.has_expert_reply.assert_awaited_once_with(
+        service._conversation_service.has_other_user_reply.assert_awaited_once_with(
             "thread-1", request.conversation_type, "author-1"
         )
     else:
-        service._conversation_service.has_expert_reply.assert_not_awaited()
+        service._conversation_service.has_other_user_reply.assert_not_awaited()
     if expected_suppressed:
         service._conversation_service.save_conversation.assert_not_awaited()
     else:

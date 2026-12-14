@@ -30,9 +30,9 @@ from models.chat import (
     ChatRequest,
     ChatResponse,
     ConversationItem,
+    EvidenceAssessment,
     Role,
 )
-from models.evidence_assessment import EvidenceAssessment
 from models.conversation import ConversationMessage, ConversationType
 from models.knowledge import DocumentContext, Reference, SearchKnowledgeBaseResult
 from models.support_channel import get_support_channel
@@ -350,7 +350,7 @@ class ChatService:
             return False
 
         try:
-            return await self._conversation_service.has_expert_reply(
+            return await self._conversation_service.has_other_user_reply(
                 req.conversation_id,
                 req.conversation_type,
                 req.message.user_id,

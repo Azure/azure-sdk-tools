@@ -33,6 +33,7 @@ from agent_framework_foundry_hosting import ResponsesHostServer
 import config.app_config as app_config
 from config.app_config import get as cfg
 from models.chat import ChatAgentOutput
+from services.evidence_assessment_service import EVIDENCE_ASSESSMENT_PROMPT_PATH
 from skills import tenant_skills
 from skills.support_channels import create_support_channels_skill
 from skills.tenant_skills import create_tenant_skills
@@ -88,8 +89,10 @@ async def main() -> None:
         MAX_TOOL_CALL_ITERATIONS
     )
     agent_dir = Path(__file__).parent
-    instructions = _load_instructions(agent_dir / "instruction.md")
-    instructions += "\n\n" + _load_instructions(agent_dir / "evidence_assessment.md")
+    instructions = (
+        f"{_load_instructions(agent_dir / 'instruction.md')}\n\n"
+        f"{_load_instructions(EVIDENCE_ASSESSMENT_PROMPT_PATH)}"
+    )
     with open(agent_dir / "agent.yaml", encoding="utf-8") as f:
         agent_config = yaml.safe_load(f)
     agent_name = agent_config["name"]

@@ -124,6 +124,9 @@ model ChatRequest {
 
   @doc("Additional information to provide to the agent, such as links or images")
   additional_infos?: AdditionalInfo[];
+
+  @doc("Whether the user explicitly @mentioned the bot in this turn. Default is false")
+  is_direct_mention?: boolean;
 }
 
 @doc("An evidence sufficiency rating, not a correctness probability")
@@ -146,8 +149,7 @@ model AspectResult {
   @doc("The evidence sufficiency rating")
   value: AspectValue;
 
-  @doc("One nonblank, single-line sentence identifying the decisive evidence or gap")
-  @minLength(1)
+  @doc("One short, single-line sentence identifying the decisive evidence or gap")
   reason: string;
 }
 
@@ -191,6 +193,9 @@ model ChatResponse {
 
   @doc("The answering model's assessment and derived band; omitted for older agents without assessment output")
   assessment?: EvidenceAssessment | null;
+
+  @doc("Whether the Teams frontend should suppress posting this reply (Low band after another human joined, without a direct @mention)")
+  suppress_reply?: boolean;
 
   @doc("The references to the documents used to generate the answer")
   references?: Reference[];

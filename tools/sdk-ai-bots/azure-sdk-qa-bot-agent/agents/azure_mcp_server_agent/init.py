@@ -26,6 +26,7 @@ from agent_framework_foundry_hosting import ResponsesHostServer
 import config.app_config as app_config
 from config.app_config import get as cfg
 from models.chat import ChatAgentOutput
+from services.evidence_assessment_service import EVIDENCE_ASSESSMENT_PROMPT_PATH
 from skills import tenant_skills
 from skills.tenant_skills import create_tenant_skills
 from tools.github_mcp_tools import create_github_mcp_tool
@@ -65,7 +66,10 @@ async def main() -> None:
     )
 
     agent_dir = Path(__file__).parent
-    instructions = _load_instructions(agent_dir / "instruction.md")
+    instructions = (
+        f"{_load_instructions(agent_dir / 'instruction.md')}\n\n"
+        f"{_load_instructions(EVIDENCE_ASSESSMENT_PROMPT_PATH)}"
+    )
     with open(agent_dir / "agent.yaml", encoding="utf-8") as config_file:
         agent_config = yaml.safe_load(config_file)
     agent_name = agent_config["name"]

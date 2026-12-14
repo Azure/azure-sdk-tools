@@ -25,9 +25,8 @@ from services.chat_service import ChatService
 from services.evidence_assessment_service import provisional_band
 
 ASPECTS = tuple(EvidenceAspects.model_fields)
-ASSESSMENT_PROMPT = (
-    Path(__file__).resolve().parents[1] / "agents" / "chat_agent" / "evidence_assessment.md"
-)
+AGENT_ROOT = Path(__file__).resolve().parents[1]
+ASSESSMENT_PROMPT = AGENT_ROOT / "prompts" / "evidence_assessment.md"
 
 
 def _criteria(instructions: str) -> dict[str, dict[str, str]]:
@@ -150,11 +149,8 @@ def test_generation_schema_requires_all_five_value_reason_pairs():
     }
 
 
-@pytest.mark.parametrize("reason", [
-    None, 1, "", " \t ", "First line.\nSecond line.", "First line.\rSecond line.",
-    "First line.\r\nSecond line.", "First line.\u2028Second line.",
-])
-def test_aspect_reasons_must_be_nonblank_single_line_strings(reason):
+@pytest.mark.parametrize("reason", [None, 1, ["line"]])
+def test_aspect_reasons_must_be_strings(reason):
     with pytest.raises(ValidationError):
         AspectResult.model_validate({"value": "pass", "reason": reason})
 
@@ -163,7 +159,7 @@ def test_aspect_reasons_must_be_nonblank_single_line_strings(reason):
 def test_every_aspect_value_requires_a_reason(value):
     with pytest.raises(ValidationError):
         AspectResult.model_validate({"value": value})
-    result = AspectResult(value=value, reason="  Observed evidence explains this value.  ")
+    result = AspectResult(value=value, reason="Observed evidence explains this value.")
     assert result.reason == "Observed evidence explains this value."
 
 
@@ -232,8 +228,7 @@ def test_unassessed_chat_agent_output_has_no_band():
 
 
 @pytest.mark.parametrize("value", ["pass", "limited", "fail", "not_applicable"])
-def test_normal_postprocessing_returns_plain_answer_and_logs_assessment(caplog, value):
-    caplog.set_level("INFO", logger="services.chat_service")
+def test_normal_postprocessing_returns_plain_answer_and_assessment(value):
     generated = _generated(value)
     response = SimpleNamespace(id="response-1", output=[], output_text=generated.model_dump_json())
     request = ChatRequest(tenant_id="api_spec_review_bot", message={"role": "user", "content": "Question"})
@@ -241,7 +236,6 @@ def test_normal_postprocessing_returns_plain_answer_and_logs_assessment(caplog, 
     assert result.answer == generated.answer
     assert not {"confidence", "notify_experts"} & result.model_dump().keys()
     assert result.full_context is None
-    assert "Evidence assessment: response_id=response-1" in caplog.text
     expected_band = {"pass": "High", "limited": "Medium", "fail": "Low", "not_applicable": None}[value]
     expected_assessment = {
         **generated.model_dump(mode="json", exclude={"answer", "references"}),
@@ -251,9 +245,6 @@ def test_normal_postprocessing_returns_plain_answer_and_logs_assessment(caplog, 
     assert result.assessment.model_dump(mode="json") == expected_assessment
     assert result.model_dump(mode="json")["assessment"] == expected_assessment
     assert ChatResponse.model_validate_json(result.model_dump_json()).assessment == result.assessment
-    record = next(record for record in caplog.records if record.getMessage().startswith("Evidence assessment:"))
-    assert json.loads(record.getMessage().split("assessment=", 1)[1]) == expected_assessment
-    assert _aspect(value).reason in caplog.text
 
 
 def test_normal_postprocessing_preserves_document_context_for_existing_evaluation():
@@ -392,10 +383,11 @@ async def test_chat_keeps_normal_conversation_and_persists_only_the_answer(monke
     service._get_agent = AsyncMock(return_value=SimpleNamespace(name="chat-agent", version="1"))
     service._build_tenant_system_message = MagicMock(return_value="Tenant instructions.")
     service._conversation_service.get_agent_conversation_id = AsyncMock(return_value="hosted-conversation")
+    service._conversation_service.has_expert_reply = AsyncMock(return_value=False)
     service._conversation_service.save_conversation = AsyncMock()
     request = ChatRequest(
         tenant_id="api_spec_review_bot", conversation_id="thread-1", conversation_type="teams_channel",
-        message={"role": "user", "content": "Question"},
+        message={"role": "user", "content": "Question", "user_id": "author-1"},
     )
 
     result = await service.chat(request)
@@ -405,28 +397,93 @@ async def test_chat_keeps_normal_conversation_and_persists_only_the_answer(monke
     assert result.id == response.id and result.trace_id == "trace-1"
     assert result.agent_conversation_id == "hosted-conversation"
     assert result.assessment.aspects == generated.aspects
+    assert result.suppress_reply is False
     openai.conversations.retrieve.assert_awaited_once_with("hosted-conversation")
     assert client.invoke.await_args.kwargs["agent_conversation_id"] == "hosted-conversation"
     saved = service._conversation_service.save_conversation.await_args.args[0]
     assert saved.content == generated.answer
 
 
-@pytest.mark.parametrize("change", ["missing_reason", "multiline_reason", "missing_aspect", "extra_field"])
-def test_invalid_current_schema_assessment_fails_explicitly_in_backend(caplog, change):
-    raw = _generated().model_dump()
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "value, has_other_human, is_direct_mention, expected_suppressed, expect_query",
+    [
+        ("fail", True, False, True, True),
+        ("fail", False, False, False, True),
+        ("fail", True, True, False, False),
+        ("limited", True, False, False, False),
+        ("pass", True, False, False, False),
+    ],
+)
+async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_joined(
+    monkeypatch, value, has_other_human, is_direct_mention, expected_suppressed, expect_query
+):
+    import services.chat_service as chat_module
+
+    generated = _generated(value)
+    response = SimpleNamespace(
+        id="response-suppress", status="completed", output=[], output_text=generated.model_dump_json(),
+    )
+    client = SimpleNamespace(invoke=AsyncMock(return_value=("trace-1", response)))
+    monkeypatch.setattr(chat_module, "HostedAgentClient", lambda _: client)
+    monkeypatch.setattr(chat_module, "get_tenant_config", lambda _: SimpleNamespace())
+    tasks = []
+    monkeypatch.setattr(
+        chat_module.BackgroundTaskTracker, "instance",
+        lambda: SimpleNamespace(track=tasks.append),
+    )
+    openai = MagicMock()
+    openai.conversations.retrieve = AsyncMock()
+    service = ChatService(
+        project_client=MagicMock(), openai_client=openai,
+        settings=lambda key, default=None: default,
+    )
+    service._resolve_agent_configuration = MagicMock(return_value=("chat-agent", "1"))
+    service._get_agent = AsyncMock(return_value=SimpleNamespace(name="chat-agent", version="1"))
+    service._build_tenant_system_message = MagicMock(return_value="Tenant instructions.")
+    service._conversation_service.get_agent_conversation_id = AsyncMock(return_value="hosted-conversation")
+    service._conversation_service.has_expert_reply = AsyncMock(return_value=has_other_human)
+    service._conversation_service.save_conversation = AsyncMock()
+    request = ChatRequest(
+        tenant_id="api_spec_review_bot",
+        conversation_id="thread-1",
+        conversation_type="teams_channel",
+        is_direct_mention=is_direct_mention,
+        message={"role": "user", "content": "Follow-up", "user_id": "author-1"},
+    )
+
+    result = await service.chat(request)
+    await asyncio.gather(*tasks)
+
+    assert result.suppress_reply is expected_suppressed
+    if expect_query:
+        service._conversation_service.has_expert_reply.assert_awaited_once_with(
+            "thread-1", request.conversation_type, "author-1"
+        )
+    else:
+        service._conversation_service.has_expert_reply.assert_not_awaited()
+    if expected_suppressed:
+        service._conversation_service.save_conversation.assert_not_awaited()
+    else:
+        service._conversation_service.save_conversation.assert_awaited_once()
+
+
+@pytest.mark.parametrize("change", ["missing_reason", "missing_aspect", "extra_field"])
+def test_malformed_structured_output_falls_back_without_raising(caplog, change):
+    raw = _generated(answer="Useful runtime answer").model_dump()
     if change == "missing_reason":
         del raw["aspects"]["support"]["reason"]
-    elif change == "multiline_reason":
-        raw["aspects"]["support"]["reason"] = "First line.\nSecond line."
     elif change == "missing_aspect":
         del raw["aspects"]["support"]
     else:
         raw["unexpected"] = "value"
-    response = SimpleNamespace(id="invalid-response", output=[], output_text=json.dumps(raw))
+    raw_text = json.dumps(raw)
+    response = SimpleNamespace(id="invalid-response", output=[], output_text=raw_text)
     request = ChatRequest(tenant_id="api_spec_review_bot", message={"role": "user", "content": "Question"})
-    with pytest.raises(ValidationError):
-        ChatService()._postprocess(request, response, None)
-    assert "Invalid evidence assessment: response_id=invalid-response" in caplog.text
+    result = ChatService()._postprocess(request, response, None)
+    assert result.answer == raw_text
+    assert result.assessment is None
+    assert "did not match ChatAgentOutput" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -471,7 +528,7 @@ async def test_agent_startup_always_enables_assessment_and_keeps_normal_runtime(
     await asyncio.gather(*list(entrypoint._background_tasks))
 
     options = agent_factory.call_args.kwargs
-    original = ASSESSMENT_PROMPT.with_name("instruction.md").read_text(encoding="utf-8").strip()
+    original = (AGENT_ROOT / "agents" / "chat_agent" / "instruction.md").read_text(encoding="utf-8").strip()
     assessment = ASSESSMENT_PROMPT.read_text(encoding="utf-8").strip()
     assert options["instructions"] == original + "\n\n" + assessment
     assert options["default_options"]["response_format"] is ChatAgentOutput
@@ -487,3 +544,40 @@ async def test_agent_startup_always_enables_assessment_and_keeps_normal_runtime(
     ensure_memory.assert_awaited_once_with(project)
     server_factory.assert_called_once_with(agent_factory.return_value)
     server.run_async.assert_awaited_once_with()
+
+
+@pytest.mark.asyncio
+async def test_mcp_server_agent_startup_enables_assessment(monkeypatch):
+    from agents.azure_mcp_server_agent import init as entrypoint
+
+    monkeypatch.setattr(entrypoint.app_config, "init", AsyncMock())
+    monkeypatch.setattr(entrypoint, "cfg", lambda key, default=None: "medium")
+    client, project = MagicMock(), MagicMock()
+    monkeypatch.setattr(entrypoint, "get_agent_client", lambda: client)
+    monkeypatch.setattr(entrypoint, "get_project_client", lambda: project)
+    monkeypatch.setattr(entrypoint, "create_web_search_tool", MagicMock(return_value=object()))
+    monkeypatch.setattr(entrypoint, "KnowledgeTools", MagicMock())
+    monkeypatch.setattr(entrypoint, "create_github_mcp_tool", AsyncMock(return_value=None))
+    monkeypatch.setattr(entrypoint, "create_mslearn_mcp_tool", AsyncMock(return_value=None))
+    monkeypatch.setattr(entrypoint, "create_tenant_skills", MagicMock(return_value=[object()]))
+    file_skills = SimpleNamespace(get_skills=AsyncMock(return_value=[]))
+    monkeypatch.setattr(entrypoint, "FileSkillsSource", MagicMock(return_value=file_skills))
+    monkeypatch.setattr(entrypoint, "SkillsProvider", MagicMock())
+    monkeypatch.setattr(entrypoint, "MemoryContextProvider", MagicMock())
+    monkeypatch.setattr(entrypoint, "CompactionProvider", MagicMock())
+    monkeypatch.setattr(entrypoint, "ensure_user_memory_store", AsyncMock())
+    agent_factory = MagicMock()
+    monkeypatch.setattr(entrypoint, "Agent", agent_factory)
+    server = SimpleNamespace(run_async=AsyncMock())
+    monkeypatch.setattr(entrypoint, "ResponsesHostServer", MagicMock(return_value=server))
+
+    await entrypoint.main()
+    await asyncio.gather(*list(entrypoint._background_tasks))
+
+    options = agent_factory.call_args.kwargs
+    original = (
+        AGENT_ROOT / "agents" / "azure_mcp_server_agent" / "instruction.md"
+    ).read_text(encoding="utf-8").strip()
+    assessment = ASSESSMENT_PROMPT.read_text(encoding="utf-8").strip()
+    assert options["instructions"] == original + "\n\n" + assessment
+    assert options["default_options"]["response_format"] is ChatAgentOutput

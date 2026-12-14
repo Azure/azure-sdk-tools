@@ -98,7 +98,7 @@ def test_unavailable_states_never_export_raw_invalid_metadata(change, state):
     elif change == "array":
         raw["assessment"] = [SECRET]
     elif change == "reason":
-        raw["assessment"]["aspects"]["support"]["reason"] = SECRET + "\nsecond line"
+        raw["assessment"]["aspects"]["support"]["reason"] = [SECRET]
     elif change == "aspect":
         del raw["assessment"]["aspects"]["coverage"]
     elif change == "band":

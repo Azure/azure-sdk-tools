@@ -99,6 +99,7 @@ export interface CompletionRequestPayload {
   additional_infos?: AdditionalInfo[];
   conversation_id?: string;
   conversation_type?: string;
+  is_direct_mention?: boolean;
 }
 
 export type QuestionCategory = 'unknown' | 'branded' | 'unbranded';
@@ -147,6 +148,7 @@ export interface CompletionResponsePayload {
   route_channel_link?: string;
   trace_id?: string;
   assessment?: EvidenceAssessment | null;
+  suppress_reply?: boolean;
   mentions?: TeamsMention[] | null;
 }
 

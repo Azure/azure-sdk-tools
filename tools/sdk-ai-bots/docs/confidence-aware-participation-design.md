@@ -100,7 +100,7 @@ The current policy conservatively counts every applicable aspect; no separate ce
 Reasons explain the aspect values but do not alter this deterministic policy.
 Because Coverage is included, Low can reflect an unresolved main request even when the response is truthful and helpful; it does not necessarily mean the answer is false.
 A band does not select a support contact or authorize a notification.
-In Teams, automatic follow-up replies with a Low band are not displayed; root posts and direct `@mention` replies continue to display normally.
+In Teams, automatic replies with a Low band are suppressed once another human has joined the thread; root posts, author-only follow-ups, and direct `@mention` replies continue to display normally.
 
 ### 2.4 Structured generation
 
@@ -129,19 +129,17 @@ Each `reason` is one short, nonblank, single-line sentence identifying the decis
 For `not_applicable`, the reason explains why the aspect is irrelevant.
 
 The assessment models forbid extra fields.
-Missing aspects, blank or multiline reasons fail validation explicitly.
+Missing aspects fail schema validation.
 There is no model-generated overall band.
 
 ### 2.5 Backend integration
 
-The static prompt is [`agents/chat_agent/evidence_assessment.md`](../azure-sdk-qa-bot-agent/agents/chat_agent/evidence_assessment.md), loaded with the same helper as the main `instruction.md`.
+The static prompt is [`prompts/evidence_assessment.md`](../azure-sdk-qa-bot-agent/prompts/evidence_assessment.md), loaded by both `chat_agent` and `azure_mcp_server_agent` via `services/evidence_assessment_service.py`.
 `models/evidence_assessment.py` defines the strict assessment models.
 `services/evidence_assessment_service.py` derives the provisional band without another model call.
 
-`ChatService._postprocess` validates assessed output and extracts `answer` and `references` before normal citation/reference processing.
-It logs the assessment and derived band against the hosted response ID.
-Malformed assessments are logged and rejected instead of silently receiving invented defaults.
-Plain output and `ChatAgentOutput` from older deployments retain their existing postprocessing behavior.
+`ChatService._postprocess` parses `ChatAgentOutput` via `_parse_structured_output` and, when `aspects` is present, builds and logs `EvidenceAssessment` with its derived band against the hosted response ID.
+Plain output and `ChatAgentOutput` without `aspects` from older deployments retain their existing postprocessing behavior with `assessment: null`.
 
 The public `ChatRequest` is unchanged.
 `ChatResponse.assessment` contains the five `aspects` and the application-derived `provisional_band`, without another copy of `answer`.
@@ -154,7 +152,7 @@ Stored hosted responses still retain the original structured output for inspecti
 ### 2.6 Follow-up participation and Teams display rule
 
 `IntentionService` classifies follow-up messages with full thread history and sender context even after other humans have replied, while still skipping mid-thread replies that have no saved root history.
-In the Teams frontend (`ReplyHandler`), automatic follow-up replies whose `assessment.provisional_band` is `Low` are suppressed rather than posted.
+When `assessment.provisional_band` is `Low` and the turn is not a direct `@mention`, `ChatService` checks whether another human has joined the thread (`has_expert_reply`); if so, it sets `suppress_reply=True` and skips saving the bot reply to Cosmos DB, and `ReplyHandler` suppresses posting it to Teams.
 Root posts, direct `@mention` replies, and `Medium`, `High`, or unassessed replies continue to display normally.
 
 ## 3. Evaluation

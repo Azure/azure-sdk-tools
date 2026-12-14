@@ -2,20 +2,25 @@
 
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Literal
 
 from models.evidence_assessment import EvidenceAspects
+
+EVIDENCE_ASSESSMENT_PROMPT_PATH = (
+    Path(__file__).resolve().parent.parent / "prompts" / "evidence_assessment.md"
+)
 
 
 def provisional_band(aspects: EvidenceAspects | None) -> Literal["High", "Medium", "Low"] | None:
     """Derive a deterministic evidence band from applicable aspect ratings."""
     if aspects is None:
         return None
-    applicable = [result.value for _, result in aspects.items() if result.value != "not_applicable"]
-    if not applicable:
-        return None
-    if "fail" in applicable:
+    values = {result.value for _, result in aspects.items()}
+    if "fail" in values:
         return "Low"
-    if "limited" in applicable:
+    if "limited" in values:
         return "Medium"
-    return "High"
+    if "pass" in values:
+        return "High"
+    return None

@@ -4,38 +4,26 @@ from __future__ import annotations
 
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field
 
 AspectValue = Literal["pass", "limited", "fail", "not_applicable"]
 
 
-class StrictAssessmentModel(BaseModel):
-    """Base Pydantic model forbidding extra fields and mutation."""
+class AspectResult(BaseModel):
+    """Single evidence aspect rating paired with a one-line explanation."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-
-class AspectResult(StrictAssessmentModel):
-    """Single evidence aspect rating paired with a one-line explanation."""
-
     value: AspectValue
     reason: str = Field(
-        min_length=1,
         description="One short, single-line sentence identifying the evidence or gap behind this value.",
     )
 
-    @field_validator("reason")
-    @classmethod
-    def validate_reason(cls, value: str) -> str:
-        """Ensure each aspect reason is nonblank and single-line."""
-        reason = value.strip()
-        if not reason or len(reason.splitlines()) != 1:
-            raise ValueError("Each aspect reason must be nonempty and single-line.")
-        return reason
 
-
-class EvidenceAspects(StrictAssessmentModel):
+class EvidenceAspects(BaseModel):
     """All five evidence assessment aspects for a generated answer."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     support: AspectResult
     fit: AspectResult
@@ -54,8 +42,10 @@ class EvidenceAspects(StrictAssessmentModel):
         )
 
 
-class EvidenceAssessment(StrictAssessmentModel):
+class EvidenceAssessment(BaseModel):
     """Assessment metadata returned alongside the processed chat answer."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
 
     aspects: EvidenceAspects
     provisional_band: Literal["High", "Medium", "Low"] | None

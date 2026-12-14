@@ -374,7 +374,7 @@ describe('ReplyHandler', () => {
     });
   });
 
-  describe('Low-band follow-up display rule', () => {
+  describe('Low-band suppression rule', () => {
     const lowAssessment = {
       aspects: {
         support: { value: 'pass' as const, reason: 'Supported.' },
@@ -394,19 +394,13 @@ describe('ReplyHandler', () => {
       conversationID: '19:channel@thread.tacv2;messageid=root-1',
     };
 
-    it('suppresses automatic follow-up replies when provisional_band is Low', async () => {
-      (mockContext as any).activity = {
-        conversation: { id: '19:channel@thread.tacv2;messageid=root-1' },
-        id: 'followup-2',
-        recipient: { id: 'bot-id', name: 'Azure SDK Q&A Bot' },
-        entities: [],
-      };
-
+    it('suppresses replies when backend sets suppress_reply to true', async () => {
       const reply: CompletionResponsePayload = {
         id: 'reply-low',
-        answer: 'Low-confidence follow-up',
+        answer: 'Low-confidence reply after another human joined',
         has_result: true,
         assessment: lowAssessment,
+        suppress_reply: true,
       };
 
       await replyHandler.sendReply(new Date(), reply, basePrompt, existingConversationMessages);
@@ -415,78 +409,23 @@ describe('ReplyHandler', () => {
       expect(mockConversationHandler.saveMessage).not.toHaveBeenCalled();
     });
 
-    it('displays Low-band follow-up replies when the user directly @mentions the bot', async () => {
-      (mockContext as any).activity = {
-        conversation: { id: '19:channel@thread.tacv2;messageid=root-1' },
-        id: 'followup-2',
-        recipient: { id: 'bot-id', name: 'Azure SDK Q&A Bot' },
-        entities: [
-          {
-            type: 'mention',
-            text: '<at>Azure SDK Q&A Bot</at>',
-            mentioned: { id: 'bot-id', name: 'Azure SDK Q&A Bot' },
-          },
-        ],
-      };
-
-      const reply: CompletionResponsePayload = {
-        id: 'reply-low-mention',
-        answer: 'Please share the PR link.',
-        has_result: true,
-        assessment: lowAssessment,
-      };
-
-      await replyHandler.sendReply(new Date(), reply, basePrompt, existingConversationMessages);
-
-      expect(mockContext.send).toHaveBeenCalledTimes(1);
-      expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
-        text: 'Please share the PR link.',
-      }));
-    });
-
-    it('displays Low-band replies on the root post', async () => {
-      (mockContext as any).activity = {
-        conversation: { id: '19:channel@thread.tacv2;messageid=root-1' },
-        id: 'root-1',
-        recipient: { id: 'bot-id', name: 'Azure SDK Q&A Bot' },
-        entities: [],
-      };
-
-      const reply: CompletionResponsePayload = {
-        id: 'reply-low-root',
-        answer: 'Root reply needing more details.',
-        has_result: true,
-        assessment: lowAssessment,
-      };
-
-      await replyHandler.sendReply(new Date(), reply, basePrompt, existingConversationMessages);
-
-      expect(mockContext.send).toHaveBeenCalledTimes(1);
-      expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
-        text: 'Root reply needing more details.',
-      }));
-    });
-
-    it.each(['High', 'Medium', null] as const)(
-      'displays automatic follow-up replies when provisional_band is %s',
-      async (band) => {
-        (mockContext as any).activity = {
-          conversation: { id: '19:channel@thread.tacv2;messageid=root-1' },
-          id: 'followup-2',
-          recipient: { id: 'bot-id', name: 'Azure SDK Q&A Bot' },
-          entities: [],
-        };
-
+    it.each([false, undefined])(
+      'displays Low-band replies when suppress_reply is %s (root, author-only, or direct @mention)',
+      async (suppressReply) => {
         const reply: CompletionResponsePayload = {
-          id: `reply-${String(band)}`,
-          answer: 'Follow-up answer',
+          id: `reply-low-${String(suppressReply)}`,
+          answer: 'Visible Low-band reply.',
           has_result: true,
-          assessment: { ...lowAssessment, provisional_band: band },
+          assessment: lowAssessment,
+          ...(suppressReply !== undefined ? { suppress_reply: suppressReply } : {}),
         };
 
         await replyHandler.sendReply(new Date(), reply, basePrompt, existingConversationMessages);
 
         expect(mockContext.send).toHaveBeenCalledTimes(1);
+        expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
+          text: 'Visible Low-band reply.',
+        }));
       }
     );
   });

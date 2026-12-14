@@ -2,7 +2,7 @@
 
 Hybrid approach:
 1. Rule-based pre-filters handle clear-cut cases (zero latency).
-2. Lightweight LLM call for ambiguous cases (including follow-ups after humans join).
+2. Lightweight LLM call for ambiguous cases.
 """
 
 from __future__ import annotations
@@ -36,6 +36,15 @@ def _extract_root_message_id(conversation_id: str | None) -> str | None:
         return None
     match = re.search(r"messageid=([^;]+)", conversation_id)
     return match.group(1) if match else None
+
+
+def _format_user_message(
+    content: str, sender_name: str | None, sender_id: str | None
+) -> str:
+    """Prefix a user turn with sender metadata when available."""
+    if sender_name or sender_id:
+        return f"[sender: {sender_name}; id: {sender_id}]\n{content}"
+    return content
 
 
 class IntentionService:
@@ -111,7 +120,6 @@ class IntentionService:
                 reason="no_history_and_not_root_message",
             )
 
-        # Classify with thread context, including follow-ups after humans join.
         return await self._classify_with_llm(req, history)
 
     async def _classify_with_llm(
@@ -146,20 +154,26 @@ class IntentionService:
                     if item.sender_role in (Role.Assistant, Role.System):
                         messages.append({"role": "assistant", "content": item.content})
                     else:
-                        sender_label = (
-                            f"[sender: {item.sender_name}; id: {item.sender_id}]\n"
-                            if item.sender_name or item.sender_id
-                            else ""
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": _format_user_message(
+                                    item.content, item.sender_name, item.sender_id
+                                ),
+                            }
                         )
-                        messages.append({"role": "user", "content": f"{sender_label}{item.content}"})
 
             # Append current message (may not be saved yet)
-            current_sender = (
-                f"[sender: {req.message.user_name}; id: {req.message.user_id}]\n"
-                if req.message.user_name or req.message.user_id
-                else ""
+            messages.append(
+                {
+                    "role": "user",
+                    "content": _format_user_message(
+                        req.message.content,
+                        req.message.user_name,
+                        req.message.user_id,
+                    ),
+                }
             )
-            messages.append({"role": "user", "content": f"{current_sender}{req.message.content}"})
 
             response = await openai_client.chat.completions.create(
                 model=model,

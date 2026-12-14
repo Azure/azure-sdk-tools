@@ -1003,3 +1003,96 @@ async def test_assistance_plea_after_cc_ping_should_not_respond(
     assert resp.should_respond is False
 
 
+@pytest.mark.asyncio(loop_scope="module")
+@pytest.mark.parametrize(
+    "history_entries, sender_id, sender_name, content, expected",
+    [
+        pytest.param(
+            [
+                (Role.User, "author-1", "Alice", "Why is my TypeSpec Python emitter failing on `tsp compile .`?"),
+                (Role.Assistant, "bot", "Azure SDK QA Bot", "Check your `tspconfig.yaml` emitter options."),
+            ],
+            "expert-1",
+            "Bob",
+            "Try upgrading `@azure-tools/typespec-python` to 0.48 — which version are you currently on?",
+            False,
+            id="human-helper-troubleshooting-reply",
+        ),
+        pytest.param(
+            [
+                (Role.User, "author-1", "Alice", "Why is my TypeSpec Python emitter failing on `tsp compile .`?"),
+                (Role.Assistant, "bot", "Azure SDK QA Bot", "Check your `tspconfig.yaml` emitter options."),
+                (Role.User, "expert-1", "Bob", "Which version of `@azure-tools/typespec-python` are you on?"),
+            ],
+            "author-1",
+            "Alice",
+            "I'm on 0.47.2.",
+            False,
+            id="author-replying-to-human-diagnostic-question",
+        ),
+        pytest.param(
+            [
+                (Role.User, "author-1", "Alice", "Why is my TypeSpec Python emitter failing on `tsp compile .`?"),
+                (Role.User, "expert-1", "Bob", "Upgrade to 0.48 and rerun `tsp compile .`."),
+                (Role.User, "author-1", "Alice", "That fixed the compile error, thanks!"),
+            ],
+            "author-1",
+            "Alice",
+            "Separate question: how do I permanently suppress an Avocado validation error in azure-rest-api-specs?",
+            True,
+            id="new-technical-question-after-human-joined",
+        ),
+    ],
+)
+async def test_multi_human_thread_noise_control(
+    service: IntentionService,
+    monkeypatch: pytest.MonkeyPatch,
+    history_entries: list[tuple[Role, str, str, str]],
+    sender_id: str,
+    sender_name: str,
+    content: str,
+    expected: bool,
+) -> None:
+    """Stay silent during human-to-human troubleshooting, but answer new technical questions."""
+    conversation_id = "conv-multi-human"
+    conversation_type = ConversationType.teams_channel
+
+    history = [
+        ConversationMessageItem(
+            id=f"msg-{idx}",
+            sender_role=role,
+            sender_id=sid,
+            sender_name=sname,
+            content=text,
+            created_at=datetime.now(timezone.utc),
+            conversation_id=conversation_id,
+            conversation_type=conversation_type,
+            conversation_partition=f"channel:{conversation_id}",
+        )
+        for idx, (role, sid, sname, text) in enumerate(history_entries, start=1)
+    ]
+
+    async def fake_get_messages_by_conversation(*_args, **_kwargs):
+        return history
+
+    monkeypatch.setattr(
+        service._conversation_service,
+        "get_messages_by_conversation_id",
+        fake_get_messages_by_conversation,
+    )
+
+    req = IntentionRequest(
+        message=Message(
+            role=Role.User,
+            user_id=sender_id,
+            user_name=sender_name,
+            content=content,
+        ),
+        conversation_id=conversation_id,
+        conversation_type=conversation_type,
+    )
+    resp = await service.classify(req)
+    assert resp.reason != "llm_error_default_respond", resp.reason
+    assert resp.should_respond is expected, resp.reason
+
+

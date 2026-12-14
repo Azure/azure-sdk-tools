@@ -1,9 +1,9 @@
 Import-Module Pester
 
-Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
+Describe "Resolve-PackageWorkItemNames.ps1" -Tag "UnitTest" {
     BeforeAll {
         . (Join-Path $PSScriptRoot "../../common/scripts/Helpers/DevOps-WorkItem-Helpers.ps1")
-        . (Join-Path $PSScriptRoot "../../common/brand-keeper/Package-Naming-Helpers.ps1")
+        . (Join-Path $PSScriptRoot "../../common/brand-keeper/Resolve-PackageWorkItemNames.ps1")
     }
 
     Context "Test-SafePackageName" {
@@ -37,8 +37,7 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
     Context "Resolve-PackageWorkItemNames" {
         BeforeAll {
             $script:pkg = [PSCustomObject]@{ Name = "azure-mgmt-widgets"; Group = $null }
-            $script:cli = New-Item (Join-Path $TestDrive "cli.js") -Force
-            $BrandKeeperCli = $script:cli.FullName
+            $BrandKeeperInstallPath = Join-Path $TestDrive "brand-keeper-tool-path"
 
             function Resolve-TestNames($Language = "python") {
                 return Resolve-PackageWorkItemNames -PackageInfo $script:pkg -PackageInfoFile "pkg.json" `
@@ -49,14 +48,21 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
         BeforeEach {
             $env:COPILOT_GITHUB_TOKEN = "token"
             $script:latest = $null
-            $script:nodeArgs = $null
-            $script:nodeExit = 0
-            $script:nodeOutput = '{"DisplayName":"Resource Management - Widgets","ServiceName":"Widgets","Confidence":"low"}'
+            $script:ciExit = 0
+            $script:ciArgs = $null
+            $script:execArgs = $null
+            $script:execExit = 0
+            $script:execOutput = '{"DisplayName":"Resource Management - Widgets","ServiceName":"Widgets","Confidence":"low"}'
             function FindLatestPackageWorkItem { return $script:latest }
-            function node {
-                $script:nodeArgs = $args
-                $global:LASTEXITCODE = $script:nodeExit
-                return $script:nodeOutput
+            function npm {
+                if ($args -contains "ci") {
+                    $script:ciArgs = $args
+                    $global:LASTEXITCODE = $script:ciExit
+                    return
+                }
+                $script:execArgs = $args
+                $global:LASTEXITCODE = $script:execExit
+                return $script:execOutput
             }
         }
 
@@ -68,14 +74,23 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
             $names = Resolve-TestNames
             $names.DisplayName | Should -Be "Resource Management - Widgets"
             $names.ServiceName | Should -Be "Widgets"
-            $script:nodeArgs | Should -Contain "propose"
-            ($script:nodeArgs -join " ") | Should -Match "--language python .*--repo-root /repo"
+            ($script:ciArgs -join " ") | Should -Be "--prefix $BrandKeeperInstallPath ci --no-audit --no-fund"
+            Join-Path $BrandKeeperInstallPath "package-lock.json" | Should -Exist
+            Join-Path $BrandKeeperInstallPath ".npmrc" | Should -Exist
+            ($script:execArgs -join " ") | Should -Match "^--prefix .+ exec --no -- brand-keeper propose .*--language python .*--repo-root /repo"
+        }
+
+        It "does not run brand-keeper when npm ci fails" {
+            $script:ciExit = 1
+            (Resolve-TestNames).DisplayName | Should -Be "unknown"
+            $script:execArgs | Should -BeNullOrEmpty
         }
 
         It "does not run brand-keeper when the package already has a work item" {
             $script:latest = @{ id = 1 }
             (Resolve-TestNames).DisplayName | Should -Be "unknown"
-            $script:nodeArgs | Should -BeNullOrEmpty
+            $script:ciArgs | Should -BeNullOrEmpty
+            $script:execArgs | Should -BeNullOrEmpty
         }
 
         It "keeps 'unknown' for <Case>" -TestCases @(
@@ -86,8 +101,8 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
             @{ Case = "names with a period"; Exit = 0; Output = '{"DisplayName":"Spark 3.5","ServiceName":"Spark"}' }
         ) {
             param($Exit, $Output)
-            $script:nodeExit = $Exit
-            $script:nodeOutput = $Output
+            $script:execExit = $Exit
+            $script:execOutput = $Output
             $names = Resolve-TestNames
             $names.DisplayName | Should -Be "unknown"
             $names.ServiceName | Should -Be "unknown"
@@ -100,12 +115,12 @@ Describe "Package-Naming-Helpers.ps1" -Tag "UnitTest" {
             param($Token)
             $env:COPILOT_GITHUB_TOKEN = $Token
             (Resolve-TestNames).DisplayName | Should -Be "unknown"
-            $script:nodeArgs | Should -BeNullOrEmpty
+            $script:execArgs | Should -BeNullOrEmpty
         }
 
         It "does not run brand-keeper for unsupported languages" {
             (Resolve-TestNames -Language "go").DisplayName | Should -Be "unknown"
-            $script:nodeArgs | Should -BeNullOrEmpty
+            $script:execArgs | Should -BeNullOrEmpty
         }
 
         It "keeps 'unknown' when looking up work items fails" {

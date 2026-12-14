@@ -41,20 +41,22 @@ def _redact_text(text: str | None) -> str | None:
     return sanitize_text(text, policy=SanitizationPolicy.INTERNAL)
 
 
-def _redact_value(value: Any) -> Any:
+def _redact_value(value: Any, *, _depth: int = 0) -> Any:
     if isinstance(value, str):
-        if value.lstrip().startswith(("{", "[")):
+        if _depth < 2 and value.lstrip().startswith(("{", "[", '"')):
             try:
                 parsed = json.loads(value)
             except ValueError:
                 parsed = None
-            if isinstance(parsed, (dict, list)):
-                return json.dumps(_redact_value(parsed), ensure_ascii=False)
+            if isinstance(parsed, (dict, list, str)):
+                return json.dumps(
+                    _redact_value(parsed, _depth=_depth + 1), ensure_ascii=False
+                )
         return _redact_text(value)
     if isinstance(value, dict):
         return _redact_attributes(value)
     if isinstance(value, (list, tuple)):
-        return [_redact_value(item) for item in value]
+        return [_redact_value(item, _depth=_depth) for item in value]
     return value
 
 

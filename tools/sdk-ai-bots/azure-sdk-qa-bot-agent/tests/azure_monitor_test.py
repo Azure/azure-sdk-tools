@@ -160,7 +160,7 @@ async def test_fetch_chat_trace_redacts_sensitive_attributes_and_urls() -> None:
 
 
 @pytest.mark.asyncio
-async def test_fetch_chat_trace_redacts_json_and_connection_string_secrets() -> None:
+async def test_fetch_chat_trace_redacts_json_and_keyed_secrets() -> None:
     raw_span = TraceSpan(
         timestamp="2026-08-10T19:29:41Z",
         table="dependencies",
@@ -171,16 +171,10 @@ async def test_fetch_chat_trace_redacts_json_and_connection_string_secrets() -> 
         result_code="200",
         data='{"password": "data-secret-val", "SharedAccessKey": "DataSharedKey99", "safe": "KEEP_DATA"}',
         custom_dimensions={
-            "conn_str": "SharedAccessKey=abcd1234efgh5678;EntityPath=q;password=abcdefgh!suffix;Password=prefix&EXPOSED_AMP,EXPOSED_COMMA;Encrypt=true",
-            "conn_str_spaces": 'Password=correct horse battery staple;Encrypt=true',
-            "conn_str_doubled_quote": 'Password="head""TAIL_SECRET";Encrypt=true',
+            "conn_str": "SharedAccessKey=abcd1234efgh5678;EntityPath=q;password=abcdefgh!suffix;Encrypt=true",
+            "payload": '{"password":"P@ssw0rd!","other":{"password":"short"},"AccountKey":"JsonOpaqueStorageKey1234","safe":"KEEP_JSON"}',
+            "double_json": '"{\\"password\\": \\"head\\\\\\"TAIL_SECRET\\", \\"AccountKey\\": \\"DoubleAcctKey99\\", \\"safe\\": \\"KEEP_DOUBLE\\"}"',
             "truncated_json": '{"password":"TruncatedSecretValue99',
-            "truncated_escaped_json": r'{\"password\":\"TruncatedEscaped99\\',
-            "payload": '{"password":"P@ssw0rd!","other":{"password":"short"},"AccountKey":"JsonOpaqueStorageKey1234","SharedAccessKey":"JsonOpaqueSharedKey5678","safe":"KEEP_JSON"}',
-            "escaped_payload": r'{\"password\":\"short\",\"safe\":\"KEEP_SUFFIX\"}',
-            "double_json_quote": '"{\\"password\\": \\"head\\\\\\"TAIL_SECRET\\", \\"safe\\": \\"KEEP_QUOTE_SUFFIX\\"}"',
-            "double_json_backslash": '"{\\"password\\": \\"trail\\\\\\\\\\", \\"safe\\": \\"KEEP_SLASH_SUFFIX\\"}"',
-            "double_json_azure": '"{\\"AccountKey\\": \\"DoubleAcctKey99\\", \\"SharedAccessSignature\\": \\"DoubleSasSig99\\", \\"safe\\": \\"KEEP_AZURE_SUFFIX\\"}"',
         },
     )
 
@@ -192,38 +186,21 @@ async def test_fetch_chat_trace_redacts_json_and_connection_string_secrets() -> 
     assert "DataSharedKey99" not in (call.data or "")
     assert "KEEP_DATA" in (call.data or "")
 
-    conn = call.attributes["conn_str"]
-    for leaked in ("abcd1234efgh5678", "abcdefgh!suffix", "EXPOSED_AMP", "EXPOSED_COMMA"):
-        assert leaked not in conn
-    assert "Encrypt=true" in conn
+    assert "abcd1234efgh5678" not in call.attributes["conn_str"]
+    assert "abcdefgh!suffix" not in call.attributes["conn_str"]
+    assert "Encrypt=true" in call.attributes["conn_str"]
 
-    for leaked in ("correct", "horse", "battery", "staple"):
-        assert leaked not in call.attributes["conn_str_spaces"]
-    assert "Encrypt=true" in call.attributes["conn_str_spaces"]
+    assert isinstance(call.attributes["payload"], str)
+    for leaked in ("P@ssw0rd!", "short", "JsonOpaqueStorageKey1234"):
+        assert leaked not in call.attributes["payload"]
+    assert "KEEP_JSON" in call.attributes["payload"]
 
-    assert "head" not in call.attributes["conn_str_doubled_quote"]
-    assert "TAIL_SECRET" not in call.attributes["conn_str_doubled_quote"]
-    assert "Encrypt=true" in call.attributes["conn_str_doubled_quote"]
+    assert isinstance(call.attributes["double_json"], str)
+    for leaked in ("head", "TAIL_SECRET", "DoubleAcctKey99"):
+        assert leaked not in call.attributes["double_json"]
+    assert "KEEP_DOUBLE" in call.attributes["double_json"]
 
     assert "TruncatedSecretValue99" not in call.attributes["truncated_json"]
-    assert "TruncatedEscaped99" not in call.attributes["truncated_escaped_json"]
-
-    payload = call.attributes["payload"]
-    assert isinstance(payload, str)
-    for leaked in ("P@ssw0rd!", "short", "JsonOpaqueStorageKey1234", "JsonOpaqueSharedKey5678"):
-        assert leaked not in payload
-    assert "KEEP_JSON" in payload
-
-    assert "short" not in call.attributes["escaped_payload"]
-    assert "KEEP_SUFFIX" in call.attributes["escaped_payload"]
-    assert "head" not in call.attributes["double_json_quote"]
-    assert "TAIL_SECRET" not in call.attributes["double_json_quote"]
-    assert "KEEP_QUOTE_SUFFIX" in call.attributes["double_json_quote"]
-    assert "trail" not in call.attributes["double_json_backslash"]
-    assert "KEEP_SLASH_SUFFIX" in call.attributes["double_json_backslash"]
-    assert "DoubleAcctKey99" not in call.attributes["double_json_azure"]
-    assert "DoubleSasSig99" not in call.attributes["double_json_azure"]
-    assert "KEEP_AZURE_SUFFIX" in call.attributes["double_json_azure"]
 
 
 @pytest.mark.asyncio

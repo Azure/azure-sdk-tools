@@ -39,14 +39,6 @@ class SanitizationPolicy(str, Enum):
     INTERNAL = "internal"
 
 
-_KEYED_SECRET_NAMES = (
-    r"(?:password|passwd|account[_-]?key|shared[_-]?access[_-]?(?:key|signature))"
-)
-# Matches double-serialized JSON string values (\"...\"), including truncated values at end-of-input.
-_ESCAPED_JSON_STRING = r'\\"(?:\\\\\\\\|\\\\\\"|\\\\[^\\"]|[^"\\]|\\(?!").)*(?:\\"|\\?\Z)'
-_QUOTED_STRING = r'"(?:[^"\\]|\\.|"")*(?:"|\\?\Z)|\'(?:[^\'\\]|\\.|\'\')*(?:\'|\\?\Z)'
-_CONN_STR_VALUE = r'[^;"\'}{\r\n]+(?=;\s*[A-Za-z_][A-Za-z0-9_]*=)'
-
 _CREDENTIAL_PATTERNS: tuple[Pattern, ...] = (
     Pattern(
         name="github_token",
@@ -70,20 +62,12 @@ _CREDENTIAL_PATTERNS: tuple[Pattern, ...] = (
     ),
     Pattern(
         name="api_or_client_secret",
-        regex=r"(?i)\b(?:api[-_]?key|x-functions-key|client_secret|ado_pat|azure_devops_pat)\b(?:\\?['\"])?\s*[:=]\s*(?:\\?['\"])?[A-Za-z0-9\-._~+/=]{12,}(?:\\?['\"])?",
+        regex=r"(?i)\b(?:api[-_]?key|x-functions-key|client_secret|ado_pat|azure_devops_pat)\b['\"]?\s*[:=]\s*['\"]?[A-Za-z0-9\-._~+/=]{12,}['\"]?",
         score=0.9,
     ),
     Pattern(
-        name="query_keyed_secret",
-        regex=rf"(?i)(?<=[?&]){_KEYED_SECRET_NAMES}\s*=\s*[^\s&;\"'}}{{]+",
-        score=0.9,
-    ),
-    Pattern(
-        name="keyed_secret",
-        regex=(
-            rf"(?i)(?<![?&])\b{_KEYED_SECRET_NAMES}\b(?:\\?[\"'])?\s*[:=]\s*"
-            rf"(?:{_ESCAPED_JSON_STRING}|{_QUOTED_STRING}|{_CONN_STR_VALUE}|[^\s;\"'}}{{]+)"
-        ),
+        name="password_or_key_value",
+        regex=r"(?i)\b(?:password|passwd|account[_-]?key|shared[_-]?access[_-]?(?:key|signature))\b['\"]?\s*[:=]\s*(?:\"[^\"]*(?:\"|\Z)|'[^']*(?:'|\Z)|[^\s;&\"'}{]+)",
         score=0.9,
     ),
     Pattern(

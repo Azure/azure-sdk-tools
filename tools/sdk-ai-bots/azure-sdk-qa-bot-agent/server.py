@@ -406,9 +406,9 @@ async def save_conversation(req: ConversationMessage):
 async def retrieve_knowledge(req: KnowledgeRetrieveRequest):
     """Retrieve knowledge for a request using search_knowledge_base tool."""
     logger.info(
-        "Retrieve knowledge request: tenant=%s, message=%s",
+        "Retrieve knowledge request: tenant=%s, message_length=%d",
         req.tenant_id,
-        req.query,
+        len(req.query) if req.query else 0,
     )
     try:
         resp = await _knowledge_service.retrieve(req)

@@ -1,10 +1,4 @@
-"""Pre-execution write policy guardrails for the Chatbot Evolution Agent.
-
-Enforces destination allowlists, operation constraints, audit logging, and
-AI-generated provenance notices in Python *before* any external write tool
-executes, preventing indirect prompt injection from redirecting Evolution
-Agent writes to unauthorized GitHub repositories or Azure DevOps projects.
-"""
+"""Pre-execution write policy guardrails for the Chatbot Evolution Agent."""
 
 from __future__ import annotations
 
@@ -23,21 +17,15 @@ from utils.knowledge_config import AllowedIssueTargets, get_allowed_issue_target
 logger = logging.getLogger(__name__)
 
 _SAFE_SEGMENT_RE = re.compile(r"^[A-Za-z0-9_.-]+$")
-
 _GITHUB_WRITE_TOOLS = frozenset({"issue_write", "add_issue_comment"})
 _ALLOWED_ISSUE_WRITE_METHODS = frozenset({"create", "update"})
-_DISALLOWED_ISSUE_WRITE_PARENT_KEYS = (
-    "parent_owner",
-    "parent_repo",
-    "parent_issue_number",
-)
-_ADO_COMMENT_WRITE_TOOLS = frozenset(
+_DISALLOWED_PARENT_KEYS = ("parent_owner", "parent_repo", "parent_issue_number")
+_ADO_COMMENT_TOOLS = frozenset(
     {"wit_add_work_item_comment", "wit_work_item_comment_write"}
 )
 _BLOCKED_ADO_WRITE_TOOLS = frozenset(
     {"wit_create_work_item", "wit_update_work_item", "wit_update_work_items_batch"}
 )
-
 _FALSY_VALUES = frozenset({"0", "false", "no", "off"})
 _DEFAULT_ADO_ORG = "azure-sdk"
 
@@ -50,38 +38,51 @@ AI_PROVENANCE_FOOTER = (
 
 def _read_setting(key: str, default: str = "") -> str:
     value = app_config.get(key, "")
-    if value:
-        return value.strip()
-    return os.environ.get(key, default).strip()
+    return (value or os.environ.get(key, default)).strip()
 
 
-def _parse_repo_set(raw: str) -> frozenset[str]:
+def _parse_csv(raw: str) -> frozenset[str]:
     return frozenset(item.strip().lower() for item in raw.split(",") if item.strip())
 
 
 def _append_provenance(text: str) -> str:
-    """Idempotently append an AI-generated provenance footer to issue/comment text."""
-    if AI_PROVENANCE_MARKER in text:
+    """Idempotently append the human-readable AI provenance footer."""
+    if AI_PROVENANCE_FOOTER in text:
         return text
     stripped = text.rstrip()
-    if not stripped:
-        return AI_PROVENANCE_FOOTER
-    return f"{stripped}\n\n---\n{AI_PROVENANCE_FOOTER}"
+    return f"{stripped}\n\n---\n{AI_PROVENANCE_FOOTER}" if stripped else AI_PROVENANCE_FOOTER
+
+
+def _safe_segment(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    cleaned = value.strip()
+    return cleaned if cleaned and cleaned not in {".", ".."} and _SAFE_SEGMENT_RE.match(cleaned) else None
+
+
+def _positive_int(value: Any) -> int | None:
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, int):
+        return value if value > 0 else None
+    if isinstance(value, str) and value.strip().isdigit():
+        parsed = int(value.strip())
+        return parsed if parsed > 0 else None
+    return None
 
 
 def _deny(
     context: FunctionInvocationContext,
-    *,
-    tool_name: str,
     destination: str,
-    operation: str,
     reason: str,
-) -> None:
-    """Record a structured policy denial and short-circuit tool execution."""
+    *,
+    operation: str | None = None,
+) -> bool:
+    tool_name = context.function.name
     logger.warning(
         "Evolution write policy DENIED: tool=%s operation=%s destination=%s reason=%s",
         tool_name,
-        operation,
+        operation or tool_name,
         destination,
         reason,
     )
@@ -94,35 +95,16 @@ def _deny(
         },
         ensure_ascii=False,
     )
+    return False
 
 
-def _allow_audit(*, tool_name: str, destination: str, operation: str) -> None:
+def _audit_allowed(tool_name: str, destination: str, operation: str | None = None) -> None:
     logger.info(
         "Evolution write policy ALLOWED: tool=%s operation=%s destination=%s",
         tool_name,
-        operation,
+        operation or tool_name,
         destination,
     )
-
-
-def _validate_safe_segment(value: Any) -> str | None:
-    if not isinstance(value, str):
-        return None
-    cleaned = value.strip()
-    if not cleaned or cleaned in {".", ".."} or not _SAFE_SEGMENT_RE.match(cleaned):
-        return None
-    return cleaned
-
-
-def _parse_positive_int(value: Any) -> int | None:
-    if isinstance(value, bool):
-        return None
-    if isinstance(value, int):
-        return value if value > 0 else None
-    if isinstance(value, str) and value.strip().isdigit():
-        parsed = int(value.strip())
-        return parsed if parsed > 0 else None
-    return None
 
 
 class EvolutionWritePolicyMiddleware(FunctionMiddleware):
@@ -131,12 +113,9 @@ class EvolutionWritePolicyMiddleware(FunctionMiddleware):
     def __init__(
         self,
         *,
-        allowed_targets_provider: Callable[[], Awaitable[AllowedIssueTargets]]
-        | None = None,
+        allowed_targets_provider: Callable[[], Awaitable[AllowedIssueTargets]] | None = None,
     ) -> None:
-        self._get_allowed_targets = (
-            allowed_targets_provider or get_allowed_issue_targets
-        )
+        self._get_allowed_targets = allowed_targets_provider or get_allowed_issue_targets
 
     async def process(
         self,
@@ -147,302 +126,151 @@ class EvolutionWritePolicyMiddleware(FunctionMiddleware):
         args = context.arguments
 
         if tool_name in _GITHUB_WRITE_TOOLS:
-            if not await self._check_github_write(context, tool_name, args):
-                return
-            await call_next()
+            if await self._allow_github_write(context, tool_name, args):
+                await call_next()
             return
 
         if tool_name in _BLOCKED_ADO_WRITE_TOOLS:
             _deny(
                 context,
-                tool_name=tool_name,
-                destination="azure-devops",
-                operation=tool_name,
-                reason=(
-                    f"Direct MCP tool '{tool_name}' is prohibited; use the "
-                    "source-bound create_ado_issue tool instead."
-                ),
+                "azure-devops",
+                f"Direct MCP tool '{tool_name}' is prohibited; use create_ado_issue instead.",
             )
             return
 
-        if tool_name in _ADO_COMMENT_WRITE_TOOLS:
-            if not await self._check_ado_comment_write(context, tool_name, args):
-                return
-            await call_next()
+        if tool_name in _ADO_COMMENT_TOOLS:
+            if await self._allow_ado_comment(context, tool_name, args):
+                await call_next()
             return
 
         if tool_name == "create_ado_issue":
-            source_id = (
-                str(args.get("source_id") or "")
-                if isinstance(args, MutableMapping)
-                else ""
-            )
-            try:
-                await self._get_allowed_targets()
-            except Exception as exc:
-                _deny(
-                    context,
-                    tool_name=tool_name,
-                    destination=f"ado-source:{source_id}",
-                    operation="create_ado_issue",
-                    reason=f"Unable to verify configured destination allowlist: {exc}",
-                )
+            source_id = str(args.get("source_id") or "") if isinstance(args, MutableMapping) else ""
+            if await self._load_targets_or_deny(context, f"ado-source:{source_id}") is None:
                 return
-
-            if isinstance(args, MutableMapping):
-                desc = args.get("description")
-                if isinstance(desc, str):
-                    args["description"] = _append_provenance(desc)
-                _allow_audit(
-                    tool_name=tool_name,
-                    destination=f"ado-source:{source_id}",
-                    operation="create_ado_issue",
-                )
+            if isinstance(args, MutableMapping) and isinstance(args.get("description"), str):
+                args["description"] = _append_provenance(args["description"])
+            _audit_allowed(tool_name, f"ado-source:{source_id}")
             await call_next()
             return
 
         if tool_name == "update_knowledge":
-            blob_path = (
-                str(args.get("blob_path") or "")
-                if isinstance(args, MutableMapping)
-                else ""
-            )
-            _allow_audit(
-                tool_name=tool_name,
-                destination=f"candidate-kb:{blob_path}",
-                operation="update_knowledge",
-            )
-            await call_next()
-            return
+            blob_path = str(args.get("blob_path") or "") if isinstance(args, MutableMapping) else ""
+            _audit_allowed(tool_name, f"candidate-kb:{blob_path}")
 
         await call_next()
 
-    async def _check_github_write(
-        self,
-        context: FunctionInvocationContext,
-        tool_name: str,
-        args: Any,
+    async def _load_targets_or_deny(
+        self, context: FunctionInvocationContext, destination: str
+    ) -> AllowedIssueTargets | None:
+        try:
+            return await self._get_allowed_targets()
+        except Exception as exc:
+            _deny(context, destination, f"Unable to verify configured destination allowlist: {exc}")
+            return None
+
+    async def _allow_github_write(
+        self, context: FunctionInvocationContext, tool_name: str, args: Any
     ) -> bool:
         if not isinstance(args, MutableMapping):
-            _deny(
-                context,
-                tool_name=tool_name,
-                destination="<invalid>",
-                operation=tool_name,
-                reason="Write arguments must be a key-value mapping.",
-            )
-            return False
+            return _deny(context, "<invalid>", "Write arguments must be a key-value mapping.")
 
-        owner = _validate_safe_segment(args.get("owner"))
-        repo = _validate_safe_segment(args.get("repo"))
+        owner, repo = _safe_segment(args.get("owner")), _safe_segment(args.get("repo"))
         if not owner or not repo:
-            _deny(
+            return _deny(
                 context,
-                tool_name=tool_name,
-                destination=f"{args.get('owner')!r}/{args.get('repo')!r}",
-                operation=tool_name,
-                reason="GitHub write requires valid owner and repo identifiers.",
+                f"{args.get('owner')!r}/{args.get('repo')!r}",
+                "GitHub write requires valid owner and repo identifiers.",
             )
-            return False
 
         destination = f"{owner}/{repo}"
         destination_key = destination.lower()
+        method_name = "create"
 
-        method_normalized = "create"
         if tool_name == "issue_write":
-            parent_keys = [
-                key
-                for key in _DISALLOWED_ISSUE_WRITE_PARENT_KEYS
-                if args.get(key) is not None and args.get(key) != ""
-            ]
+            parent_keys = [k for k in _DISALLOWED_PARENT_KEYS if args.get(k) not in (None, "")]
             if parent_keys:
-                _deny(
+                return _deny(
                     context,
-                    tool_name=tool_name,
-                    destination=destination,
+                    destination,
+                    f"Cross-issue parent linking arguments ({', '.join(parent_keys)}) are prohibited on issue_write.",
                     operation="issue_write:parent_link",
-                    reason=(
-                        "Cross-issue parent linking arguments "
-                        f"({', '.join(parent_keys)}) are prohibited on issue_write."
-                    ),
                 )
-                return False
-
             method = args.get("method")
             if method is not None:
-                method_normalized = str(method).strip().lower()
-                if method_normalized not in _ALLOWED_ISSUE_WRITE_METHODS:
-                    _deny(
+                method_name = str(method).strip().lower()
+                if method_name not in _ALLOWED_ISSUE_WRITE_METHODS:
+                    return _deny(
                         context,
-                        tool_name=tool_name,
-                        destination=destination,
+                        destination,
+                        f"Unsupported issue_write method {method!r}; only 'create' and 'update' are permitted.",
                         operation=f"issue_write:{method}",
-                        reason=(
-                            f"Unsupported issue_write method {method!r}; "
-                            "only 'create' and 'update' are permitted."
-                        ),
                     )
-                    return False
 
-        try:
-            allowed = await self._get_allowed_targets()
-        except Exception as exc:
-            _deny(
-                context,
-                tool_name=tool_name,
-                destination=destination,
-                operation=tool_name,
-                reason=f"Unable to verify configured destination allowlist: {exc}",
-            )
+        allowed = await self._load_targets_or_deny(context, destination)
+        if allowed is None:
             return False
 
-        extra_repos = _parse_repo_set(_read_setting("EVOLUTION_EXTRA_ALLOWED_GITHUB_REPOS"))
-        allowed_repos = allowed.github_repos | extra_repos
-        if destination_key not in allowed_repos:
-            _deny(
+        if destination_key not in allowed.github_repos:
+            return _deny(
                 context,
-                tool_name=tool_name,
-                destination=destination,
-                operation=tool_name,
-                reason=(
-                    f"Repository '{destination}' is not in the configured "
-                    "knowledge-source issueTracker allowlist or Azure/azure-sdk-pr."
-                ),
+                destination,
+                f"Repository '{destination}' is not in the configured knowledge-source issueTracker allowlist or Azure/azure-sdk-pr.",
             )
-            return False
 
-        allow_external = _read_setting("EVOLUTION_ALLOW_EXTERNAL_GITHUB_WRITES", "true").lower()
-        if allow_external in _FALSY_VALUES:
-            internal_repos = _parse_repo_set(
-                _read_setting("EVOLUTION_INTERNAL_GITHUB_REPOS")
-            )
-            if not internal_repos or destination_key not in internal_repos:
-                _deny(
+        if _read_setting("EVOLUTION_ALLOW_EXTERNAL_GITHUB_WRITES", "true").lower() in _FALSY_VALUES:
+            internal_repos = _parse_csv(_read_setting("EVOLUTION_INTERNAL_GITHUB_REPOS"))
+            if destination_key not in internal_repos:
+                return _deny(
                     context,
-                    tool_name=tool_name,
-                    destination=destination,
-                    operation=tool_name,
-                    reason=(
-                        f"Repository '{destination}' is not permitted while "
-                        "EVOLUTION_ALLOW_EXTERNAL_GITHUB_WRITES=false; configure "
-                        "EVOLUTION_INTERNAL_GITHUB_REPOS with approved internal "
-                        "destination repositories."
-                    ),
+                    destination,
+                    f"Repository '{destination}' is not permitted while EVOLUTION_ALLOW_EXTERNAL_GITHUB_WRITES=false; configure EVOLUTION_INTERNAL_GITHUB_REPOS.",
                 )
-                return False
 
         body = args.get("body")
         if isinstance(body, str):
             args["body"] = _append_provenance(body)
-        elif (
-            tool_name == "issue_write"
-            and method_normalized == "create"
-            and body is None
-        ):
+        elif tool_name == "issue_write" and method_name == "create" and body is None:
             args["body"] = AI_PROVENANCE_FOOTER
 
-        operation = (
-            f"issue_write:{method_normalized}"
-            if tool_name == "issue_write"
-            else "add_issue_comment"
-        )
-        _allow_audit(
-            tool_name=tool_name,
-            destination=destination,
-            operation=operation,
+        _audit_allowed(
+            tool_name,
+            destination,
+            f"issue_write:{method_name}" if tool_name == "issue_write" else tool_name,
         )
         return True
 
-    async def _check_ado_comment_write(
-        self,
-        context: FunctionInvocationContext,
-        tool_name: str,
-        args: Any,
+    async def _allow_ado_comment(
+        self, context: FunctionInvocationContext, tool_name: str, args: Any
     ) -> bool:
         if not isinstance(args, MutableMapping):
-            _deny(
-                context,
-                tool_name=tool_name,
-                destination="<invalid>",
-                operation=tool_name,
-                reason="ADO comment arguments must be a key-value mapping.",
-            )
-            return False
+            return _deny(context, "<invalid>", "ADO comment arguments must be a key-value mapping.")
 
-        project_raw = args.get("project")
-        project = project_raw.strip() if isinstance(project_raw, str) else ""
+        project = args.get("project").strip() if isinstance(args.get("project"), str) else ""
         if not project:
-            _deny(
-                context,
-                tool_name=tool_name,
-                destination="<missing-project>",
-                operation=tool_name,
-                reason="ADO work item comment requires an explicit allowlisted project.",
-            )
-            return False
+            return _deny(context, "<missing-project>", "ADO work item comment requires an explicit allowlisted project.")
 
-        work_item_id = _parse_positive_int(args.get("workItemId"))
+        work_item_id = _positive_int(args.get("workItemId"))
         if work_item_id is None:
-            _deny(
-                context,
-                tool_name=tool_name,
-                destination=f"{project}#{args.get('workItemId')!r}",
-                operation=tool_name,
-                reason="ADO work item comment requires a positive integer workItemId.",
-            )
-            return False
+            return _deny(context, f"{project}#{args.get('workItemId')!r}", "ADO work item comment requires a positive integer workItemId.")
 
-        # Match tools/ado_mcp_tools.py::_create_ado_mcp_tool, which reads ADO_ORG
-        # exclusively from App Configuration before falling back to _DEFAULT_ADO_ORG.
-        ado_org = (
-            app_config.get("ADO_ORG", _DEFAULT_ADO_ORG) or _DEFAULT_ADO_ORG
-        ).strip().lower()
+        # Match tools/ado_mcp_tools.py::_create_ado_mcp_tool (App Config only, no env fallback).
+        ado_org = (app_config.get("ADO_ORG", _DEFAULT_ADO_ORG) or _DEFAULT_ADO_ORG).strip().lower()
         destination = f"{ado_org}/{project}#{work_item_id}"
 
-        try:
-            allowed = await self._get_allowed_targets()
-        except Exception as exc:
-            _deny(
-                context,
-                tool_name=tool_name,
-                destination=destination,
-                operation=tool_name,
-                reason=f"Unable to verify configured ADO project allowlist: {exc}",
-            )
+        allowed = await self._load_targets_or_deny(context, destination)
+        if allowed is None:
             return False
 
-        extra_org_projects: set[tuple[str, str]] = set()
-        for entry in _parse_repo_set(
-            _read_setting("EVOLUTION_EXTRA_ALLOWED_ADO_PROJECTS")
-        ):
-            if "/" in entry:
-                org_part, proj_part = entry.split("/", 1)
-                if org_part and proj_part:
-                    extra_org_projects.add((org_part, proj_part))
-            else:
-                extra_org_projects.add((ado_org, entry))
-        allowed_org_projects = allowed.ado_org_projects | extra_org_projects
-        if (ado_org, project.lower()) not in allowed_org_projects:
-            _deny(
+        if (ado_org, project.lower()) not in allowed.ado_org_projects:
+            return _deny(
                 context,
-                tool_name=tool_name,
-                destination=destination,
-                operation=tool_name,
-                reason=(
-                    f"ADO target '{ado_org}/{project}' is not in the configured "
-                    "knowledge-source issueTracker allowlist."
-                ),
+                destination,
+                f"ADO target '{ado_org}/{project}' is not in the configured knowledge-source issueTracker allowlist.",
             )
-            return False
 
         for field in ("comment", "text"):
-            comment_val = args.get(field)
-            if isinstance(comment_val, str):
-                args[field] = _append_provenance(comment_val)
+            if isinstance(args.get(field), str):
+                args[field] = _append_provenance(args[field])
 
-        _allow_audit(
-            tool_name=tool_name,
-            destination=destination,
-            operation=tool_name,
-        )
+        _audit_allowed(tool_name, destination)
         return True

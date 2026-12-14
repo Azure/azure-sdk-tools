@@ -225,3 +225,16 @@ def test_scrub_removes_github_token_in_production_even_with_opt_in() -> None:
     }
     assert scrub_prohibited_runtime_env(env) == ["GITHUB_TOKEN"]
     assert "GITHUB_TOKEN" not in env
+
+
+@pytest.mark.asyncio
+async def test_fastapi_openapi_routes_are_disabled() -> None:
+    import httpx
+    import server
+
+    async with httpx.AsyncClient(
+        transport=httpx.ASGITransport(app=server.app), base_url="http://test"
+    ) as client:
+        for path in ("/docs", "/redoc", "/openapi.json"):
+            response = await client.get(path)
+            assert response.status_code == 404

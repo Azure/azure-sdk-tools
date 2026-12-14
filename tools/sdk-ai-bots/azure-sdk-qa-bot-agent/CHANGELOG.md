@@ -1,5 +1,12 @@
 # Release History
 
+## 0.2.9 (2026-12-14)
+
+### Features Added
+
+- Validate OTel `trace_id` format (`^[0-9a-fA-F]{32}$`) before App Insights KQL queries in `utils/azure_monitor.py` and `tools/monitor_tools.py`, and recursively redact sensitive span attributes, URLs, and JSON credentials via `utils/content_sanitization.py`.
+- Minimize backend operational logging in `server.py` so `handle_chat`, `handle_feedback`, `handle_intention`, `save_conversation`, and `retrieve_knowledge` log lengths and metadata instead of raw user prompts, bot answers, or Teams links.
+
 ## 0.2.8 (2026-12-10)
 
 ### Features Added

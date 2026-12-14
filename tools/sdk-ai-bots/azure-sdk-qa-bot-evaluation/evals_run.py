@@ -28,7 +28,6 @@ from typing import Any
 
 from dotenv import load_dotenv
 
-from _assessment_report import AssessmentReport
 from _evals_result import EvalsResult, VerificationResult
 from _evals_runner import (
     FoundryEvalsRunner,
@@ -110,35 +109,8 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--is_ci", type=str, default="True")
     parser.add_argument("--warn_only", type=str, default="False")
     parser.add_argument("--cache_result", type=str, default="none", help="none | score | full")
-    parser.add_argument("--assessment_report", action="store_true", help="write local assessment Markdown/JSON (requires --cache_result full)")
     args = parser.parse_args(argv)
-    if args.assessment_report and args.cache_result.lower() != "full":
-        parser.error("--assessment_report requires --cache_result full")
 
-    report: AssessmentReport | None = None
-    exit_code = 1
-    try:
-        if args.assessment_report:
-            report = AssessmentReport(
-                Path(__file__).resolve().parent / "cache",
-                dataset=args.dataset,
-                run_context=args.run_context,
-            )
-        exit_code = _run_evaluation(args, report)
-    except Exception:
-        logging.exception("Evaluation initialization failed.")
-    finally:
-        if report is not None:
-            try:
-                report.finish(exit_code)
-                logging.info("Assessment artifacts: %s", report.directory)
-            except Exception:
-                logging.exception("Could not finalize assessment artifacts.")
-                exit_code = 1
-    return exit_code
-
-
-def _run_evaluation(args: argparse.Namespace, report: AssessmentReport | None) -> int:
     is_ci = args.is_ci.lower() in ("true", "1", "yes", "on")
     baseline_check = args.baseline_check.lower() in ("true", "1", "yes")
     warn_only = args.warn_only.lower() in ("true", "1", "yes", "on")
@@ -175,18 +147,14 @@ def _run_evaluation(args: argparse.Namespace, report: AssessmentReport | None) -
         max_concurrency=args.max_concurrency,
         completion_url=resolve_completion_url(),
         access_token=resolve_bot_token(),
-        assessment_report=report,
     )
 
     from azure.ai.projects import AIProjectClient
 
+    credential = credential_for(is_ci)
     all_results: dict[str, Any] = {}
 
     try:
-        if report is not None:
-            report.bind_inputs(records, scenario)
-            report.phase("initializing_clients")
-        credential = credential_for(is_ci)
         tenant_map = None
         try:
             tenant_map = retrieve_channel_tenant_map(credential)
@@ -210,18 +178,12 @@ def _run_evaluation(args: argparse.Namespace, report: AssessmentReport | None) -
                 project_client=project_client,
             )
 
-        if report is not None:
-            report.phase("caching")
         _cache_results(args.cache_result, script_dir, all_results, metrics, suppression, evals_result)
 
-        if report is not None:
-            report.phase("verification")
         evals_result.show_results(all_results, baseline_check)
         if baseline_check:
             evals_result.establish_baseline(all_results, is_ci)
         verdict = evals_result.verify_results(all_results, baseline_check)
-        if report is not None:
-            report.verification(verdict.value)
         if verdict == VerificationResult.PASS_WITH_WARNING:
             print("##vso[task.logissue type=warning]Evaluation succeeded with warning. Some tests failed but suppressed.")
         elif verdict == VerificationResult.FAIL:

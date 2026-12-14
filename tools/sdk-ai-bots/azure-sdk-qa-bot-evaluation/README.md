@@ -103,48 +103,6 @@ Results appear on the Evaluation tab of the Azure AI Foundry portal (each run pr
 
 Each cached case preserves the hosted-agent response ID and ordered tool calls under `execution`. Tool calls contain the tool name, original arguments, and complete output; JSON results from `search_knowledge_base` and `wiki_search` are stored as objects. Tool calls are not sent to Foundry evaluators. The raw `actual.context` used by the groundedness evaluator is retained separately. A normal response ID can retrieve the original stored response on demand; synthetic IDs such as `content-filter` have no stored response.
 
-### Offline assessment reports
-
-The offline pipeline enables `--assessment_report --cache_result full`.
-The flag is opt-in for shared evaluation code; online and performance pipelines are unchanged.
-It writes `cache/assessment/<scenario>/<unique-invocation-id>/report.md` and `results.json` inside the existing `evaluation-results-<scenario>` pipeline artifact.
-Download that artifact from the evaluation run to inspect the report.
-
-The report includes every input question, the complete processed backend answer, response ID, the answering model's five aspect values and reasons, and its application-derived provisional band.
-Existing external evaluator scores and pass/fail results are shown separately and keep their existing gates, suppressions and baselines.
-The band measures provisional evidence sufficiency and requested-outcome resolution, not correctness probability.
-Low can reflect an unresolved main request even when asking for clarification is the correct response.
-Questions and complete answers render as literal text, and table content is escaped rather than interpreted as active Markdown or HTML.
-
-Assessment metadata comes directly from the backend's optional `ChatResponse.assessment`, validated with the shared lightweight backend model.
-It is not recovered from stored assistant output and does not require another model call.
-Assessment metadata stays out of grader inputs; an input-index `case_id` is added only for report-enabled runs so duplicate titles and reordered grading output cannot mix up cases.
-The existing answer, ground truth, document context and grader criteria are unchanged.
-Cached execution details retain the metadata under `execution.assessment_report`, outside baseline serialization.
-
-Reports distinguish valid, legacy/missing, malformed, synthetic content-filter and collection-failure cases.
-Checkpoints are written during collection and grading; finalization preserves available results on initialization, retrieval, grading, caching or verification failure without turning failures into successful runs.
-Diagnostics omit raw exceptions and SDK response bodies, which may contain credentials.
-The existing `always()` artifact publication is best effort and cannot recover unwritten files after hard cancellation or host loss.
-Confirm artifact access and retention are appropriate for the questions and answers before a live run.
-
-The evaluation job starts a local backend, but that backend still invokes a deployed hosted answering agent.
-A compatible hosted generation schema and the intended project/agent configuration are prerequisites for real assessment results.
-Plain responses from older deployments produce explicit missing-assessment rows.
-Stored-response permissions remain necessary for existing tool-call reporting, not for extracting assessment fields.
-
-### Confidence inspection questions
-
-`evaluation_datasets/apispecconfidence.jsonl` contains 22 confidence-inspection questions routed to the API Spec Review tenant.
-The default evaluation-pipeline scenario list includes `apispecconfidence`.
-To inspect only these cases, queue `evaluation.yml` with `scenarios` set to `[apispecconfidence]`.
-Completion mode resolves the dataset from the checked-in JSONL, so this run does not require uploading a Foundry dataset asset.
-Scenario IDs must be ASCII alphanumeric: pipeline job names embed them directly, and cache/baseline filenames use the prefix before the first underscore.
-
-Use the resulting `evaluation-results-apispecconfidence` artifact to inspect each chat answer and its assessment values, reasons and provisional band.
-Reference answers are compatibility inputs for the standard evaluation format rather than expected confidence labels.
-Existing external evaluators and pipeline gates still run unchanged; their scores do not validate the confidence assessment.
-
 ### Evaluators
 
 All evaluators are builtin LLM evaluators that read the collected bot answer via
@@ -169,7 +127,7 @@ but are not scored by an evaluator.
 
 | Pipeline | Purpose |
 |---|---|
-| `evaluation.yml` | Monday and Thursday 08:00 UTC+08:00 (00:00 UTC) on `main`, plus manual core/full evaluation for selected scenarios; publishes assessment reports. |
+| `evaluation.yml` | Monday and Thursday 08:00 UTC+08:00 (00:00 UTC) on `main`, plus manual core/full evaluation for selected scenarios. |
 
 Scheduled runs use the default core scope and all default scenarios, even when
 there have been no code changes.
@@ -188,7 +146,6 @@ Local runs without `EVAL_AGENT_BRANCH` retain environment defaults.
 
 ```bash
 python unit_tests/test_pure_logic.py     # offline: schema validation + output-items adapter
-python -m pytest unit_tests -q          # includes hermetic assessment reporting coverage
 ```
 
 ## Pre-commit

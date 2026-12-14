@@ -31,7 +31,6 @@ parameters:
       - javascript
       - go
       - apispec
-      - apispecconfidence
       - general
       - releasesupport
       - authoring
@@ -112,8 +111,7 @@ extends:
                           --max_concurrency ${{ parameters.maxConcurrency }} \
                           --baseline_check False \
                           --warn_only True \
-                          --cache_result full \
-                          --assessment_report
+                          --cache_result full
                     env:
                       SYSTEM_ACCESSTOKEN: $(System.AccessToken)
                       AZURE_AI_PROJECT_ENDPOINT: $(AZURE_AI_PROJECT_ENDPOINT)

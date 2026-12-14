@@ -106,11 +106,7 @@ Skipping Cosmos DB persistence when `suppress_reply` is `true` keeps unsent bot 
 | Backend orchestration | `services/chat_service.py`, `services/intention_service.py` | Parses `ChatAgentOutput`, computes `assessment` and `suppress_reply`, skips Cosmos save when suppressed, and classifies multi-human threads. |
 | Teams frontend | `azure-sdk-qa-bot/src/models/RAGModel.ts`, `src/turn/ReplyHandler.ts`, `src/backend/rag.ts` | Sends `is_direct_mention` on `/completion` requests and suppresses posting when `reply.suppress_reply` is `true`. |
 
-## Evaluation
+## Known Limitations
 
-Offline assessment reporting is opt-in via `--assessment_report` (enabled with `--cache_result full` in `azure-sdk-qa-bot-evaluation/evaluation.yml`). `AssessmentReport` (`_assessment_report.py`) validates `ChatResponse.assessment` against the backend's strict schema and writes `assessment/<scenario>/<invocation-id>/report.md` and `results.json` locally without modifying Foundry grader inputs or pass/fail gates.
-
-### Known limitations
-
-- **Self-assessment is not independent verification:** Model ratings can still over-rate (for example, marking `coverage: pass` on a refusal or partial answer). Treat aspect values as an operational signal and validate rubric changes with human-reviewed datasets such as `evaluation_datasets/apispecconfidence.jsonl`.
-- **No user-facing confidence labels:** Assessment metadata is used only for third-person `Low`-band suppression and offline inspection, not rendered as badges in Teams.
+- **Self-assessment is not independent verification:** Model ratings can still over-rate (for example, marking `coverage: pass` on a refusal or partial answer). Treat aspect values as an operational signal rather than a calibrated correctness grade.
+- **No user-facing confidence labels:** Assessment metadata is used only for third-person `Low`-band suppression and log inspection, not rendered as badges in Teams.

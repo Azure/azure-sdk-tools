@@ -1,5 +1,31 @@
 # Release History
 
+## 0.2.9 (2026-12-14)
+
+### Features Added
+
+- Validate OTel `trace_id` format (`^[0-9a-fA-F]{32}$`) before App Insights KQL queries in `utils/azure_monitor.py` and `tools/monitor_tools.py`, and recursively redact sensitive span attributes, URLs, and JSON credentials via `utils/content_sanitization.py`.
+- Minimize backend operational logging in `server.py` so `handle_chat`, `handle_feedback`, `handle_intention`, `save_conversation`, and `retrieve_knowledge` log lengths and metadata instead of raw user prompts, bot answers, or Teams links.
+
+## 0.2.8 (2026-12-10)
+
+### Features Added
+
+- Enforce route-level caller authorization in `server.py` via `utils/route_auth.py` on top of Azure App Service EasyAuth: service routes require an allowlisted app-only Entra ID principal (`idtyp=app`), dashboard routes require a verified user identity (with optional role/group allowlists), and local runs without `WEBSITE_SITE_NAME` bypass enforcement unless `AUTH_ENFORCE_ROUTE_AUTH` or `x-ms-client-principal` is present.
+
+## 0.2.7 (2026-12-09)
+
+### Features Added
+
+- Automatically reopen the linked GitHub/ADO issue when fix validation fails (`validation_failed`) while keeping `feedback.status = validation_failed` in Cosmos DB, and include `validation_failed` in `list_pending_validation()` and `ChatbotEvolutionAgentService._can_run()` so reopened issues wait while `open` and automatically re-validate once closed again.
+- Update Evolution Agent validation mode instructions to inspect the failed production `trace_id` via `fetch_chat_trace` and include the remaining root-cause diagnosis and concrete next fix when validation fails.
+- Increase `chat_agent` `MAX_TOOL_CALL_ITERATIONS` to `8` to give PR design reviews and owner lookups enough headroom.
+
+### Bugs Fixed
+
+- Enforce the `api-spec-review` exclusion for TypeSpec authoring, API/resource modeling, and spec folder-layout questions by routing them to `typespec` and `TypeSpec Discussion` (`{{channel:typespec_discussion}}`).
+- Prevent unresolved human review threads, merge conflicts, or approval wording from replacing TypeSpec PR design reviews with PR triage or reviewer re-pings.
+
 ## 0.2.6 (2026-12-09)
 
 ### Features Added

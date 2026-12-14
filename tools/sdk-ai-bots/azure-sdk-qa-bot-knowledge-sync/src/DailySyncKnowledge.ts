@@ -1,7 +1,7 @@
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { AzureCliCredential, ChainedTokenCredential, ManagedIdentityCredential } from '@azure/identity';
 import { BlobService } from './services/StorageService';
 import { SpectorCaseProcessor } from './services/SpectorCaseProcessor';
@@ -204,10 +204,10 @@ function getAuthenticatedUrl(repo: RepositoryConfig): string {
 /**
  * Setup documentation repositories by cloning or updating them
  */
-async function setupDocumentationRepositories(docsDir: string): Promise<void> {
+export async function setupDocumentationRepositories(docsDir: string): Promise<void> {
     // Configure git to use HTTP/1.1 globally to avoid HTTP/2 stream issues
     try {
-        execSync('git config --global http.version HTTP/1.1', { stdio: 'pipe' });
+        execFileSync('git', ['config', '--global', 'http.version', 'HTTP/1.1'], { stdio: 'pipe', shell: false });
         console.log('Configured git to use HTTP/1.1 globally');
     } catch (error) {
         console.warn('Failed to configure git HTTP version, continuing anyway:', error);
@@ -215,11 +215,16 @@ async function setupDocumentationRepositories(docsDir: string): Promise<void> {
     
     // Load repository configurations from the config file
     const repositories = ConfigurationLoader.getRepositoryConfigs();
+    const resolvedDocsDir = path.resolve(docsDir);
     
     for (const repo of repositories) {
         try {
             console.log(`Setting up ${repo.name}...`);
-            const repoPath = path.join(docsDir, repo.path);
+            const repoPath = path.resolve(resolvedDocsDir, repo.path);
+            const relativeRepoPath = path.relative(resolvedDocsDir, repoPath);
+            if (!relativeRepoPath || relativeRepoPath === '..' || relativeRepoPath.startsWith(`..${path.sep}`) || path.isAbsolute(relativeRepoPath)) {
+                throw new Error(`Invalid repository path: ${repo.path}`);
+            }
             
             // Get authenticated URL if required
             const cloneUrl = getAuthenticatedUrl(repo);
@@ -245,21 +250,41 @@ async function setupDocumentationRepositories(docsDir: string): Promise<void> {
                 };
             }
 
-            // Clone from remote URL
-            process.chdir(docsDir);
-
             if (repo.sparseCheckout) {
+                if (!repo.branch || repo.branch.startsWith('-')) {
+                    throw new Error(`Invalid repository branch: ${repo.branch}`);
+                }
+
                 // Use sparse checkout for large repositories
-                execSync(`git clone --filter=blob:none --sparse ${cloneUrl} ${repo.path}`, { stdio: 'pipe', env });
-                process.chdir(repoPath);
-                execSync('git config core.sparseCheckout true', { stdio: 'pipe', env });
+                execFileSync('git', ['clone', '--filter=blob:none', '--sparse', '--', cloneUrl, repo.path], {
+                    cwd: resolvedDocsDir,
+                    stdio: 'pipe',
+                    env,
+                    shell: false
+                });
+                execFileSync('git', ['config', 'core.sparseCheckout', 'true'], {
+                    cwd: repoPath,
+                    stdio: 'pipe',
+                    env,
+                    shell: false
+                });
                 
                 const sparseCheckoutFile = path.join(repoPath, '.git/info/sparse-checkout');
                 fs.writeFileSync(sparseCheckoutFile, repo.sparseCheckout.join('\n'));
 
-                execSync(`git checkout ${repo.branch}`, { stdio: 'pipe', env });
+                execFileSync('git', ['checkout', repo.branch], {
+                    cwd: repoPath,
+                    stdio: 'pipe',
+                    env,
+                    shell: false
+                });
             } else {
-                execSync(`git clone ${cloneUrl} ${repo.path}`, { stdio: 'pipe', env });
+                execFileSync('git', ['clone', '--', cloneUrl, repo.path], {
+                    cwd: resolvedDocsDir,
+                    stdio: 'pipe',
+                    env,
+                    shell: false
+                });
             }
             console.log(`${repo.name} setup completed`);
         } catch {

@@ -86,15 +86,7 @@ The launcher uses the existing App Service environment, including `AZURE_APPCONF
 
 Previously synced blobs under `static_` and `azure_resource_manager_rpc/` (frozen snapshot of the archived `cloud-and-ai-microsoft/resource-provider-contract` repository) are preserved during expired-blob cleanup. SSH checkout and `SSH_PRIVATE_KEY` provisioning have been removed.
 
-Private GitHub repositories use the configured token environment variable when
-provided; otherwise each checkout obtains a short-lived GitHub App installation
-token. App Configuration must provide `GITHUB_APP_ID`, `GITHUB_APP_KEY_NAME`, and
-`GITHUB_APP_KEYVAULT_URL`, with optional `GITHUB_APP_INSTALLATION_OWNER` (default
-`Azure`). App Service must provide `BOT_CLIENT_ID` to select the managed identity
-with signing access to the shared Key Vault key. `AZURE_CLIENT_ID` selects the
-identity for other Azure resources. The GitHub
-App installation must have contents read access to the private repositories.
-Git credentials are passed through the child process environment, not clone URLs.
+Private GitHub repositories use the configured token environment variable when provided; otherwise each checkout obtains a short-lived GitHub App installation token. App Configuration must provide `GITHUB_APP_ID`, `GITHUB_APP_KEY_NAME`, and `GITHUB_APP_KEYVAULT_URL`, with optional `GITHUB_APP_INSTALLATION_OWNER` (default `Azure`). App Service must provide `AZURE_CLIENT_ID` to select the managed identity with access to Azure resources and signing access to the shared Key Vault key. The GitHub App installation must have contents read access to the private repositories. Git credentials are passed through the child process environment, not clone URLs.
 
 Deploy using an authenticated Azure CLI session with permission to publish through
 SCM using Microsoft Entra authentication. Backend CD automatically builds and

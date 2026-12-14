@@ -34,7 +34,7 @@ flowchart LR
 
 ### Structured generation
 
-Both hosted agents (`chat_agent` and `azure_mcp_server_agent`) append the shared rubric at [`prompts/evidence_assessment.md`](../azure-sdk-qa-bot-agent/prompts/evidence_assessment.md) and use `ChatAgentOutput` as `response_format`. There is no second assessor model call.
+Both hosted agents (`chat_agent` and `azure_mcp_server_agent`) append the shared rubric at `azure-sdk-qa-bot-agent/prompts/evidence_assessment.md` and use `ChatAgentOutput` as `response_format`. There is no second assessor model call.
 
 ```json
 {
@@ -52,7 +52,7 @@ Both hosted agents (`chat_agent` and `azure_mcp_server_agent`) append the shared
 
 ### Evidence aspects
 
-Each aspect is rated `pass`, `limited`, or `fail`, paired with a short single-line reason citing the decisive evidence or gap. Exact rating criteria live in [`prompts/evidence_assessment.md`](../azure-sdk-qa-bot-agent/prompts/evidence_assessment.md).
+Each aspect is rated `pass`, `limited`, or `fail`, paired with a short single-line reason citing the decisive evidence or gap. Exact rating criteria live in `azure-sdk-qa-bot-agent/prompts/evidence_assessment.md`.
 
 | Aspect | What it checks |
 | --- | --- |

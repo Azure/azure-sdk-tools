@@ -138,6 +138,15 @@ Additional runtime secret isolation controls:
 - [tools/ado_mcp_tools.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/ado_mcp_tools.py) and [tools/azsdk_mcp_tools.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/azsdk_mcp_tools.py) pass an explicit minimal environment allowlist (`build_mcp_subprocess_env` in [utils/runtime_env.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/utils/runtime_env.py)) instead of `{**os.environ}` when spawning the `@azure-devops/mcp` and `azsdk mcp` stdio subprocesses.
 - The scheduled `feedback-jobs` WebJob (`webjob/run.sh`, [run_feedback_jobs.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/scripts/run_feedback_jobs.py)) runs on the production App Service using Managed Identity (with Key Vault GitHub App JWT signing for GitHub API reads) instead of an Azure Pipeline VM, and inherits the hosted App Service static `GITHUB_TOKEN` guard.
 
+### C12 — Backend route-level caller authorization
+
+The backend FastAPI server ([server.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/server.py)) enforces application-level caller separation via `utils/route_auth.py` on top of Azure App Service EasyAuth:
+
+- **Service routes** (`/agent/chat`, `/completion`, `/agent/feedback`, `/feedback`, `/conversation/save`, `/message/intention`, `/activity/convert`, `/knowledge/retrieve`, `/config/channel`) require an affirmative app-only Entra ID principal (`idtyp=app` with no delegated scopes or user identity claims in `x-ms-client-principal`) matching `ALLOWED_SERVICE_CALLER_APP_IDS`, `ALLOWED_SERVICE_CALLER_OBJECT_IDS`, or `ALLOWED_SERVICE_CALLER_ROLES`. Interactive browser user tokens and principals without `idtyp=app` receive `403 Forbidden`.
+- **Dashboard routes** (`/dashboard/*`, `/api/dashboard/*`) stay read-only for verified Microsoft user identities (rejecting app-only principals with `403 Forbidden`, and optionally enforcing `ALLOWED_DASHBOARD_ROLES` / `ALLOWED_DASHBOARD_GROUPS`) without granting access to backend write or compute routes.
+- **Health probe** (`/ping`) stays lightweight for App Service and deployment probes.
+- On Azure App Service (`WEBSITE_SITE_NAME` set), route authorization fails closed (`403 Forbidden`) if no service caller allowlist is configured.
+
 ## 6. References
 
 - [Azure AI Content Safety overview](https://learn.microsoft.com/azure/ai-services/content-safety/overview)

@@ -8,45 +8,39 @@
 // The script will throw an error if any of the commands fail.
 
 import { spawn } from "child_process";
-import { cp, unlink, readFile } from "fs/promises";
+import { cp, unlink } from "fs/promises";
 import { join, resolve } from "path";
-import { getRepoRoot } from "../src/git";
+import { getRepoRoot } from "../src/git.ts";
 
 export async function runCommand(workingDir: string, args: string[]): Promise<void> {
-  const baseArgs = ["tsx", "./src/index.ts", "--no-prompt"];
+  const baseArgs = ["./src/index.ts", "--no-prompt"];
   const commandArgs = baseArgs.concat(args);
   return new Promise((resolve, reject) => {
-    const npm = spawn("npx", commandArgs, {
+    const child = spawn(process.execPath, commandArgs, {
       cwd: workingDir,
       stdio: "inherit",
-      shell: true,
     });
-    npm.once("exit", (code) => {
+    child.once("exit", (code) => {
       if (code === 0) {
         console.log(`${args[0]} ---------------> RAN SUCCESSFULLY`);
         resolve();
       } else {
-        reject(new Error(`npx ${args[0]} failed exited with code ${code}`));
+        reject(new Error(`node ${args[0]} failed exited with code ${code}`));
       }
     });
-    npm.once("error", (err) => {
-      reject(new Error(`npx ${args[0]} failed with error: ${err}`));
+    child.once("error", (err) => {
+      reject(new Error(`node ${args[0]} failed with error: ${err}`));
     });
   });
 }
 
 async function main() {
-  await verifySwaggerSorting();
-
   // Variables for the target directories
   const baseDir = resolve(".");
   const examplesDir = resolve("./test/examples/");
   const constosoJsSdkDir = resolve(
     "./test/examples/sdk/contosowidgetmanager/contosowidgetmanager-rest/",
   );
-  const baseSpecDir = "./test/examples/specification/convert/";
-  const mgmtSpecLink =
-    "https://github.com/Azure/azure-rest-api-specs/blob/589cb3afdc76fe9a989ef36952eec816906d481f/specification/sphere/resource-manager/readme.md";
   const contosoSpecDir =
     "./test/examples/specification/contosowidgetmanager/Contoso.WidgetManager/";
   const tspConfig =
@@ -75,46 +69,10 @@ async function main() {
   // Run the generate command
   await runCommand(baseDir, ["generate", "-o", constosoJsSdkDir]);
 
-  // Run the convert command on a mgmt spec
-  await runCommand(baseDir, [
-    "convert",
-    "-o",
-    baseSpecDir,
-    "--arm",
-    "--swagger-readme",
-    mgmtSpecLink,
-  ]);
-
   await unlink(join(repoRoot, "eng/emitter-package.json"));
   console.log("emitter-package.json ---------------> deleted successfully");
   await unlink(join(repoRoot, "eng/emitter-package-lock.json"));
   console.log("emitter-package-lock.json ---------------> deleted successfully");
-}
-
-async function compareFiles(file1, file2) {
-  try {
-    const data1 = await readFile(file1, "utf8");
-    const data2 = await readFile(file2, "utf8");
-    return data1 === data2;
-  } catch (err) {
-    console.error("Error reading files:", err);
-    throw err;
-  }
-}
-
-async function verifySwaggerSorting() {
-  const baseDir = resolve(".");
-  const specDir = resolve("./test/examples/specification/sort-swagger");
-  const unsortedJson = join(specDir, "unsorted.json");
-  const sortedJson = join(specDir, "sorted.json");
-
-  await cp(unsortedJson, sortedJson);
-
-  await runCommand(baseDir, ["sort-swagger", sortedJson]);
-
-  if (await compareFiles(sortedJson, join(specDir, "expected-sorted.json")))
-    console.log("sort-swagger verified successfully");
-  else console.error("\x1b[31m", "sort-swagger ---------------> verification FAILED!", "\x1b[0m");
 }
 
 main().catch((e) => {

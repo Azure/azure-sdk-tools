@@ -1,16 +1,34 @@
 # Release History
 
-## 0.6.59 (Unreleased)
+## 0.6.61 (2026-12-09)
+
+### Bugs Fixed
+
+- Rereleasing due to release error
+
+## 0.6.60 (2026-12-08)
+
+### Features Added
+
+- When `update-release-status` marks a Public Preview or GA release plan Finished and `AZSDKTOOLS_NOTIFICATION_SERVICE_URL` is set, the CLI emails the release plan owner a summary of the plan and its released SDKs, including package registry links. Management-plane plans include a feedback survey link.
+
+### Bugs Fixed
+
+- `release-plan create` and `azsdk_create_release_plan` no longer treat finished release plans as duplicates. A new plan can be created for an API version whose existing plans are all finished. An unfinished plan for the same TypeSpec project, API version, and release type is still returned instead of creating a new one. Finished plans remain available through release-plan lookup.
+- KPI attestation lookup by TypeSpec project path now checks all plans for the resolved product and release type, including finished plans, and returns an error when the resolved plan has no product ID or release plan type.
+
+- Migrated to `Microsoft.Copilot.SDK` 2.0.1. When using an external GitHub Copilot CLI, use a version that supports Copilot SDK protocol v4, such as 1.0.114.
+
+## 0.6.59 (2026-12-02)
 
 ### Features Added
 
 - `release-plan link-sdk-pr` and `azsdk_link_sdk_pull_request_to_release_plan` now add `auto-release` to eligible open, non-draft public Azure SDK PRs targeting `main` for management-only release plans, including manually generated PRs. Data-plane, test, Private Preview, and inactive plans are excluded. Existing labels are preserved, repeated linking is safe, and labeling failures report that linking succeeded but labeling needs a retry. CI and review requirements still apply before merge.
 - After the emailer accepts an overdue release-plan reminder, the CLI records the UTC send time in the release plan's `Custom.OverdueLastNotifiedDate` field. If the email is accepted but the date cannot be saved, the error is reported separately and the email is not resent. Each recorded reminder counts as plan activity for abandonment cleanup.
 
-### Breaking Changes
-
 ### Bugs Fixed
 
+- `release-plan create` now fails before creating work items when the TypeSpec metadata emitter returns no SDK packages for a Public Preview or GA plan, for example when `@azure-tools/typespec-metadata` is not installed. The error and next steps suggest running `pnpm ci` from the specs repository root before compiling again. Previously it created a plan with an empty API version and then failed while saving SDK details, leaving the plan behind.
 - Service API readiness checks ignore shared service-level build and CI files during package discovery. Unresolved package metadata remains Inconclusive without being reported as mixed API planes.
 - Explicit release-plan recording now returns an error when the validation environment is not configured.
 - Release-plan readiness checks no longer reuse cached `Error` observations, so transient ARM errors are checked again on the next run.
@@ -18,8 +36,6 @@
 - Overdue release-plan logs now show plan IDs, cleanup and email outcomes, skip reasons, and summary counts. Successfully sent generic reminders no longer fail the command because of an assessment warning; cleanup and actual reminder-send failures remain errors.
 - `api-review create`, `package get-approval-status`, and `package mark-released` now accept the same language aliases and normalize them for API Review Hub and APIView. Both `js` and `javascript` are sent to API Review Hub as `javascript`, to APIView as `JavaScript`, and default to `azure-sdk-for-js` when creating a review.
 - Customize the `azsdk_typespec_retrieve_knowledge` response content specifically for telemetry to ensure it stays within the Application Insights custom-property size limit.
-
-### Other Changes
 
 ## 0.6.58 (2026-11-10)
 

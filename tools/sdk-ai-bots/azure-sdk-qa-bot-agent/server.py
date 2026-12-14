@@ -19,6 +19,10 @@ from dotenv import load_dotenv
 
 load_dotenv(override=False)
 
+from utils.runtime_env import scrub_prohibited_runtime_env
+
+scrub_prohibited_runtime_env()
+
 from fastapi import FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
 from models.bot_config import ChannelConfigResponse
@@ -129,7 +133,14 @@ async def lifespan(application: FastAPI):
     await close_credential()
 
 
-app = FastAPI(title="Azure SDK QA Bot Backend", version=VERSION, lifespan=lifespan)
+app = FastAPI(
+    title="Azure SDK QA Bot Backend",
+    version=VERSION,
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 
 @app.get("/ping")

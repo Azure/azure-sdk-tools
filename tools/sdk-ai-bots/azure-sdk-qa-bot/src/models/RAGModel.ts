@@ -1,7 +1,6 @@
-import { Memory, PromptCompletionModel, PromptFunctions, PromptTemplate, Tokenizer } from '@microsoft/teams-ai';
-import { TurnContext } from 'botbuilder';
-import { AdditionalInfo, CompletionRequestPayload, getRAGReply, Message, RAGOptions } from '../backend/rag.js';
-import { PromptResponse } from '@microsoft/teams-ai/lib/types/PromptResponse.js';
+import { IMessageActivity } from '@microsoft/teams.api';
+import { IActivityContext } from '@microsoft/teams.apps';
+import { AdditionalInfo, CompletionRequestPayload, getRAGReply, Message, RAGOptions, validateBackendEndpoint } from '../backend/rag.js';
 import { ReplyHandler } from '../turn/ReplyHandler.js';
 import config from '../config/config.js';
 import { MessageWithRemoteContent, PromptGenerator } from '../input/PromptGenerator.js';
@@ -11,10 +10,10 @@ import { ChannelConfigManager } from '../config/channel.js';
 import { TenantConfigManager } from '../config/tenant.js';
 import { ConversationHandler, ConversationMessage, Prompt } from '../input/ConversationHandler.js';
 import { parseConversationId } from '../common/shared.js';
-import { AccessToken, ManagedIdentityCredential, TokenCredential } from '@azure/identity';
+import { TokenCredential } from '@azure/identity';
 import { getAccessTokenByManagedIdentity } from '../backend/auth.js';
 
-export class RAGModel implements PromptCompletionModel {
+export class RAGModel {
   private readonly conversationHandler: ConversationHandler;
   private readonly promptGenerator = new PromptGenerator();
   private readonly channelConfigManager: ChannelConfigManager;
@@ -33,20 +32,15 @@ export class RAGModel implements PromptCompletionModel {
     this.credential = credential;
   }
 
-
-  public async completePrompt(
-    context: TurnContext,
-    memory: Memory,
-    functions: PromptFunctions,
-    tokenizer: Tokenizer,
-    template: PromptTemplate
-  ): Promise<PromptResponse<string>> {
-    const token = await getAccessTokenByManagedIdentity(this.credential, config.ragScope);
+  public async handleMessage(context: IActivityContext<IMessageActivity>): Promise<void> {
     const meta = getTurnContextLogMeta(context);
     const { channelId } = parseConversationId(context.activity.conversation.id);
     const channelConfig = this.channelConfigManager.getChannelConfig(channelId);
     const ragTenantId = channelConfig.tenant;
     const ragEndpoint = channelConfig.endpoint;
+    // Validate endpoint scheme and host allowlist before acquiring the MSI bearer token.
+    validateBackendEndpoint(ragEndpoint);
+    const token = await getAccessTokenByManagedIdentity(this.credential, config.ragScope);
     const channelName =
       channelConfig.name && channelConfig.name !== 'default'
         ? channelConfig.name
@@ -91,8 +85,6 @@ export class RAGModel implements PromptCompletionModel {
       };
     }
     await replyHandler.sendReply(replyStartTimestamp, ragReply, currentPrompt, conversationMessages, ragTenantId);
-
-    return { status: 'success' };
   }
 
   private convertFullPromptToCompletionRequestPayload(

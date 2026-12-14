@@ -9,7 +9,7 @@ This is a standalone TypeScript application which processes documentation from v
 - Handles Spector test files with @scenario annotations
 - Uploads processed content to Azure Blob Storage
 - Maintains change detection for efficient processing
-- Supports multiple authentication methods (public, token, SSH)
+- Supports multiple authentication methods (public, token, local, azure-devops)
 
 ## Project Structure
 
@@ -82,28 +82,11 @@ Run `npm ci`, then `npm run build:webjob -- <output.zip>`. The package contains
 compiled code, configuration, production dependencies, and a pinned Node runtime.
 It does not install or build anything when the job runs.
 
-The launcher uses the existing App Service environment, including
-`AZURE_APPCONFIG_ENDPOINT` and `AZURE_CLIENT_ID`. Git and OpenSSH must be available
-in the WebJob execution environment. App Configuration must provide
-`ADO_RESOURCE_SCOPE` for private Azure Repos checkout; the identity also needs
-Azure DevOps repository read access and access to the configured Azure resources.
+The launcher uses the existing App Service environment, including `AZURE_APPCONFIG_ENDPOINT` and `AZURE_CLIENT_ID`. Git must be available in the WebJob execution environment. App Configuration must provide `ADO_RESOURCE_SCOPE` for private Azure Repos checkout; the identity also needs Azure DevOps repository read access and access to the configured Azure resources.
 
-SSH checkout uses the base64-encoded `SSH_PRIVATE_KEY` App Service setting.
-Backend CD provisions it from the ADO Secure File named EMU-SSH-PRIVATE-KEY
-for dev and production. Authorize the backend CD pipeline to use that secure file;
-it may contain the original PEM/OpenSSH private key or its base64-encoded value.
-The key is not included in the container image or WebJob ZIP. Local execution
-requires the same environment variable for SSH repositories.
+Previously synced blobs under `static_` and `azure_resource_manager_rpc/` (frozen snapshot of the archived `cloud-and-ai-microsoft/resource-provider-contract` repository) are preserved during expired-blob cleanup. SSH checkout and `SSH_PRIVATE_KEY` provisioning have been removed.
 
-Private GitHub repositories use the configured token environment variable when
-provided; otherwise each checkout obtains a short-lived GitHub App installation
-token. App Configuration must provide `GITHUB_APP_ID`, `GITHUB_APP_KEY_NAME`, and
-`GITHUB_APP_KEYVAULT_URL`, with optional `GITHUB_APP_INSTALLATION_OWNER` (default
-`Azure`). App Service must provide `BOT_CLIENT_ID` to select the managed identity
-with signing access to the shared Key Vault key. `AZURE_CLIENT_ID` selects the
-identity for other Azure resources. The GitHub
-App installation must have contents read access to the private repositories.
-Git credentials are passed through the child process environment, not clone URLs.
+Private GitHub repositories use the configured token environment variable when provided; otherwise each checkout obtains a short-lived GitHub App installation token. App Configuration must provide `GITHUB_APP_ID`, `GITHUB_APP_KEY_NAME`, and `GITHUB_APP_KEYVAULT_URL`, with optional `GITHUB_APP_INSTALLATION_OWNER` (default `Azure`). App Service must provide `AZURE_CLIENT_ID` to select the managed identity with access to Azure resources and signing access to the shared Key Vault key. The GitHub App installation must have contents read access to the private repositories. Git credentials are passed through the child process environment, not clone URLs.
 
 Deploy using an authenticated Azure CLI session with permission to publish through
 SCM using Microsoft Entra authentication. Backend CD automatically builds and
@@ -116,9 +99,7 @@ checkout, including production runs.
 Select the backend CD parameter `deploymentTarget`:
 - `all` (default): deploy the server, then knowledge sync; preview deploys only the server.
 - `server`: deploy only the server.
-- `knowledge-sync`: build, test, and deploy only the knowledge-sync WebJob in dev
-	or production, skipping the server and SSH key provisioning. Existing App Service
-	settings must already be configured. Preview rejects this target.
+- `knowledge-sync`: build, test, and deploy only the knowledge-sync WebJob in dev or production, skipping the server deployment. Existing App Service settings must already be configured. Preview rejects this target.
 
 For a standalone deployment, set `WEBJOB_ZIP`, `APP_NAME`, `RESOURCE_GROUP`, and
 `WEBJOB_NAME` on the deployment machine, then run `node scripts/deploy-webjob.mjs`.

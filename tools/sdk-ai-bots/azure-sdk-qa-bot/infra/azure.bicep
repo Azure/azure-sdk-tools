@@ -10,6 +10,7 @@ param tenantConfigBlobName string
 // RAG
 @secure()
 param ragScope string
+param allowedBackendHosts string
 
 // GitHub App
 param githubAppId string
@@ -33,7 +34,7 @@ param webAppSKU string
 // Docker Configuration
 param dockerImageTag string
 param dockerContainerName string
-param dockerRegistryUrl string = '${dockerContainerName}.azurecr.io'  // Use the ACR we create
+param dockerRegistryUrl string = '${dockerContainerName}.azurecr.io'
 param dockerImageName string = '${dockerRegistryUrl}/azure-sdk-qa-bot:${dockerImageTag}'
 
 // Bot
@@ -50,32 +51,6 @@ param storageResourceGroupName string = 'azure-sdk-qa-bot'
 resource identity 'Microsoft.ManagedIdentity/userAssignedIdentities@2023-01-31' = {
   location: location
   name: identityName
-}
-
-// Azure Container Registry
-resource acr 'Microsoft.ContainerRegistry/registries@2023-07-01' = {
-  name: resourceBaseName
-  location: location
-  sku: {
-    name: 'Standard'
-  }
-  properties: {
-    adminUserEnabled: false
-    publicNetworkAccess: 'Enabled'
-    networkRuleBypassOptions: 'AzureServices'
-    zoneRedundancy: 'Disabled'
-  }
-}
-
-// Grant the managed identity AcrPull role on the container registry
-resource acrPullRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(acr.id, identity.id, 'AcrPull')
-  scope: acr
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '7f951dda-4ed3-4680-a7ca-43fe172d538d') // AcrPull role
-    principalId: identity.properties.principalId
-    principalType: 'ServicePrincipal'
-  }
 }
 
 // Resource Group Delete Lock to prevent accidental deletion
@@ -130,21 +105,21 @@ resource webApp 'Microsoft.Web/sites@2021-02-01' = {
         }
         // Bot
         {
-          name: 'BOT_ID'
+          name: 'CLIENT_ID'
           value: identity.properties.clientId
         }
         {
-          name: 'BOT_TENANT_ID'
+          name: 'TENANT_ID'
           value: identity.properties.tenantId
-        }
-        {
-          name: 'BOT_TYPE'
-          value: 'UserAssignedMsi'
         }
         // RAG
         {
           name: 'RAG_SERVICE_SCOPE'
           value: ragScope
+        }
+        {
+          name: 'ALLOWED_BACKEND_HOSTS'
+          value: allowedBackendHosts
         }
         // Azure Storage Account
         {
@@ -197,8 +172,9 @@ resource webApp 'Microsoft.Web/sites@2021-02-01' = {
         }
       ]
       ftpsState: 'FtpsOnly'
+      minTlsVersion: '1.2'
       httpLoggingEnabled: true
-      detailedErrorLoggingEnabled: true
+      detailedErrorLoggingEnabled: false
       requestTracingEnabled: true
       logsDirectorySizeLimit: 35
       healthCheckPath: '/health'

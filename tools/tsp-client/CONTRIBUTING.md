@@ -33,7 +33,7 @@ contact [opencode@microsoft.com](mailto:opencode@microsoft.com) with any additio
 
 ### Prerequisites
 
-- [Node.js 18.19 LTS](https://nodejs.org/en/download/) or later (Node.js 20.6.0+ also supported)
+- [Node.js 22.13](https://nodejs.org/en/download/) or later
 - npm (comes with Node.js)
 - Git
 
@@ -196,7 +196,7 @@ The project uses these Prettier settings (see `.prettierrc.json`):
 ### Local Development
 
 1. Build the project: `npm run build`
-2. Use the built executable: `npx tsx src/index.js [command] [options]`
+2. Or run directly with Node.js: `node src/index.ts [command] [options]`
 
 ### Using Debugger
 
@@ -204,9 +204,9 @@ For VS Code debugging:
 
 1. Set breakpoints in TypeScript source files
 2. Select the "Javascript Debug Terminal" from the VS Code terminal options
-3. Run with tsx for direct TypeScript debugging:
+3. Run directly with Node.js for TypeScript debugging:
    ```bash
-   npx tsx src/index.ts [command] [options]
+   node src/index.ts [command] [options]
    ```
 
 ### Logging
@@ -321,6 +321,6 @@ For feature requests, please provide:
 
 This project may contain trademarks or logos for projects, products, or services. Authorized use of Microsoft
 trademarks or logos is subject to and must follow
-[Microsoft's Trademark & Brand Guidelines](https://www.microsoft.com/en-us/legal/intellectualproperty/trademarks/usage/general).
+[Microsoft's Trademark & Brand Guidelines](https://www.microsoft.com/legal/intellectualproperty/trademarks/usage/general).
 Use of Microsoft trademarks or logos in modified versions of this project must not cause confusion or imply Microsoft sponsorship.
 Any use of third-party trademarks or logos are subject to those third-party's policies.

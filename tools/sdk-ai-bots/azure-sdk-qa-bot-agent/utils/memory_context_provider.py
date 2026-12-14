@@ -38,10 +38,15 @@ from utils.azure_memory_store import (
     get_user_store_name,
     sanitize_scope,
 )
+from utils.content_sanitization import SanitizationPolicy, sanitize_text
 
 logger = logging.getLogger(__name__)
 
 _MAX_MEMORIES_PER_SEARCH = 10
+
+_MEMORY_CONTEXT_OPEN = "<memory_context>"
+_MEMORY_CONTEXT_CLOSE = "</memory_context>"
+_MEMORY_CONTEXT_TAG_RE = re.compile(r"</?memory_context>", re.IGNORECASE)
 
 _SCOPE_MARKER_RE = re.compile(r"^\[memory_scope\]\s*value=(.+)$", re.IGNORECASE)
 _TENANT_CONTEXT_RE = re.compile(
@@ -68,6 +73,11 @@ class MemoryContextProvider(ContextProvider):
 
         self._update_delay = get_memory_update_delay()
 
+        # User memory search/update toggle (default: enabled)
+        self._enable_user_memory_search = (
+            cfg("ENABLE_USER_MEMORY_SEARCH", "true").lower() == "true"
+        )
+
         # Tenant memory search toggle (default: enabled)
         self._enable_tenant_memory_search = (
             cfg("ENABLE_TENANT_MEMORY_SEARCH", "true").lower() == "true"
@@ -84,11 +94,12 @@ class MemoryContextProvider(ContextProvider):
 
         logger.info(
             "MemoryContextProvider initialized: user_store=%s, "
-            "update_delay=%d, enable_tenant_memory_search=%s, "
-            "episode_top_k=%d, similarity_threshold=%.2f",
+            "enable_user_memory_search=%s, enable_tenant_memory_search=%s, "
+            "update_delay=%d, episode_top_k=%d, similarity_threshold=%.2f",
             self._user_store_name,
-            self._update_delay,
+            self._enable_user_memory_search,
             self._enable_tenant_memory_search,
+            self._update_delay,
             self._episode_top_k,
             self._episode_similarity_threshold,
         )
@@ -100,12 +111,21 @@ class MemoryContextProvider(ContextProvider):
     async def before_run(
         self, *, agent, session, context, state: dict[str, Any]
     ) -> None:
-        if not self._user_store_name:
-            logger.info("before_run skipped: no stores configured")
+        user_memory_enabled = bool(
+            self._user_store_name and self._enable_user_memory_search
+        )
+        if not user_memory_enabled and not self._enable_tenant_memory_search:
+            logger.info("before_run skipped: user and tenant memory search disabled")
             return
 
-        user_scope = self._resolve_user_scope(context)
-        tenant_scope = self._resolve_tenant_scope(context)
+        user_scope = (
+            self._resolve_user_scope(context) if user_memory_enabled else None
+        )
+        tenant_scope = (
+            self._resolve_tenant_scope(context)
+            if self._enable_tenant_memory_search
+            else None
+        )
         state["user_scope"] = user_scope
         state["tenant_scope"] = tenant_scope
         logger.info(
@@ -120,36 +140,47 @@ class MemoryContextProvider(ContextProvider):
             logger.info("before_run skipped: no scope resolved from input messages")
             return
 
-        # Fetch static (user profile) memories once per session
-        if not state.get("initialized"):
-            await self._fetch_static_memories(session, user_scope, state)
-            state["initialized"] = True
+        user_state = (
+            self._get_user_state(state, user_scope) if user_scope else None
+        )
 
-        # Build search items from all non-empty input messages (excluding markers)
+        # Fetch static (user profile) memories once per (session, user_scope)
+        if user_scope and user_state is not None and not user_state.get("initialized"):
+            await self._fetch_static_memories(session, user_scope, user_state)
+            user_state["initialized"] = True
+
+        # Build search items from non-empty input messages (excluding markers & memory blocks)
         items = self._build_search_items(context.input_messages)
         logger.info("before_run: %d search items built from input messages", len(items))
 
         if not items:
             memory_text = self._format_all_memories(
-                state.get("user_static_memories", []),
+                user_state.get("user_static_memories", []) if user_state else [],
             )
             if memory_text:
-                context.extend_messages(self, [Message("system", [memory_text])])
+                context.extend_messages(self, [Message("user", [memory_text])])
             return
 
         # --- User contextual search ---
         user_ctx_mems: list = []
-        if self._user_store_name and user_scope:
+        if (
+            self._user_store_name
+            and self._enable_user_memory_search
+            and user_scope
+            and user_state is not None
+        ):
             user_ctx_mems = await self._search_contextual(
                 self._user_store_name,
                 user_scope,
                 items,
-                state,
-                "user_previous_search_id",
+                user_state,
+                "previous_search_id",
             )
 
-        # Combine user memories
-        all_user = list(state.get("user_static_memories", [])) + user_ctx_mems
+        # Combine user memories for this user_scope only
+        all_user = (
+            list(user_state.get("user_static_memories", [])) if user_state else []
+        ) + user_ctx_mems
 
         # --- Episode search (Cosmos DB vector similarity) ---
         episodes: list[dict] = []
@@ -161,7 +192,7 @@ class MemoryContextProvider(ContextProvider):
         memory_text = self._format_all_memories(all_user, episodes)
 
         if memory_text:
-            context.extend_messages(self, [Message("system", [memory_text])])
+            context.extend_messages(self, [Message("user", [memory_text])])
             logger.info(
                 "Injected memory context for session=%s user_scope=%s tenant_scope=%s",
                 session.session_id,
@@ -292,7 +323,7 @@ class MemoryContextProvider(ContextProvider):
             if getattr(msg, "role", None) != "user":
                 continue
             text = (getattr(msg, "text", "") or "").strip()
-            if text:
+            if text and not MemoryContextProvider._is_memory_context_text(text):
                 return text
         return None
 
@@ -303,8 +334,8 @@ class MemoryContextProvider(ContextProvider):
     async def after_run(
         self, *, agent, session, context, state: dict[str, Any]
     ) -> None:
-        if not self._user_store_name:
-            logger.info("after_run skipped: no user store configured")
+        if not self._user_store_name or not self._enable_user_memory_search:
+            logger.info("after_run skipped: user memory store disabled or unconfigured")
             return
 
         user_scope = state.get("user_scope")
@@ -330,13 +361,15 @@ class MemoryContextProvider(ContextProvider):
             len(items),
         )
 
+        user_state = self._get_user_state(state, user_scope)
+
         # Update user store only
         await self._update_store(
             self._user_store_name,
             user_scope,
             items,
-            state,
-            "user_previous_update_id",
+            user_state,
+            "previous_update_id",
             session,
         )
 
@@ -486,8 +519,19 @@ class MemoryContextProvider(ContextProvider):
     # ------------------------------------------------------------------
 
     @staticmethod
+    def _get_user_state(state: dict[str, Any], user_scope: str) -> dict[str, Any]:
+        """Return isolated per-user-scope cache/cursor state within session state."""
+        by_scope = state.setdefault("user_memory_by_scope", {})
+        return by_scope.setdefault(user_scope, {})
+
+    @staticmethod
+    def _is_memory_context_text(text: str) -> bool:
+        """Return True when *text* is an injected ``<memory_context>`` block."""
+        return text.lstrip().startswith(_MEMORY_CONTEXT_OPEN)
+
+    @staticmethod
     def _build_search_items(messages) -> list[dict]:
-        """Convert non-empty input messages to search items, excluding scope markers."""
+        """Convert non-empty input messages to search items, excluding markers and memory blocks."""
         items = []
         for msg in messages or []:
             role = getattr(msg, "role", None)
@@ -495,6 +539,8 @@ class MemoryContextProvider(ContextProvider):
                 continue
             text = (getattr(msg, "text", "") or "").strip()
             if not text:
+                continue
+            if MemoryContextProvider._is_memory_context_text(text):
                 continue
             if role == "system" and (
                 _SCOPE_MARKER_RE.match(text) or _TENANT_CONTEXT_RE.match(text)
@@ -505,21 +551,41 @@ class MemoryContextProvider(ContextProvider):
 
     @staticmethod
     def _build_update_items(context) -> list[dict]:
-        """Collect user + assistant messages for memory update."""
-        items = []
-        for msg in context.input_messages or []:
+        """Collect only the current turn's sanitized user messages and assistant reply."""
+        messages = list(context.input_messages or [])
+        turn_start = 0
+        for idx, msg in enumerate(messages):
             role = getattr(msg, "role", None)
             text = (getattr(msg, "text", "") or "").strip()
-            if not text or role not in ("user", "assistant"):
+            if role == "assistant" or (
+                role == "system" and _SCOPE_MARKER_RE.match(text)
+            ):
+                turn_start = idx + 1
+
+        items = []
+        for msg in messages[turn_start:]:
+            role = getattr(msg, "role", None)
+            if role != "user":
                 continue
-            items.append({"type": "message", "role": role, "content": text})
+            text = (getattr(msg, "text", "") or "").strip()
+            if not text or MemoryContextProvider._is_memory_context_text(text):
+                continue
+            sanitized_user = sanitize_text(
+                text, policy=SanitizationPolicy.INTERNAL
+            )
+            items.append({"type": "message", "role": "user", "content": sanitized_user})
         if context.response:
             for msg in context.response.messages or []:
                 role = getattr(msg, "role", None)
                 text = (getattr(msg, "text", "") or "").strip()
                 if not text or role != "assistant":
                     continue
-                items.append({"type": "message", "role": role, "content": text})
+                sanitized_assistant = sanitize_text(
+                    text, policy=SanitizationPolicy.INTERNAL
+                )
+                items.append(
+                    {"type": "message", "role": role, "content": sanitized_assistant}
+                )
         return items
 
     @staticmethod
@@ -527,7 +593,7 @@ class MemoryContextProvider(ContextProvider):
         user_memories,
         episodes: list[dict] | None = None,
     ) -> str | None:
-        """Format user memories + expert episodes into labeled sections."""
+        """Format user memories + expert episodes into a ``<memory_context>`` block."""
         user_text = MemoryContextProvider._format_section(
             user_memories,
             "## User memories",
@@ -536,7 +602,13 @@ class MemoryContextProvider(ContextProvider):
         episode_text = MemoryContextProvider._format_episodes(episodes or [])
 
         parts = [p for p in (user_text, episode_text) if p]
-        return "\n\n".join(parts) if parts else None
+        if not parts:
+            return None
+        body = _MEMORY_CONTEXT_TAG_RE.sub(
+            lambda m: m.group(0).replace("<", "&lt;").replace(">", "&gt;"),
+            "\n\n".join(parts),
+        )
+        return f"{_MEMORY_CONTEXT_OPEN}\n{body}\n{_MEMORY_CONTEXT_CLOSE}"
 
     @staticmethod
     def _format_section(memories, header: str, description: str) -> str | None:

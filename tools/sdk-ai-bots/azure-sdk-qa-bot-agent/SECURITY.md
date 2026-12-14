@@ -69,7 +69,7 @@ Related PRs:
 
 The evolution agent reads stored conversations, execution traces, knowledge, and external evidence to diagnose poor answers. It can **update the dev (candidate) KB and refresh its search index**, compare candidate and production answers, and **create/update GitHub issues and add comments**. These write capabilities are enabled today.
 
-The team's operating model is an **ADO scheduled feedback job processing internal-channel conversations**, not a public interactive agent. The [feedback pipeline](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/feedback-job.yml) runs daily with CI and PR triggers disabled. Pipeline run permissions and hosted-agent access are deployment-managed; the schedule itself is not an authorization check and does not prevent authorized manual runs.
+The team's operating model is a **scheduled App Service WebJob processing internal-channel conversations**, not a public interactive agent. The `feedback-jobs` WebJob (`webjob/run.sh`, `webjob/settings.job`) runs daily (`0 0 0 * * *`). App Service permissions and hosted-agent access are deployment-managed; the schedule itself is not an authorization check and does not prevent authorized manual runs.
 
 **KB edits affect only the dev environment in this deployment, not the production KB.** The team maintains the dev/production configuration separation. Production-agent calls are used to compare answers, not to apply KB changes; this does not mean the workflow makes no production requests.
 
@@ -130,7 +130,13 @@ The attached policy defines the enabled risk checks, the input/output and suppor
 
 ### C8 — Authentication and secrets
 
-In [GitHub App mode](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/github_mcp_tools.py), the signing key stays in Key Vault. A Key Vault signing operation creates the authentication JWT without exporting the key. The app uses short-lived installation tokens to access GitHub and refreshes them as needed.
+In [GitHub App mode](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/github_mcp_tools.py), the signing key stays in Key Vault. A Key Vault signing operation creates the authentication JWT without exporting the key. The app uses short-lived installation tokens to access GitHub and refreshes them as needed. Static `GITHUB_TOKEN` overrides are rejected in production and hosted App Service / Foundry runtimes unless an explicit non-production environment (`dev`, `development`, `local`, or `test`) and `GITHUB_ALLOW_STATIC_TOKEN=true` are both configured.
+
+Additional runtime secret isolation controls:
+
+- Knowledge Sync SSH authentication and `SSH_PRIVATE_KEY` (`EMU-SSH-PRIVATE-KEY`) provisioning have been removed from [DailySyncKnowledge.ts](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/src/DailySyncKnowledge.ts) and [server-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/server-cd.yml) while preserving existing `azure_resource_manager_rpc/` blobs; [utils/runtime_env.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/utils/runtime_env.py) retains defense-in-depth scrubbing at startup for [server.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/server.py) and [run_feedback_jobs.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/scripts/run_feedback_jobs.py) for any legacy `SSH_PRIVATE_KEY` or `GITHUB_TOKEN` App Service setting.
+- [tools/ado_mcp_tools.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/ado_mcp_tools.py) and [tools/azsdk_mcp_tools.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/azsdk_mcp_tools.py) pass an explicit minimal environment allowlist (`build_mcp_subprocess_env` in [utils/runtime_env.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/utils/runtime_env.py)) instead of `{**os.environ}` when spawning the `@azure-devops/mcp` and `azsdk mcp` stdio subprocesses.
+- The scheduled `feedback-jobs` WebJob (`webjob/run.sh`, [run_feedback_jobs.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/scripts/run_feedback_jobs.py)) runs on the production App Service using Managed Identity (with Key Vault GitHub App JWT signing for GitHub API reads) instead of an Azure Pipeline VM, and inherits the hosted App Service static `GITHUB_TOKEN` guard.
 
 ## 6. References
 

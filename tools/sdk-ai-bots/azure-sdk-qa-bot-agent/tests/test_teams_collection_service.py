@@ -46,8 +46,9 @@ def request(**overrides):
 
 def next_link(message_id=None, token="next"):
     channel = request()
-    path = f"/teams/{channel.team_id}/channels/{quote(channel.channel_id, safe='')}/messages"
-    path = "/beta" + path if message_id is None else "/v1.0" + path + f"/{message_id}/replies"
+    path = f"/v1.0/teams/{channel.team_id}/channels/{quote(channel.channel_id, safe='')}/messages"
+    if message_id is not None:
+        path += f"/{message_id}/replies"
     return (
         f"https://logic-apis-westus2.azure-apim.net/apim/teams/connection{path}"
         f"?$skiptoken={quote(token, safe='')}"
@@ -137,7 +138,18 @@ class TeamsCollectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([resource["type"] for resource in template["resources"]],
                          ["Microsoft.Logic/workflows"])
         self.assertNotIn("allowedChannels", json.dumps(template))
-        triggers = template["resources"][0]["properties"]["accessControl"]["triggers"]
+        workflow = template["resources"][0]["properties"]
+        actions = workflow["definition"]["actions"]["Validate_request"]["actions"]
+        cases = actions["Select_operation"]["cases"]
+        root_request = cases["messages"]["actions"]["GetMessagesFromChannel"]["inputs"]
+        self.assertEqual(root_request["path"], "/httprequest")
+        self.assertEqual(root_request["method"], "post")
+        self.assertEqual(root_request["headers"]["Method"], "GET")
+        graph_uri = root_request["headers"]["Uri"]
+        self.assertTrue(graph_uri.startswith("https://graph.microsoft.com/v1.0/teams/"))
+        self.assertIn("/messages?$expand=replies&$top=50", graph_uri)
+        self.assertIn("'&$skiptoken=', encodeURIComponent(", graph_uri)
+        triggers = workflow["accessControl"]["triggers"]
         self.assertEqual(triggers["sasAuthenticationPolicy"]["state"], "Disabled")
         policies = triggers["openAuthenticationPolicies"]["policies"]
         self.assertNotIn("reference(", json.dumps(template["variables"]))
@@ -361,10 +373,20 @@ class TeamsCollectionTests(unittest.IsolatedAsyncioTestCase):
     def test_continuation_validation(self):
         self.assertEqual(extract_skip_token(next_link(token="a+b/=c"), request(), None), "a+b/=c")
         self.assertEqual(extract_skip_token(next_link() + "&$expand=replies", request(), None), "next")
+        for root_link in (
+            next_link().replace(
+                "logic-apis-westus2.azure-apim.net/apim/teams/connection", "graph.microsoft.com"
+            ) + "&$expand=replies&$top=50",
+            next_link().replace("/v1.0/", "/beta/"),
+        ):
+            with self.subTest(root_link=root_link):
+                self.assertEqual(extract_skip_token(root_link, request(), None), "next")
         graph_link = next_link("root").replace(
             "logic-apis-westus2.azure-apim.net/apim/teams/connection", "graph.microsoft.com"
         )
         self.assertEqual(extract_skip_token(graph_link, request(), "root"), "next")
+        with self.assertRaises(ValueError):
+            extract_skip_token(graph_link.replace("/v1.0/", "/beta/"), request(), "root")
         for link in (
             next_link().replace("logic-apis-westus2.azure-apim.net", "example.com"),
             next_link().replace("/messages?", "/other?"),

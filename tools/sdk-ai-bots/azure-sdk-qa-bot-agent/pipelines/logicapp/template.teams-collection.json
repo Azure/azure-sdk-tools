@@ -94,9 +94,13 @@
                           "type": "ApiConnection",
                           "inputs": {
                             "host": { "connection": { "name": "@parameters('$connections')['teams']['connectionId']" } },
-                            "method": "get",
-                            "path": "/beta/teams/@{encodeURIComponent(triggerBody()['teamId'])}/channels/@{encodeURIComponent(triggerBody()['channelId'])}/messages",
-                            "queries": "@if(empty(triggerBody()?['skipToken']), json('{\"$expand\":\"replies\",\"$top\":50}'), setProperty(json('{\"$expand\":\"replies\",\"$top\":50}'), '$skiptoken', triggerBody()['skipToken']))"
+                            "method": "post",
+                            "path": "/httprequest",
+                            "headers": {
+                              "Uri": "https://graph.microsoft.com/v1.0/teams/@{encodeURIComponent(triggerBody()['teamId'])}/channels/@{encodeURIComponent(triggerBody()['channelId'])}/messages?$expand=replies&$top=50@{if(empty(triggerBody()?['skipToken']), '', concat('&$skiptoken=', encodeURIComponent(string(triggerBody()?['skipToken']))))}",
+                              "Method": "GET",
+                              "Content-Type": "application/json"
+                            }
                           },
                           "runtimeConfiguration": { "secureData": { "properties": ["inputs", "outputs"] } },
                           "runAfter": {}

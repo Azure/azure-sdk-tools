@@ -74,19 +74,20 @@ def validate_history_request(request: TeamsHistoryRequest) -> None:
 def extract_skip_token(
     link: str, request: TeamsHistoryRequest, message_id: str | None
 ) -> str:
-    """Validate the source route and extract its token; never follow the URL."""
+    """Extract a token without following the URL, including from older root workflows."""
     address = urlsplit(link)
     expected = f"/teams/{request.team_id}/channels/{request.channel_id}/messages"
-    if message_id is not None:
-        expected += f"/{message_id}/replies"
-    prefix = "/v1.0" if message_id is not None else "/beta"
+    if message_id is None:
+        expected_paths = {f"/v1.0{expected}", f"/beta{expected}"}
+    else:
+        expected_paths = {f"/v1.0{expected}/{message_id}/replies"}
     path = unquote(address.path)
     route = path.split("/", 4)
-    graph_route = address.hostname == "graph.microsoft.com" and path == prefix + expected
+    graph_route = address.hostname == "graph.microsoft.com" and path in expected_paths
     connector_route = (
         bool(address.hostname) and address.hostname.endswith(".azure-apim.net")
         and len(route) == 5 and route[1:3] == ["apim", "teams"]
-        and bool(route[3]) and "/" + route[4] == prefix + expected
+        and bool(route[3]) and f"/{route[4]}" in expected_paths
     )
     if (address.scheme != "https" or not address.hostname
             or address.username or address.password or address.port not in (None, 443)

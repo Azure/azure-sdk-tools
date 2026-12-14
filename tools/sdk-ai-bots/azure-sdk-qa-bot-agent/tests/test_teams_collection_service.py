@@ -122,6 +122,7 @@ class TeamsCollectionTests(unittest.IsolatedAsyncioTestCase):
             ("chat", "azure_sdk", "test"),
             ("chat", "azure_sdk", "prod"),
             ("chat", "azure_mcp_server", "prod"),
+            ("chat", "api_stewardship_board", "prod"),
         ):
             with self.subTest(workflow=workflow, team=team, environment=environment):
                 json.loads((PROJECT / f"pipelines/logicapp/template.{workflow}.json").read_text())

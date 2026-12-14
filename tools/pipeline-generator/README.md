@@ -101,10 +101,13 @@ It reuses the `generate` implementation and conventions, deduplicates recursive 
 directories, and limits unified generation and release selection to the exact descriptor
 targets. It also prepares applicable test definitions, without queueing
 them. All generation and resource authorization must complete before **any** release submission.
-Configured service connections must exist; missing endpoint and variable-group pipeline
-permissions are granted. A permission an administrator explicitly revoked is never re-granted:
-post-merge preparation stops before any release submission, while the existing manual/nightly
-path leaves it unchanged. Failures are not converted into `continueOnError` successes.
+Configured service connections must exist. Post-merge preparation then grants only its target
+definitions on each configured service connection and variable group, with one small request
+per resource that does not read or re-send the existing permission list. This also re-authorizes
+a target definition whose permission an administrator explicitly revoked. The existing
+manual/nightly path is unchanged: it reads each service connection's list, adds only missing
+pipelines, and leaves existing entries, including revocations, as they are. Failures are not
+converted into `continueOnError` successes.
 
 `prepare-post-merge` calls the `generate` implementation in-process with the exact descriptor
 targets, which enables strict identity checks; `generate`'s command line is unchanged. If any
@@ -158,8 +161,8 @@ contains `release-runs.json`:
 ```
 
 IDs and URLs come from actual API responses. The web link is resolved from the returned
-build ID when necessary; an API self URL is not presented as a run link. Matching existing
-`IndividualCI` runs for the exact definition/repository/branch/SHA are recognized without
+build ID when necessary; an API self URL is not presented as a run link. An existing
+`IndividualCI` run on `main` for the exact definition and SHA is recognized without
 another submission, including completed or failed runs. Preparation does not retry failed releases.
 The artifact is updated after each successful submission/recognition, and publication uses
 `always()` so later errors preserve partial results while the agent remains alive. Queue
@@ -169,7 +172,7 @@ cannot guarantee artifact availability.
 
 The preparation deployment job holds a sequential Azure DevOps environment lock. Build history
 is the only source of truth for submissions: before each POST, preparation looks for an existing
-`IndividualCI` run for the exact definition/repository/branch/SHA and records it instead of
+`IndividualCI` run on `main` for the exact definition and SHA and records it instead of
 queueing again. Each queued build also receives a stable `postMergePreparation` correlation
 property. The POST is sent once per attempt and never retried automatically. If its response is
 lost, the attempt fails; a replay finds the run in history if Azure DevOps created it, and queues

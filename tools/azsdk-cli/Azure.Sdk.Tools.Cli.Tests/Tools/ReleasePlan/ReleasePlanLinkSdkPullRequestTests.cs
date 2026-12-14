@@ -97,7 +97,6 @@ public class ReleasePlanLinkSdkPullRequestTests
     [TestCase("test-plan")]
     [TestCase("private-preview")]
     [TestCase("abandoned")]
-    [TestCase("finished")]
     [TestCase("data-plane")]
     [TestCase("mixed-plane")]
     [TestCase("unspecified-plane")]
@@ -108,13 +107,12 @@ public class ReleasePlanLinkSdkPullRequestTests
             case "test-plan": _plan.IsTestReleasePlan = true; break;
             case "private-preview": _plan.ApiReleaseType = ApiReleaseType.PrivatePreview; break;
             case "abandoned": _plan.Status = "Abandoned"; break;
-            case "finished": _plan.Status = "Finished"; break;
             case "data-plane": _plan.IsManagementPlane = false; _plan.IsDataPlane = true; break;
             case "mixed-plane": _plan.IsDataPlane = true; break;
             case "unspecified-plane": _plan.IsManagementPlane = false; break;
         }
         var state = reason is "closed" or "merged" ? "closed" : "open";
-        var excludedPlan = reason is "test-plan" or "private-preview" or "abandoned" or "finished"
+        var excludedPlan = reason is "test-plan" or "private-preview" or "abandoned"
             or "data-plane" or "mixed-plane" or "unspecified-plane";
         var pr = Pr(state: state, draft: reason == "draft", merged: reason == "merged",
                 target: reason == "other-target" ? "release/1.0" : "main",

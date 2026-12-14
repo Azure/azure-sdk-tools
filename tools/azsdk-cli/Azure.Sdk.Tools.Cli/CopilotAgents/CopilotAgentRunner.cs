@@ -1,7 +1,7 @@
 using System.ComponentModel;
 using System.Text.Json;
 using Azure.Sdk.Tools.Cli.Helpers;
-using GitHub.Copilot;
+using Microsoft.Copilot;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
 
@@ -29,7 +29,7 @@ public class CopilotAgentRunner(
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
             throw new CopilotCliUnavailableException(
-                "The GitHub Copilot CLI could not be found or failed to start. This tool requires the Copilot CLI to be installed. " +
+                "The GitHub Copilot CLI could not be found or failed to start. Install a Copilot CLI version that supports SDK protocol v4. " +
                 "For installation instructions, see: https://docs.github.com/en/copilot/how-tos/copilot-cli/install-copilot-cli. " +
                 "If you already have the Copilot CLI installed elsewhere, set the AZSDK_COPILOT_CLI_PATH environment variable to the path of the Copilot CLI executable (copilot/copilot.exe). " +
                 "Alternatively, set one of the following environment variables with a valid GitHub token: " +
@@ -91,29 +91,32 @@ public class CopilotAgentRunner(
             "Call this tool when you are finished with the work or are otherwise unable to continue."));
 
         // Create session config with tools
-        var sessionConfig = new SessionConfig
+        var sessionOptions = new CreateSessionOptions
         {
             Model = agent.Model,
-            Tools = [.. tools.Cast<AIFunctionDeclaration>()],
+            Tools = new SessionToolOptions
+            {
+                Definitions = [.. tools],
+                // Allow only the agent's tools and Exit, not Copilot's built-in tools.
+                AvailableTools = [.. tools.Select(t => t.Name)]
+            },
             SystemMessage = new SystemMessageConfig
             {
                 Mode = SystemMessageMode.Append,
                 Content = agent.Instructions
             },
-            // Disables copilot built-in tools
-            // copilot built-in tools may be enabled in the future as needed
-            AvailableTools = [.. tools.Select(t => t.Name)],
-            // Auto-approve all permission requests since agents run autonomously with no user interaction.
-            // The CLI's permission system sends permission.request RPC calls for tool execution.
-            // Without this handler, the SDK cannot get user consent and returns "Permission denied".
-            OnPermissionRequest = (request, invocation) =>
+            Permissions = new SessionPermissionOptions
             {
-                logger.LogDebug("Auto-approving permission request for tool execution");
-                return PermissionHandler.ApproveAll(request, invocation);
+                // These agents run without user interaction.
+                OnRequest = (request, invocation) =>
+                {
+                    logger.LogDebug("Auto-approving permission request for tool execution");
+                    return PermissionHandler.ApproveAll(request, invocation);
+                }
             }
         };
 
-        await using var session = await client.CreateSessionAsync(sessionConfig, ct);
+        await using var session = await client.CreateSessionAsync(sessionOptions, ct);
 
         // TaskCompletionSource to signal when session is idle
         TaskCompletionSource? sessionIdleTcs = null;

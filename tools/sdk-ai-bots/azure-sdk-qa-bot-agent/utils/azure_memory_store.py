@@ -54,7 +54,8 @@ def sanitize_scope(raw: str) -> str:
 
 _USER_PROFILE_DETAILS = (
     "Extract personal preferences, the SDK and programming language the user "
-    "works with, their specific project context, and individual working patterns."
+    "works with, their specific project context, and individual working patterns. "
+    "Never store secrets, credentials, tokens, passwords, or sensitive personal data."
 )
 
 

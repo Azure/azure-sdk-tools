@@ -1,7 +1,7 @@
 using Azure.Sdk.Tools.Cli.Helpers;
 using Azure.Sdk.Tools.Cli.Services;
 using Azure.Sdk.Tools.Cli.Services.Languages;
-using GitHub.Copilot;
+using Microsoft.Copilot;
 using Microsoft.Extensions.DependencyInjection;
 
 namespace Azure.Sdk.Tools.Cli.Tests.Services;
@@ -62,9 +62,9 @@ internal class ServiceRegistrationsTests
 
         Assert.Multiple(() =>
         {
-            Assert.That(options.GitHubToken, Is.EqualTo("test-token"));
-            Assert.That(options.Connection, Is.TypeOf<StdioRuntimeConnection>());
-            Assert.That(((StdioRuntimeConnection)options.Connection!).Path, Is.EqualTo("test-copilot"));
+            Assert.That(options.GitHub.Token, Is.EqualTo("test-token"));
+            Assert.That(options.Runtime, Is.TypeOf<SpawnedStdioRuntimeConnection>());
+            Assert.That(((SpawnedStdioRuntimeConnection)options.Runtime!).Path, Is.EqualTo("test-copilot"));
         });
     }
 

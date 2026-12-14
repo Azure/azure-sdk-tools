@@ -133,7 +133,14 @@ async def lifespan(application: FastAPI):
     await close_credential()
 
 
-app = FastAPI(title="Azure SDK QA Bot Backend", version=VERSION, lifespan=lifespan)
+app = FastAPI(
+    title="Azure SDK QA Bot Backend",
+    version=VERSION,
+    lifespan=lifespan,
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
 
 
 @app.get("/ping")

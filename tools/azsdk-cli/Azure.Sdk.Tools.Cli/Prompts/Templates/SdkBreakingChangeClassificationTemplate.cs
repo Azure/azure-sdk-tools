@@ -86,7 +86,7 @@ namespace Azure.Sdk.Tools.Cli.Prompts.Templates
 
             **TypeSpec source evidence:**
             - For each classified breaking change, inspect the available TypeSpec source and populate typespecCode when the declaration or decorator responsible for the breaking change can be verified.
-            - Return the smallest relevant existing TypeSpec declaration, property, operation signature, enum/union member, or decorator that explains the root cause. Include its enclosing declaration or decorated target when needed to disambiguate it.
+            - Quote only the affected TypeSpec API entry: a declaration header without its body, an operation signature, a property or enum/union member, or the causal decorator. Do not include enclosing definitions or unrelated members. Append its verified 1-based source line number as `(line N)`; for a multi-line entry, use the line where it starts. Do not guess the line number.
             - Follow SDK-to-TypeSpec name mappings and language-scoped customizations; an SDK name match alone is not proof that a declaration caused the change.
             - typespecCode is source evidence, NOT a proposed fix. Do not copy a mitigation from resolution or a pattern-catalog example, invent code, or return generated SDK code.
             - For merged breaking changes, return the TypeSpec code for their shared root cause, not a separate snippet for every cascading SDK symptom.
@@ -143,7 +143,7 @@ namespace Azure.Sdk.Tools.Cli.Prompts.Templates
             - breakingChanges is an array of classified SDK breaking changes; use an empty array when none exist.
             - category explains why the change occurred: "emitter change", "conversion-by design", "conversion-need resolve", "spec change", or "unknown". The sample value is not a default category.
             - resolution is an optional one-line actionable mitigation instruction for this SDK breaking change, generated from the matched pattern catalog. Describe the customization to apply; classification does not execute it.
-            - typespecCode contains verified existing TypeSpec code responsible for the breaking change when available, not mitigation code. Return it as a single-line JSON string, escaping quotes and normalizing line breaks without changing code semantics; omit it or use null when no causal source code can be verified.
+            - typespecCode contains only the verified TypeSpec API entry responsible for the breaking change, not the full definition or mitigation code. Return it as a single-line JSON string, escaping quotes and normalizing line breaks without changing code semantics; omit it or use null when no causal entry can be verified.
             - mitigationStrategy is separate from category: for .NET, use "generator", "client customization", or "manual" based on the catalog and available evidence. Other languages may omit it.
 
             Return exactly one valid JSON object following this exact format:

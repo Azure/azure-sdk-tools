@@ -104,7 +104,215 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             Assert.That(result, Is.Empty);
         }
 
-        [TestCase("0123456789abcdef0123456789abcdef01234567")]
+        [TestCase("GA")]
+        [TestCase("APEX GA")]
+        public async Task GetReleasePlansByProductAndLifecycleAsync_GaIncludesLegacyFinishedPlans(string releasePlanType)
+        {
+            const string productId = "22222222-2222-2222-2222-222222222222";
+            var replacement = CreateReleasePlanWorkItem(200, "In Progress");
+            replacement.Fields["Custom.ReleasePlanType"] = "GA";
+            var finished = CreateReleasePlanWorkItem(100, "Finished");
+            finished.Fields["Custom.ReleasePlanType"] = "APEX GA";
+            finished.Fields["Custom.AttestationStatus"] = "Completed";
+            _connection.AddWorkItemToQuery(replacement);
+            _connection.AddWorkItemToQuery(finished);
+
+            var plans = await _devOpsService.GetReleasePlansByProductAndLifecycleAsync(
+                productId, releasePlanType, false, CancellationToken.None);
+
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[Custom.ReleasePlanType] IN ('GA','APEX GA')"));
+            Assert.That(plans.Select(plan => plan.WorkItemId), Is.EquivalentTo(new[] { 200, 100 }));
+            Assert.That(plans.Single(plan => plan.WorkItemId == 100).AttestationStatus, Is.EqualTo("Completed"));
+        }
+
+        [Test]
+        public async Task GetReleasePlansByProductAndLifecycleAsync_FetchesLargeHistoryInBatches()
+        {
+            for (var id = 1; id <= 201; id++)
+            {
+                var plan = CreateReleasePlanWorkItem(id, "Finished");
+                plan.Fields["Custom.ReleasePlanType"] = "GA";
+                _connection.AddWorkItemToQuery(plan);
+            }
+
+            var plans = await _devOpsService.GetReleasePlansByProductAndLifecycleAsync(
+                "22222222-2222-2222-2222-222222222222", "GA", false, CancellationToken.None);
+
+            Assert.That(plans, Has.Count.EqualTo(201));
+            Assert.That(_connection.FetchedBatchSizes, Is.EqualTo(new[] { 200, 1 }));
+        }
+
+        [TestCase(".NET", "Dotnet", "Azure.Provisioning.Contoso")]
+        [TestCase("JavaScript", "JavaScript", "@azure/provisioning-contoso")]
+        public async Task ProvisioningSdkDetails_RoundTripWithoutOverwritingNormalSdk(string language, string fieldId, string packageName)
+        {
+            var workItem = CreateReleasePlanWorkItem(100, "In Progress");
+            workItem.Fields["Custom.MgmtScope"] = "Yes";
+            workItem.Fields[$"Custom.{fieldId}PackageName"] = "normal-package";
+            workItem.Fields[$"Custom.SDKPullRequestFor{fieldId}"] = "normal-pr";
+            workItem.Fields[$"Custom.ReleaseStatusFor{fieldId}"] = "Released";
+            _connection.AddWorkItem(workItem);
+
+            await _devOpsService.UpdateReleasePlanSDKDetailsAsync(100,
+                [new SDKInfo { Language = language, IsProvisioning = true, PackageName = packageName }], CancellationToken.None);
+            await _devOpsService.AddSdkInfoInReleasePlanAsync(100, language, "provisioning-pipeline", "provisioning-pr", "Completed", true, CancellationToken.None);
+            await _devOpsService.UpdateWorkItemAsync(100, new Dictionary<string, string>
+            {
+                [$"Custom.ReleaseStatusFor{fieldId}Provisioning"] = "Pending",
+                [$"Custom.ReleasedVersionFor{fieldId}Provisioning"] = "1.0.0"
+            }, CancellationToken.None);
+            var plan = await _devOpsService.GetReleasePlanForWorkItemAsync(100, CancellationToken.None);
+
+            var normal = plan.SDKInfo.Single(sdk => sdk.Language == language && !sdk.IsProvisioning);
+            var provisioning = plan.SDKInfo.Single(sdk => sdk.Language == language && sdk.IsProvisioning);
+            Assert.That(normal.PackageName, Is.EqualTo("normal-package"));
+            Assert.That(normal.SdkPullRequestUrl, Is.EqualTo("normal-pr"));
+            Assert.That(normal.ReleaseStatus, Is.EqualTo("Released"));
+            Assert.That(provisioning.PackageName, Is.EqualTo(packageName));
+            Assert.That(provisioning.GenerationPipelineUrl, Is.EqualTo("provisioning-pipeline"));
+            Assert.That(provisioning.SdkPullRequestUrl, Is.EqualTo("provisioning-pr"));
+            Assert.That(provisioning.GenerationStatus, Is.EqualTo("Completed"));
+            Assert.That(provisioning.ReleaseStatus, Is.EqualTo("Pending"));
+            Assert.That(provisioning.ReleasedVersion, Is.EqualTo("1.0.0"));
+            Assert.That(plan.SDKInfo, Has.Count.EqualTo(6), "An absent optional SDK must not add a placeholder.");
+            Assert.That(workItem.Fields["Custom.SDKLanguages"].ToString(), Does.Not.Contain("Provisioning"));
+        }
+
+        [TestCase(".NET", "Dotnet", "net")]
+        [TestCase("JavaScript", "JavaScript", "js")]
+        public async Task ProvisioningLookup_UsesOnlyProvisioningPackageAndPrFields(string language, string fieldId, string repo)
+        {
+            await _devOpsService.GetReleasePlansForPackageAsync("provisioning-package", language, false, true, CancellationToken.None);
+            Assert.That(_connection.LastCapturedQuery, Does.Contain($"[Custom.{fieldId}ProvisioningPackageName] = 'provisioning-package'"));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain($"[Custom.ReleaseStatusFor{fieldId}Provisioning] <> 'Released'"));
+
+            var pr = $"https://github.com/Azure/azure-sdk-for-{repo}/pull/100";
+            await _devOpsService.GetReleasePlansBySdkPullRequestAsync(pr, language, false, true, CancellationToken.None);
+            Assert.That(_connection.LastCapturedQuery, Does.Contain($"[Custom.SDKPullRequestFor{fieldId}Provisioning] = '{pr}'"));
+        }
+
+        [TestCase("Python", true)]
+        [TestCase(".NET", false)]
+        public void ProvisioningDetails_RejectUnsupportedLanguageOrDataPlaneBeforeWriting(string language, bool managementPlane)
+        {
+            var workItem = CreateReleasePlanWorkItem(100, "In Progress");
+            workItem.Fields["Custom.MgmtScope"] = managementPlane ? "Yes" : "No";
+            _connection.AddWorkItem(workItem);
+
+            Assert.ThrowsAsync<Exception>(() => _devOpsService.UpdateReleasePlanSDKDetailsAsync(100,
+                [new SDKInfo { Language = language, IsProvisioning = true, PackageName = "provisioning-package" }], CancellationToken.None));
+            Assert.That(_connection.WorkItemUpdateCount, Is.Zero);
+        }
+
+        [Test]
+        public void SdkDetails_RejectDuplicateIdentityBeforeWriting()
+        {
+            var workItem = CreateReleasePlanWorkItem(100, "In Progress");
+            workItem.Fields["Custom.MgmtScope"] = "Yes";
+            _connection.AddWorkItem(workItem);
+
+            Assert.ThrowsAsync<Exception>(() => _devOpsService.UpdateReleasePlanSDKDetailsAsync(100,
+            [
+                new SDKInfo { Language = ".NET", IsProvisioning = true, PackageName = "one" },
+                new SDKInfo { Language = "dotnet", IsProvisioning = true, PackageName = "two" }
+            ], CancellationToken.None));
+            Assert.That(_connection.WorkItemUpdateCount, Is.Zero);
+        }
+
+        [TestCase(".NET", 8473, "Dotnet")]
+        [TestCase("JavaScript", 8472, "JavaScript")]
+        public async Task ProvisioningGeneration_QueuesDedicatedPipelineAndSavesProvisioningLink(string language, int pipelineId, string fieldId)
+        {
+            var ct = CancellationToken.None;
+            var plan = CreateReleasePlanWorkItem(100, "In Progress");
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            plan.Fields[$"Custom.SDKGenerationPipelineFor{fieldId}"] = "normal-pipeline";
+            _connection.AddWorkItem(plan);
+            var buildClient = new Mock<BuildHttpClient>(new Uri("https://dev.azure.com/test"), new VssCredentials());
+            var projectClient = new Mock<ProjectHttpClient>(new Uri("https://dev.azure.com/test"), new VssCredentials());
+            var connection = new Mock<IDevOpsConnection>();
+            connection.Setup(x => x.GetWorkItemClient(ct)).Returns(_connection.GetWorkItemClient(ct));
+            connection.Setup(x => x.GetBuildClient(ct)).Returns(buildClient.Object);
+            connection.Setup(x => x.GetProjectClient(ct)).Returns(projectClient.Object);
+            buildClient.Setup(x => x.GetDefinitionAsync("internal", pipelineId, null, null, null, null, null, ct))
+                .ReturnsAsync(new BuildDefinition { Id = pipelineId });
+            projectClient.Setup(x => x.GetProject("internal", null, false, null))
+                .ReturnsAsync(new TeamProject { Id = Guid.NewGuid(), Name = "internal" });
+            Build? queuedBuild = null;
+            buildClient.Setup(x => x.QueueBuildAsync(It.IsAny<Build>(), null, null, null, null, null, ct))
+                .Callback(new InvocationAction(invocation => queuedBuild = (Build)invocation.Arguments[0]))
+                .ReturnsAsync(new Build { Id = 99 });
+
+            await new DevOpsService(_logger, connection.Object).RunSDKGenerationPipelineAsync(
+                "main", "specification/test/service", "2026-01-01", "stable", language, 100,
+                "provisioning-branch", "saved-commit", true, ct);
+
+            Assert.That(queuedBuild!.Definition.Id, Is.EqualTo(pipelineId));
+            Assert.That(queuedBuild.SourceVersion, Is.EqualTo("saved-commit"));
+            Assert.That(queuedBuild.TemplateParameters["SdkRepoBranch"], Is.EqualTo("provisioning-branch"));
+            Assert.That(plan.Fields[$"Custom.SDKGenerationPipelineFor{fieldId}"], Is.EqualTo("normal-pipeline"));
+            Assert.That(plan.Fields[$"Custom.SDKGenerationPipelineFor{fieldId}Provisioning"], Is.EqualTo(DevOpsService.GetPipelineUrl(99)));
+            Assert.That(plan.Fields[$"Custom.GenerationStatusFor{fieldId}Provisioning"], Is.EqualTo("In progress"));
+        }
+
+        [TestCase(false)]
+        [TestCase(true)]
+        public void SdkGeneration_RejectsFinishedPlanBeforeQueueing(bool isProvisioning)
+        {
+            var ct = CancellationToken.None;
+            var plan = CreateReleasePlanWorkItem(100, "Finished");
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            _connection.AddWorkItem(plan);
+            var connection = new Mock<IDevOpsConnection>();
+            connection.Setup(x => x.GetWorkItemClient(ct)).Returns(_connection.GetWorkItemClient(ct));
+
+            var exception = Assert.ThrowsAsync<InvalidOperationException>(() => new DevOpsService(_logger, connection.Object)
+                .RunSDKGenerationPipelineAsync("main", "specification/test/service", "2026-01-01", "stable", ".NET", 100,
+                    "", null, isProvisioning, ct));
+
+            Assert.That(exception!.Message, Does.Contain("Finished"));
+            connection.Verify(x => x.GetBuildClient(It.IsAny<CancellationToken>()), Times.Never);
+            Assert.That(_connection.WorkItemUpdateCount, Is.Zero);
+        }
+
+        [TestCase(false, false)]
+        [TestCase(false, true)]
+        [TestCase(true, false)]
+        [TestCase(true, true)]
+        public async Task SdkLinks_RejectFinishedPlanBeforeWriting(bool isProvisioning, bool generationLink)
+        {
+            var plan = CreateReleasePlanWorkItem(100, "finished");
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            _connection.AddWorkItem(plan);
+
+            var result = await _devOpsService.AddSdkInfoInReleasePlanAsync(100, ".NET",
+                generationLink ? "pipeline-url" : "", generationLink ? "" : "sdk-pr", "Completed", isProvisioning, CancellationToken.None);
+
+            Assert.That(result, Is.False);
+            Assert.That(_connection.WorkItemUpdateCount, Is.Zero);
+        }
+
+        [Test]
+        public async Task SdkLinks_CompletionBetweenStateCheckAndWrite_IsRejectedByRevisionTest()
+        {
+            var plan = CreateReleasePlanWorkItem(100, "In Progress");
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            _connection.AddWorkItem(plan);
+            _connection.BeforeWorkItemUpdate = () =>
+            {
+                // Plan completion lands after the link path read "In Progress" but before its patch is applied.
+                _connection.BeforeWorkItemUpdate = null;
+                plan.Fields["System.State"] = "Finished";
+                plan.Rev++;
+            };
+
+            var result = await _devOpsService.AddSdkInfoInReleasePlanAsync(100, ".NET", "", "provisioning-pr", "", true, CancellationToken.None);
+
+            Assert.That(result, Is.False);
+            Assert.That(_connection.WorkItemUpdateCount, Is.EqualTo(1));
+            Assert.That(_connection.LastCapturedPatchDocument![0].Path, Is.EqualTo("/rev"));
+            Assert.That(plan.Fields.ContainsKey("Custom.SDKPullRequestForDotnetProvisioning"), Is.False);
+        }
         [TestCase("")]
         public async Task GetReleasePlanForWorkItemAsync_ReadsOptionalSavedCommit(string sha)
         {
@@ -503,6 +711,69 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             Assert.That(result.WorkItemId, Is.EqualTo(200));
         }
 
+        [TestCase(null, 0)]
+        [TestCase("In Progress", 200)]
+        public async Task GetReleasePlanAsync_WithPullRequestUrl_OnlyCreationSkipsFinishedParents(string? activeState, int expectedActiveId)
+        {
+            const string pullRequestUrl = "https://github.com/Azure/azure-rest-api-specs/pull/12345";
+            var finishedSpec = CreateApiSpecWorkItem(1, pullRequestUrl, "Active", parentId: 100);
+            var finishedParent = CreateReleasePlanWorkItem(100, "FiNiShEd");
+            finishedParent.Fields["Custom.ReleasePlanType"] = "GA";
+            _connection.AddWorkItemToQuery(finishedSpec);
+            _connection.AddWorkItem(finishedParent);
+
+            if (activeState != null)
+            {
+                var activeSpec = CreateApiSpecWorkItem(2, pullRequestUrl, "Active", parentId: 200);
+                var activeParent = CreateReleasePlanWorkItem(200, activeState);
+                activeParent.Fields["Custom.ReleasePlanType"] = "GA";
+                _connection.AddWorkItemToQuery(activeSpec);
+                _connection.AddWorkItem(activeParent);
+            }
+
+            var creationMatch = await _devOpsService.GetReleasePlanAsync(
+                pullRequestUrl, ApiReleaseType.GA,
+                includeFinishedPlans: false, isTestReleasePlan: false, ct: CancellationToken.None);
+            var historicalMatch = await _devOpsService.GetReleasePlanAsync(
+                pullRequestUrl, ApiReleaseType.GA, isTestReleasePlan: false, ct: CancellationToken.None);
+
+            Assert.That(creationMatch?.WorkItemId ?? 0, Is.EqualTo(expectedActiveId));
+            Assert.That(historicalMatch?.WorkItemId, Is.EqualTo(100));
+            Assert.That(_connection.CapturedPatches, Is.Empty);
+        }
+
+        [TestCase(false, true, 200)]
+        [TestCase(true, false, 100)]
+        [NonParallelizable]
+        public async Task GetReleasePlanAsync_WithPullRequestUrl_CreationPreservesTestPlanIsolation(bool isAgentTesting, bool? isTestReleasePlan, int expectedId)
+        {
+            var original = Environment.GetEnvironmentVariable("AZSDKTOOLS_AGENT_TESTING");
+            try
+            {
+                Environment.SetEnvironmentVariable("AZSDKTOOLS_AGENT_TESTING", isAgentTesting ? "true" : "false");
+                const string pullRequestUrl = "https://github.com/Azure/azure-rest-api-specs/pull/12345";
+                var productionParent = CreateReleasePlanWorkItem(100, "In Progress");
+                var testParent = CreateReleasePlanWorkItem(200, "In Progress");
+                productionParent.Fields["Custom.ReleasePlanType"] = "GA";
+                testParent.Fields["Custom.ReleasePlanType"] = "GA";
+                testParent.Fields["System.Tags"] = "Release Planner App Test";
+                _connection.AddWorkItemToQuery(CreateApiSpecWorkItem(1, pullRequestUrl, "Active", parentId: 100));
+                _connection.AddWorkItemToQuery(CreateApiSpecWorkItem(2, pullRequestUrl, "Active", parentId: 200));
+                _connection.AddWorkItem(productionParent);
+                _connection.AddWorkItem(testParent);
+
+                var result = await _devOpsService.GetReleasePlanAsync(
+                    pullRequestUrl, ApiReleaseType.GA,
+                    includeFinishedPlans: false, isTestReleasePlan: isTestReleasePlan, ct: CancellationToken.None);
+
+                Assert.That(result?.WorkItemId, Is.EqualTo(expectedId));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("AZSDKTOOLS_AGENT_TESTING", original);
+            }
+        }
+
         [Test]
         public async Task GetReleasePlanAsync_WithPullRequestUrl_CaseInsensitiveStateCheck()
         {
@@ -553,7 +824,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             _connection.AddWorkItem(gaParent);
 
             // Act
-            var result = await _devOpsService.GetReleasePlanAsync(pullRequestUrl, ApiReleaseType.PublicPreview, CancellationToken.None);
+            var result = await _devOpsService.GetReleasePlanAsync(pullRequestUrl, ApiReleaseType.PublicPreview, ct: CancellationToken.None);
 
             // Assert: a different, concrete release type must not be treated as a duplicate.
             Assert.IsNull(result, "A plan with a different, concrete release type must not be treated as a duplicate.");
@@ -836,6 +1107,77 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             Assert.That(patch.All(op => Equals(op.Value, "Not applicable")), Is.True);
         }
 
+        [TestCase("Dotnet", "JavaScript", "", "Pending", "")]
+        [TestCase("JavaScript", "Dotnet", " \t", "In progress", " \t")]
+        public async Task UpdateSpecPullRequestAsync_ResetsOnlyConfiguredProvisioningStatus(
+            string language, string otherLanguage, string otherPackageName, string status, string pipelineUrl)
+        {
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            plan.Fields[$"Custom.{language}ProvisioningPackageName"] = "provisioning-package";
+            plan.Fields[$"Custom.GenerationStatusFor{language}Provisioning"] = status;
+            plan.Fields[$"Custom.SDKGenerationPipelineFor{language}Provisioning"] = pipelineUrl;
+            plan.Fields[$"Custom.{otherLanguage}ProvisioningPackageName"] = otherPackageName;
+            plan.Fields[$"Custom.GenerationStatusFor{otherLanguage}Provisioning"] = "Pending";
+            plan.Fields[$"Custom.GenerationStatusFor{language}"] = "In progress";
+            plan.Fields[$"Custom.SDKGenerationPipelineFor{language}"] = "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=99";
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(CreateApiSpecWorkItem(200, "https://github.com/Azure/azure-rest-api-specs/pull/123", "Active"));
+
+            var result = await _devOpsService.UpdateSpecPullRequestAsync(
+                100, "https://github.com/Azure/azure-rest-api-specs/pull/456", CancellationToken.None);
+
+            Assert.That(result, Is.True);
+            var patch = _connection.CapturedPatches.Single(p => p.WorkItemId == 100).Document;
+            Assert.That(patch.Single(op => op.Path == $"/fields/Custom.GenerationStatusFor{language}Provisioning").Value, Is.EqualTo("Not applicable"));
+            Assert.That(patch.Any(op => op.Path == $"/fields/Custom.GenerationStatusFor{otherLanguage}Provisioning"), Is.False);
+            Assert.That(patch.Any(op => op.Path == $"/fields/Custom.GenerationStatusFor{language}"), Is.False);
+            Assert.That(plan.Fields[$"Custom.GenerationStatusFor{otherLanguage}Provisioning"], Is.EqualTo("Pending"));
+        }
+
+        [Test]
+        public async Task UpdateSpecPullRequestAsync_InitializesBothConfiguredProvisioningStatuses()
+        {
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            plan.Fields["Custom.DotnetProvisioningPackageName"] = "dotnet-provisioning-package";
+            plan.Fields["Custom.JavaScriptProvisioningPackageName"] = "javascript-provisioning-package";
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(CreateApiSpecWorkItem(200, "https://github.com/Azure/azure-rest-api-specs/pull/123", "Active"));
+
+            var result = await _devOpsService.UpdateSpecPullRequestAsync(
+                100, "https://github.com/Azure/azure-rest-api-specs/pull/456", CancellationToken.None);
+
+            Assert.That(result, Is.True);
+            var patch = _connection.CapturedPatches.Single(p => p.WorkItemId == 100).Document;
+            Assert.That(patch, Has.Count.EqualTo(7));
+            Assert.That(patch.Single(op => op.Path == "/fields/Custom.GenerationStatusForDotnetProvisioning").Value, Is.EqualTo("Not applicable"));
+            Assert.That(patch.Single(op => op.Path == "/fields/Custom.GenerationStatusForJavaScriptProvisioning").Value, Is.EqualTo("Not applicable"));
+        }
+
+        [TestCase("Dotnet")]
+        [TestCase("JavaScript")]
+        public async Task UpdateSpecPullRequestAsync_PreservesRecordedProvisioningInProgressRun(string language)
+        {
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 200);
+            plan.Fields["Custom.MgmtScope"] = "Yes";
+            plan.Fields[$"Custom.{language}ProvisioningPackageName"] = "provisioning-package";
+            plan.Fields[$"Custom.GenerationStatusFor{language}Provisioning"] = "IN PROGRESS";
+            plan.Fields[$"Custom.SDKGenerationPipelineFor{language}Provisioning"] = "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=99";
+            plan.Fields[$"Custom.GenerationStatusFor{language}"] = "Pending";
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(CreateApiSpecWorkItem(200, "https://github.com/Azure/azure-rest-api-specs/pull/123", "Active"));
+
+            var result = await _devOpsService.UpdateSpecPullRequestAsync(
+                100, "https://github.com/Azure/azure-rest-api-specs/pull/456", CancellationToken.None);
+
+            Assert.That(result, Is.True);
+            var patch = _connection.CapturedPatches.Single(p => p.WorkItemId == 100).Document;
+            Assert.That(patch.Single(op => op.Path == $"/fields/Custom.GenerationStatusFor{language}").Value, Is.EqualTo("Not applicable"));
+            Assert.That(patch.Any(op => op.Path == $"/fields/Custom.GenerationStatusFor{language}Provisioning"), Is.False);
+            Assert.That(plan.Fields[$"Custom.GenerationStatusFor{language}Provisioning"], Is.EqualTo("IN PROGRESS"));
+        }
+
         [Test]
         public async Task UpdateSpecPullRequestAsync_AllLanguagesHaveRecordedRuns_DoesNotSendEmptyStatusPatch()
         {
@@ -936,7 +1278,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
                     { "System.TeamProject", "internal" },
                     { "Custom.ReleasePlanID", id.ToString() }
                 },
-                Relations = new List<WorkItemRelation>()
+                Relations = new List<WorkItemRelation>(),
+                Rev = 1
             };
             return workItem;
         }
@@ -1233,14 +1576,15 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             var apiVersion = "2024-01-01";
 
             // Act
-            var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecPath, apiVersion, ApiReleaseType.GA, CancellationToken.None);
+            var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecPath, apiVersion, ApiReleaseType.GA, ct: CancellationToken.None);
 
             // Assert
             Assert.IsNull(result, "Should return null when no release plans exist for the TypeSpec path");
         }
 
-        [Test]
-        public async Task GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync_ReturnsNullWhenApiVersionDoesNotMatch()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync_ReturnsNullWhenApiVersionDoesNotMatch(bool includeFinishedPlans)
         {
             // Arrange: release plan exists but with different API version
             var typeSpecPath = "specification/contoso/Contoso.Management";
@@ -1256,7 +1600,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             _connection.AddWorkItem(apiSpec);
 
             // Act
-            var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecPath, requestedApiVersion, ApiReleaseType.GA, CancellationToken.None);
+            var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecPath, requestedApiVersion, ApiReleaseType.GA, includeFinishedPlans, ct: CancellationToken.None);
 
             // Assert
             Assert.IsNull(result, "Should return null when API version does not match");
@@ -1280,7 +1624,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             _connection.AddWorkItem(apiSpec);
 
             // Act
-            var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecPath, apiVersion, ApiReleaseType.GA, CancellationToken.None);
+            var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecPath, apiVersion, ApiReleaseType.GA, ct: CancellationToken.None);
 
             // Assert
             Assert.IsNotNull(result, "Should return release plan when API version matches");
@@ -1315,7 +1659,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             _connection.AddWorkItem(apiSpec2);
 
             // Act
-            var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecPath, requestedApiVersion, ApiReleaseType.GA, CancellationToken.None);
+            var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecPath, requestedApiVersion, ApiReleaseType.GA, ct: CancellationToken.None);
 
             // Assert
             Assert.IsNotNull(result, "Should find matching release plan even when multiple exist");
@@ -1342,7 +1686,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             _connection.AddWorkItem(apiSpec);
 
             // Act
-            var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecPath, requestedApiVersion, ApiReleaseType.GA, CancellationToken.None);
+            var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecPath, requestedApiVersion, ApiReleaseType.GA, ct: CancellationToken.None);
 
             // Assert
             Assert.IsNotNull(result, "Should match API version case-insensitively");
@@ -1356,14 +1700,15 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             var apiVersion = "";
 
             // Act
-            var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecPath, apiVersion, ApiReleaseType.GA, CancellationToken.None);
+            var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(typeSpecPath, apiVersion, ApiReleaseType.GA, ct: CancellationToken.None);
 
             // Assert
             Assert.IsNull(result, "Should return null when API version is empty");
         }
 
-        [Test]
-        public async Task GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync_ReturnsNullWhenApiReleaseTypeDoesNotMatch()
+        [TestCase(false)]
+        [TestCase(true)]
+        public async Task GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync_ReturnsNullWhenApiReleaseTypeDoesNotMatch(bool includeFinishedPlans)
         {
             var typeSpecPath = "specification/contoso/Contoso.Management";
             var apiVersion = "2024-01-01";
@@ -1378,10 +1723,136 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             _connection.AddWorkItem(apiSpec);
 
             var result = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(
-                typeSpecPath, apiVersion, ApiReleaseType.GA, CancellationToken.None);
+                typeSpecPath, apiVersion, ApiReleaseType.GA, includeFinishedPlans, ct: CancellationToken.None);
 
             Assert.IsNull(result, "Should return null when API release type does not match");
+            Assert.That(_connection.LastCapturedQuery, Does.Contain(includeFinishedPlans
+                ? "[Custom.ReleasePlanType] = 'GA'"
+                : "[Custom.ReleasePlanType] IN ('GA','APEX GA')"));
+        }
+
+        [Test]
+        public async Task GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync_CreationExcludesFinishedButHistoryKeepsThem()
+        {
+            const string typeSpecPath = "specification/contoso/Contoso.Management";
+            const string apiVersion = "2026-01-01-preview";
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(201, "Finished", 1201);
+            plan.Fields["Custom.ApiSpecProjectPath"] = typeSpecPath;
+            plan.Fields["Custom.ReleasePlanType"] = "GA";
+            _connection.AddWorkItemToQuery(plan);
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(CreateApiSpecWorkItemWithVersion(1201, "", "Active", apiVersion, 201));
+
+            await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(
+                typeSpecPath, "2026-01-01-PREVIEW", ApiReleaseType.GA, includeFinishedPlans: false, ct: CancellationToken.None);
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[System.State] NOT IN ('Closed','Duplicate','Abandoned','Finished')"));
+
+            var historicalMatch = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(
+                typeSpecPath, apiVersion, ApiReleaseType.GA, ct: CancellationToken.None);
+            Assert.That(historicalMatch?.WorkItemId, Is.EqualTo(201));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[System.State] NOT IN ('Closed','Duplicate','Abandoned')"));
+            Assert.That(_connection.CapturedPatches, Is.Empty);
+        }
+
+        [Test]
+        public async Task GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync_CreationFindsUnfinishedLegacyGaPlan()
+        {
+            const string typeSpecPath = "specification/contoso/Contoso.Management";
+            const string apiVersion = "2026-01-01";
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 1100);
+            plan.Fields["Custom.ApiSpecProjectPath"] = typeSpecPath;
+            plan.Fields["Custom.ReleasePlanType"] = "APEX GA";
+            _connection.AddWorkItemToQuery(plan);
+            _connection.AddWorkItem(plan);
+            _connection.AddWorkItem(CreateApiSpecWorkItemWithVersion(1100, "", "Active", apiVersion, 100));
+
+            var creationMatch = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(
+                typeSpecPath, apiVersion, ApiReleaseType.GA, includeFinishedPlans: false, ct: CancellationToken.None);
+            Assert.That(creationMatch?.WorkItemId, Is.EqualTo(100));
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[Custom.ReleasePlanType] IN ('GA','APEX GA')"));
+
+            await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(
+                typeSpecPath, apiVersion, ApiReleaseType.GA, ct: CancellationToken.None);
             Assert.That(_connection.LastCapturedQuery, Does.Contain("[Custom.ReleasePlanType] = 'GA'"));
+
+            await _devOpsService.GetReleasePlanByTypeSpecProjectPathAsync(
+                typeSpecPath, apiReleaseType: ApiReleaseType.GA, ct: CancellationToken.None);
+            Assert.That(_connection.LastCapturedQuery, Does.Contain("[Custom.ReleasePlanType] = 'GA'"));
+        }
+
+        [Test]
+        public void GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync_CreationPropagatesUnreadableApiSpec()
+        {
+            var plan = CreateReleasePlanWorkItemWithApiSpecChild(100, "In Progress", 1100);
+            plan.Fields["Custom.ReleasePlanType"] = "GA";
+            _connection.AddWorkItemToQuery(plan);
+            _connection.AddWorkItem(plan);
+
+            var error = Assert.ThrowsAsync<Exception>(async () =>
+                await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(
+                    "specification/contoso/Contoso.Management", "2026-01-01", ApiReleaseType.GA,
+                    includeFinishedPlans: false, ct: CancellationToken.None));
+
+            Assert.That(error!.InnerException, Is.TypeOf<InvalidOperationException>());
+        }
+
+        [Test]
+        public async Task GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync_FinishedPlanRemainsRetrievableByIdAfterReplacement()
+        {
+            const string typeSpecPath = "specification/contoso/Contoso.Management";
+            const string apiVersion = "2026-01-01";
+            foreach (var (id, state) in new[] { (200, "In Progress"), (100, "Finished") })
+            {
+                var plan = CreateReleasePlanWorkItemWithApiSpecChild(id, state, id + 1000);
+                plan.Fields["Custom.ApiSpecProjectPath"] = typeSpecPath;
+                plan.Fields["Custom.ReleasePlanType"] = "GA";
+                plan.Fields["Custom.AttestationStatus"] = state == "Finished" ? "Completed" : "";
+                _connection.AddWorkItemToQuery(plan);
+                _connection.AddWorkItem(plan);
+                _connection.AddWorkItem(CreateApiSpecWorkItemWithVersion(id + 1000, "", "Active", apiVersion, id));
+            }
+
+            var currentPlan = await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(
+                typeSpecPath, apiVersion, ApiReleaseType.GA, ct: CancellationToken.None);
+            var finishedPlan = await _devOpsService.GetReleasePlanForWorkItemAsync(100, CancellationToken.None);
+
+            Assert.That(currentPlan?.WorkItemId, Is.EqualTo(200));
+            Assert.That(finishedPlan.WorkItemId, Is.EqualTo(100));
+            Assert.That(finishedPlan.Status, Is.EqualTo("Finished"));
+            Assert.That(finishedPlan.AttestationStatus, Is.EqualTo("Completed"));
+            Assert.That(finishedPlan.SpecAPIVersion, Is.EqualTo(apiVersion));
+            Assert.That(_connection.CapturedPatches, Is.Empty);
+        }
+
+        [TestCase(false, true, true)]
+        [TestCase(true, false, false)]
+        [NonParallelizable]
+        public async Task GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync_CreationPreservesTestPlanIsolation(
+            bool isAgentTesting, bool? isTestReleasePlan, bool expectedTestPlans)
+        {
+            var original = Environment.GetEnvironmentVariable("AZSDKTOOLS_AGENT_TESTING");
+            try
+            {
+                Environment.SetEnvironmentVariable("AZSDKTOOLS_AGENT_TESTING", isAgentTesting ? "true" : "false");
+
+                await _devOpsService.GetReleasePlanByTypeSpecProjectPathAndApiVersionAsync(
+                    "specification/contoso/Contoso.Management", "2026-01-01", ApiReleaseType.GA,
+                    includeFinishedPlans: false, isTestReleasePlan: isTestReleasePlan, ct: CancellationToken.None);
+
+                var expectedTagFilter = expectedTestPlans
+                    ? "[System.Tags] CONTAINS 'Release Planner App Test'"
+                    : "[System.Tags] NOT CONTAINS 'Release Planner App Test'";
+                Assert.That(_connection.LastCapturedQuery, Does.Contain(expectedTagFilter));
+
+                await _devOpsService.GetReleasePlanByTypeSpecProjectPathAsync(
+                    "specification/contoso/Contoso.Management", apiReleaseType: ApiReleaseType.GA,
+                    ct: CancellationToken.None, isTestReleasePlan: isTestReleasePlan);
+                Assert.That(_connection.LastCapturedQuery, Does.Contain(expectedTagFilter));
+            }
+            finally
+            {
+                Environment.SetEnvironmentVariable("AZSDKTOOLS_AGENT_TESTING", original);
+            }
         }
 
         [Test]
@@ -1743,7 +2214,14 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
 
             public List<(int WorkItemId, DevOpsJsonPatchDocument Document)> CapturedPatches => _workItemClient.CapturedPatches;
 
+            public Action? BeforeWorkItemUpdate
+            {
+                get => _workItemClient.BeforeUpdate;
+                set => _workItemClient.BeforeUpdate = value;
+            }
             public List<int> FetchedWorkItemIds => _workItemClient.FetchedWorkItemIds;
+
+            public List<int> FetchedBatchSizes => _workItemClient.FetchedBatchSizes;
 
             public void SetWorkItemUpdates(int id, List<WorkItemUpdate> updates) => _workItemClient.SetWorkItemUpdates(id, updates);
 
@@ -1807,6 +2285,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
 
             public List<int> FetchedWorkItemIds { get; } = [];
 
+            public List<int> FetchedBatchSizes { get; } = [];
+
             public void SetWorkItemUpdates(int id, List<WorkItemUpdate> updates) => _updates[id] = updates;
 
             public string? LastCapturedQuery { get; private set; }
@@ -1822,6 +2302,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             public bool AddRelationBeforeFailure { get; set; }
 
             public int UpdateCount { get; private set; }
+
+            public Action? BeforeUpdate { get; set; }
 
             public TestWorkItemClient() : base(new Uri("https://dev.azure.com/test"), null)
             {
@@ -1887,6 +2369,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
                 {
                     return Task.FromCanceled<List<WorkItem>>(new CancellationToken(canceled: true));
                 }
+                FetchedBatchSizes.Add(ids.Count());
                 var workItems = _queryWorkItems.Where(wi => ids.Contains(wi.Id ?? 0)).ToList();
                 return Task.FromResult(workItems);
             }
@@ -1944,6 +2427,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
                 CancellationToken cancellationToken = default)
             {
                 UpdateCount++;
+                BeforeUpdate?.Invoke();
                 LastCapturedPatchDocument = document;
                 CapturedPatches.Add((id, document));
                 _workItems.TryGetValue(id, out var workItem);
@@ -1955,6 +2439,9 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
                     {
                         throw new InvalidOperationException("Work item revision conflict.");
                     }
+                }
+                if (workItem != null)
+                {
                     foreach (var operation in document.Where(operation => operation.Operation == Microsoft.VisualStudio.Services.WebApi.Patch.Operation.Add
                         && operation.Path.StartsWith("/fields/", StringComparison.Ordinal)))
                     {

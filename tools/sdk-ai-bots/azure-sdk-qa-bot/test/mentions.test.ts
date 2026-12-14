@@ -1,5 +1,4 @@
 import { describe, expect, it } from 'vitest';
-import type { Mention } from 'botbuilder';
 import { getTeamsMentionEntities, type TeamsMention } from '../src/common/mentions.js';
 
 const mention: TeamsMention = {
@@ -9,7 +8,7 @@ const mention: TeamsMention = {
         name: 'Linked Person',
     },
 };
-const entity: Mention = { ...mention, type: 'mention' };
+const entity = { ...mention, type: 'mention' as const };
 
 describe('getTeamsMentionEntities', () => {
     it('attaches only exact, explicit AT markup and collapses duplicate entities', () => {

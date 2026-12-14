@@ -172,6 +172,10 @@ async def test_fetch_chat_trace_redacts_json_and_connection_string_secrets() -> 
         data='{"password": "data-secret-val", "SharedAccessKey": "DataSharedKey99", "safe": "KEEP_DATA"}',
         custom_dimensions={
             "conn_str": "SharedAccessKey=abcd1234efgh5678;EntityPath=q;password=abcdefgh!suffix;Password=prefix&EXPOSED_AMP,EXPOSED_COMMA;Encrypt=true",
+            "conn_str_spaces": 'Password=correct horse battery staple;Encrypt=true',
+            "conn_str_doubled_quote": 'Password="head""TAIL_SECRET";Encrypt=true',
+            "truncated_json": '{"password":"TruncatedSecretValue99',
+            "truncated_escaped_json": r'{\"password\":\"TruncatedEscaped99\\',
             "payload": '{"password":"P@ssw0rd!","other":{"password":"short"},"AccountKey":"JsonOpaqueStorageKey1234","SharedAccessKey":"JsonOpaqueSharedKey5678","safe":"KEEP_JSON"}',
             "escaped_payload": r'{\"password\":\"short\",\"safe\":\"KEEP_SUFFIX\"}',
             "double_json_quote": '"{\\"password\\": \\"head\\\\\\"TAIL_SECRET\\", \\"safe\\": \\"KEEP_QUOTE_SUFFIX\\"}"',
@@ -192,6 +196,17 @@ async def test_fetch_chat_trace_redacts_json_and_connection_string_secrets() -> 
     for leaked in ("abcd1234efgh5678", "abcdefgh!suffix", "EXPOSED_AMP", "EXPOSED_COMMA"):
         assert leaked not in conn
     assert "Encrypt=true" in conn
+
+    for leaked in ("correct", "horse", "battery", "staple"):
+        assert leaked not in call.attributes["conn_str_spaces"]
+    assert "Encrypt=true" in call.attributes["conn_str_spaces"]
+
+    assert "head" not in call.attributes["conn_str_doubled_quote"]
+    assert "TAIL_SECRET" not in call.attributes["conn_str_doubled_quote"]
+    assert "Encrypt=true" in call.attributes["conn_str_doubled_quote"]
+
+    assert "TruncatedSecretValue99" not in call.attributes["truncated_json"]
+    assert "TruncatedEscaped99" not in call.attributes["truncated_escaped_json"]
 
     payload = call.attributes["payload"]
     assert isinstance(payload, str)

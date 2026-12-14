@@ -42,9 +42,10 @@ class SanitizationPolicy(str, Enum):
 _KEYED_SECRET_NAMES = (
     r"(?:password|passwd|account[_-]?key|shared[_-]?access[_-]?(?:key|signature))"
 )
-# Matches double-serialized JSON string values (\"...\") without eating trailing fields.
-_ESCAPED_JSON_STRING = r'\\"(?:\\\\\\\\|\\\\\\"|\\\\[^\\"]|[^"\\]|\\(?!").)+\\"'
-_QUOTED_STRING = r'"(?:[^"\\]|\\.)+"|\'(?:[^\'\\]|\\.)+\''
+# Matches double-serialized JSON string values (\"...\"), including truncated values at end-of-input.
+_ESCAPED_JSON_STRING = r'\\"(?:\\\\\\\\|\\\\\\"|\\\\[^\\"]|[^"\\]|\\(?!").)*(?:\\"|\\?\Z)'
+_QUOTED_STRING = r'"(?:[^"\\]|\\.|"")*(?:"|\\?\Z)|\'(?:[^\'\\]|\\.|\'\')*(?:\'|\\?\Z)'
+_CONN_STR_VALUE = r'[^;"\'}{\r\n]+(?=;\s*[A-Za-z_][A-Za-z0-9_]*=)'
 
 _CREDENTIAL_PATTERNS: tuple[Pattern, ...] = (
     Pattern(
@@ -81,7 +82,7 @@ _CREDENTIAL_PATTERNS: tuple[Pattern, ...] = (
         name="keyed_secret",
         regex=(
             rf"(?i)(?<![?&])\b{_KEYED_SECRET_NAMES}\b(?:\\?[\"'])?\s*[:=]\s*"
-            rf"(?:{_ESCAPED_JSON_STRING}|{_QUOTED_STRING}|[^\s;\"'}}{{]+)"
+            rf"(?:{_ESCAPED_JSON_STRING}|{_QUOTED_STRING}|{_CONN_STR_VALUE}|[^\s;\"'}}{{]+)"
         ),
         score=0.9,
     ),

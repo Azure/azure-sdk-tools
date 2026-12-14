@@ -53,6 +53,7 @@ from utils.azure_ai_foundry import (
     get_agent_client,
     get_project_client,
 )
+from middleware.evolution_write_policy import EvolutionWritePolicyMiddleware
 from middleware.tool_input_sanitization import ToolInputSanitizationMiddleware
 from utils.azure_storage import create_blob_service_client
 from utils.content_sanitization import install_log_sanitization
@@ -190,8 +191,9 @@ async def main() -> None:
         tools=tools,
         context_providers=context_providers,
         middleware=[
-            ToolOutputSecurityMiddleware(),
             ToolInputSanitizationMiddleware(),
+            EvolutionWritePolicyMiddleware(),
+            ToolOutputSecurityMiddleware(),
         ],
         default_options={
             "reasoning": {"effort": reasoning_effort},

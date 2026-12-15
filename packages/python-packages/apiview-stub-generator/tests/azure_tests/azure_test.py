@@ -6,6 +6,7 @@
 
 import itertools
 import os
+import re
 import tempfile
 import shutil
 import difflib
@@ -304,6 +305,14 @@ class TestApiViewAzure:
             print(f"Tar.gz file downloaded to: {pkg_path}")
         return pkg_path, mapping_file
 
+    @staticmethod
+    def _sort_quoted_lists(text):
+        return re.sub(
+            r'"([^"]*,[^"]*)"',
+            lambda m: '"' + ", ".join(sorted(s.strip() for s in m.group(1).split(","))) + '"',
+            text,
+        )
+
     def _diff_token_file(self, old_file, new_file):
         """
         Compare two token JSON files and return the differences.
@@ -318,6 +327,11 @@ class TestApiViewAzure:
             # Replace the GLOBAL header value ("# Package is parsed using apiview-stub-generator(version:0.3.17), Python version: 3.10.12") which may differ.
             old_tokens["ReviewLines"][0]["Tokens"][0]["Value"] = "Package is parsed using apiview-stub-generator(version:x.x.x), Python version: x.x.x"
             new_tokens["ReviewLines"][0]["Tokens"][0]["Value"] = "Package is parsed using apiview-stub-generator(version:x.x.x), Python version: x.x.x"
+            # Some pylint checker messages list names from a set (e.g. "a, b, c"), so their order
+            # varies between runs. Sort quoted comma-separated lists so the comparison is stable.
+            for tokens in (old_tokens, new_tokens):
+                for diag in tokens.get("Diagnostics", []):
+                    diag["Text"] = self._sort_quoted_lists(diag["Text"])
 
             # Compare dicts directly — avoids building huge serialized strings just for equality.
             # Only serialize on failure, and limit output to avoid hanging on large packages.

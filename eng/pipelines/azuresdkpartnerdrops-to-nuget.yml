@@ -15,5 +15,6 @@ extends:
   parameters:
     PartnerDropsBlobSourceSuffix: ${{ parameters.BlobPath }}
     Feed: 'Nuget.org'
+    PublishEnvironment: 'net-package-publish'
     ShouldSign: ${{ parameters.ShouldSign }}
     ShouldPublish: ${{ parameters.ShouldPublish }}

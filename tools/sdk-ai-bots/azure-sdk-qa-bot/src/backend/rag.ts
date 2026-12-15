@@ -65,6 +65,7 @@ export type Role = 'user' | 'assistant' | 'system';
 
 // Message interface
 export interface Message {
+  id?: string;
   role: Role;
   content: string;
   raw_content?: string;

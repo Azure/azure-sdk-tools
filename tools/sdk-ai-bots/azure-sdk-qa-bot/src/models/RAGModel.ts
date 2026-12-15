@@ -69,7 +69,8 @@ export class RAGModel {
       fullPrompt,
       ragTenantId,
       channelName,
-      this.isDirectBotMention(context.activity)
+      this.isDirectBotMention(context.activity),
+      context.activity.id
     );
 
     logger.info('prompt to RAG', {
@@ -92,9 +93,11 @@ export class RAGModel {
     fullPrompt: MessageWithRemoteContent,
     tenantId: string,
     channelName?: string,
-    isDirectMention = false
+    isDirectMention = false,
+    messageId?: string
   ): CompletionRequestPayload {
     const message: Message = {
+      ...(messageId ? { id: messageId } : {}),
       role: 'user',
       content: fullPrompt.currentQuestion,
       user_name: fullPrompt.userName,

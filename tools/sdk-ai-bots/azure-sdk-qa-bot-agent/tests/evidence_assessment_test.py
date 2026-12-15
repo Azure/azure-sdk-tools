@@ -396,17 +396,18 @@ async def test_chat_keeps_normal_conversation_and_persists_only_the_answer(monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "value, has_other_human, is_direct_mention, expected_suppressed, expect_query",
+    "value, has_other_human, is_direct_mention, message_id, expected_suppressed, expect_query",
     [
-        ("fail", True, False, True, True),
-        ("fail", False, False, False, True),
-        ("fail", True, True, False, False),
-        ("limited", True, False, False, False),
-        ("pass", True, False, False, False),
+        ("fail", True, False, "reply-2", True, True),
+        ("fail", True, False, "root-1", False, False),
+        ("fail", False, False, "reply-2", False, True),
+        ("fail", True, True, "reply-2", False, False),
+        ("limited", True, False, "reply-2", False, False),
+        ("pass", True, False, "reply-2", False, False),
     ],
 )
 async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_joined(
-    monkeypatch, value, has_other_human, is_direct_mention, expected_suppressed, expect_query
+    monkeypatch, value, has_other_human, is_direct_mention, message_id, expected_suppressed, expect_query
 ):
     import services.chat_service as chat_module
 
@@ -424,6 +425,8 @@ async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_
     )
     openai = MagicMock()
     openai.conversations.retrieve = AsyncMock()
+    openai.conversations.create = AsyncMock(return_value=SimpleNamespace(id="replacement-conversation"))
+    openai.conversations.items.create = AsyncMock()
     service = ChatService(
         project_client=MagicMock(), openai_client=openai,
         settings=lambda key, default=None: default,
@@ -434,12 +437,15 @@ async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_
     service._conversation_service.get_agent_conversation_id = AsyncMock(return_value="hosted-conversation")
     service._conversation_service.has_other_user_reply = AsyncMock(return_value=has_other_human)
     service._conversation_service.save_conversation = AsyncMock()
+    service._conversation_service.save_agent_conversation_mapping = AsyncMock()
+    service._conversation_service.get_messages_by_conversation_id = AsyncMock(return_value=[])
+    conversation_id = "19:chan@thread.tacv2;messageid=root-1"
     request = ChatRequest(
         tenant_id="api_spec_review_bot",
-        conversation_id="thread-1",
+        conversation_id=conversation_id,
         conversation_type="teams_channel",
         is_direct_mention=is_direct_mention,
-        message={"role": "user", "content": "Follow-up", "user_id": "author-1"},
+        message={"id": message_id, "role": "user", "content": "Follow-up", "user_id": "author-1"},
     )
 
     result = await service.chat(request)
@@ -448,14 +454,21 @@ async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_
     assert result.suppress_reply is expected_suppressed
     if expect_query:
         service._conversation_service.has_other_user_reply.assert_awaited_once_with(
-            "thread-1", request.conversation_type, "author-1"
+            conversation_id, request.conversation_type, "author-1"
         )
     else:
         service._conversation_service.has_other_user_reply.assert_not_awaited()
     if expected_suppressed:
         service._conversation_service.save_conversation.assert_not_awaited()
+        openai.conversations.create.assert_awaited_once_with()
+        openai.conversations.items.create.assert_awaited_once()
+        assert openai.conversations.items.create.await_args.kwargs["conversation_id"] == "replacement-conversation"
+        service._conversation_service.save_agent_conversation_mapping.assert_awaited_once_with(
+            conversation_id, request.conversation_type, agent_conversation_id="replacement-conversation"
+        )
     else:
         service._conversation_service.save_conversation.assert_awaited_once()
+        openai.conversations.create.assert_not_awaited()
 
 
 @pytest.mark.parametrize("change", ["missing_reason", "missing_aspect", "extra_field"])

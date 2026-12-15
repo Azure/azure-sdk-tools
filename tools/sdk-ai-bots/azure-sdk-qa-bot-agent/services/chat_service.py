@@ -323,7 +323,12 @@ class ChatService:
         chat_response.suppress_reply = await self._should_suppress_reply(
             req, chat_response
         )
-        if not chat_response.suppress_reply:
+        if chat_response.suppress_reply:
+            if agent_conversation_id:
+                await self._reset_hosted_conversation_to_visible_messages(
+                    req, openai_client, tenant_system_item
+                )
+        else:
             BackgroundTaskTracker.instance().track(
                 asyncio.create_task(
                     self._save_bot_answer_to_conversation(
@@ -332,6 +337,43 @@ class ChatService:
                 )
             )
         return chat_response
+
+    async def _reset_hosted_conversation_to_visible_messages(
+        self,
+        req: ChatRequest,
+        openai_client: AsyncOpenAI,
+        tenant_system_item: ResponseInputItemParam,
+    ) -> None:
+        """Replace active hosted history with visible Cosmos messages after suppressing a reply."""
+        if not req.conversation_id or not req.conversation_type:
+            return
+        try:
+            replay_items = await self._list_message_items(
+                req.conversation_id,
+                req.conversation_type,
+            )
+            replacement = await openai_client.conversations.create()
+            await openai_client.conversations.items.create(
+                conversation_id=replacement.id,
+                items=[tenant_system_item, *replay_items],
+            )
+            await self._conversation_service.save_agent_conversation_mapping(
+                req.conversation_id,
+                req.conversation_type,
+                agent_conversation_id=replacement.id,
+            )
+            logger.info(
+                "Reset hosted conversation after suppressed reply: conversation=%s -> %s (replay_messages=%d)",
+                req.conversation_id,
+                replacement.id,
+                len(replay_items),
+            )
+        except Exception:
+            logger.warning(
+                "Failed to reset hosted conversation after suppressed reply for conversation=%s",
+                req.conversation_id,
+                exc_info=True,
+            )
 
     async def _should_suppress_reply(
         self,
@@ -347,6 +389,10 @@ class ChatService:
             or not req.conversation_type
             or not req.message.user_id
         ):
+            return False
+
+        root_match = re.search(r"messageid=([^;]+)", req.conversation_id)
+        if req.message.id and root_match and req.message.id == root_match.group(1):
             return False
 
         try:

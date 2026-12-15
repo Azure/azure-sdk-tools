@@ -14,7 +14,7 @@ import {
   removeDirectory,
 } from "./fs.ts";
 import { cp, mkdir, readFile, stat, writeFile } from "fs/promises";
-import { npmCommand, npmViewPackageDevDependencies } from "./npm.ts";
+import { npmCommand, npmViewPackageDevDependencies, pnpmCommand } from "./npm.ts";
 import {
   compileTsp,
   discoverEntrypointFile,
@@ -28,6 +28,7 @@ import {
   makeSparseSpecDir,
   updateExistingTspLocation,
   parseTspClientRepoConfig,
+  getConfiguredPackageManager,
   type TspClientConfig,
 } from "./utils.ts";
 import { parse as parseYaml } from "yaml";
@@ -466,28 +467,40 @@ export async function generateCommand(argv: any) {
   if (skipInstall) {
     Logger.info("Skipping installation of dependencies");
   } else {
-    Logger.info("Installing dependencies from npm...");
-    const args: string[] = [];
-    try {
-      // Check if package-lock.json exists, if it does, we'll install dependencies through `npm ci`
-      await stat(joinPaths(tempRoot, "package-lock.json"));
-      args.push("ci");
-    } catch (err) {
-      // If package-lock.json doesn't exist, we'll attempt to install dependencies through `npm install`
-      args.push("install");
-    }
+    const packageManager = await getConfiguredPackageManager(repoRoot);
     // NOTE: This environment variable should be used for developer testing only. A force
     // install may ignore any conflicting dependencies and result in unexpected behavior.
     loadRepoEnv(repoRoot);
-    if (process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true") {
-      args.push("--force");
-    }
-    await npmCommand(srcDir, args);
+    const forceInstall = process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true";
 
-    // Log all package versions for diagnostics, ignoring errors
-    try {
-      await npmCommand(srcDir, ["ls", "-a", "|", "grep", "-E", "'typespec|azure-tools'"]);
-    } catch (err) {}
+    if (packageManager === "pnpm") {
+      Logger.info("Installing dependencies from pnpm...");
+      const args = ["install", "--ignore-workspace", "--no-lockfile"];
+      if (forceInstall) {
+        args.push("--force");
+      }
+      await pnpmCommand(tempRoot, args);
+    } else {
+      Logger.info("Installing dependencies from npm...");
+      const args: string[] = [];
+      try {
+        // Check if package-lock.json exists, if it does, we'll install dependencies through `npm ci`
+        await stat(joinPaths(tempRoot, "package-lock.json"));
+        args.push("ci");
+      } catch (err) {
+        // If package-lock.json doesn't exist, we'll attempt to install dependencies through `npm install`
+        args.push("install");
+      }
+      if (forceInstall) {
+        args.push("--force");
+      }
+      await npmCommand(srcDir, args);
+
+      // Log all package versions for diagnostics, ignoring errors
+      try {
+        await npmCommand(srcDir, ["ls", "-a", "|", "grep", "-E", "'typespec|azure-tools'"]);
+      } catch (err) {}
+    }
   }
   const result = await compileTsp({
     emitterPackage: emitter,
@@ -773,11 +786,27 @@ export async function installDependencies(argv: any) {
     installPath = resolvePath(outputPath);
   }
 
-  const args: string[] = [];
+  const packageManager = await getConfiguredPackageManager(repoRoot);
   await cp(
     joinPaths(repoRoot, "eng", "emitter-package.json"),
     joinPaths(installPath, "package.json"),
   );
+  // NOTE: This environment variable should be used for developer testing only. A force
+  // install may ignore any conflicting dependencies and result in unexpected behavior.
+  loadRepoEnv(repoRoot);
+  const forceInstall = process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true";
+
+  if (packageManager === "pnpm") {
+    const args = ["install", "--ignore-workspace", "--no-lockfile"];
+    if (forceInstall) {
+      args.push("--force");
+    }
+    Logger.info("Installing dependencies from pnpm...");
+    await pnpmCommand(installPath, args);
+    return;
+  }
+
+  const args: string[] = [];
   try {
     // Check if emitter-package-lock.json exists, if it does, we'll install dependencies through `npm ci`
     const emitterLockPath = joinPaths(repoRoot, "eng", "emitter-package-lock.json");
@@ -788,10 +817,7 @@ export async function installDependencies(argv: any) {
     // If package-lock.json doesn't exist, we'll attempt to install dependencies through `npm install`
     args.push("install");
   }
-  // NOTE: This environment variable should be used for developer testing only. A force
-  // install may ignore any conflicting dependencies and result in unexpected behavior.
-  loadRepoEnv(repoRoot);
-  if (process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true") {
+  if (forceInstall) {
     args.push("--force");
   }
   Logger.info("Installing dependencies from npm...");

@@ -3,13 +3,21 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal
+from typing import Literal, overload
 
 from models.chat import EvidenceAspects
 
 EVIDENCE_ASSESSMENT_PROMPT_PATH = (
     Path(__file__).resolve().parent.parent / "prompts" / "evidence_assessment.md"
 )
+
+
+@overload
+def provisional_band(aspects: EvidenceAspects) -> Literal["High", "Medium", "Low"]: ...
+
+
+@overload
+def provisional_band(aspects: None) -> None: ...
 
 
 def provisional_band(aspects: EvidenceAspects | None) -> Literal["High", "Medium", "Low"] | None:

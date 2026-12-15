@@ -63,12 +63,18 @@ class EvalsResult:
                 "references": row["inputs.expected_references"],
                 "knowledges": row["inputs.expected_knowledges"],
             }
+            if "inputs.expected_route_channel" in row:
+                row_result["expected"]["route_channel"] = row["inputs.expected_route_channel"]
             row_result["actual"] = {
                 "answer": row["inputs.response"],
                 "references": row["inputs.references"],
                 "knowledges": row["inputs.knowledges"],
                 "context": row.get("inputs.context", ""),
             }
+            if row.get("inputs.route_channel_name") is not None:
+                row_result["actual"]["route_channel_name"] = row["inputs.route_channel_name"]
+            if row.get("inputs.route_channel_link") is not None:
+                row_result["actual"]["route_channel_link"] = row["inputs.route_channel_link"]
             row_result["execution"] = row.get("inputs.execution", {})
             pattern = r"^outputs\.(\w+)\.(\w+)$"
             for index, (key, value) in enumerate(row.items()):

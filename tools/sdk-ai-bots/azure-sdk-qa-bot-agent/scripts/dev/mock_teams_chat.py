@@ -19,8 +19,8 @@ Modes:
 
 import argparse
 import asyncio
+import hashlib
 import json
-import re
 import sys
 import uuid
 
@@ -41,13 +41,10 @@ TENANTS = [
 ]
 
 
-def _sanitize_scope(raw: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_-]", "", raw)[:256]
-
-
 def _resolve_memory_scope(user_id: str, default: str = "azure-sdk-qa-bot") -> str:
     if user_id and user_id.strip():
-        return _sanitize_scope(f"user_{user_id.strip()}")
+        digest = hashlib.sha256(user_id.strip().encode("utf-8")).hexdigest()
+        return f"user_{digest}"
     return default
 
 

@@ -56,7 +56,7 @@ from utils.text_util import (
     preprocess_message,
     strip_markdown_links,
 )
-from utils.azure_memory_store import sanitize_scope
+from utils.azure_memory_store import build_user_memory_scope
 from azure.ai.projects.aio import AIProjectClient
 from azure.ai.projects.models import AgentVersionDetails
 from openai import (
@@ -659,7 +659,7 @@ class ChatService:
             return None
         user_id = getattr(req.message, "user_id", None)
         if user_id and user_id.strip():
-            scope = sanitize_scope(f"user_{user_id.strip()}")
+            scope = build_user_memory_scope(user_id)
             logger.info("Memory scope resolved: scope=%s", scope)
             return scope
         logger.info("Memory scope not resolved: no user_id in request message")

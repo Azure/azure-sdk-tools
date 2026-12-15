@@ -1,5 +1,13 @@
 # Release History
 
+## 0.2.9 (2026-12-15)
+
+### Features Added
+
+- Add single-pass evidence assessment (`prompts/evidence_assessment.md`, `ChatAgentOutput.aspects`, `ChatResponse.assessment`, and deterministic `provisional_band`) to both `chat_agent` and `azure_mcp_server_agent`.
+- Allow `IntentionService` to continue classifying follow-up messages after other humans join a thread with sender context, current-message deduplication, and multi-human noise-control guidance in `prompts/intention_classify.md`.
+- Suppress automatic `Low`-band replies once another human has joined (`ChatRequest.is_direct_mention`, `ChatResponse.suppress_reply`, `ConversationService.has_other_user_reply`), while keeping root posts, author-only follow-ups, and direct `@mention`s visible; skip Cosmos DB persistence and reset the active Foundry hosted conversation to visible messages when a reply is suppressed.
+
 ## 0.2.8 (2026-12-10)
 
 ### Features Added

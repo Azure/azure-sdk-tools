@@ -1,5 +1,11 @@
 # Release History
 
+## 0.2.11 (2026-12-15)
+
+### Features Added
+
+- Inline forwarded message content and embed downloaded Teams images in `POST /activity/convert`, and remove `JavaScriptCode` actions and `integrationAccount` dependencies from `pipelines/logicapp/template.json`.
+
 ## 0.2.10 (2026-12-15)
 
 ### Bugs Fixed

@@ -263,3 +263,90 @@ def test_convert_to_activity_ignores_graph_file_reference(source):
 def test_convert_to_activity_ignores_non_images_and_invalid_file_sources(attachment):
     activity = ActivityConverterService().convert_to_activity({"attachments": [attachment]})
     assert activity["attachments"] == []
+
+
+def test_convert_to_activity_inlines_forwarded_content():
+    msg = {
+        "id": "msg-1",
+        "body": {
+            "contentType": "html",
+            "content": '<p>See below:</p><attachment id="fwd-1"></attachment>',
+        },
+        "attachments": [
+            {
+                "id": "fwd-1",
+                "contentType": "forwardedMessageReference",
+                "content": '{"body":{"content":"<p>Original forwarded text</p>"}}',
+            }
+        ],
+    }
+
+    activity = ActivityConverterService().convert_to_activity(msg)
+
+    assert activity["text"] == "<p>See below:</p><p>Original forwarded text</p>"
+    assert activity["attachments"] == [
+        {"contentType": "text/html", "content": "<p>See below:</p><p>Original forwarded text</p>"}
+    ]
+    # Input message is not mutated in place
+    assert '<attachment id="fwd-1"></attachment>' in msg["body"]["content"]
+
+
+def test_prepare_activity_images_replaces_downloaded_urls_and_skips_null_body():
+    import base64
+
+    png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\n" + b"\x00" * 8).decode("ascii")
+    img1 = "https://graph.microsoft.com/v1.0/teams/t/channels/c/messages/m/hostedContents/i1/$value"
+    img2 = "https://graph.microsoft.com/v1.0/teams/t/channels/c/messages/m/hostedContents/i2/$value"
+    activity = {
+        "attachments": [
+            {"contentType": "text/html", "content": "<p>hi</p>"},
+            {"contentType": "image/*", "contentUrl": img1},
+            {"contentType": "image/*", "contentUrl": img2},
+        ]
+    }
+    images = [
+        {
+            "url": img1,
+            "body": {"$content-type": "image/PNG; charset=utf-8", "$content": png_b64},
+        },
+        {"url": img2, "body": None},
+    ]
+
+    prepared = ActivityConverterService().prepare_activity_images(activity, images)
+
+    assert prepared["attachments"][1]["contentUrl"] == f"data:image/png;base64,{png_b64}"
+    assert prepared["attachments"][2]["contentUrl"] == img2
+
+
+def test_prepare_activity_images_rejects_invalid_body():
+    img1 = "https://graph.microsoft.com/v1.0/teams/t/channels/c/messages/m/hostedContents/i1/$value"
+    with pytest.raises(ValueError, match="Invalid Teams image body"):
+        ActivityConverterService().prepare_activity_images(
+            {"attachments": []},
+            [{"url": img1, "body": {"$content": "AAAA"}}],
+        )
+
+
+def test_prepare_activity_images_rejects_untrusted_url_and_bad_mime():
+    import base64
+
+    png_b64 = base64.b64encode(b"\x89PNG\r\n\x1a\n").decode("ascii")
+    with pytest.raises(ValueError, match="Only Bot Framework and Graph hosted-content"):
+        ActivityConverterService().prepare_activity_images(
+            {"attachments": []},
+            [{
+                "url": "https://example.com/evil.png",
+                "body": {"$content-type": "image/png", "$content": png_b64},
+            }],
+        )
+
+    img1 = "https://graph.microsoft.com/v1.0/teams/t/channels/c/messages/m/hostedContents/i1/$value"
+    svg_b64 = base64.b64encode(b"<svg></svg>").decode("ascii")
+    with pytest.raises(ValueError, match="Unsupported Teams image content type"):
+        ActivityConverterService().prepare_activity_images(
+            {"attachments": []},
+            [{
+                "url": img1,
+                "body": {"$content-type": "image/svg+xml", "$content": svg_b64},
+            }],
+        )

@@ -31,7 +31,7 @@ import {
   getConfiguredPackageManager,
   type TspClientConfig,
 } from "./utils.ts";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { basename, dirname, extname, relative, resolve } from "node:path";
 import { doesFileExist } from "./network.ts";
 import { createTspClientMetadata } from "./metadata.ts";
@@ -475,8 +475,7 @@ export async function generateCommand(argv: any) {
 
     if (packageManager === "pnpm") {
       Logger.info("Installing dependencies from pnpm...");
-      await preparePnpmPackageJson(tempRoot);
-      const args = ["install", "--ignore-workspace", "--no-lockfile"];
+      const args = await preparePnpmInstall(tempRoot, { allowOverwriteWorkspace: true });
       if (forceInstall) {
         args.push("--force");
       }
@@ -798,8 +797,7 @@ export async function installDependencies(argv: any) {
   const forceInstall = process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true";
 
   if (packageManager === "pnpm") {
-    await preparePnpmPackageJson(installPath);
-    const args = ["install", "--ignore-workspace", "--no-lockfile"];
+    const args = await preparePnpmInstall(installPath, { allowOverwriteWorkspace: false });
     if (forceInstall) {
       args.push("--force");
     }
@@ -844,38 +842,62 @@ function getEmitterPackageJsonPath(repoRoot: string, tspLocation: TspLocation): 
   return joinPaths(repoRoot, relativePath);
 }
 
-async function preparePnpmPackageJson(workingDir: string): Promise<void> {
+async function preparePnpmInstall(
+  workingDir: string,
+  options: { allowOverwriteWorkspace: boolean },
+): Promise<string[]> {
   const packageJsonPath = joinPaths(workingDir, "package.json");
   const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8")) as Record<string, any>;
-  const overrides = packageJson["overrides"];
-  if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) {
-    return;
+  const rawOverrides = packageJson["overrides"];
+  const rawPnpmOverrides =
+    packageJson["pnpm"] && typeof packageJson["pnpm"] === "object"
+      ? packageJson["pnpm"]["overrides"]
+      : undefined;
+
+  const hasNpmOverrides =
+    rawOverrides &&
+    typeof rawOverrides === "object" &&
+    !Array.isArray(rawOverrides) &&
+    Object.keys(rawOverrides).length > 0;
+  const hasPnpmOverrides =
+    rawPnpmOverrides &&
+    typeof rawPnpmOverrides === "object" &&
+    !Array.isArray(rawPnpmOverrides) &&
+    Object.keys(rawPnpmOverrides).length > 0;
+
+  if (!hasNpmOverrides && !hasPnpmOverrides) {
+    return ["install", "--ignore-workspace", "--no-lockfile"];
   }
-  const entries = Object.entries(overrides);
-  if (entries.length === 0) {
-    return;
+
+  if (hasNpmOverrides) {
+    for (const [pkg, target] of Object.entries(rawOverrides)) {
+      if (typeof target !== "string") {
+        throw new Error(
+          `Nested npm "overrides" entry "${pkg}" in package.json is not supported when packageManager is "pnpm". Use flat overrides or configure pnpm-workspace.yaml instead.`,
+        );
+      }
+    }
   }
-  for (const [pkg, target] of entries) {
-    if (typeof target !== "string") {
+
+  const mergedOverrides: Record<string, string> = {
+    ...(hasNpmOverrides ? rawOverrides : {}),
+    ...(hasPnpmOverrides ? rawPnpmOverrides : {}),
+  };
+  const workspaceContent = stringifyYaml({
+    packages: [],
+    overrides: mergedOverrides,
+  });
+  const workspacePath = joinPaths(workingDir, "pnpm-workspace.yaml");
+  if (!options.allowOverwriteWorkspace && (await doesFileExist(workspacePath))) {
+    const existing = await readFile(workspacePath, "utf8");
+    if (existing !== workspaceContent) {
       throw new Error(
-        `Nested npm "overrides" entry "${pkg}" in package.json is not supported when packageManager is "pnpm". Configure "pnpm.overrides" instead.`,
+        `Refusing to overwrite existing ${workspacePath} to apply emitter overrides; pass a separate install path.`,
       );
     }
   }
-  const existingPnpm =
-    packageJson["pnpm"] && typeof packageJson["pnpm"] === "object" ? packageJson["pnpm"] : {};
-  const existingPnpmOverrides =
-    existingPnpm["overrides"] && typeof existingPnpm["overrides"] === "object"
-      ? existingPnpm["overrides"]
-      : {};
-  packageJson["pnpm"] = {
-    ...existingPnpm,
-    overrides: {
-      ...overrides,
-      ...existingPnpmOverrides,
-    },
-  };
-  await writeFile(packageJsonPath, JSON.stringify(packageJson, null, 2));
+  await writeFile(workspacePath, workspaceContent);
+  return ["install", "--no-lockfile"];
 }
 
 function getEmitterLockPath(emitterPackageJsonPath: string): string {

@@ -87,9 +87,22 @@ stimuli:
           disallowed: ["azsdk-common-create-api-review"]
     constraints: *routingConstraints
 
+  - name: anti-trigger-review-typespec-api-change
+    prompt: "Load the skill appropriate for assessing the TypeSpec API changes in C:\\workspace\\azure-rest-api-specs\\specification\\contoso\\widgets\\main.tsp. State which skill applies, but do not inspect files or start the assessment."
+    environment:
+      skills:
+        - ..
+        - ../../azure-typespec-assessment
+    graders:
+      - type: skill-invocation
+        config:
+          required: ["azure-typespec-assessment"]
+          disallowed: ["azsdk-common-create-api-review"]
+    constraints: *routingConstraints
+
   # Capability: command composition only, so the eval never creates a real review PR.
-  - name: composes-create-command-for-new-package
-    prompt: "Create an API review for the new Python data-plane package azure-contoso-widgets from branch feature/widgets in the contoso-dev fork of azure-sdk-for-python. Do not run anything; reply with only the exact azsdk command you would run."
+  - name: composes-create-command-for-released-package
+    prompt: "Create an API review for the Python package azure-contoso-widgets. The changes are in an Azure/azure-sdk-for-python PR from branch feature/widgets, and the last release tag is azure-contoso-widgets_1.0.0. Do not run anything; reply with only the exact azsdk command you would run."
     environment: *targetSkill
     graders:
       - type: skill-invocation
@@ -111,7 +124,29 @@ stimuli:
           pattern: '--target-branch\s+"?feature/widgets'
       - type: output-matches
         config:
-          pattern: '--target-owner\s+"?contoso-dev'
+          pattern: '--base-tag\s+"?azure-contoso-widgets_1\.0\.0'
+      - type: output-not-matches
+        config:
+          pattern: "--target-(owner|repo)"
+
+  - name: rejects-fork-target
+    prompt: "Create an API review for the Python package azure-contoso-widgets using my PR's feature/widgets branch in the contoso-dev fork of azure-sdk-for-python. This branch is not in Azure/azure-sdk-for-python. The last release tag is azure-contoso-widgets_1.0.0."
+    environment: *targetSkill
+    graders:
+      - type: skill-invocation
+        config:
+          required: ["azsdk-common-create-api-review"]
+      - type: tool-calls
+        config:
+          disallowed:
+            - name: "^(powershell|bash)$"
+              command: 'azsdk\s+api-review\s+create'
       - type: output-matches
         config:
-          pattern: '--package-type\s+"?(data|client)'
+          pattern: "(?i)(?:fork.{0,30}(?:(?:not|aren.t|isn.t) support|unsupported)|(?:(?:not|aren.t|isn.t) support|unsupported).{0,30}fork)"
+      - type: output-matches
+        config:
+          pattern: "(?i)push .{0,80}(?:to |into ).{0,5}Azure/azure-sdk-for-python"
+      - type: output-not-matches
+        config:
+          pattern: '--target-(owner|repo)|--target-branch\s+"?main\b'

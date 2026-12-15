@@ -592,7 +592,7 @@ class KnowledgeTools:
             page_hits, key=lambda c: c.rerank_score, reverse=True
         )[:_WIKI_TOP]
         if not wiki_pages:
-            logger.info("wiki_search: no wiki pages for queries=%s", capped_queries)
+            logger.info("wiki_search: no wiki pages for queries_len=%d", len(capped_queries))
             return SearchKnowledgeBaseResult(results=[])
 
         # Route each page to the SOURCE chunks it was built from (grounded detail).
@@ -625,8 +625,8 @@ class KnowledgeTools:
             )
         )
         logger.info(
-            "wiki_search: mode=%s, %d page(s) + %d routed source(s) for queries=%s",
-            search_mode, len(wiki_pages), len(routed), capped_queries,
+            "wiki_search: mode=%s, %d page(s) + %d routed source(s) for queries_len=%d",
+            search_mode, len(wiki_pages), len(routed), len(capped_queries),
         )
         return SearchKnowledgeBaseResult(results=results)
 

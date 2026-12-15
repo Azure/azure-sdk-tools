@@ -24,6 +24,7 @@ _DEFAULT_EPISODE_SEARCH_TOP_K = 5
 
 _DEFAULT_DATABASE_NAME = "azure-sdk-qa-bot"
 _DEFAULT_MAPPING_CONTAINER_NAME = "conversation-mappings"
+_MIRROR_MAPPING_CONTAINER_NAME = "thread-mappings"
 _DEFAULT_MESSAGE_CONTAINER_NAME = "conversation-messages"
 _DEFAULT_EPISODE_CONTAINER_NAME = "experience-episodes"
 _DEFAULT_QA_RECORDS_CONTAINER_NAME = "qa-records"
@@ -42,6 +43,7 @@ _EMBEDDING_DIMENSIONS = 1536
 
 _client: CosmosClient | None = None
 _mapping_container: ContainerProxy | None = None
+_mirror_mapping_container: ContainerProxy | None = None
 _message_container: ContainerProxy | None = None
 _episode_container: ContainerProxy | None = None
 _qa_records_container: ContainerProxy | None = None
@@ -176,6 +178,21 @@ async def get_conversation_message_container() -> ContainerProxy:
     return _message_container
 
 
+async def get_mirror_mapping_container() -> ContainerProxy:
+    """Return the existing channel mirror mapping container."""
+    global _mirror_mapping_container
+    if _mirror_mapping_container is not None:
+        return _mirror_mapping_container
+
+    async with _container_lock:
+        if _mirror_mapping_container is None:
+            _mirror_mapping_container = await _get_container(
+                container_name=_MIRROR_MAPPING_CONTAINER_NAME,
+            )
+
+    return _mirror_mapping_container
+
+
 async def get_feedback_container() -> ContainerProxy:
     """Return the pre-provisioned feedback container (partition key /tenant_id)."""
     global _feedback_container
@@ -227,7 +244,9 @@ async def query_conversation_feedback(
 async def close_cosmos_client() -> None:
     """Close the shared Cosmos client and reset cached proxies."""
     global _client, _mapping_container, _message_container, _episode_container, _qa_records_container, _feedback_container
+    global _mirror_mapping_container
     _mapping_container = None
+    _mirror_mapping_container = None
     _message_container = None
     _episode_container = None
     _qa_records_container = None

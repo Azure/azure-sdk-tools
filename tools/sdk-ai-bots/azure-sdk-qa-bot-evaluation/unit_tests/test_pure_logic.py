@@ -1789,17 +1789,17 @@ def test_validate_case_expected_route_channel():
     })
     try:
         validate_case({
-            "testcase": "001004-routing-blank-expected-channel",
+            "testcase": "001004-routing-invalid-type-expected-channel",
             "query": "q",
             "ground_truth": "a",
             "scenario": "general",
             "reviewed": "pass",
-            "expected_route_channel": "  ",
+            "expected_route_channel": 123,
         })
     except ValidationError as exc:
         assert "expected_route_channel" in str(exc)
     else:
-        raise AssertionError("expected ValidationError for blank expected_route_channel")
+        raise AssertionError("expected ValidationError for non-string expected_route_channel")
 
 
 def test_record_run_result_preserves_route_channel_fields():

@@ -92,6 +92,10 @@ class EpisodeDocument(BaseModel):
     source_thread_id: str = Field(
         ..., description="conversation_id of the source thread."
     )
+    expert_names: list[str] = Field(
+        default_factory=list,
+        description="Verified trusted team member display names who contributed to this episode.",
+    )
 
     # Provenance metadata
     message_count: int = Field(
@@ -121,6 +125,7 @@ class EpisodeDocument(BaseModel):
         source_thread_id: str,
         embedding: list[float] | None = None,
         message_count: int = 0,
+        expert_names: list[str] | None = None,
     ) -> EpisodeDocument:
         """Create a Cosmos DB document from a Memory-Agent episode."""
         doc_id = f"episode-{tenant_id}-{source_thread_id}"
@@ -134,6 +139,7 @@ class EpisodeDocument(BaseModel):
             key_insight=episode.key_insight,
             confidence=episode.confidence,
             source_thread_id=source_thread_id,
+            expert_names=list(expert_names or []),
             message_count=message_count,
             embedding=embedding,
         )

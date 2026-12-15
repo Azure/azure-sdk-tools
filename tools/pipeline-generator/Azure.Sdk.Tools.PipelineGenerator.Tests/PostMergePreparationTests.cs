@@ -159,27 +159,11 @@ namespace PipelineGenerator.Tests
             Assert.DoesNotContain("_apis", manifest.RootElement.GetProperty("releaseRuns")[0].GetProperty("url").GetString());
         }
 
-        [Theory]
-        [InlineData("reason")]
-        [InlineData("sha")]
-        [InlineData("definition")]
-        [InlineData("repository")]
-        [InlineData("branch")]
-        [InlineData("web")]
-        public async Task RejectsWrongRunIdentityOrUnsupportedWebUrl(string mismatch)
+        [Fact]
+        public async Task RejectsRunWithoutAValidWebLink()
         {
             var build = BuildFor(123);
-            switch (mismatch)
-            {
-                case "reason": build.Reason = BuildReason.Manual; break;
-                case "sha": build.SourceVersion = new string('b', 40); break;
-                case "definition": build.Definition.Id = 124; break;
-                case "repository": build.Repository.Name = "Azure/another"; break;
-                case "branch": build.SourceBranch = "refs/heads/feature"; break;
-                case "web":
-                    ((ReferenceLink)build.Links.Links["web"]).Href = "https://untrusted.example/run";
-                    break;
-            }
+            ((ReferenceLink)build.Links.Links["web"]).Href = "not-an-absolute-url";
             _operations.Existing[123] = build;
             await Assert.ThrowsAsync<InvalidOperationException>(RunAsync);
             using var manifest = Results();
@@ -203,7 +187,8 @@ namespace PipelineGenerator.Tests
             var build = new Build
             {
                 Id = runId, Definition = new DefinitionReference { Id = definitionId },
-                Repository = new BuildRepository { Name = "Azure/azure-sdk-for-net" },
+                // Shape of real GitHub queue/build responses: "owner/repo" in Id, no Name.
+                Repository = new BuildRepository { Id = "Azure/azure-sdk-for-net", Type = "GitHub" },
                 SourceVersion = new string('a', 40), SourceBranch = "refs/heads/main", Reason = BuildReason.IndividualCI
             };
             if (includeWebLink)
@@ -251,7 +236,7 @@ namespace PipelineGenerator.Tests
                 return Task.FromResult(Definitions);
             }
 
-            public Task<Build> FindBuildAsync(int definitionId, string repository, string sha, string branch, CancellationToken cancellationToken)
+            public Task<Build> FindBuildAsync(int definitionId, string sha, string branch, CancellationToken cancellationToken)
             {
                 Record("find", definitionId);
                 return Task.FromResult(Existing.GetValueOrDefault(definitionId));

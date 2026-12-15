@@ -1,6 +1,8 @@
-import { TurnContext } from 'botbuilder';
+import type { Activity } from '@microsoft/teams.api';
 
-export function getTurnContextLogMeta(context: TurnContext) {
+export function getTurnContextLogMeta(context: {
+  activity: Pick<Activity, 'id' | 'conversation' | 'from' | 'timestamp' | 'type'>;
+}) {
   const { activity } = context;
 
   return {

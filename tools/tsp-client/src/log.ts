@@ -1,4 +1,4 @@
-import chalk from "chalk";
+import { styleText } from "node:util";
 
 const logSink = {
   log: console.log,
@@ -11,21 +11,28 @@ const logSink = {
 };
 
 export interface Logger {
-  info(message: string): void;
-  warn(message: string): void;
-  error(message: string): void;
-  debug(message: string): void;
-  success(message: string): void;
-  (message: string): void;
+  info(...values: unknown[]): void;
+  warn(...values: unknown[]): void;
+  error(...values: unknown[]): void;
+  debug(...values: unknown[]): void;
+  success(...values: unknown[]): void;
+  (...values: unknown[]): void;
+}
+
+function formatMessage(values: unknown[]): string {
+  return values.map(String).join(" ");
 }
 
 function createLogger(): Logger {
-  const direct = (...values: unknown[]) => logSink.log(chalk.reset(...values));
-  direct.info = (...values: unknown[]) => logSink.info(chalk.blueBright(...values));
-  direct.warn = (...values: unknown[]) => logSink.warn(chalk.yellow(...values));
-  direct.error = (...values: unknown[]) => logSink.error(chalk.red(...values));
-  direct.debug = (...values: unknown[]) => logSink.debug(chalk.magenta(...values));
-  direct.success = (...values: unknown[]) => logSink.info(chalk.green(...values));
+  const direct = (...values: unknown[]) => logSink.log(styleText("reset", formatMessage(values)));
+  direct.info = (...values: unknown[]) =>
+    logSink.info(styleText("blueBright", formatMessage(values)));
+  direct.warn = (...values: unknown[]) => logSink.warn(styleText("yellow", formatMessage(values)));
+  direct.error = (...values: unknown[]) => logSink.error(styleText("red", formatMessage(values)));
+  direct.debug = (...values: unknown[]) =>
+    logSink.debug(styleText("magenta", formatMessage(values)));
+  direct.success = (...values: unknown[]) =>
+    logSink.info(styleText("green", formatMessage(values)));
 
   return direct;
 }

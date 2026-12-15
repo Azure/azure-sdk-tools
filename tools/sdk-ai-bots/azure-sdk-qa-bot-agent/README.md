@@ -267,15 +267,21 @@ Builds the backend API (FastAPI) container image and deploys to Azure App Servic
 WebJob deployment may restart the backend when applying App Service prerequisites,
 even when its container image is unchanged. See the [knowledge sync deployment guide](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/README.md).
 
-### Logic App Deploy
+### Listener Logic App Deploy
 
-Deploys the Logic App ARM templates for the Listener and Channel Mirror workflows.
+Deploys the Listener Logic App ARM template.
 
 - **Pipeline**: [logicapp-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-cd.yml) | [Run in ADO](https://dev.azure.com/azure-sdk/internal/_build?definitionId=8177)
-- **Parameters**: `deploymentType` (`listener`/`mirror`, default `listener`), `team` (`azure_sdk`/`azure_mcp_server`/`api_stewardship_board`), `environment` (`dev`/`test`/`prod`). Mirror deployments are production-only and support `azure_sdk` and `azure_mcp_server`.
+- **Parameters**: `environment` (`dev`/`test`/`prod`), `team` (`azure_sdk`/`azure_mcp_server`/`api_stewardship_board`). Dev and test always use the shared `azure_sdk` Listener.
 - **What it does**:
    1. Runs `az deployment group create` with environment-specific ARM template parameters
    2. Idempotent — safe to re-run
+
+### Channel Mirror Logic App Deploy
+
+- **Pipeline**: [logicapp-mirror-cd.yml](./pipelines/logicapp-mirror-cd.yml)
+- **Parameter**: `team` (`azure_sdk` or `azure_mcp_server`). Each manual run deploys only the selected team's Mirror Logic App to production.
+- **One-time setup**: Create a separate Azure DevOps pipeline pointing to this YAML and authorize it to use the production variable group and service connection.
 
 ### CI Pipeline
 

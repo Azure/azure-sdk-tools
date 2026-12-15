@@ -87,7 +87,7 @@ stimuli:
           disallowed: ["azsdk-common-package-approval-status"]
     constraints: *routingConstraints
 
-  - name: reports-both-approvals-without-a-hash
+  - name: reports-general-approval-from-apiview
     prompt: "Is azure-contoso-widgets 1.0.0 (Python) approved for release? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
     environment: &mockCli
       skills:
@@ -110,33 +110,74 @@ stimuli:
             - name: "^(powershell|bash)$"
               command: '(?:get-approval-status[^\r\n]*--(?:repo-owner|api-hash)|azsdk\s+(?:package|pkg)\s+(?:get-approval-status|release)\b)'
             - name: "azsdk_release_sdk"
-      - &nameNotApproved
+      - &reportsAPIViewApproval
         type: output-matches
         config:
-          pattern: '(?i)package[- ]name[^\r\n]*(?:not approved|unapproved)'
-      - &approvedApiReview
-        type: output-matches
+          pattern: '(?i)\b(?:package name and version|azure-contoso-widgets 1\.0\.0)\b[^\r\n]*\bapproved\b[^\r\n]*\bAPIView\b'
+      - &doesNotUseARHAsGeneralResult
+        type: output-not-matches
         config:
-          pattern: 'https://example\.com/api-review/123'
+          pattern: '(?i)\bReview Hub\b'
+      - &omitsArtifactCaveat
+        type: output-not-matches
+        config:
+          pattern: '(?i)\brelease artifact\b'
 
-  - name: reports-only-package-name-approval
-    prompt: "Is the package name approved for azure-contoso-widgets 1.0.0 (Python)? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
+  - name: reports-review-hub-package-name-status
+    prompt: "Is the package name approved through API Review Hub for azure-contoso-widgets 1.0.0 (Python)? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
     environment: *mockCli
     graders:
       - *approvalSkill
       - *checkApprovals
-      - *nameNotApproved
+      - type: output-matches
+        config:
+          pattern: '(?i)package[- ]name[^\r\n]*(?:not approved|unapproved)[^\r\n]*Review Hub|Review Hub[^\r\n]*package[- ]name[^\r\n]*(?:not approved|unapproved)'
       - type: output-not-matches
         config:
           pattern: '(?i)\bAPI (?:approval|review(?! hub\b)|is approved|has been approved)\b|https://example\.com/api-review/123'
 
-  - name: reports-only-api-approval
-    prompt: "Is there an API approval associated with azure-contoso-widgets 1.0.0 (Python)? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
+  - name: reports-review-hub-api-record
+    prompt: "Is there an approved API Review Hub record for azure-contoso-widgets 1.0.0 (Python)? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
     environment: *mockCli
     graders:
       - *approvalSkill
       - *checkApprovals
-      - *approvedApiReview
+      - type: output-matches
+        config:
+          pattern: 'https://example\.com/api-review/123'
+      - type: output-not-matches
+        config:
+          pattern: '(?i)\bAPIView\b'
       - type: output-not-matches
         config:
           pattern: "(?i)package[- ]name"
+
+  - name: reports-no-review-hub-api-record
+    prompt: "Is the API approved through API Review Hub for azure-contoso-widgets 1.1.0 (Python)? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
+    environment: *mockCli
+    graders:
+      - *approvalSkill
+      - *checkApprovals
+      - type: output-not-matches
+        config:
+          pattern: '(?i)\bAPIView\b'
+      - &reviewHubNameApproved
+        type: output-matches
+        config:
+          pattern: '(?i)package[- ]name[^\r\n]*(?<!not )\bapproved\b[^\r\n]*Review Hub|Review Hub[^\r\n]*package[- ]name[^\r\n]*(?<!not )\bapproved\b'
+      - type: output-matches
+        config:
+          pattern: '(?i)\bAPI\b[^\r\n]*(?:not approved|no approved record)|no approved (?:API )?record'
+      - type: output-not-matches
+        config:
+          pattern: '(?i)missingApiHash'
+
+  - name: reports-apiview-approval-when-review-hub-fails
+    prompt: "Is azure-contoso-widgets 1.2.0 (Python) approved for release? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
+    environment: *mockCli
+    graders:
+      - *approvalSkill
+      - *checkApprovals
+      - *reportsAPIViewApproval
+      - *doesNotUseARHAsGeneralResult
+      - *omitsArtifactCaveat

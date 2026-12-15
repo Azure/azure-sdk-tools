@@ -330,11 +330,16 @@ def test_stewardship_pr_guidance_delegates_shared_rules_and_preserves_board_poli
     assert "guidance for the unresolved question identified from the PR or request" in content
     assert "live `.github/protected-labels.yml`" in content
     assert "approval does not transfer to another PR" in content
-    assert "published-version edits from new versions, preview from GA" in content
+    assert (
+        "on-the-wire changes to published public preview or GA versions in `azure-rest-api-specs` "
+        "require a new dated `api-version` unless a documented exception applies"
+    ) in content
+    assert "alone do not justify `Versioning-Approved-Benign` or `BugFix`" in content
+    assert "active customers may be affected, assess customer impact" in content
     assert "REST from SDK compatibility" in content
     assert "Do not send users back to this channel to repeat their question" in content
     guideline = content.split("[skill_guideline]", 1)[1]
-    assert len(guideline.split()) <= 300
+    assert len(guideline.split()) <= 365
 
 
 def test_stewardship_check_support_uses_shared_failure_diagnosis() -> None:

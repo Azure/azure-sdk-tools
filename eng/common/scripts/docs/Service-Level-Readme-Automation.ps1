@@ -29,7 +29,7 @@ param(
 )
 . (Join-Path $PSScriptRoot .. common.ps1)
 . (Join-Path $PSScriptRoot Service-Level-Readme-Automation-Helpers.ps1)
-. (Join-Path $PSScriptRoot Metadata-Helpers.ps1)
+. (Join-Path $PSScriptRoot .. Helpers Metadata-Helpers.ps1)
 . (Join-Path $PSScriptRoot .. Helpers Package-Helpers.ps1)
 
 Set-StrictMode -Version 3

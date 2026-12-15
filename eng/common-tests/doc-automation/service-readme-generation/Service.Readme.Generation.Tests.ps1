@@ -9,7 +9,7 @@ Set-StrictMode -Version Latest
 
 BeforeAll {
     . $PSScriptRoot/../../../common/scripts/docs/Service-Level-Readme-Automation-Helpers.ps1
-    . $PSScriptRoot/../../../common/scripts/docs/Metadata-Helpers.ps1
+    . $PSScriptRoot/../../../common/scripts/Helpers/Metadata-Helpers.ps1
     . $PSScriptRoot/../../../common/scripts/common.ps1
     . $PSScriptRoot/Service.Readme.Generation.Helpers.ps1
 

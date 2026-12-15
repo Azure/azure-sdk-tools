@@ -1,7 +1,8 @@
 import { execFileSync } from "node:child_process";
-import { mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { joinPaths } from "@typespec/compiler";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { doesFileExist } from "../src/network.ts";
 import { getConfiguredPackageManager } from "../src/utils.ts";
@@ -73,8 +74,8 @@ describe.sequential("pnpm emitter support", () => {
     );
 
     const outputDir = join(repo, "sdk", "svc", "pkg");
-    const tempRoot = join(outputDir, "TempTypeSpecFiles");
-    const srcDir = join(tempRoot, "SpecProj");
+    const tempRoot = joinPaths(outputDir, "TempTypeSpecFiles");
+    const srcDir = joinPaths(tempRoot, "SpecProj");
     await mkdir(srcDir, { recursive: true });
     await writeFile(
       join(outputDir, "tsp-location.yaml"),
@@ -82,7 +83,13 @@ describe.sequential("pnpm emitter support", () => {
     );
     await writeFile(join(srcDir, "main.tsp"), "namespace Test;\n");
     await writeFile(join(srcDir, "tspconfig.yaml"), "emit: []\n");
-    await writeFile(join(tempRoot, "package.json"), JSON.stringify({ dependencies: {} }));
+    await writeFile(
+      join(tempRoot, "package.json"),
+      JSON.stringify({
+        dependencies: {},
+        overrides: { "@azure-tools/generator-foo": "1.2.3" },
+      }),
+    );
 
     const pnpmSpy = vi.spyOn(npmModule, "pnpmCommand").mockResolvedValue(undefined);
     const npmSpy = vi.spyOn(npmModule, "npmCommand").mockResolvedValue(undefined);
@@ -102,6 +109,34 @@ describe.sequential("pnpm emitter support", () => {
       "--force",
     ]);
     expect(npmSpy).not.toHaveBeenCalled();
+
+    const stagedPkg = JSON.parse(await readFile(join(tempRoot, "package.json"), "utf8"));
+    expect(stagedPkg.pnpm?.overrides).toEqual({ "@azure-tools/generator-foo": "1.2.3" });
+  });
+
+  it("rejects nested npm overrides when packageManager is pnpm", async () => {
+    const repo = await createTempRepo("tsp-pnpm-nested-overrides-");
+    tempDirs.push(repo);
+
+    await writeFile(join(repo, "eng", "tsp-client-config.yaml"), "packageManager: pnpm\n");
+    await writeFile(
+      join(repo, "eng", "emitter-package.json"),
+      JSON.stringify({
+        main: "dist/src/index.js",
+        dependencies: { "@azure-tools/typespec-csharp": "0.1.0" },
+        overrides: { "@azure-tools/typespec-csharp": { "@typespec/compiler": "1.0.0" } },
+      }),
+    );
+
+    const installDir = join(repo, "install-target");
+    await mkdir(installDir, { recursive: true });
+    const pnpmSpy = vi.spyOn(npmModule, "pnpmCommand").mockResolvedValue(undefined);
+
+    process.chdir(repo);
+    await expect(installDependencies({ path: installDir })).rejects.toThrow(
+      'Nested npm "overrides" entry "@azure-tools/typespec-csharp"',
+    );
+    expect(pnpmSpy).not.toHaveBeenCalled();
   });
 
   it("uses npm by default during generate when packageManager is not set", async () => {
@@ -117,8 +152,8 @@ describe.sequential("pnpm emitter support", () => {
     );
 
     const outputDir = join(repo, "sdk", "svc", "pkg");
-    const tempRoot = join(outputDir, "TempTypeSpecFiles");
-    const srcDir = join(tempRoot, "SpecProj");
+    const tempRoot = joinPaths(outputDir, "TempTypeSpecFiles");
+    const srcDir = joinPaths(tempRoot, "SpecProj");
     await mkdir(srcDir, { recursive: true });
     await writeFile(
       join(outputDir, "tsp-location.yaml"),

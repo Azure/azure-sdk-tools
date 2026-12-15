@@ -475,6 +475,7 @@ export async function generateCommand(argv: any) {
 
     if (packageManager === "pnpm") {
       Logger.info("Installing dependencies from pnpm...");
+      await preparePnpmPackageJson(tempRoot);
       const args = ["install", "--ignore-workspace", "--no-lockfile"];
       if (forceInstall) {
         args.push("--force");
@@ -797,6 +798,7 @@ export async function installDependencies(argv: any) {
   const forceInstall = process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true";
 
   if (packageManager === "pnpm") {
+    await preparePnpmPackageJson(installPath);
     const args = ["install", "--ignore-workspace", "--no-lockfile"];
     if (forceInstall) {
       args.push("--force");
@@ -840,6 +842,40 @@ export async function sortSwaggerCommand(argv: any): Promise<void> {
 function getEmitterPackageJsonPath(repoRoot: string, tspLocation: TspLocation): string {
   const relativePath = tspLocation.emitterPackageJsonPath ?? defaultRelativeEmitterPackageJsonPath;
   return joinPaths(repoRoot, relativePath);
+}
+
+async function preparePnpmPackageJson(workingDir: string): Promise<void> {
+  const packageJsonPath = joinPaths(workingDir, "package.json");
+  const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8")) as Record<string, any>;
+  const overrides = packageJson["overrides"];
+  if (!overrides || typeof overrides !== "object" || Array.isArray(overrides)) {
+    return;
+  }
+  const entries = Object.entries(overrides);
+  if (entries.length === 0) {
+    return;
+  }
+  for (const [pkg, target] of entries) {
+    if (typeof target !== "string") {
+      throw new Error(
+        `Nested npm "overrides" entry "${pkg}" in package.json is not supported when packageManager is "pnpm". Configure "pnpm.overrides" instead.`,
+      );
+    }
+  }
+  const existingPnpm =
+    packageJson["pnpm"] && typeof packageJson["pnpm"] === "object" ? packageJson["pnpm"] : {};
+  const existingPnpmOverrides =
+    existingPnpm["overrides"] && typeof existingPnpm["overrides"] === "object"
+      ? existingPnpm["overrides"]
+      : {};
+  packageJson["pnpm"] = {
+    ...existingPnpm,
+    overrides: {
+      ...overrides,
+      ...existingPnpmOverrides,
+    },
+  };
+  await writeFile(packageJsonPath, JSON.stringify(packageJson, null, 2));
 }
 
 function getEmitterLockPath(emitterPackageJsonPath: string): string {

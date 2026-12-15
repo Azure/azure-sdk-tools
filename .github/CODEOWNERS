@@ -102,7 +102,6 @@
 /src/swift/                                         @tjprescott
 /src/java/apiview-java-processor/                   @JonathanGiles @alzimmermsft
 /packages/java-packages/codesnippet-maven-plugin/   @alzimmermsft
-/packages/python-packages/apiview-copilot/          @tjprescott
 /packages/python-packages/*stub*/                   @l0lawrence
 /src/go/                                            @jhendrixMSFT @RickWinter
 

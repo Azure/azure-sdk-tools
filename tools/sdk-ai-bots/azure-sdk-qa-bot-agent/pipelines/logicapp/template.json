@@ -178,11 +178,32 @@
                         "path": "/beta/teams/messages/@{encodeURIComponent(item()?['messageId'])}/messageType/@{encodeURIComponent('channel')}"
                       }
                     },
-                    "Resolved_message_details": {
-                      "type": "Compose",
-                      "inputs": "@if(and(not(equals(body('Get_message_details')?['body'], null)), not(empty(trim(coalesce(body('Get_message_details')?['subject'], ''))))), setProperty(coalesce(body('Get_message_details'), json('{}')), 'body', setProperty(coalesce(body('Get_message_details')?['body'], json('{}')), 'content', concat('title: ', trim(coalesce(body('Get_message_details')?['subject'], '')), decodeUriComponent('%0A%0A'), coalesce(body('Get_message_details')?['body']?['content'], '')))), body('Get_message_details'))",
+                    "Resolve_message_details": {
+                      "type": "Http",
+                      "inputs": {
+                        "authentication": {
+                          "audience": "[parameters('serverAudience')]",
+                          "identity": "[parameters('serverIdentityResourceId')]",
+                          "type": "ManagedServiceIdentity"
+                        },
+                        "body": "@body('Get_message_details')",
+                        "headers": {
+                          "Content-Type": "application/json"
+                        },
+                        "method": "POST",
+                        "uri": "[concat(parameters('serverBaseUrl'), '/message/resolve')]"
+                      },
                       "runAfter": {
                         "Get_message_details": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Resolved_message_details": {
+                      "type": "Compose",
+                      "inputs": "@body('Resolve_message_details')",
+                      "runAfter": {
+                        "Resolve_message_details": [
                           "Succeeded"
                         ]
                       }

@@ -373,6 +373,16 @@ async def handle_intention(req: IntentionRequest):
 
 
 @app.post(
+    "/message/resolve",
+    dependencies=[Depends(require_service_caller)],
+)
+async def resolve_message(req: dict[str, Any]):
+    """Resolve forwarded message attachments and post title in a Graph chatMessage."""
+    logger.info("Message resolve request: message=%s", req.get("id"))
+    return _activity_converter_service.resolve_message_details(req)
+
+
+@app.post(
     "/activity/convert",
     dependencies=[Depends(require_service_caller)],
 )

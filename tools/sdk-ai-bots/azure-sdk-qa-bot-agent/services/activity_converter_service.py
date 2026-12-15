@@ -33,6 +33,21 @@ class _InlineImageParser(HTMLParser):
 class ActivityConverterService:
     """Convert a Graph chatMessage payload to a Bot Framework Activity payload."""
 
+    def resolve_message_details(self, chat_message: dict[str, Any]) -> dict[str, Any]:
+        """Inline forwarded message content and prepend any non-empty subject title."""
+        resolved = self._inline_forwarded_messages(chat_message)
+        body = resolved.get("body")
+        if not isinstance(body, dict):
+            return resolved
+        subject = resolved.get("subject")
+        if isinstance(subject, str) and subject.strip():
+            resolved = dict(resolved)
+            resolved["body"] = {
+                **body,
+                "content": f"title: {subject.strip()}\n\n{body.get('content') or ''}",
+            }
+        return resolved
+
     def _inline_forwarded_messages(self, chat_message: dict[str, Any]) -> dict[str, Any]:
         """Inline forwardedMessageReference attachment content into body.content."""
         body = chat_message.get("body")

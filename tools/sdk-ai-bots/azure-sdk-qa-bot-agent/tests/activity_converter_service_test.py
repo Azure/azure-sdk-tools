@@ -268,6 +268,7 @@ def test_convert_to_activity_ignores_non_images_and_invalid_file_sources(attachm
 def test_convert_to_activity_inlines_forwarded_content():
     msg = {
         "id": "msg-1",
+        "subject": "  TypeSpec question  ",
         "body": {
             "contentType": "html",
             "content": '<p>See below:</p><attachment id="fwd-1"></attachment>',
@@ -281,14 +282,15 @@ def test_convert_to_activity_inlines_forwarded_content():
         ],
     }
 
-    activity = ActivityConverterService().convert_to_activity(msg)
-
-    assert activity["text"] == "<p>See below:</p><p>Original forwarded text</p>"
-    assert activity["attachments"] == [
-        {"contentType": "text/html", "content": "<p>See below:</p><p>Original forwarded text</p>"}
-    ]
+    resolved = ActivityConverterService().resolve_message_details(msg)
+    assert resolved["body"]["content"] == (
+        "title: TypeSpec question\n\n<p>See below:</p><p>Original forwarded text</p>"
+    )
     # Input message is not mutated in place
     assert '<attachment id="fwd-1"></attachment>' in msg["body"]["content"]
+
+    activity = ActivityConverterService().convert_to_activity(msg)
+    assert activity["text"] == "<p>See below:</p><p>Original forwarded text</p>"
 
 
 def test_prepare_activity_images_replaces_downloaded_urls_and_skips_null_body():

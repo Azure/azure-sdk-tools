@@ -4,7 +4,7 @@
 
 ### Features Added
 
-- Inline forwarded message content and embed downloaded Teams images in `POST /activity/convert`, and remove `JavaScriptCode` actions and `integrationAccount` dependencies from `pipelines/logicapp/template.json`.
+- Move forwarded message/title resolution (`POST /message/resolve`) and downloaded Teams image embedding (`POST /activity/convert`) to the backend, and remove `JavaScriptCode` actions and `integrationAccount` dependencies from `pipelines/logicapp/template.json`.
 
 ## 0.2.10 (2026-12-15)
 

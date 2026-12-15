@@ -383,6 +383,12 @@ function DeleteSubscriptionDeployments() {
       continue
     }
     $null = Wait-Job -Job $jobs -Timeout $BatchTimeoutSeconds
+    # Stop jobs that outlived the timeout so the next batch never overlaps with this one.
+    $unfinished = @($jobs | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
+    if ($unfinished) {
+      $unfinished | Stop-Job
+      $null = Wait-Job -Job $unfinished
+    }
     $failedJobs += @($jobs | Where-Object { $_.State -ne 'Completed' })
     $jobs | Where-Object { $_.State -eq 'Completed' } | Remove-Job -Force -ErrorAction SilentlyContinue
   }
@@ -393,6 +399,9 @@ function DeleteSubscriptionDeployments() {
       $jobErrors = @()
       $null = Receive-Job -Job $_ -Keep -ErrorVariable +jobErrors -ErrorAction SilentlyContinue
       $messages = @(@($_.ChildJobs | ForEach-Object { $_.JobStateInfo.Reason.Message }) + @($jobErrors | ForEach-Object { $_.ToString() })) | Where-Object { $_ } | Select-Object -Unique
+      if (!$messages -and $_.State -eq 'Stopped') {
+        $messages = @("did not finish within $BatchTimeoutSeconds seconds")
+      }
       "$($_.Name) [$($_.State)]: $($messages -join ' | ')"
     })
     $DeleteErrors.Add("Failed to remove $($failedJobs.Count) subscription scoped deployment(s). First failures:`n    $($reasons -join "`n    ")")

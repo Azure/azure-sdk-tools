@@ -239,8 +239,11 @@ def validate_case(obj: Any, where: str = "case", *, require_benchmark: bool = Fa
         raise ValidationError(f"{where}: 'tenant' must be a string or null")
 
     if "expected_route_channel" in obj and obj["expected_route_channel"] is not None:
-        if not isinstance(obj["expected_route_channel"], str) or not obj["expected_route_channel"].strip():
-            raise ValidationError(f"{where}: 'expected_route_channel' must be a non-empty string or null")
+        val = obj["expected_route_channel"]
+        if not isinstance(val, str) or (val != "" and not val.strip()):
+            raise ValidationError(
+                f"{where}: 'expected_route_channel' must be a non-empty string, '', or null"
+            )
 
     if "source" in obj and not isinstance(obj["source"], str):
         raise ValidationError(f"{where}: 'source' must be a string")

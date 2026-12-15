@@ -74,6 +74,7 @@ COMPLETION_ITEM_SCHEMA: dict[str, Any] = {
         "expected_knowledges": {"type": "array", "items": {"type": "object"}},
         "references": {"type": "array", "items": {"type": "object"}},
         "knowledges": {"type": "array", "items": {"type": "object"}},
+        "expected_route_channel": {"type": ["string", "null"]},
         "route_channel_name": {"type": ["string", "null"]},
         "route_channel_link": {"type": ["string", "null"]},
     },
@@ -126,6 +127,7 @@ def _completion_item(it: dict[str, Any]) -> dict[str, Any]:
         "expected_knowledges": it.get("expected_knowledges", []),
         "references": it.get("references", []),
         "knowledges": it.get("knowledges", []),
+        "expected_route_channel": it.get("expected_route_channel"),
         "route_channel_name": it.get("route_channel_name"),
         "route_channel_link": it.get("route_channel_link"),
     }
@@ -512,7 +514,6 @@ def output_items_to_rows(
     *,
     threshold: float = 3.0,
     tool_calls_by_response_id: dict[str, list[dict[str, Any]]] | None = None,
-    expected_route_channels: dict[str, str | None] | None = None,
 ) -> dict[str, Any]:
     """Adapt OpenAI-evals ``output_items`` into the legacy ``{"rows": [...]}`` shape.
 
@@ -534,24 +535,15 @@ def output_items_to_rows(
         results = _get(oi, "results", []) or []
         context = item.get("context", "") or ""
         response_id = item.get("response_id", "") or ""
-        testcase = item.get("testcase", item.get("query", "unknown"))
-        has_expected_route = (
-            testcase in expected_route_channels
-            if expected_route_channels is not None
-            else "expected_route_channel" in item
-        )
-        expected_route_value = (
-            expected_route_channels[testcase]
-            if expected_route_channels is not None and has_expected_route
-            else item.get("expected_route_channel")
-        )
+        expected_route = item.get("expected_route_channel")
 
         row: dict[str, Any] = {
-            "inputs.testcase": testcase,
+            "inputs.testcase": item.get("testcase", item.get("query", "unknown")),
             "inputs.query": item.get("query", ""),
             "inputs.ground_truth": item.get("ground_truth", ""),
             "inputs.expected_references": item.get("expected_references", []),
             "inputs.expected_knowledges": item.get("expected_knowledges", []),
+            "inputs.expected_route_channel": expected_route,
             "inputs.response": item.get("response", ""),
             "inputs.context": context,
             "inputs.execution": {
@@ -563,8 +555,6 @@ def output_items_to_rows(
             "inputs.route_channel_name": item.get("route_channel_name"),
             "inputs.route_channel_link": item.get("route_channel_link"),
         }
-        if has_expected_route:
-            row["inputs.expected_route_channel"] = expected_route_value
 
         per_metric: dict[str, float] = {}
         errored_metrics: dict[str, str] = {}
@@ -629,16 +619,11 @@ def output_items_to_rows(
             else:
                 row["outputs.bot_evals.bot_evals_result"] = "pass" if composite >= threshold else "fail"
 
-        if want_route_channel and has_expected_route:
-            expected_channel = (expected_route_value or "").strip() or None
-            actual_channel = (item.get("route_channel_name") or "").strip() or None
-            if expected_channel is None:
-                route_passed = actual_channel is None
-            else:
-                route_passed = (
-                    actual_channel is not None
-                    and actual_channel.casefold() == expected_channel.casefold()
-                )
+        # None skips route_channel; "" expects no route channel; non-empty expects that channel.
+        if want_route_channel and expected_route is not None:
+            expected_channel = expected_route.strip()
+            actual_channel = (item.get("route_channel_name") or "").strip()
+            route_passed = actual_channel.casefold() == expected_channel.casefold()
             row["outputs.route_channel.route_channel"] = 1.0 if route_passed else 0.0
             row["outputs.route_channel.route_channel_result"] = "pass" if route_passed else "fail"
 
@@ -686,8 +671,6 @@ class FoundryEvalsRunner:
         tool_calls_by_response_id: dict[str, list[dict[str, Any]]],
         input_file_id: str,
         extra_failed_rows: list[dict[str, Any]] | None = None,
-        *,
-        expected_route_channels: dict[str, str | None] | None = None,
     ) -> dict[str, Any]:
         """Shared poll-to-terminal + output_items -> rows -> record step.
 
@@ -726,7 +709,6 @@ class FoundryEvalsRunner:
             self._evaluators,
             threshold=float(self._threshold),
             tool_calls_by_response_id=tool_calls_by_response_id,
-            expected_route_channels=expected_route_channels,
         )
         if extra_failed_rows:
             raw["rows"].extend(extra_failed_rows)
@@ -850,13 +832,6 @@ class FoundryEvalsRunner:
         # 3) Retrieve the exact stored Agent responses. Tool history remains local
         # and is joined back into cached results after Foundry grading.
         tool_calls_by_response_id = self._retrieve_tool_calls(project_client, items)
-        # Keep expected_route_channel local so Foundry's schema does not materialize
-        # omitted entries as null and turn skipped cases into no-route assertions.
-        expected_route_channels: dict[str, str | None] = {
-            str(it.get("testcase", it.get("query", "unknown"))): it["expected_route_channel"]
-            for it in items
-            if "expected_route_channel" in it
-        }
 
         if not testing_criteria:
             raw = output_items_to_rows(
@@ -864,7 +839,6 @@ class FoundryEvalsRunner:
                 self._evaluators,
                 threshold=float(self._threshold),
                 tool_calls_by_response_id=tool_calls_by_response_id,
-                expected_route_channels=expected_route_channels,
             )
             if failed_rows:
                 raw["rows"].extend(failed_rows)
@@ -903,7 +877,6 @@ class FoundryEvalsRunner:
             tool_calls_by_response_id,
             file_id,
             failed_rows,
-            expected_route_channels=expected_route_channels,
         )
 
 

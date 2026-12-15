@@ -1651,7 +1651,7 @@ def test_output_items_to_rows_grades_route_channel():
                 "query": "q1",
                 "ground_truth": "gt1",
                 "response": "answered",
-                "expected_route_channel": None,
+                "expected_route_channel": "",
                 "route_channel_name": None,
             },
             "results": [],
@@ -1662,7 +1662,7 @@ def test_output_items_to_rows_grades_route_channel():
                 "query": "q2",
                 "ground_truth": "gt2",
                 "response": "answered",
-                "expected_route_channel": None,
+                "expected_route_channel": "",
                 "route_channel_name": "Azure API Stewardship Board - General",
             },
             "results": [],
@@ -1688,15 +1688,26 @@ def test_output_items_to_rows_grades_route_channel():
             },
             "results": [],
         },
+        {
+            "datasource_item": {
+                "testcase": "null-route-skipped",
+                "query": "q5",
+                "ground_truth": "gt5",
+                "response": "answered",
+                "expected_route_channel": None,
+                "route_channel_name": "TypeSpec Discussion",
+            },
+            "results": [],
+        },
     ]
     rows = output_items_to_rows(output_items, ["route_channel"])["rows"]
-    assert [r.get("outputs.route_channel.route_channel_result") for r in rows] == ["pass", "fail", "pass", None]
-    assert [r.get("outputs.route_channel.route_channel") for r in rows] == [1.0, 0.0, 1.0, None]
+    assert [r.get("outputs.route_channel.route_channel_result") for r in rows] == ["pass", "fail", "pass", None, None]
+    assert [r.get("outputs.route_channel.route_channel") for r in rows] == [1.0, 0.0, 1.0, None, None]
 
     er = EvalsResult(metrics={"route_channel": ["route_channel", "route_channel_result"]}, suppressions=None)
     recorded = er.record_run_result({"rows": rows})
     summary = recorded[-1]
-    assert summary["total_evals"] == 4
+    assert summary["total_evals"] == 5
     assert summary["route_channel_pass_rate"] == 2
     assert summary["route_channel_fail_rate"] == 1
 
@@ -1724,6 +1735,7 @@ def test_route_channel_verdict_allows_skipped_and_fails_on_errors():
                 "query": "q2",
                 "ground_truth": "gt2",
                 "response": "answered",
+                "expected_route_channel": None,
                 "route_channel_name": "TypeSpec Discussion",
             },
             "results": [],
@@ -1752,7 +1764,7 @@ def test_route_channel_verdict_allows_skipped_and_fails_on_errors():
 
 def test_validate_case_expected_route_channel():
     validate_case({
-        "testcase": "001001-routing-no-expected-channel",
+        "testcase": "001001-routing-skipped-channel",
         "query": "q",
         "ground_truth": "a",
         "scenario": "apispec",
@@ -1760,7 +1772,15 @@ def test_validate_case_expected_route_channel():
         "expected_route_channel": None,
     })
     validate_case({
-        "testcase": "001002-routing-expected-channel",
+        "testcase": "001002-routing-empty-channel",
+        "query": "q",
+        "ground_truth": "a",
+        "scenario": "typespec",
+        "reviewed": "pass",
+        "expected_route_channel": "",
+    })
+    validate_case({
+        "testcase": "001003-routing-expected-channel",
         "query": "q",
         "ground_truth": "a",
         "scenario": "general",
@@ -1769,7 +1789,7 @@ def test_validate_case_expected_route_channel():
     })
     try:
         validate_case({
-            "testcase": "001003-routing-blank-expected-channel",
+            "testcase": "001004-routing-blank-expected-channel",
             "query": "q",
             "ground_truth": "a",
             "scenario": "general",
@@ -1780,102 +1800,6 @@ def test_validate_case_expected_route_channel():
         assert "expected_route_channel" in str(exc)
     else:
         raise AssertionError("expected ValidationError for blank expected_route_channel")
-
-
-def test_evaluate_run_completion_skips_omitted_route_channel_despite_foundry_schema_null():
-    from types import SimpleNamespace
-    from unittest.mock import MagicMock, patch
-    from _evals_result import EvalsResult, VerificationResult
-    from _evals_runner import COMPLETION_ITEM_SCHEMA, _completion_item
-
-    assert "expected_route_channel" not in COMPLETION_ITEM_SCHEMA["properties"]
-    assert "expected_route_channel" not in _completion_item({
-        "testcase": "omitted",
-        "query": "q",
-        "response": "a",
-        "expected_route_channel": None,
-    })
-
-    client = MagicMock()
-    client.files.create.return_value = SimpleNamespace(id="file-1")
-    client.files.wait_for_processing.return_value = SimpleNamespace(id="file-1", status="processed")
-    client.files.delete.return_value = SimpleNamespace(deleted=True)
-    client.evals.create.return_value = SimpleNamespace(id="eval-1")
-    client.evals.runs.create.return_value = SimpleNamespace(id="run-1")
-    client.evals.runs.retrieve.return_value = SimpleNamespace(status="completed", report_url=None)
-    # Simulate Foundry materializing omitted expected_route_channel as None in datasource_item.
-    client.evals.runs.output_items.list.return_value = [
-        {
-            "datasource_item": {
-                "testcase": "omitted-case",
-                "query": "q1",
-                "ground_truth": "gt1",
-                "response": "a1",
-                "expected_route_channel": None,
-                "route_channel_name": "TypeSpec Discussion",
-            },
-            "results": [{"name": "relevance", "score": 5.0, "passed": True}],
-        },
-        {
-            "datasource_item": {
-                "testcase": "explicit-null-case",
-                "query": "q2",
-                "ground_truth": "gt2",
-                "response": "a2",
-                "expected_route_channel": None,
-                "route_channel_name": None,
-            },
-            "results": [{"name": "relevance", "score": 5.0, "passed": True}],
-        },
-        {
-            "datasource_item": {
-                "testcase": "explicit-channel-case",
-                "query": "q3",
-                "ground_truth": "gt3",
-                "response": "a3",
-                "expected_route_channel": None,
-                "route_channel_name": "TypeSpec Discussion",
-            },
-            "results": [{"name": "relevance", "score": 5.0, "passed": True}],
-        },
-    ]
-
-    er = EvalsResult(
-        metrics={"relevance": ["relevance"], "route_channel": ["route_channel", "route_channel_result"]},
-        suppressions=None,
-    )
-    runner = FoundryEvalsRunner(["relevance", "route_channel"], er, model="gpt-4o", poll_interval=0)
-    collected = [
-        {"testcase": "omitted-case", "query": "q1", "ground_truth": "gt1", "response": "a1", "route_channel_name": "TypeSpec Discussion"},
-        {"testcase": "explicit-null-case", "query": "q2", "ground_truth": "gt2", "response": "a2", "expected_route_channel": None, "route_channel_name": None},
-        {"testcase": "explicit-channel-case", "query": "q3", "ground_truth": "gt3", "response": "a3", "expected_route_channel": "TypeSpec Discussion", "route_channel_name": "TypeSpec Discussion"},
-    ]
-
-    with (
-        patch("_evals_runner.CompletionCollector") as collector_cls,
-        patch("_evals_runner.build_testing_criteria", return_value=[{"name": "relevance"}]),
-        patch.object(runner, "_retrieve_tool_calls", return_value={}),
-    ):
-        collector_cls.return_value.collect.return_value = collected
-        all_results = runner.evaluate_run_completion(
-            client,
-            [
-                {"testcase": "omitted-case", "query": "q1"},
-                {"testcase": "explicit-null-case", "query": "q2", "expected_route_channel": None},
-                {"testcase": "explicit-channel-case", "query": "q3", "expected_route_channel": "TypeSpec Discussion"},
-            ],
-            "apispec",
-            project_client=MagicMock(),
-        )
-
-    rows = all_results["apispec_run-1"]
-    assert "route_channel_result" not in rows[0]
-    assert rows[1]["route_channel_result"] == "pass"
-    assert rows[2]["route_channel_result"] == "pass"
-    summary = rows[-1]
-    assert summary["route_channel_pass_rate"] == 2
-    assert summary["route_channel_fail_rate"] == 0
-    assert er.verify_results(all_results, with_baseline=False) == VerificationResult.PASS
 
 
 def test_record_run_result_preserves_route_channel_fields():
@@ -1897,10 +1821,22 @@ def test_record_run_result_preserves_route_channel_fields():
         },
         {
             "datasource_item": {
-                "testcase": "skipped",
+                "testcase": "empty-expected",
                 "query": "q2",
                 "ground_truth": "gt2",
                 "response": "ans2",
+                "expected_route_channel": "",
+                "route_channel_name": None,
+            },
+            "results": [],
+        },
+        {
+            "datasource_item": {
+                "testcase": "skipped",
+                "query": "q3",
+                "ground_truth": "gt3",
+                "response": "ans3",
+                "expected_route_channel": None,
                 "route_channel_name": "TypeSpec Discussion",
                 "route_channel_link": "https://teams.microsoft.com/l/channel/example",
             },
@@ -1912,8 +1848,11 @@ def test_record_run_result_preserves_route_channel_fields():
     assert recorded[0]["expected"]["route_channel"] == "TypeSpec Discussion"
     assert recorded[0]["actual"]["route_channel_name"] == "TypeSpec Discussion"
     assert recorded[0]["actual"]["route_channel_link"] == "https://teams.microsoft.com/l/channel/example"
-    assert "route_channel" not in recorded[1]["expected"]
-    assert recorded[1]["actual"]["route_channel_name"] == "TypeSpec Discussion"
+    assert recorded[1]["expected"]["route_channel"] == ""
+    assert recorded[1]["route_channel_result"] == "pass"
+    assert "route_channel" not in recorded[2]["expected"]
+    assert "route_channel_result" not in recorded[2]
+    assert recorded[2]["actual"]["route_channel_name"] == "TypeSpec Discussion"
 
 
 def _run_all() -> int:

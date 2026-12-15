@@ -499,6 +499,14 @@ def test_sanitize_scope_prevents_collisions_and_is_idempotent() -> None:
     crafted = sanitize_scope("a:b")
     assert build_user_memory_scope("a:b") != build_user_memory_scope(crafted)
 
+    # New namespace (v2_user_) cannot collide with any legacy user_<id> scope
+    import hashlib
+
+    alice_scope = build_user_memory_scope("alice")
+    legacy_hash_user_scope = f"user_{hashlib.sha256(b'alice').hexdigest()}"
+    assert alice_scope.startswith("v2_user_")
+    assert alice_scope != legacy_hash_user_scope
+
 
 def test_chat_service_returns_none_when_user_id_empty() -> None:
     """Empty/whitespace user_id returns None."""

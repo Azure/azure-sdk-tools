@@ -65,9 +65,9 @@ def sanitize_scope(raw: str) -> str:
 
 
 def build_user_memory_scope(user_id: str) -> str:
-    """Derive a collision-free Foundry Memory Store scope for a user identifier."""
+    """Derive a collision-free Foundry Memory Store scope outside the legacy ``user_`` namespace."""
     digest = hashlib.sha256(user_id.strip().encode("utf-8")).hexdigest()
-    return f"user_{digest}"
+    return f"v2_user_{digest}"
 
 
 # ---------------------------------------------------------------------------

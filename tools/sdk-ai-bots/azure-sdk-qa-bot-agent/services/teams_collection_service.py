@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from collections.abc import AsyncIterator, Awaitable, Callable
 from datetime import datetime, timezone
 from functools import partial
@@ -29,6 +30,7 @@ from utils.azure_cosmosdb import get_conversation_message_container
 from utils.azure_credential import get_credential
 
 MAX_HISTORY_PAGES = 1000
+logger = logging.getLogger(__name__)
 _LOGIC_APP_AUDIENCE = "https://management.core.windows.net/"
 _FORWARDED_CONTENT_PATHS = (
     ("body", "content"),
@@ -199,7 +201,7 @@ def build_message_document(
 
 
 async def fetch_teams_page(
-    client: httpx.AsyncClient, credential, url: str, request: TeamsHistoryRequest,
+    client: httpx.AsyncClient, credential: AsyncTokenCredential, url: str, request: TeamsHistoryRequest,
     message_id: str | None = None, skip_token: str | None = None,
     *, token_scope: str = _LOGIC_APP_AUDIENCE + ".default",
 ) -> dict[str, Any]:
@@ -373,8 +375,10 @@ async def export_history_to_json(
                     summary["messagesSkipped"] += skipped
             output.write("]}")
     except BaseException:
-        # Never leave a partial file that could be mistaken for completed history.
-        path.unlink()
+        try:
+            path.unlink()
+        except OSError:
+            logger.warning("Could not remove the incomplete Teams history export.")
         raise
     summary["messagesExported"] = summary["messagesRead"]
     summary["channelsCompleted"] = 1

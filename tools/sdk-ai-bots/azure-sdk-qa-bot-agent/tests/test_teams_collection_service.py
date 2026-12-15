@@ -545,6 +545,18 @@ class TeamsCollectionTests(unittest.IsolatedAsyncioTestCase):
                     await export_history_to_json(request(max_pages=1), fetch, path)
                 self.assertFalse(path.exists())
 
+    async def test_export_cleanup_failure_preserves_original_exception(self):
+        for error in (RuntimeError("collection failed"), asyncio.CancelledError()):
+            with self.subTest(error=type(error).__name__), TemporaryDirectory() as directory:
+                path = Path(directory) / "history.json"
+                with patch.object(Path, "unlink", side_effect=PermissionError("denied")), \
+                        self.assertLogs(MODULE, level="WARNING") as logs:
+                    with self.assertRaises(type(error)) as raised:
+                        await export_history_to_json(request(), AsyncMock(side_effect=error), path)
+                self.assertIs(raised.exception, error)
+                self.assertIn("Could not remove the incomplete Teams history export", logs.output[0])
+                self.assertTrue(path.exists())
+
     async def test_export_does_not_overwrite_existing_file(self):
         with TemporaryDirectory() as directory:
             path = Path(directory) / "history.json"

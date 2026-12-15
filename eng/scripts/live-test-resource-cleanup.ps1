@@ -363,23 +363,30 @@ function DeleteArmDeployments([object]$ResourceGroup) {
 function DeleteSubscriptionDeployments() {
   param(
     [System.Collections.Generic.List[string]]$DeleteErrors,
-    [int]$TimeoutSeconds = 3600
+    [int]$BatchSize = 50,
+    [int]$BatchTimeoutSeconds = 900
   )
 
   $subDeployments = @(Get-AzSubscriptionDeployment)
   if (!$subDeployments) {
     return
   }
-  Write-Host "Removing $($subDeployments.Count) subscription scoped deployments async"
-  $jobs = @($subDeployments | Remove-AzSubscriptionDeployment -AsJob)
-  if (!$jobs) {
-    return
-  }
+  Write-Host "Removing $($subDeployments.Count) subscription scoped deployments async in batches of $BatchSize"
 
-  # Jobs still queued or running when the script exits are discarded, so wait for them to finish.
-  $null = Wait-Job -Job $jobs -Timeout $TimeoutSeconds
-  $failedJobs = @($jobs | Where-Object { $_.State -ne 'Completed' })
-  Write-Host "Removed $($jobs.Count - $failedJobs.Count) of $($jobs.Count) subscription scoped deployments"
+  # Starting hundreds of deletes at once exhausts agent connections, so delete in batches and
+  # wait for each batch to finish (jobs still running when the script exits are discarded).
+  $failedJobs = @()
+  for ($i = 0; $i -lt $subDeployments.Count; $i += $BatchSize) {
+    $batch = @($subDeployments[$i..([Math]::Min($i + $BatchSize, $subDeployments.Count) - 1)])
+    $jobs = @($batch | Remove-AzSubscriptionDeployment -AsJob)
+    if (!$jobs) {
+      continue
+    }
+    $null = Wait-Job -Job $jobs -Timeout $BatchTimeoutSeconds
+    $failedJobs += @($jobs | Where-Object { $_.State -ne 'Completed' })
+    $jobs | Where-Object { $_.State -eq 'Completed' } | Remove-Job -Force -ErrorAction SilentlyContinue
+  }
+  Write-Host "Removed $($subDeployments.Count - $failedJobs.Count) of $($subDeployments.Count) subscription scoped deployments"
 
   if ($failedJobs) {
     $reasons = @($failedJobs | Select-Object -First 5 | ForEach-Object {
@@ -390,7 +397,7 @@ function DeleteSubscriptionDeployments() {
     })
     $DeleteErrors.Add("Failed to remove $($failedJobs.Count) subscription scoped deployment(s). First failures:`n    $($reasons -join "`n    ")")
   }
-  $jobs | Remove-Job -Force -ErrorAction SilentlyContinue
+  $failedJobs | Remove-Job -Force -ErrorAction SilentlyContinue
 }
 
 function Wait-DeleteJob() {

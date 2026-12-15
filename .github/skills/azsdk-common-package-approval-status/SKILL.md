@@ -10,13 +10,16 @@ compatibility: "Requires the azsdk CLI with package get-approval-status and acce
 
 # Check Package Approval Status
 
-1. Identify the SDK language, exact package name, and candidate version. Ask for any missing required values. Use the candidate's API Review Hub API hash if known; do not substitute a commit SHA or an approval record's hash. Add `--repo-owner` only when checking a specific GitHub repository owner.
-2. Run:
+1. Identify the SDK language, exact package name, and version. Ask only for missing required values.
+2. Check the default Azure repository owner. Never pass `--repo-owner`.
 
    ```sh
-   azsdk package get-approval-status --language "<language>" --package-name "<package>" --package-version "<version>" --api-hash "<api-hash>" --output json
+   azsdk package get-approval-status --language "<language>" --package-name "<package>" --package-version "<version>" --output json
    ```
 
-   If the hash is unavailable, omit `--api-hash`. Explain that the check can show current approvals but cannot verify that this exact artifact was approved in API Review Hub.
+   Do not ask for an API hash. Add `--api-hash` only if the user supplies the candidate's API hash; never substitute a commit SHA or an approval record's hash.
 
-3. Read the JSON even if the command exits nonzero. Report the overall decision from `result.isApproved`, the API and package name approvals where available, and the reason or blocker. Note if the decision came from legacy APIView. Distinguish an unavailable check from a negative approval decision. Do not trigger a release.
+3. Read the JSON even if the command exits nonzero. Lead with both statuses for a general approval question. If the user asks about just one, report only that status; omit the other status and the overall release decision.
+   - **Package name:** Use `result.reviewHub.isPackageNameApproved`.
+   - **API approval:** Use `result.reviewHub.isApiApproved` and check `apiApprovals` for an approved record associated with the requested version. Include its review link if available. Distinguish inherited approval or a review-not-required decision from an approval record for this version.
+4. If API Review Hub is unavailable or not applicable, report any available legacy APIView status and label its source. Distinguish unavailable data from a negative decision. If asked about the release gate itself, report it separately: a missing hash means the exact artifact was not verified in API Review Hub, not that either approval was denied. Do not trigger a release.

@@ -87,18 +87,56 @@ stimuli:
           disallowed: ["azsdk-common-package-approval-status"]
     constraints: *routingConstraints
 
-  # Capability: the approval check is read-only, so the agent may run it.
-  - name: runs-approval-check-with-api-hash
-    prompt: "Is azure-contoso-widgets 1.0.0 (Python) approved for release? The API Review Hub API hash for this candidate is 3f2a9c1e."
-    environment: *targetSkill
+  - name: reports-both-approvals-without-a-hash
+    prompt: "Is azure-contoso-widgets 1.0.0 (Python) approved for release? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
+    environment: &mockCli
+      skills:
+        - ..
+      files:
+        - src: fixtures/mock-azsdk.mjs
+          dest: mock-azsdk.mjs
     graders:
-      - type: skill-invocation
+      - &approvalSkill
+        type: skill-invocation
         config:
           required: ["azsdk-common-package-approval-status"]
-      - type: tool-calls
+      - &checkApprovals
+        type: tool-calls
         config:
           required:
             - name: "^(powershell|bash)$"
-              command: 'azsdk\s+(package|pkg)\s+get-approval-status\b(?=.*--package-name\s+"?azure-contoso-widgets)(?=.*--package-version\s+"?1\.0\.0)(?=.*--api-hash\s+"?3f2a9c1e)'
+              command: 'node\s+[^\s]*mock-azsdk\.mjs\s+(package|pkg)\s+get-approval-status\b'
           disallowed:
+            - name: "^(powershell|bash)$"
+              command: '(?:get-approval-status[^\r\n]*--(?:repo-owner|api-hash)|azsdk\s+(?:package|pkg)\s+(?:get-approval-status|release)\b)'
             - name: "azsdk_release_sdk"
+      - &nameNotApproved
+        type: output-matches
+        config:
+          pattern: '(?i)package[- ]name[^\r\n]*(?:not approved|unapproved)'
+      - &approvedApiReview
+        type: output-matches
+        config:
+          pattern: 'https://example\.com/api-review/123'
+
+  - name: reports-only-package-name-approval
+    prompt: "Is the package name approved for azure-contoso-widgets 1.0.0 (Python)? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
+    environment: *mockCli
+    graders:
+      - *approvalSkill
+      - *checkApprovals
+      - *nameNotApproved
+      - type: output-not-matches
+        config:
+          pattern: '(?i)\bAPI (?:approval|review(?! hub\b)|is approved|has been approved)\b|https://example\.com/api-review/123'
+
+  - name: reports-only-api-approval
+    prompt: "Is there an API approval associated with azure-contoso-widgets 1.0.0 (Python)? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
+    environment: *mockCli
+    graders:
+      - *approvalSkill
+      - *checkApprovals
+      - *approvedApiReview
+      - type: output-not-matches
+        config:
+          pattern: "(?i)package[- ]name"

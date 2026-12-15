@@ -92,7 +92,7 @@ The automation will delete all resource groups in managed subscriptions multiple
 
 Resource groups which do not satisfy at least one of the above criteria will have a `DeleteAfter` tag added for a 24 hour duration to mark them for deletion and give any test pipelines that are actively using the resources time to complete.
 
-If resource group deletions fail, the cleanup run still starts subscription deployment cleanup before reporting the resource group failures and marking the run failed.
+If resource group deletions fail, the cleanup run still deletes subscription scoped deployments, then reports all resource group and deployment errors and marks the run failed.
 
 **NOTE:** For long-lived resources, please also add a resource group tag named `Purpose` describing the purpose of the group.
 

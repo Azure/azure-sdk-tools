@@ -72,7 +72,6 @@ steps:
             -WhatIf:$${{ parameters.DryRun }}
 
       displayName: ${{ parameters.DisplayName }}
-      continueOnError: true
       env:
         PoolSubnet: $(PoolSubnet)
 
@@ -94,7 +93,6 @@ steps:
           -GroupFilter '${{ parameters.GroupFilter }}' `
           -WhatIf:$${{ parameters.DryRun }}
       displayName: ${{ parameters.DisplayName }}
-      continueOnError: true
       env:
         PoolSubnet: $(PoolSubnet)
 

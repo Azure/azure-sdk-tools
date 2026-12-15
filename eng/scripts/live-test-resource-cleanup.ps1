@@ -1027,7 +1027,9 @@ function WriteCleanupMetrics() {
 
 function DeleteOrUpdateResourceGroups() {
   [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
-  param()
+  param(
+    [System.Collections.Generic.List[string]]$DeleteErrors
+  )
 
   if ($IsProvisionerApp) {
     AddGithubUsersToAliasCache
@@ -1100,7 +1102,7 @@ function DeleteOrUpdateResourceGroups() {
     }
   }
 
-  $errors = @(DeleteAndPurgeGroups $toDelete)
+  DeleteAndPurgeGroups -ToDelete $toDelete -DeleteErrors $DeleteErrors
 
   foreach ($rg in $toClean) {
     try {
@@ -1110,21 +1112,15 @@ function DeleteOrUpdateResourceGroups() {
       Write-Warning $_
     }
   }
-
-  if ($errors.Count -ne 0) {
-    Write-Host "Encountered errors removing some resource groups:"
-    $errors | ForEach-Object { Write-Host "  $_" }
-    exit 1
-  }
 }
 
 function DeleteAndPurgeGroups {
   [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
   param(
-    [array]$toDelete
+    [array]$toDelete,
+    [System.Collections.Generic.List[string]]$DeleteErrors
   )
 
-  $errors = @()
   # Get purgeable resources already in a deleted state.
   $purgeableResources = @(Get-PurgeableResources)
 
@@ -1137,7 +1133,9 @@ function DeleteAndPurgeGroups {
       if ($Force -or $PSCmdlet.ShouldProcess("$($rg.ResourceGroupName) [DeleteAfter (UTC): $deleteAfter]", "Delete Group")) {
         $preDeleteErrors = @(Invoke-PreDeleteResourceCleanup -ResourceGroup $rg)
         if ($preDeleteErrors.Count -ne 0) {
-          $errors += $preDeleteErrors
+          foreach ($preDeleteError in $preDeleteErrors) {
+            $DeleteErrors.Add($preDeleteError)
+          }
           continue
         }
 
@@ -1172,23 +1170,23 @@ function DeleteAndPurgeGroups {
         $verifyDeleted = {
           $null -eq (Get-AzResourceGroup -Name $rg.ResourceGroupName -ErrorAction SilentlyContinue)
         }.GetNewClosure()
-        $job = $rg | Remove-AzResourceGroup -Force -AsJob
+        $job = $rg | Remove-AzResourceGroup -Force -AsJob -ErrorAction Stop
         Write-Host $job.Name
 
         $deleteError = Wait-DeleteJob -Job $job -DisplayName "Resource group '$($rg.ResourceGroupName)'" -VerifyDeleted $verifyDeleted
         if ($deleteError) {
-          $errors += $deleteError
+          $DeleteErrors.Add($deleteError)
         }
       }
     } catch {
       $errorMsg = "ERROR: Failure deleting/purging group $($rg.ResourceGroupName): `n $($_.ToString())"
       Write-Warning $errorMsg
-      $errors += $errorMsg
+      $DeleteErrors.Add($errorMsg)
     }
   }
 
   if (!$purgeableResources.Count) {
-    return $errors
+    return
   }
   if ($Force -or $PSCmdlet.ShouldProcess("Purgable Resources", "Delete Purgeable Resources")) {
     # Purge all the purgeable resources and get a list of resources (as a collection) we need to follow-up on.
@@ -1199,8 +1197,6 @@ function DeleteAndPurgeGroups {
       $failedResources | Sort-Object AzsdkResourceType, AzsdkName | Format-Table -Property @{l='Type'; e={$_.AzsdkResourceType}}, @{l='Name'; e={$_.AzsdkName}}
     }
   }
-
-  return $errors
 }
 
 function Login() {
@@ -1242,11 +1238,20 @@ if ($SubscriptionId -and ($originalSubscription -ne $SubscriptionId)) {
   Select-AzSubscription -Subscription $SubscriptionId -Confirm:$false -WhatIf:$false
 }
 
+$deleteErrors = [System.Collections.Generic.List[string]]::new()
 try {
-  DeleteOrUpdateResourceGroups
+  DeleteOrUpdateResourceGroups -DeleteErrors $deleteErrors
   DeleteSubscriptionDeployments
 } finally {
+  if ($deleteErrors.Count -ne 0) {
+    Write-Host "Encountered errors removing some resource groups:"
+    $deleteErrors | ForEach-Object { Write-Host "  $_" }
+  }
   if ($SubscriptionId -and ($originalSubscription -ne $SubscriptionId)) {
     Select-AzSubscription -Subscription $originalSubscription -Confirm:$false -WhatIf:$false
   }
+}
+
+if ($deleteErrors.Count -ne 0) {
+  throw "Resource group cleanup failed with $($deleteErrors.Count) error(s)."
 }

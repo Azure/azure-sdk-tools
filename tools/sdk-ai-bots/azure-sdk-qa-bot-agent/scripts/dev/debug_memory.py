@@ -11,7 +11,6 @@ Usage:
 import asyncio
 import argparse
 import json as _json
-import re
 import sys
 import threading
 from http.server import HTTPServer, BaseHTTPRequestHandler
@@ -29,10 +28,7 @@ if str(_PROJECT_DIR) not in sys.path:
 import config.app_config as app_config
 from config.app_config import get as cfg
 from utils.azure_ai_foundry import get_project_client
-
-
-def _sanitize_scope(raw: str) -> str:
-    return re.sub(r"[^A-Za-z0-9_-]", "", raw)[:256]
+from utils.azure_memory_store import build_user_memory_scope
 
 
 # ---------------------------------------------------------------------------
@@ -168,7 +164,7 @@ async def main() -> None:
     if not user_id and not args.recreate:
         print("ERROR: --user-id is required (e.g. --user-id alice_123)")
         return
-    scope = _sanitize_scope(f"user_{user_id}") if user_id else ""
+    scope = build_user_memory_scope(user_id) if user_id else ""
 
     print(f"Memory store: {store_name}")
     print(f"Scope: {scope}")

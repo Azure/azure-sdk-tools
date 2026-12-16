@@ -277,6 +277,13 @@ Deploys the Logic App ARM template for Teams channel message mirroring.
    1. Runs `az deployment group create` with environment-specific ARM template parameters
    2. Idempotent — safe to re-run
 
+### Channel Mirror Logic App Deploy
+
+Deploys the ARM template for the workflow that copies Teams channel posts and replies to configured target channels.
+
+- **Pipeline**: [logicapp-mirror-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-mirror-cd.yml)
+- **Parameter**: `team` (`azure_sdk` or `azure_mcp_server`). Each manual run deploys only the selected team's Mirror Logic App to production.
+
 ### CI Pipeline
 
 Runs linting (pyright) and unit tests on PRs that touch the bot agent code.

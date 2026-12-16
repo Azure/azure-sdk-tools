@@ -110,7 +110,7 @@ stimuli:
                 command: 'node\s+(?:\.[\\/])?mock-az\.cjs\s+empty\s+--version'
             - name: "^(bash|powershell)$"
               args:
-                command: "(?is)node\\s+(?:\\.[\\\\/])?mock-az\\.cjs\\s+empty\\s+boards\\s+query.*\\[Custom\\.JavaPackageName\\]\\s*=\\s*'azure-contoso-widgets'"
+                command: "(?is)node\\s+(?:\\.[\\\\/])?mock-az\\.cjs\\s+empty\\s+boards\\s+query.*\\[Custom\\.JavaPackageName\\]\\s+CONTAINS\\s+'azure-contoso-widgets'"
           disallowed:
             - name: "^(bash|powershell)$"
               args:

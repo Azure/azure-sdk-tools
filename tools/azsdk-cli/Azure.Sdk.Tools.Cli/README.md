@@ -113,9 +113,36 @@ The shared completion-script and template changes are a separate rollout. They w
 
 For automatic releases, the existing resolver already passes the selected SDK PR to progress updates. Forwarding that PR through release-stage completion is part of the separate shared-pipeline and language-template rollout. This CLI change does not change release eligibility.
 
+## Provisioning SDKs in management-plane release plans
+
+Release plans can track an optional provisioning package alongside the normal .NET and JavaScript packages. Metadata parsing identifies provisioning packages by `@azure-typespec/http-client-csharp-provisioning` and `@azure-tools/typespec-ts-provisioning`; API-version discovery uses normal SDK metadata and does not require provisioning emitters. SDK entries expose `IsProvisioning`, while their `Language` remains `.NET` or `JavaScript`.
+
+Use `--is-provisioning` with `spec-workflow generate-sdk`, `spec-workflow get-sdk-pr`, `release-plan link-sdk-pr`, and `release-plan update-release-status` to select the provisioning package. The generation and PR MCP tools accept the corresponding optional `isProvisioning` argument. Omitting it selects the normal SDK. Provisioning is supported only for .NET and JavaScript management-plane release plans; generation uses dedicated pipeline definitions 8473 and 8472 respectively.
+
+Build-based PR retrieval verifies that the pipeline definition matches the selected language and SDK kind. SDK generation and PR linking reject Finished plans; reading existing PR links remains supported.
+
+Provisioning package names, generation links/status, SDK PRs, and release status/version/pipeline links use the ADO language suffix `Provisioning`, such as `Custom.DotnetProvisioningPackageName` and `Custom.ReleaseStatusForDotnetProvisioning`. Provisioning metadata does not satisfy a missing normal-language emitter requirement. A provisioning package with a nonblank package name blocks release-plan completion while generation is `Pending` or `In progress`, even before its SDK PR is linked. Once linked, it requires `Released`; a package name alone does not block completion.
+
+This is CLI-only support. Publishing pipelines and shared release callbacks are unchanged and must explicitly forward the provisioning selector in a separate rollout; `azsdk package release` does not forward it.
+
 **Rollout:** publish the backward-compatible CLI first, then deploy the shared completion adapters through the `eng/common` sync process. Wire the manual `ReleasePlanId` and automatic SDK PR through language-specific release templates, starting with one template package as tracked in [#17130](https://github.com/Azure/azure-sdk-tools/issues/17130). Until callers supply correlation, this command retains the original package-name lookup. Remove the fallback in a follow-up only after every pipeline forwards an input. API-version extraction in #16868 is not a dependency.
 
 This uses existing ADO metadata, not a new tracking system or immutable generation snapshot. Historical incorrect dashboard data is not repaired automatically.
+
+When this command marks a Public Preview or GA plan Finished, it emails the release plan submitter
+through the existing notification service, enabled only when `AZSDKTOOLS_NOTIFICATION_SERVICE_URL`
+is set. The shared `mark-release-completion.yml` step passes `$(AzureSDKEmailerSasURL)` as that
+environment variable. Private Preview and unrecognized plan types do not receive completion emails.
+The email uses the completion template from #17658 and includes recorded release details and released
+SDK versions, with the feedback survey only for management-plane plans. All details come from the
+release plan work item, with no package or onboarding lookups. When the plan has no product ID or
+product type, the email includes a KPI attestation notice asking the owner to update the product details.
+Package links point to the language's public registry (NuGet, PyPI, npm, Maven Central when the package
+name includes the group ID, pkg.go.dev with the `/vN` module suffix for major versions 2 and later,
+crates.io). Details that cannot be found are shown as "Not recorded". The completion time is UTC.
+The next release plan is queued before the email is sent. Notification failures, including cancellation,
+are reported as warnings without undoing the Finished state; retries on an already finished plan do not
+send another email.
 
 ## Retained customization repair attempts
 

@@ -2,14 +2,14 @@ import {
   normalizePath,
   resolvePath,
   getDirectoryPath,
-  ResolveCompilerOptionsOptions,
+  type ResolveCompilerOptionsOptions,
 } from "@typespec/compiler";
 import {
-  ModuleResolutionResult,
+  type ModuleResolutionResult,
   resolveModule,
-  ResolveModuleHost,
+  type ResolveModuleHost,
 } from "@typespec/compiler/module-resolver";
-import { Logger } from "./log.js";
+import { Logger } from "./log.ts";
 import { readFile, readdir, realpath, stat } from "fs/promises";
 import { pathToFileURL } from "url";
 

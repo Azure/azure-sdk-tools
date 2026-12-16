@@ -25,10 +25,10 @@ def _make_message(
     sender_name: str,
     content: str,
     sender_role: Role = Role.User,
+    is_trusted_team_member: bool = False,
 ) -> ConversationMessage:
     return ConversationMessage(
         id="test-msg",
-        channel_id="channel-1",
         sender_role=sender_role,
         sender_id=sender_id,
         sender_name=sender_name,
@@ -36,6 +36,7 @@ def _make_message(
         created_at=datetime.now(timezone.utc),
         conversation_id="conv-001",
         conversation_type=ConversationType.teams_channel,
+        is_trusted_team_member=is_trusted_team_member,
     )
 
 
@@ -68,6 +69,7 @@ _EXPERT_THREAD = [
         "sender_role": "user",
         "sender_id": "user_bob_expert",
         "sender_name": "Bob (Expert)",
+        "is_trusted_team_member": True,
         "content": "You need to add @azure-tools/typespec-python to the emitters section. "
         "Make sure the version matches your TypeSpec compiler. Then re-run tsp-client generate.",
     },
@@ -207,9 +209,21 @@ class TestEpisodeModel:
 class TestQualityGate:
     def test_qualifies_expert_thread(self):
         msg = _make_message(
-            "user_bob_expert", "Bob (Expert)", _EXPERT_THREAD[3]["content"]
+            "user_bob_expert",
+            "Bob (Expert)",
+            _EXPERT_THREAD[3]["content"],
+            is_trusted_team_member=True,
         )
         assert ThreadMemoryService._qualifies_for_episode(msg, _EXPERT_THREAD) is True
+
+    def test_rejects_untrusted_responder(self):
+        msg = _make_message(
+            "user_bob_expert",
+            "Bob (Expert)",
+            _EXPERT_THREAD[3]["content"],
+            is_trusted_team_member=False,
+        )
+        assert ThreadMemoryService._qualifies_for_episode(msg, _EXPERT_THREAD) is False
 
     def test_rejects_short_thread(self):
         msg = _make_message(
@@ -241,9 +255,9 @@ class TestQualityGate:
 class TestThreadFormatting:
     def test_format_thread_includes_all_speakers(self):
         formatted = ThreadMemoryService._format_thread(_EXPERT_THREAD)
-        assert "[Alice]" in formatted
+        assert "[User: Alice]" in formatted
         assert "[Bot: QA Bot]" in formatted
-        assert "[Bob (Expert)]" in formatted
+        assert "[Trusted User: Bob (Expert)]" in formatted
 
     def test_format_thread_preserves_content(self):
         formatted = ThreadMemoryService._format_thread(_EXPERT_THREAD)

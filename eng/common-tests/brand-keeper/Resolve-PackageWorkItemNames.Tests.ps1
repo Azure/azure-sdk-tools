@@ -48,16 +48,16 @@ Describe "Resolve-PackageWorkItemNames.ps1" -Tag "UnitTest" {
         BeforeEach {
             $env:COPILOT_GITHUB_TOKEN = "token"
             $script:latest = $null
-            $script:ciExit = 0
-            $script:ciArgs = $null
+            $script:installExit = 0
+            $script:installArgs = $null
             $script:execArgs = $null
             $script:execExit = 0
             $script:execOutput = '{"DisplayName":"Resource Management - Widgets","ServiceName":"Widgets","Confidence":"low"}'
             function FindLatestPackageWorkItem { return $script:latest }
             function npm {
-                if ($args -contains "ci") {
-                    $script:ciArgs = $args
-                    $global:LASTEXITCODE = $script:ciExit
+                if ($args -contains "install") {
+                    $script:installArgs = $args
+                    $global:LASTEXITCODE = $script:installExit
                     return
                 }
                 $script:execArgs = $args
@@ -74,14 +74,14 @@ Describe "Resolve-PackageWorkItemNames.ps1" -Tag "UnitTest" {
             $names = Resolve-TestNames
             $names.DisplayName | Should -Be "Resource Management - Widgets"
             $names.ServiceName | Should -Be "Widgets"
-            ($script:ciArgs -join " ") | Should -Be "--prefix $BrandKeeperInstallPath ci --no-audit --no-fund"
-            Join-Path $BrandKeeperInstallPath "package-lock.json" | Should -Exist
+            $version = (Get-Content -Raw (Join-Path $PSScriptRoot "../../common/brand-keeper/version.txt")).Trim()
+            ($script:installArgs -join " ") | Should -Be "--prefix $BrandKeeperInstallPath install --no-save --no-audit --no-fund @azure-tools/brand-keeper@$version"
             Join-Path $BrandKeeperInstallPath ".npmrc" | Should -Exist
             ($script:execArgs -join " ") | Should -Match "^--prefix .+ exec --no -- brand-keeper propose .*--language python .*--repo-root /repo"
         }
 
-        It "does not run brand-keeper when npm ci fails" {
-            $script:ciExit = 1
+        It "does not run brand-keeper when npm install fails" {
+            $script:installExit = 1
             (Resolve-TestNames).DisplayName | Should -Be "unknown"
             $script:execArgs | Should -BeNullOrEmpty
         }
@@ -89,7 +89,7 @@ Describe "Resolve-PackageWorkItemNames.ps1" -Tag "UnitTest" {
         It "does not run brand-keeper when the package already has a work item" {
             $script:latest = @{ id = 1 }
             (Resolve-TestNames).DisplayName | Should -Be "unknown"
-            $script:ciArgs | Should -BeNullOrEmpty
+            $script:installArgs | Should -BeNullOrEmpty
             $script:execArgs | Should -BeNullOrEmpty
         }
 

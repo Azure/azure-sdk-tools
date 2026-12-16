@@ -2,9 +2,11 @@
 # Licensed under the MIT License.
 
 BeforeAll {
+    . (Join-Path $PSScriptRoot '..' '..' 'common' 'scripts' 'common.ps1')
     $repositoryRoot = (Resolve-Path (Join-Path $PSScriptRoot '..' '..' '..')).Path
     $script:HelpersPath = Join-Path $repositoryRoot 'eng' 'common' 'TestResources' 'TestResources-Helpers.ps1'
     $deploymentScript = Join-Path $repositoryRoot 'eng' 'common' 'TestResources' 'New-TestResources.ps1'
+    $templatePath = Join-Path $repositoryRoot 'eng' 'common' 'TestResources' 'deploy-test-resources.yml'
     $script:PowerShellPath = (Get-Process -Id $PID).Path
 
     # Exercise the actual failure gate without loading Az modules or provisioning resources.
@@ -25,23 +27,45 @@ BeforeAll {
         throw 'Could not find the deployment failure gate in New-TestResources.ps1.'
     }
     $script:FailureGate = $failureGate.Extent.Text
+
+    # Run the deploy task's own exit code handling, without the Azure setup before it.
+    $template = CompatibleConvertFrom-Yaml -Content (Get-Content -LiteralPath $templatePath -Raw)
+    $federatedGuard = '${{ if eq(''true'', parameters.UseFederatedAuth) }}'
+    $federatedSteps = @($template.steps | Where-Object { $_.Contains($federatedGuard) })
+    if ($federatedSteps.Count -ne 1) {
+        throw 'Could not find the federated auth steps in deploy-test-resources.yml.'
+    }
+    $deployTask = @($federatedSteps[0][$federatedGuard] | Where-Object { $_['task'] -eq 'AzurePowerShell@5' })
+    if ($deployTask.Count -ne 1) {
+        throw 'Could not find the AzurePowerShell@5 deploy task in deploy-test-resources.yml.'
+    }
+    $inline = $deployTask[0].inputs.Inline
+    $invocationEnd = '-Verbose | Out-Null'
+    $invocationEndIndex = $inline.LastIndexOf($invocationEnd)
+    if ($invocationEndIndex -lt 0) {
+        throw 'Could not find the New-TestResources.ps1 invocation in the deploy task.'
+    }
+    $script:ExitCodeHandling = $inline.Substring($invocationEndIndex + $invocationEnd.Length)
 }
 
 Describe 'Test-resource deployment task result' -Tag 'UnitTest' {
-    It 'propagates a <State> ARM deployment to the task result' -ForEach @(
-        @{ State = 'Failed'; ExpectedExitCode = 1 }
-        @{ State = 'Canceled'; ExpectedExitCode = 1 }
-        @{ State = 'Succeeded'; ExpectedExitCode = 0 }
+    It 'exits <ExpectedExitCode> after <Case>' -ForEach @(
+        @{ Case = 'a failed deployment'; State = 'Failed'; NativeExitCode = 0; ExpectedExitCode = 1 }
+        @{ Case = 'a canceled deployment'; State = 'Canceled'; NativeExitCode = 0; ExpectedExitCode = 1 }
+        @{ Case = 'a successful deployment'; State = 'Succeeded'; NativeExitCode = 0; ExpectedExitCode = 0 }
+        @{ Case = 'a successful deployment with a failed native command'; State = 'Succeeded'; NativeExitCode = 3; ExpectedExitCode = 0 }
     ) {
-        $deploymentPath = Join-Path $TestDrive "deployment-$State.ps1"
-        $taskPath = Join-Path $TestDrive "task-$State.ps1"
-        $postPath = Join-Path $TestDrive "post-$State.ps1"
+        $deploymentPath = Join-Path $TestDrive "deployment-$State-$NativeExitCode.ps1"
+        $taskPath = Join-Path $TestDrive "task-$State-$NativeExitCode.ps1"
+        $postPath = Join-Path $TestDrive "post-$State-$NativeExitCode.ps1"
         $helpersLiteral = $script:HelpersPath.Replace("'", "''")
+        $powerShellLiteral = $script:PowerShellPath.Replace("'", "''")
         $deploymentLiteral = $deploymentPath.Replace("'", "''")
         $taskLiteral = $taskPath.Replace("'", "''")
         $postLiteral = $postPath.Replace("'", "''")
 
         @"
+`$ErrorActionPreference = 'Stop'
 . '$helpersLiteral'
 `$deployment = [pscustomobject]@{
     DeploymentName = 'test-deployment'
@@ -49,6 +73,7 @@ Describe 'Test-resource deployment task result' -Tag 'UnitTest' {
     CorrelationId = 'test-correlation'
 }
 try {
+    & '$powerShellLiteral' -NoLogo -NoProfile -NonInteractive -Command 'exit $NativeExitCode'
 $script:FailureGate
     New-Item -Path '$postLiteral' -ItemType File | Out-Null
 } finally {
@@ -56,9 +81,11 @@ $script:FailureGate
 }
 "@ | Set-Content -LiteralPath $deploymentPath
 
+        # Mirror how AzurePowerShell@5 runs its generated script.
         @"
 `$ErrorActionPreference = 'Stop'
 & '$deploymentLiteral' | Out-Null
+$script:ExitCodeHandling
 Write-Host 'Task continued after deployment'
 "@ | Set-Content -LiteralPath $taskPath
 

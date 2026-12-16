@@ -109,16 +109,20 @@ class ActivityConverterService:
                 or not isinstance(raw_content, str)
                 or not isinstance(content_type, str)
             ):
-                raise ValueError("Invalid Teams image body")
-            validate_teams_image_url(url)
-            if len(raw_content) > max_b64_len:
-                raise ValueError("Teams image exceeds the 5 MiB limit")
+                logger.warning("Skipping invalid Teams image payload")
+                continue
             try:
-                decoded = base64.b64decode(raw_content, validate=True)
-            except binascii.Error as exc:
-                raise ValueError("Teams image contains invalid base64") from exc
-            mime = content_type.split(";", 1)[0].strip().lower()
-            images[url] = _image_data_uri(decoded, mime)
+                validate_teams_image_url(url)
+                if len(raw_content) > max_b64_len:
+                    raise ValueError("Teams image exceeds the 5 MiB limit")
+                try:
+                    decoded = base64.b64decode(raw_content, validate=True)
+                except binascii.Error as exc:
+                    raise ValueError("Teams image contains invalid base64") from exc
+                mime = content_type.split(";", 1)[0].strip().lower()
+                images[url] = _image_data_uri(decoded, mime)
+            except ValueError as exc:
+                logger.warning("Skipping rejected Teams image (%s): %s", url, exc)
 
         updated = dict(activity)
         updated["attachments"] = [

@@ -1583,10 +1583,17 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 APISpecProjectPath = typeSpecProjectPath,
                 SDKReleaseMonth = "September 2026"
             };
+            var autoPlan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 803,
+                ReleasePlanId = 83,
+                APISpecProjectPath = typeSpecProjectPath,
+                SDKReleaseMonth = "auto"
+            };
             mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), null, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(expectedReleasePlan);
             mockDevOps.Setup(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(typeSpecProjectPath, ApiReleaseType.Unknown, It.IsAny<CancellationToken>()))
-                .ReturnsAsync([pastDuePlan, dueSoonPlan, expectedReleasePlan]);
+                .ReturnsAsync([pastDuePlan, dueSoonPlan, autoPlan, expectedReleasePlan]);
             var timeProvider = new FixedTimeProvider(new DateTimeOffset(2026, 9, 24, 0, 0, 0, TimeSpan.Zero));
             var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper, gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), timeProvider);
 
@@ -1595,6 +1602,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(response.Warnings, Has.Some.Contains("Release plan 81").And.Contains("past due"));
             Assert.That(response.Warnings, Has.Some.Contains("Release plan 82").And.Contains("October 1, 2026"));
             Assert.That(response.Warnings, Has.None.Contains("Release plan 77"));
+            Assert.That(response.Warnings, Has.None.Contains("Release plan 83"));
             Assert.That(response.NextSteps, Has.Some.Contains("azsdk_update_release_plan_target"));
             Assert.That(response.NextSteps, Has.Some.Contains("abandon"));
         }
@@ -3079,6 +3087,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         [TestCase("grace", "grace_period")]
         [TestCase("current_month", "not_overdue")]
         [TestCase("invalid_month", "invalid_target_month")]
+        [TestCase("auto_month", "auto_target_month")]
         [TestCase("unknown_type", "unknown_release_type")]
         [TestCase("released", "sdk_released")]
         [TestCase("active_pr", "sdk_pr_approved")]
@@ -3104,6 +3113,9 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                     break;
                 case "invalid_month":
                     plan.SDKReleaseMonth = "invalid";
+                    break;
+                case "auto_month":
+                    plan.SDKReleaseMonth = "Auto";
                     break;
                 case "unknown_type":
                     plan.ReleasePlanType = "Unknown";
@@ -5191,9 +5203,6 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
 
         // ======================== Target Month Validation Tests ========================
 
-        [TestCase(null)]
-        [TestCase("")]
-        [TestCase(" \t ")]
         [TestCase("2026-10")]
         [TestCase("10/2026")]
         [TestCase("September")]
@@ -5205,10 +5214,11 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         [TestCase("September 17, 2026")]
         [TestCase("2026-09-17")]
         [TestCase("September 2026 extra")]
+        [TestCase("automatic")]
         public async Task Test_ReleasePlanTools_reject_malformed_target_month_before_side_effects(string? targetMonth)
         {
             var now = new DateTimeOffset(2026, 9, 17, 12, 0, 0, TimeSpan.Zero);
-            var expectedError = string.IsNullOrWhiteSpace(targetMonth) ? "SDK release target month is required" : "Month YYYY";
+            var expectedError = "Month YYYY";
 
             await AssertTargetReleaseMonthRejected(targetMonth, now, expectedError);
         }
@@ -5330,8 +5340,43 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         {
             var result = await releasePlanTool.UpdateReleasePlanTarget(workItemId: 100, targetReleaseMonthYear: "");
 
-            Assert.IsNotNull(result.ResponseError);
-            Assert.That(result.ResponseError, Does.Contain("target month is required"));
+            Assert.IsNull(result.ResponseError, $"Unexpected error: {result.ResponseError}");
+            Assert.That(result.Message, Does.Contain("Successfully updated SDK release target month to auto"));
+        }
+
+        [TestCase(null)]
+        [TestCase("")]
+        [TestCase(" \t ")]
+        [TestCase("auto")]
+        [TestCase("AUTO")]
+        [TestCase(" Auto ")]
+        public async Task Test_ReleasePlanTools_store_auto_for_blank_or_auto_target_month(string? targetMonth)
+        {
+            var clock = new FixedTimeProvider(new DateTimeOffset(2026, 9, 17, 12, 0, 0, TimeSpan.Zero), TimeZoneInfo.Utc);
+            var createTool = new ReleasePlanTool(devOpsService, gitHelper, typeSpecHelper, logger, userHelper, gitHubService,
+                environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), clock);
+
+            var createResponse = await createTool.CreateReleasePlan(null,
+                "TypeSpecTestData/specification/testcontoso/Contoso.Management", targetMonth!, "GA", isTestReleasePlan: true);
+
+            Assert.That(createResponse.ResponseError, Is.Null);
+            Assert.That(createResponse.ReleasePlanDetails?.SDKReleaseMonth, Is.EqualTo("auto"));
+
+            var mockDevOps = new Mock<IDevOpsService>();
+            var existingPlan = new ReleasePlanWorkItem { WorkItemId = 36557, ReleasePlanId = 57, SDKReleaseMonth = "September 2025" };
+            mockDevOps.Setup(s => s.ResolveReleasePlanByIdAsync(57, It.IsAny<CancellationToken>())).ReturnsAsync(existingPlan);
+            mockDevOps.Setup(s => s.UpdateWorkItemAsync(36557, It.IsAny<Dictionary<string, string>>(), It.IsAny<CancellationToken>()))
+                .ReturnsAsync(new Microsoft.TeamFoundation.WorkItemTracking.WebApi.Models.WorkItem { Id = 36557 });
+            mockDevOps.Setup(s => s.GetReleasePlanForWorkItemAsync(36557, It.IsAny<CancellationToken>())).ReturnsAsync(existingPlan);
+            var updateTool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper, gitHubService,
+                environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), clock);
+
+            var updateResponse = await updateTool.UpdateReleasePlanTarget(57, targetMonth!);
+
+            Assert.That(updateResponse.ResponseError, Is.Null);
+            mockDevOps.Verify(s => s.UpdateWorkItemAsync(36557,
+                It.Is<Dictionary<string, string>>(fields => fields.Count == 1 && fields["Custom.SDKReleasemonth"] == "auto"),
+                It.IsAny<CancellationToken>()), Times.Once);
         }
 
         [Test]

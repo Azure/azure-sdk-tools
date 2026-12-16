@@ -266,6 +266,7 @@ namespace Azure.Sdk.Tools.Cli.Services
                 query += " AND [System.WorkItemType] = 'Release Plan'";
                 query += " AND [System.State] IN ('In Progress','Not Started','New')";
                 query += " AND [Custom.SDKReleasemonth] <> ''";
+                query += $" AND [Custom.SDKReleasemonth] <> '{ReleasePlanWorkItem.AutoSDKReleaseMonth}'";
 
                 var releasePlanWorkItems = await FetchWorkItemsPagedAsync(query, ct: ct);
                 var releasePlans = await Task.WhenAll(releasePlanWorkItems.Select(workItem => MapWorkItemToReleasePlanAsync(workItem, ct, requireSpecDetails: true)));

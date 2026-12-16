@@ -28,7 +28,7 @@ internal sealed class ReleasePlanEmailContent
     public int Id => _plan.ReleasePlanId > 0 ? _plan.ReleasePlanId : _plan.WorkItemId;
     public string Url => WebUtility.HtmlEncode(_plan.ReleasePlanLink);
     public string Owner => WebUtility.HtmlEncode(_plan.Owner);
-    public string TargetMonth => WebUtility.HtmlEncode(_plan.SDKReleaseMonth);
+    public string TargetMonth => WebUtility.HtmlEncode(ReleasePlanWorkItem.FormatSDKReleaseMonth(_plan.SDKReleaseMonth));
     public string ServiceName => WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(_plan.ProductName) ? _plan.Title : _plan.ProductName);
     public bool IsPrivatePreview => _plan.ApiReleaseType == ApiReleaseType.PrivatePreview;
     public bool IsUnknownReleaseType => _plan.ApiReleaseType == ApiReleaseType.Unknown;

@@ -45,7 +45,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
     {
         private const int ScheduleRiskWarningWindowDays = 7;
         private const int DefaultInactivityDays = 30;
-        private const string TargetReleaseMonthDescription = "SDK release target month in 'Month YYYY' format (full English month name and four-digit year). Must be the current month or later (UTC).";
+        private const string TargetReleaseMonthDescription = "SDK release target month in 'Month YYYY' format (full English month name and four-digit year). Must be the current month or later (UTC). Leave blank or use 'auto' when there is no fixed target month; the plan is stored with 'auto'.";
         private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
         public override CommandGroup[] CommandHierarchy { get; set; } = [SharedCommandGroups.ReleasePlan];
@@ -110,7 +110,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
         private readonly Option<string> targetReleaseOpt = new("--release-month")
         {
             Description = TargetReleaseMonthDescription,
-            Required = true,
+            Required = false,
         };
 
         private readonly Option<string> serviceTreeIdOpt = new("--service-tree")
@@ -596,6 +596,12 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
 
                 foreach (var releasePlan in activeReleasePlans)
                 {
+                    // Plans without a fixed target month are not warned until a rule for them is decided.
+                    if (ReleasePlanWorkItem.IsAutoSDKReleaseMonth(releasePlan.SDKReleaseMonth))
+                    {
+                        continue;
+                    }
+
                     if (!DateTime.TryParseExact(releasePlan.SDKReleaseMonth, "MMMM yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var targetReleaseMonth))
                     {
                         continue;
@@ -1194,11 +1200,13 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             return userProfile?.Aad?.EmailAddress ?? string.Empty;
         }
 
-        private string? ValidateTargetReleaseMonth(string? targetReleaseMonthYear)
+        private string? ValidateTargetReleaseMonth(string? targetReleaseMonthYear, out string normalizedTargetReleaseMonth)
         {
-            if (string.IsNullOrWhiteSpace(targetReleaseMonthYear))
+            normalizedTargetReleaseMonth = targetReleaseMonthYear ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(targetReleaseMonthYear) || ReleasePlanWorkItem.IsAutoSDKReleaseMonth(targetReleaseMonthYear))
             {
-                return "SDK release target month is required.";
+                normalizedTargetReleaseMonth = ReleasePlanWorkItem.AutoSDKReleaseMonth;
+                return null;
             }
 
             if (!DateTime.TryParseExact(targetReleaseMonthYear, "MMMM yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var targetMonth))
@@ -1293,7 +1301,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     return new ReleasePlanResponse { ResponseError = $"Invalid API release type '{apiReleaseType}'. Supported values are: Private Preview, Public Preview, GA" };
                 }
 
-                var targetMonthError = ValidateTargetReleaseMonth(targetReleaseMonthYear);
+                var targetMonthError = ValidateTargetReleaseMonth(targetReleaseMonthYear, out targetReleaseMonthYear);
                 if (targetMonthError != null)
                 {
                     return new ReleasePlanResponse { ResponseError = targetMonthError };
@@ -2418,6 +2426,13 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     var planId = releasePlan.ReleasePlanId > 0 ? releasePlan.ReleasePlanId : releasePlan.WorkItemId;
                     try
                     {
+                        // Plans without a fixed target month are not abandoned until a rule for them is decided.
+                        if (ReleasePlanWorkItem.IsAutoSDKReleaseMonth(releasePlan.SDKReleaseMonth))
+                        {
+                            RecordSkippedPlan(releasePlan, "auto_target_month");
+                            continue;
+                        }
+
                         // September targets are warned in October and become eligible in November.
                         if (!DateTime.TryParseExact(releasePlan.SDKReleaseMonth, ["MMMM yyyy", "MMM yyyy"],
                                 CultureInfo.InvariantCulture, DateTimeStyles.None, out var targetMonth))
@@ -2912,7 +2927,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     return new ReleasePlanResponse { ResponseError = "A valid work item ID must be provided." };
                 }
 
-                var targetMonthError = ValidateTargetReleaseMonth(targetReleaseMonthYear);
+                var targetMonthError = ValidateTargetReleaseMonth(targetReleaseMonthYear, out targetReleaseMonthYear);
                 if (targetMonthError != null)
                 {
                     return new ReleasePlanResponse { ResponseError = targetMonthError };

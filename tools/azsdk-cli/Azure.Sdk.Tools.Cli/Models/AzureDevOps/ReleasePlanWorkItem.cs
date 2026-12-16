@@ -12,6 +12,15 @@ namespace Azure.Sdk.Tools.Cli.Models.AzureDevOps
         public const string DashboardBaseUrl = "https://azsdk-releaseplan-dashboard-hveph5aqhhcfhtgu.westus-01.azurewebsites.net/?releaseplan=";
         public const string DashboardBaseUrlTest = "https://releaseplan-dashboard-test.azurewebsites.net/?releaseplan=";
 
+        // Stored in Custom.SDKReleasemonth when the plan has no fixed target month.
+        public const string AutoSDKReleaseMonth = "auto";
+
+        public static bool IsAutoSDKReleaseMonth(string? sdkReleaseMonth) =>
+            string.Equals(sdkReleaseMonth?.Trim(), AutoSDKReleaseMonth, StringComparison.OrdinalIgnoreCase);
+
+        public static string FormatSDKReleaseMonth(string? sdkReleaseMonth) =>
+            IsAutoSDKReleaseMonth(sdkReleaseMonth) ? "auto (no target month set)" : sdkReleaseMonth ?? string.Empty;
+
         // Snapshot revision used to reject automatic updates if the plan changed during the scan.
         public int Revision { get; set; }
 

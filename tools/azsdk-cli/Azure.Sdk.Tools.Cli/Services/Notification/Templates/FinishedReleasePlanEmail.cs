@@ -36,7 +36,7 @@ public class FinishedReleasePlanEmail : EmailPayload
           <tr><td><b>Plane</b></td><td>{(_plan.IsManagementPlane ? "Management plane" : "Data plane")}</td></tr>
           <tr><td><b>API version</b></td><td>{Encode(_plan.SpecAPIVersion)}</td></tr>
           <tr><td><b>API spec PR</b></td><td>{Link(SpecPullRequest, SpecPullRequest)}</td></tr>
-          <tr><td><b>Release month</b></td><td>{Encode(_plan.SDKReleaseMonth)}</td></tr>
+          <tr><td><b>Release month</b></td><td>{Encode(ReleasePlanWorkItem.FormatSDKReleaseMonth(_plan.SDKReleaseMonth))}</td></tr>
           <tr><td><b>Completed on</b></td><td>{_completedOn.UtcDateTime.ToString("yyyy-MM-dd HH:mm:ss 'UTC'", CultureInfo.InvariantCulture)}</td></tr>
         </table>
         {KpiAttestationNotice}

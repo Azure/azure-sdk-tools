@@ -20,6 +20,20 @@ public class FinishedReleasePlanEmail : EmailPayload
         EmailTo = string.IsNullOrWhiteSpace(plan.ReleasePlanSubmittedByEmail)
             ? []
             : [plan.ReleasePlanSubmittedByEmail];
+
+        // Keep test-plan notifications scoped to the submitter, matching other release-plan emails.
+        // The notification service skips emails with no EmailTo, so the alias moves there when there is no submitter.
+        if (!plan.IsTestReleasePlan)
+        {
+            if (EmailTo.Count == 0)
+            {
+                EmailTo.Add(AzSdkSupportAlias);
+            }
+            else
+            {
+                CC.Add(AzSdkSupportAlias);
+            }
+        }
     }
 
     public override string Subject => $"Azure SDK release plan {_plan.ReleasePlanId} finished: {_plan.Title}";

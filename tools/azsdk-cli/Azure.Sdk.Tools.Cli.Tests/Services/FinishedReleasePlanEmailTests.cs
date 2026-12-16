@@ -26,7 +26,7 @@ public class FinishedReleasePlanEmailTests
         Assert.Multiple(() =>
         {
             Assert.That(email.EmailTo, Is.EqualTo(new[] { "owner@microsoft.com" }));
-            Assert.That(email.CC, Is.Empty);
+            Assert.That(email.CC, Is.EqualTo(new[] { "azsdkexp@microsoft.com" }));
             Assert.That(email.Subject, Does.Contain("42").And.Contain(plan.Title));
             Assert.That(email.Body, Does.Contain("<p>Hello Test Owner,</p>"));
             Assert.That(email.Body, Does.Contain("now marked <b>Finished</b>"));
@@ -114,11 +114,23 @@ public class FinishedReleasePlanEmailTests
 
         var email = new FinishedReleasePlanEmail(plan, CompletedOn);
 
-        Assert.That(email.EmailTo, Is.Empty);
+        Assert.That(email.EmailTo, Is.EqualTo(new[] { "azsdkexp@microsoft.com" }));
         Assert.That(email.CC, Is.Empty);
         Assert.That(email.Body, Does.Contain("<b>API spec PR</b></td><td>Not recorded</td>"));
         Assert.That(email.Body, Does.Contain("<td>azure-contoso</td><td>Not recorded</td><td>Not recorded</td>"));
         Assert.That(email.Body, Does.Not.Contain("href=\"\""));
+    }
+
+    [Test]
+    public void TestReleasePlan_OnlyNotifiesSubmitter()
+    {
+        var plan = CreatePlan();
+        plan.IsTestReleasePlan = true;
+
+        var email = new FinishedReleasePlanEmail(plan, CompletedOn);
+
+        Assert.That(email.EmailTo, Is.EqualTo(new[] { "owner@microsoft.com" }));
+        Assert.That(email.CC, Is.Empty);
     }
 
     [TestCase("", "Service")]

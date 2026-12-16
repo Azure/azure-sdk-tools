@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>SDK IcM ownership</title>
+    <link rel="stylesheet" href="ui.css">
+    <script type="module" src="ui.mjs"></script>
+</head>
+<body>
+    <main>
+        <header>
+            <h1>SDK IcM ownership</h1>
+            <p>Find a package's Release Plan to see or change where incidents are assigned.</p>
+        </header>
+        <form id="search-form">
+            <div class="field">
+                <label for="language">Language</label>
+                <select id="language" required disabled></select>
+            </div>
+            <div class="field">
+                <label for="package">Package name</label>
+                <input id="package" type="text" maxlength="200" required spellcheck="false">
+            </div>
+            <button type="submit" class="primary" id="search" disabled>Search</button>
+        </form>
+
+        <p id="status" role="status">Loading languages...</p>
+        <p id="error" role="alert" hidden></p>
+
+        <section id="matches" aria-labelledby="matches-title" hidden>
+            <h2 id="matches-title">Choose a Release Plan</h2>
+            <p>These exact matches share the newest creation time.</p>
+            <div class="field" id="choices"></div>
+        </section>
+
+        <section id="result" aria-labelledby="plan-title" hidden>
+            <div class="result-heading">
+                <div>
+                    <h2 id="plan-title"></h2>
+                    <p class="meta"><a id="plan-link" target="_blank" rel="noopener noreferrer"></a><span id="plan-state"></span></p>
+                </div>
+                <button type="button" id="edit">Update ownership</button>
+            </div>
+            <dl>
+                <div><dt>Package</dt><dd id="record-package"></dd></div>
+                <div><dt>Product type</dt><dd id="record-product-type"></dd></div>
+                <div><dt>Service Tree ID</dt><dd id="record-service"></dd></div>
+                <div><dt>Product Service Tree ID</dt><dd id="record-product"></dd></div>
+                <div class="wide"><dt>Assign IcM to</dt><dd id="record-note"></dd></div>
+            </dl>
+        </section>
+
+        <section id="editor" aria-labelledby="editor-title" hidden>
+            <h2 id="editor-title"></h2>
+            <p id="editor-package"></p>
+            <form id="ownership-form">
+                <div class="field wide" id="title-field" hidden>
+                    <label for="title">Release Plan title</label>
+                    <input id="title" type="text" maxlength="255" aria-describedby="title-help">
+                    <small id="title-help">Use the service name before the package name when you know it.</small>
+                </div>
+                <p id="id-help" class="wide">Provide at least one ID. Both use the GUID format.</p>
+                <div class="field">
+                    <label for="service">Service Tree ID</label>
+                    <input id="service" type="text" maxlength="36" spellcheck="false" aria-describedby="id-help">
+                </div>
+                <div class="field">
+                    <label for="product">Product Service Tree ID</label>
+                    <input id="product" type="text" maxlength="36" spellcheck="false" aria-describedby="id-help">
+                </div>
+                <div class="field wide">
+                    <label for="note">Assign IcM to <span class="muted">(optional)</span></label>
+                    <input id="note" type="text" maxlength="255">
+                </div>
+                <p id="preserve" class="wide" hidden>Blank fields leave existing values unchanged.</p>
+                <div class="buttons wide">
+                    <button type="submit" class="primary" id="save"></button>
+                    <button type="button" id="cancel">Cancel</button>
+                </div>
+            </form>
+        </section>
+
+        <section id="review" aria-labelledby="review-title" hidden>
+            <h2 id="review-title"></h2>
+            <p id="review-target"></p>
+            <dl id="review-changes"></dl>
+            <div class="buttons">
+                <button type="button" class="primary" id="confirm"></button>
+                <button type="button" id="back">Back to edit</button>
+            </div>
+        </section>
+    </main>
+</body>
+</html>

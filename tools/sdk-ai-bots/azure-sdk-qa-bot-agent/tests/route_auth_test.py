@@ -81,6 +81,29 @@ _SERVICE_ROUTES = [
     ("POST", "/activity/convert", {"id": "msg-1"}),
     ("POST", "/knowledge/retrieve", {"tenant_id": "typespec_channel_qa_bot", "query": "sdk"}),
     ("GET", "/config/channel?channel_id=19:chan@thread.tacv2", None),
+    ("GET", "/channel-mirror/targets?source_channel_id=19:chan@thread.tacv2", None),
+    (
+        "PUT",
+        "/channel-mirror/thread-mapping",
+        {
+            "sourceChannelId": "c1",
+            "sourceMessageId": "m1",
+            "targetChannelId": "c2",
+            "targetGroupId": "g2",
+            "targetMessageId": "m2",
+            "isFirstTarget": True,
+        },
+    ),
+    (
+        "POST",
+        "/channel-mirror/thread-mapping/lookup",
+        {
+            "sourceChannelId": "c1",
+            "sourceMessageId": "m1",
+            "targetChannelId": "c2",
+            "isFirstTarget": True,
+        },
+    ),
 ]
 
 
@@ -427,3 +450,31 @@ async def test_malformed_principal_header_returns_403(
 
     assert service_resp.status_code == 403
     assert dashboard_resp.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_allowlisted_service_caller_succeeds_on_channel_mirror_routes(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import server
+    from services import channel_mirror_service as mirror
+
+    monkeypatch.setenv("WEBSITE_SITE_NAME", "azuresdkqabot-server")
+    monkeypatch.setenv("ALLOWED_SERVICE_CALLER_OBJECT_IDS", "logicapp-oid-1")
+
+    get_targets = AsyncMock(return_value=[])
+    monkeypatch.setattr(mirror, "get_mirror_targets", get_targets)
+
+    transport = httpx.ASGITransport(app=server.app)
+    async with httpx.AsyncClient(transport=transport, base_url="http://test") as client:
+        unauth_resp = await client.get("/channel-mirror/targets?source_channel_id=c1")
+        allowed_resp = await client.get(
+            "/channel-mirror/targets?source_channel_id=c1",
+            headers={"x-ms-client-principal": _AUTHORIZED_OID_PRINCIPAL},
+        )
+
+    assert unauth_resp.status_code == 401
+    assert allowed_resp.status_code == 200
+    assert allowed_resp.json() == []
+    get_targets.assert_awaited_once_with("c1")
+

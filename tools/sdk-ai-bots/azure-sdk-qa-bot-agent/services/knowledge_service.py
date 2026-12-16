@@ -36,9 +36,8 @@ class KnowledgeService:
         queries = [user_message]
         
         logger.info(
-            "Calling search_knowledge_base: tenant=%s, queries=%s",
-            req.tenant_id.value,
-            queries,
+            "Calling search_knowledge_base: tenant=%s",
+            req.tenant_id.value
         )
         
         try:

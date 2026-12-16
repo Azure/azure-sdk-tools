@@ -195,27 +195,6 @@
     },
     {
       "repository": {
-        "url": "git@github-microsoft:cloud-and-ai-microsoft/resource-provider-contract.git",
-        "path": "resource-provider-contract",
-        "branch": "master",
-        "authType": "ssh",
-        "sshHost": "github-microsoft"
-      },
-      "paths": [
-        {
-          "description": "Azure Resource Manager resource provider contract documentation",
-          "path": "/v1.0",
-          "folder": "azure_resource_manager_rpc",
-          "relativeByRepoPath": true,
-          "metadata": {
-            "scope": "branded",
-            "service_type": "management-plane"
-          }
-        }
-      ]
-    },
-    {
-      "repository": {
         "url": "https://dev.azure.com/azure-sdk/internal/_git/azure-sdk-docs-eng.ms",
         "branch": "main",
         "authType": "azure-devops",
@@ -838,6 +817,37 @@
           "description": "ARM lease design discussion period, lease.yaml validation, and automation guidance for Azure REST API specs",
           "path": "/.github/arm-leases/README.md",
           "folder": "azure_rest_api_specs_docs",
+          "relativeByRepoPath": true,
+          "metadata": {
+            "scope": "branded"
+          }
+        },
+        {
+          "description": "SDK package-name approval process and authorization guidance",
+          "path": "/.github/workflows/src/package-name-approval/PACKAGE-NAME-REVIEW-PROCESS.md",
+          "folder": "azure_rest_api_specs_docs",
+          "relativeByRepoPath": true,
+          "metadata": {
+            "scope": "branded"
+          }
+        }
+      ]
+    },
+    {
+      "repository": {
+        "url": "https://github.com/Azure/avocado.git",
+        "branch": "main",
+        "authType": "public",
+        "issueTracker": {
+          "provider": "github",
+          "repository": "Azure/avocado"
+        }
+      },
+      "paths": [
+        {
+          "description": "Avocado validation errors, default-tag API coverage, and troubleshooting",
+          "path": "/README.md",
+          "folder": "azure_avocado_docs",
           "relativeByRepoPath": true,
           "metadata": {
             "scope": "branded"

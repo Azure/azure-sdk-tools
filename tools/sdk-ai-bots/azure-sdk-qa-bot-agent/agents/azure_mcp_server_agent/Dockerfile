@@ -10,7 +10,7 @@ RUN tdnf install -y ca-certificates git \
 	&& tdnf clean all
 
 COPY requirements.txt .
-RUN pip install --no-cache-dir --pre -r requirements.txt
+RUN pip install --no-cache-dir -r requirements.txt
 
 COPY config/ ./config/
 COPY models/ ./models/

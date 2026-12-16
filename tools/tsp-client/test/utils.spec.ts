@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, it } from "vitest";
+import { afterAll, assert, beforeAll, describe, it } from "vitest";
 import {
   formatAdditionalDirectories,
   getAdditionalDirectoryName,
@@ -10,7 +10,6 @@ import {
 import { getRepoRoot } from "../src/git.js";
 import { removeDirectory } from "../src/fs.js";
 import { parse as parseYaml } from "yaml";
-import { assert } from "chai";
 import { cp, readFile, rm, stat } from "node:fs/promises";
 import { joinPaths } from "@typespec/compiler";
 import { cwd } from "node:process";

@@ -8,7 +8,7 @@ using Azure.Sdk.Tools.Cli.Models.SdkBreakingChangeDetection;
 using Azure.Sdk.Tools.Cli.Services;
 using Azure.Sdk.Tools.Cli.Services.Languages;
 using Azure.Sdk.Tools.Cli.Tests.TestHelpers;
-using GitHub.Copilot;
+using Microsoft.Copilot;
 using Microsoft.Extensions.Logging;
 using Moq;
 
@@ -125,7 +125,8 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             var rawOutputHelper = Mock.Of<IRawOutputHelper>();
             var copilotClient = new CopilotClient(new CopilotClientOptions
             {
-                Connection = RuntimeConnection.ForStdio()
+                Mode = CopilotClientMode.CodingAgent,
+                Runtime = RuntimeConnection.ForSpawnedStdio()
             });
             var copilotClientWrapper = new CopilotClientWrapper(copilotClient);
             var tokenUsageHelper = new TokenUsageHelper(rawOutputHelper);
@@ -163,7 +164,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             var ct = CancellationToken.None;
             var sdkBreakingPattern = await languageService.GetSdkBreakingPattern(sdkRepoRoot, ct);
             var tspProjectFile = Path.Combine(_typeSpecProjectPath, "tspconfig.yaml");
-            var classifyResult = await service.ClassifySdkBreakingChangesAsync(sdkchanges, sdkBreakingPattern, languageService.Language.ToString(), _typeSpecProjectPath, ct);
+            var classifyResult = await service.ClassifySdkBreakingChangesAsync(sdkchanges, sdkBreakingPattern, languageService.Language.ToString(), _typeSpecProjectPath, null, ct);
             Assert.IsNotNull(classifyResult);
             Assert.IsInstanceOf<SdkBreakingChangeDetectionResult>(classifyResult);
             Assert.That(classifyResult.BreakingChanges, Has.Count.EqualTo(1));

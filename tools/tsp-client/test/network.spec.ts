@@ -1,6 +1,5 @@
-import { describe, it } from "vitest";
+import { assert, describe, it } from "vitest";
 import { doesFileExist, isValidUrl } from "../src/network.js";
-import { assert } from "chai";
 
 describe("Verify network functions", () => {
   it("Check doesFileExist true", async () => {

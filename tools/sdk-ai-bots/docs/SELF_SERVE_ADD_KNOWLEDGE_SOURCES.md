@@ -62,7 +62,7 @@ Before adding a configuration, gather the following information:
 - **Repository URL**: The Git repository containing your documentation
 - **Branch**: The branch to use (typically `main` or `master`)
 - **Documentation paths**: Specific folders within the repo that contain relevant docs
-- **Authentication type**: Whether the repository is public, requires SSH, or token authentication
+- **Authentication type**: Whether the repository is public, uses Azure DevOps managed identity (`azure-devops`), or uses token authentication (`token`)
 - **Target audience**: Which teams, tenants, or channels will benefit from this knowledge source
 
 ### 2. Determine Authentication Type
@@ -78,23 +78,21 @@ Choose the appropriate authentication type based on your repository:
 }
 ```
 
-#### Private Repository with SSH(need env config)
+#### Private Azure DevOps Repository
 ```json
 {
-  "url": "git@github-microsoft:owner/private-repo.git",
+  "url": "https://dev.azure.com/azure-sdk/internal/_git/docs",
   "branch": "main",
-  "authType": "ssh",
-  "sshHost": "github-microsoft"
+  "authType": "azure-devops"
 }
 ```
 
-#### Private Repository with Token(need env config)
+#### Private GitHub Repository with GitHub App / Token
 ```json
 {
-  "url": "https://dev.azure.com/azure-sdk/internal/_git/docs.git",
+  "url": "https://github.com/Azure/private-repo.git",
   "branch": "main",
-  "authType": "token",
-  "tokenEnvVar": "AZURE_SDK_ENG_HUB_TOKEN"
+  "authType": "token"
 }
 ```
 

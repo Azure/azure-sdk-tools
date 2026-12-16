@@ -1,4 +1,4 @@
-import boards from "../../skills/azsdk-update-package-icm-ownership/references/azure-boards.json" with { type: "json" };
+import boards from "./azure-boards.json" with { type: "json" };
 
 export const { languages } = boards;
 export const projectUrl = `${boards.organizationUrl}/${boards.project}`;

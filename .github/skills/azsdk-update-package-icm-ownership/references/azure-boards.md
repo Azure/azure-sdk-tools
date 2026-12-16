@@ -4,7 +4,7 @@ Source: [Release Plan dashboard ownership wiki](https://dev.azure.com/azure-sdk/
 
 Use `https://dev.azure.com/azure-sdk` throughout. If `az extension show --name azure-devops` fails, install it with `az extension add --name azure-devops`. On authentication failure, ask the user to run `az login`, then retry. Stop on other CLI errors and report them; a failed lookup is not evidence that no plan exists.
 
-Use the [shared Azure Boards configuration](azure-boards.json) for the language fields, ownership fields, and lookup query. Use `Custom.IcmNote` for the IcM team/queue, not `--assigned-to`. When setting Product Service Tree ID, set Product Type to `Offering` if it is not already set to that value.
+Use the [shared Azure Boards configuration](azure-boards.json) for the language fields, ownership fields, and lookup query. The SDK IcM ownership canvas bundles an identical copy at `.github/extensions/azsdk-package-icm-ownership/azure-boards.json`; update both together. Use `Custom.IcmNote` for the IcM team/queue, not `--assigned-to`. When setting Product Service Tree ID, set Product Type to `Offering` if it is not already set to that value.
 
 ## Find the plan
 

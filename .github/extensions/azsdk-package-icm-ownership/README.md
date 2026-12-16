@@ -6,6 +6,8 @@ An exact match shows the Release Plan and its current values. Select **Update ow
 
 The extension uses your local Azure CLI sign-in (`az login`) and your Azure DevOps permissions. No Azure DevOps CLI extension is required for the canvas. For creating a placeholder with multiple language package names, use the skill's terminal workflow. The dashboard can take up to an hour to reflect a work item change.
 
+The extension folder is self-contained, so you can copy it alone into a user extensions directory. `azure-boards.json` duplicates the skill's `references/azure-boards.json` so each can be installed on its own; keep the two identical (a test checks this).
+
 Run the mock-backed tests from the repository root:
 
 ```powershell

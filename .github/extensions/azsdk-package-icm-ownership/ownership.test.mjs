@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFile } from "node:fs/promises";
 import test from "node:test";
 import { createAdoRequest } from "./ado.mjs";
 import { createOwnershipService } from "./ownership.mjs";
@@ -47,6 +48,12 @@ function fixture(initial = []) {
     };
     return { calls, items, service: createOwnershipService(request) };
 }
+
+test("the bundled Azure Boards configuration matches the skill reference", async () => {
+    const read = async (path) => JSON.parse(await readFile(new URL(path, import.meta.url), "utf8"));
+    assert.deepEqual(await read("./azure-boards.json"),
+        await read("../../skills/azsdk-update-package-icm-ownership/references/azure-boards.json"));
+});
 
 test("lookup requires a safe exact name and returns only the newest exact matches even when batches are unordered", async () => {
     const { service, calls } = fixture([

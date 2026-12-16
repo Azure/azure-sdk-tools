@@ -22,11 +22,11 @@ npm exec --prefix <dir> --no -- brand-keeper propose \
 
 `<dir>` must contain a copy of `.npmrc`.
 
-`Validate-All-Packages.ps1` runs it through [`Resolve-PackageWorkItemNames.ps1`](Resolve-PackageWorkItemNames.ps1)
-for brand-new .NET, C++, Java, JavaScript and Python packages (ones with no work item yet),
-passing the repo's `$Language` (`dotnet`, `cpp`, `java`, `javascript` or `python`). For each
-such package the script copies `.npmrc` to a temp folder, installs the pinned version there and
-runs the tool with `npm exec`. It needs Node.js 22.12 or newer and a `COPILOT_GITHUB_TOKEN` (from
+`Validate-All-Packages.ps1` checks whether each .NET, C++, Java, JavaScript or Python package
+already has a work item. For a brand-new package (no work item yet), it calls
+[`Resolve-PackageWorkItemNames.ps1`](Resolve-PackageWorkItemNames.ps1), passing the repo's
+`$Language` (`dotnet`, `cpp`, `java`, `javascript` or `python`). The helper copies `.npmrc` to a
+temp folder, installs the pinned version there and runs the tool with `npm exec`. It needs Node.js 22.12 or newer and a `COPILOT_GITHUB_TOKEN` (from
 `eng/common/pipelines/templates/steps/login-to-copilot.yml`). The names are used only when the
 tool exits 0 and they contain only letters, digits, spaces and hyphens. Any failure leaves the
 names as `unknown`; it never fails the build.

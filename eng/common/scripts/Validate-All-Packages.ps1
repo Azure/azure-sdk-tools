@@ -146,12 +146,16 @@ function CreateUpdatePackageWorkItem($pkgInfo, $packageInfoFile)
         $plannedDate = "unknown"
     }
 
-    # Propose names for a brand-new package; otherwise 'unknown', and existing names are copied.
-    $names = Resolve-PackageWorkItemNames -PackageInfo $pkgInfo `
-        -PackageInfoFile $packageInfoFile `
-        -Language $Language `
-        -LanguageDisplayName $LanguageDisplayName `
-        -RepoRoot $RepoRoot
+    # Names are only used for a brand-new package; otherwise Update-DevOpsReleaseWorkItem copies
+    # them from the package's latest work item.
+    $names = [PSCustomObject]@{ DisplayName = 'unknown'; ServiceName = 'unknown' }
+    if (!(FindLatestPackageWorkItem -lang $LanguageDisplayName -packageName $packageName -groupId $pkgInfo.Group -outputCommand $false))
+    {
+        $names = Resolve-PackageWorkItemNames -PackageInfo $pkgInfo `
+            -PackageInfoFile $packageInfoFile `
+            -Language $Language `
+            -RepoRoot $RepoRoot
+    }
 
     # Create or update package work item
     $result = Update-DevOpsReleaseWorkItem -language $LanguageDisplayName `

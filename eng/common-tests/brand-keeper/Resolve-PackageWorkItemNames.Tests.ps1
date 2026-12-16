@@ -2,7 +2,6 @@ Import-Module Pester
 
 Describe "Resolve-PackageWorkItemNames.ps1" -Tag "UnitTest" {
     BeforeAll {
-        . (Join-Path $PSScriptRoot "../../common/scripts/Helpers/DevOps-WorkItem-Helpers.ps1")
         . (Join-Path $PSScriptRoot "../../common/brand-keeper/Resolve-PackageWorkItemNames.ps1")
     }
 
@@ -24,6 +23,7 @@ Describe "Resolve-PackageWorkItemNames.ps1" -Tag "UnitTest" {
             @{ Case = "a subexpression"; Name = '$(Invoke-Thing)' }
             @{ Case = "a backtick"; Name = 'Widgets`n' }
             @{ Case = "a newline"; Name = "Key Vault`nSecrets" }
+            @{ Case = "a trailing newline"; Name = "Key Vault`n" }
             @{ Case = "a non-ASCII letter"; Name = "Wídgets" }
             @{ Case = "a leading hyphen"; Name = "-Widgets" }
             @{ Case = "a name over the limit"; Name = "A" * 81 }
@@ -41,19 +41,17 @@ Describe "Resolve-PackageWorkItemNames.ps1" -Tag "UnitTest" {
 
             function Resolve-TestNames($Language = "python") {
                 return Resolve-PackageWorkItemNames -PackageInfo $script:pkg -PackageInfoFile "pkg.json" `
-                    -Language $Language -LanguageDisplayName "Python" -RepoRoot "/repo" -WarningAction SilentlyContinue
+                    -Language $Language -RepoRoot "/repo" -WarningAction SilentlyContinue
             }
         }
 
         BeforeEach {
             $env:COPILOT_GITHUB_TOKEN = "token"
-            $script:latest = $null
             $script:installExit = 0
             $script:installArgs = $null
             $script:execArgs = $null
             $script:execExit = 0
             $script:execOutput = '{"DisplayName":"Resource Management - Widgets","ServiceName":"Widgets","Confidence":"low"}'
-            function FindLatestPackageWorkItem { return $script:latest }
             function npm {
                 if ($args -contains "install") {
                     $script:installArgs = $args
@@ -86,13 +84,6 @@ Describe "Resolve-PackageWorkItemNames.ps1" -Tag "UnitTest" {
             $script:execArgs | Should -BeNullOrEmpty
         }
 
-        It "does not run brand-keeper when the package already has a work item" {
-            $script:latest = @{ id = 1 }
-            (Resolve-TestNames).DisplayName | Should -Be "unknown"
-            $script:installArgs | Should -BeNullOrEmpty
-            $script:execArgs | Should -BeNullOrEmpty
-        }
-
         It "keeps 'unknown' for <Case>" -TestCases @(
             @{ Case = "a non-zero exit code"; Exit = 1; Output = "" }
             @{ Case = "output that isn't JSON"; Exit = 0; Output = "not json" }
@@ -121,11 +112,6 @@ Describe "Resolve-PackageWorkItemNames.ps1" -Tag "UnitTest" {
         It "does not run brand-keeper for unsupported languages" {
             (Resolve-TestNames -Language "go").DisplayName | Should -Be "unknown"
             $script:execArgs | Should -BeNullOrEmpty
-        }
-
-        It "keeps 'unknown' when looking up work items fails" {
-            function FindLatestPackageWorkItem { throw "az boards failed" }
-            (Resolve-TestNames).DisplayName | Should -Be "unknown"
         }
     }
 }

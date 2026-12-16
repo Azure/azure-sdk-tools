@@ -1,6 +1,6 @@
 # Proposes DisplayName and ServiceName for brand-new packages with the
 # @azure-tools/brand-keeper version pinned in the adjacent version.txt (see README.md). Requires
-# Node.js, a COPILOT_GITHUB_TOKEN and DevOps-WorkItem-Helpers.ps1 to be dot-sourced first.
+# Node.js and a COPILOT_GITHUB_TOKEN. The caller decides whether a package needs names.
 #
 # Any failure keeps the names 'unknown'; it never fails the build.
 
@@ -21,25 +21,22 @@ $BrandKeeperInstallPath = Join-Path ([System.IO.Path]::GetTempPath()) 'brand-kee
 # "OLTP Spark 3.1 Connector".
 function Test-SafePackageName($Name, [int]$MaxLength) {
   return $Name -is [string] -and $Name.Length -le $MaxLength -and
-    $Name -cmatch '^[A-Za-z0-9](?:[A-Za-z0-9 -]*[A-Za-z0-9])?$'
+    $Name -cmatch '^[A-Za-z0-9](?:[A-Za-z0-9 -]*[A-Za-z0-9])?\z'
 }
 
 <#
 .SYNOPSIS
-Returns the DisplayName and ServiceName to pass when creating a package work item.
+Runs brand-keeper for a package and returns its DisplayName and ServiceName.
 
 .DESCRIPTION
-Names passed to Update-DevOpsReleaseWorkItem are only used for a brand-new package; a package
-with an existing work item copies the names from it. So brand-keeper runs only when the package
-has no work item, and its names are used when it exits 0 and they pass Test-SafePackageName.
-Otherwise the names are 'unknown'.
+The names are returned when brand-keeper exits 0 and they pass Test-SafePackageName. Otherwise
+the names are 'unknown'.
 #>
 function Resolve-PackageWorkItemNames {
   param(
     [Parameter(Mandatory = $true)]$PackageInfo,
     [Parameter(Mandatory = $true)][string]$PackageInfoFile,
     [Parameter(Mandatory = $true)][string]$Language,
-    [Parameter(Mandatory = $true)][string]$LanguageDisplayName,
     [string]$RepoRoot
   )
 
@@ -49,9 +46,6 @@ function Resolve-PackageWorkItemNames {
   }
 
   try {
-    if (FindLatestPackageWorkItem -lang $LanguageDisplayName -packageName $PackageInfo.Name -groupId $PackageInfo.Group -outputCommand $false) {
-      return $unknown
-    }
     # An unresolved pipeline macro means the Copilot login step did not run or failed.
     if (!$env:COPILOT_GITHUB_TOKEN -or $env:COPILOT_GITHUB_TOKEN.StartsWith('$(')) {
       Write-Host "The Copilot token is not available; keeping 'unknown' names."

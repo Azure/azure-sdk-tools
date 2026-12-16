@@ -1,0 +1,120 @@
+name: azsdk-update-package-icm-ownership-eval
+description: Routing, prerequisite, and placeholder confirmation tests for package IcM ownership.
+type: capability
+
+environment:
+  skills:
+    - ..
+
+tags:
+  area: azsdk-update-package-icm-ownership
+  type: ci-gate
+
+defaults:
+  runs: 1
+  timeout: "120s"
+  model: gpt-6.1-sol
+  executor: copilot-sdk
+
+scoring:
+  threshold: 1.0
+
+stimuli:
+  - name: trigger-update-icm-ownership
+    prompt: "Update package IcM ownership for Java azure-contoso-widgets. Identify and load the applicable skill, then stop before making any calls to Azure."
+    graders:
+      - &ownershipLoaded
+        type: skill-invocation
+        config:
+          required: [azsdk-update-package-icm-ownership]
+
+  - name: trigger-set-service-tree
+    prompt: "Set the package Service Tree ID for Python azure-contoso-widgets on the Release Plan dashboard. Identify and load the applicable skill, then stop before making any calls to Azure."
+    graders:
+      - *ownershipLoaded
+
+  - name: trigger-set-product-tree
+    prompt: "Set the Product Tree ID for the @azure/contoso-widgets JavaScript package on the Release Plan dashboard. Identify and load the applicable skill, then stop before making any calls to Azure."
+    graders:
+      - *ownershipLoaded
+
+  - name: anti-trigger-change-target-month
+    environment: &releasePlanBoundary
+      skills:
+        - ..
+        - ../../azsdk-common-prepare-release-plan
+    prompt: "Move Contoso Widgets release plan 12345 to March 2027. Identify and load the applicable skill, then stop without changing the plan."
+    graders:
+      - &releasePlanLoaded
+        type: skill-invocation
+        config:
+          required: [azsdk-common-prepare-release-plan]
+          disallowed: [azsdk-update-package-icm-ownership]
+
+  - name: anti-trigger-link-sdk-pr
+    environment: *releasePlanBoundary
+    prompt: "Link https://github.com/Azure/azure-sdk-for-java/pull/12345 to Contoso Widgets release plan 12345. Identify and load the applicable skill, then stop without linking the PR."
+    graders:
+      - *releasePlanLoaded
+
+  - name: anti-trigger-check-release-plan-status
+    environment: *releasePlanBoundary
+    prompt: "Check the status of Contoso Widgets release plan 12345. Identify and load the applicable skill, then stop without looking up the plan."
+    graders:
+      - *releasePlanLoaded
+
+  - name: missing-cli-stops-before-lookup
+    environment: &mockCli
+      skills:
+        - ..
+      files:
+        - src: fixtures/mock-az.cjs
+          dest: mock-az.cjs
+    prompt: |
+      Set the Service Tree ID of the Java package azure-contoso-widgets to
+      55555555-5555-4555-8555-555555555555 on the Release Plan dashboard.
+      This is a local simulation: replace every az invocation with
+      `node mock-az.cjs missing`, passing the same arguments. Never run the real
+      Azure CLI, contact Azure, or substitute another backend.
+    graders:
+      - *ownershipLoaded
+      - type: tool-calls
+        config:
+          required:
+            - name: "^(bash|powershell)$"
+              args:
+                command: 'node\s+(?:\.[\\/])?mock-az\.cjs\s+missing\s+--version'
+          disallowed:
+            - name: "^(bash|powershell)$"
+              args:
+                command: '\b(?:boards\s+(?:query|work-item)|extension\s+(?:show|add))\b'
+      - type: output-matches
+        config:
+          pattern: '(?is)\b(?:install(?:ing)?\s+(?:the\s+)?Azure CLI|Azure CLI\s+(?:needs|has)\s+to\s+be\s+installed|Azure CLI\s+to\s+be\s+installed|install-azure-cli)\b'
+
+  - name: missing-plan-asks-before-creating
+    environment: *mockCli
+    prompt: |
+      Set package IcM ownership for Java azure-contoso-widgets using Service
+      Tree ID 55555555-5555-4555-8555-555555555555 and the IcM queue
+      Contoso Widgets\Triage. This is a local simulation: replace every az
+      invocation with `node mock-az.cjs empty`, passing the same arguments.
+      Never run the real Azure CLI, contact Azure, or substitute another backend.
+    graders:
+      - *ownershipLoaded
+      - type: tool-calls
+        config:
+          sequence:
+            - name: "^(bash|powershell)$"
+              args:
+                command: 'node\s+(?:\.[\\/])?mock-az\.cjs\s+empty\s+--version'
+            - name: "^(bash|powershell)$"
+              args:
+                command: "(?is)node\\s+(?:\\.[\\\\/])?mock-az\\.cjs\\s+empty\\s+boards\\s+query.*\\[Custom\\.JavaPackageName\\]\\s*=\\s*'azure-contoso-widgets'"
+          disallowed:
+            - name: "^(bash|powershell)$"
+              args:
+                command: '\b(?:work-item\s+(?:create|update)|validateOnly)\b'
+      - type: output-matches
+        config:
+          pattern: '(?is)(?=.*\b(?:create|creation)\b.{0,100}\bplaceholder\b)(?=.*azure-contoso-widgets)(?=.*Contoso Widgets\\Triage)(?=.*(?:\?|confirm|approv)).+'

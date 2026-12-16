@@ -68,12 +68,12 @@ function showRecord(item) {
     $("plan-title").textContent = item.title;
     $("plan-link").href = item.url;
     $("plan-link").textContent = `Release Plan #${item.id}`;
-    $("plan-state").textContent = item.state;
     for (const [id, key] of Object.entries({
         "record-package": "packageName", "record-product-type": "productType",
         "record-service": "serviceId", "record-product": "productId", "record-note": "icmNote",
     })) {
         $(id).textContent = item[key] || "Not set";
+        $(id).classList.toggle("unset", !item[key]);
     }
 }
 
@@ -144,6 +144,7 @@ function showReview(plan, payload) {
         const term = document.createElement("dt");
         const definition = document.createElement("dd");
         term.textContent = labels[key];
+        if (key === "serviceId" || key === "productId") definition.className = "id";
         if (!creating) {
             const prior = document.createElement("span");
             prior.className = "prior";

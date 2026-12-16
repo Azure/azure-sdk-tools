@@ -12,10 +12,10 @@ if (group === "--version") {
   console.log(JSON.stringify({ name: "azure-devops", version: "1.0.12" }));
 } else if (scenario === "empty" && group === "boards" && action === "query") {
   const wiql = args[args.indexOf("--wiql") + 1] ?? "";
-  if (/\[Custom\.JavaPackageName\]\s*=\s*'azure-contoso-widgets'/i.test(wiql)) {
+  if (/\[Custom\.JavaPackageName\]\s+CONTAINS\s+'azure-contoso-widgets'/i.test(wiql)) {
     console.log("[]");
   } else {
-    console.error("Expected an exact Java package lookup.");
+    console.error("Expected a Java package CONTAINS lookup.");
     process.exitCode = 1;
   }
 } else {

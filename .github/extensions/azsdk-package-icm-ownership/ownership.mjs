@@ -36,7 +36,7 @@ export function readLookup(input) {
 function checkItem(item, expectedId) {
     if (item?.id !== expectedId || !Number.isSafeInteger(item.rev) || item.rev < 1 ||
         item.fields?.["System.WorkItemType"] !== boards.workItemType || item.fields["System.TeamProject"] !== boards.project ||
-        typeof item.fields["System.Title"] !== "string" || typeof item.fields["System.State"] !== "string") {
+        typeof item.fields["System.Title"] !== "string") {
         throw new OwnershipError("ado_response", "Azure DevOps returned an incomplete Release Plan. Search again.");
     }
     return item;
@@ -58,7 +58,6 @@ function details(item, field) {
         rev: item.rev,
         url: `${projectUrl}/_workitems/edit/${item.id}`,
         title: item.fields["System.Title"],
-        state: item.fields["System.State"],
         packageName: item.fields[field],
         ...Object.fromEntries(Object.entries(fields).map(([key, name]) => [key, item.fields[name] ?? ""])),
     };
@@ -95,7 +94,9 @@ export function createOwnershipService(request) {
     async function lookup(input) {
         const { language, packageName } = readLookup(input);
         const field = languages[language].field;
-        const query = boards.lookupQuery.replace("{{field}}", field).replace("{{package}}", packageName);
+        // CONTAINS also returns longer names; exact matches are selected below.
+        const query = boards.lookupQuery.replace("{{field}}", () => field)
+            .replace("{{package}}", () => packageName.replaceAll("'", "''"));
         const result = await request("wiql", { method: "POST", body: { query } });
         if (!Array.isArray(result?.workItems) || result.workItems.some((item) => !Number.isSafeInteger(item?.id) || item.id < 1)) {
             throw new OwnershipError("ado_response", "Azure DevOps returned an invalid lookup result. Search again.");
@@ -109,7 +110,7 @@ export function createOwnershipService(request) {
                 method: "POST",
                 body: {
                     ids: batch,
-                    fields: ["System.Title", "System.State", "System.TeamProject", "System.WorkItemType",
+                    fields: ["System.Title", "System.TeamProject", "System.WorkItemType",
                         "System.Tags", "System.CreatedDate", field, ...Object.values(fields)],
                     errorPolicy: "Fail",
                 },

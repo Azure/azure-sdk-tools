@@ -5,7 +5,7 @@
   "placeholderTag": "placeholder release plan",
   "defaultProductType": "Offering",
   "packagePattern": "^[A-Za-z0-9@/._-]+$",
-  "lookupQuery": "SELECT [System.Id], [System.CreatedDate] FROM WorkItems WHERE [System.TeamProject] = 'Release' AND [System.WorkItemType] = 'Release Plan' AND [{{field}}] = '{{package}}' AND NOT [System.Tags] CONTAINS 'Release Planner App Test' ORDER BY [System.CreatedDate] DESC, [System.Id] DESC",
+  "lookupQuery": "SELECT [System.Id], [System.CreatedDate] FROM WorkItems WHERE [System.TeamProject] = 'Release' AND [System.WorkItemType] = 'Release Plan' AND [{{field}}] CONTAINS '{{package}}' AND NOT [System.Tags] CONTAINS 'Release Planner App Test' ORDER BY [System.CreatedDate] DESC, [System.Id] DESC",
   "excludedTag": "Release Planner App Test",
   "languages": {
     "net": { "label": ".NET", "field": "Custom.DotnetPackageName" },

@@ -59,7 +59,7 @@ test("lookup requires a safe exact name and returns only the newest exact matche
     await assert.rejects(service.lookup({ ...search, packageName: "' OR 'x" }), { code: "invalid_input" });
     assert.equal(calls.length, 0);
     const result = await service.lookup({ ...search, packageName: ` ${search.packageName} ` });
-    assert.match(calls[0].body.query, /\[Custom\.JavaPackageName\] = 'azure-contoso-widgets'.*CreatedDate\] DESC, \[System.Id\] DESC/);
+    assert.match(calls[0].body.query, /\[Custom\.JavaPackageName\] CONTAINS 'azure-contoso-widgets'.*CreatedDate\] DESC, \[System.Id\] DESC/);
     assert.deepEqual(result.choices.map(({ id }) => id), [7, 6]);
 });
 

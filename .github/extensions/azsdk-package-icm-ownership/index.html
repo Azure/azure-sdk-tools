@@ -38,15 +38,15 @@
             <div class="result-heading">
                 <div>
                     <h2 id="plan-title"></h2>
-                    <p class="meta"><a id="plan-link" target="_blank" rel="noopener noreferrer"></a><span id="plan-state"></span></p>
+                    <p class="meta"><a id="plan-link" target="_blank" rel="noopener noreferrer"></a></p>
                 </div>
                 <button type="button" id="edit">Update ownership</button>
             </div>
-            <dl>
+            <dl class="details">
                 <div><dt>Package</dt><dd id="record-package"></dd></div>
                 <div><dt>Product type</dt><dd id="record-product-type"></dd></div>
-                <div><dt>Service Tree ID</dt><dd id="record-service"></dd></div>
-                <div><dt>Product Service Tree ID</dt><dd id="record-product"></dd></div>
+                <div><dt>Service Tree ID</dt><dd id="record-service" class="id"></dd></div>
+                <div><dt>Product Service Tree ID</dt><dd id="record-product" class="id"></dd></div>
                 <div class="wide"><dt>Assign IcM to</dt><dd id="record-note"></dd></div>
             </dl>
         </section>
@@ -63,11 +63,11 @@
                 <p id="id-help" class="wide">Provide at least one ID. Both use the GUID format.</p>
                 <div class="field">
                     <label for="service">Service Tree ID</label>
-                    <input id="service" type="text" maxlength="36" spellcheck="false" aria-describedby="id-help">
+                    <input id="service" class="id" type="text" maxlength="36" spellcheck="false" aria-describedby="id-help">
                 </div>
                 <div class="field">
                     <label for="product">Product Service Tree ID</label>
-                    <input id="product" type="text" maxlength="36" spellcheck="false" aria-describedby="id-help">
+                    <input id="product" class="id" type="text" maxlength="36" spellcheck="false" aria-describedby="id-help">
                 </div>
                 <div class="field wide">
                     <label for="note">Assign IcM to <span class="muted">(optional)</span></label>
@@ -84,7 +84,7 @@
         <section id="review" aria-labelledby="review-title" hidden>
             <h2 id="review-title"></h2>
             <p id="review-target"></p>
-            <dl id="review-changes"></dl>
+            <dl id="review-changes" class="details"></dl>
             <div class="buttons">
                 <button type="button" class="primary" id="confirm"></button>
                 <button type="button" id="back">Back to edit</button>

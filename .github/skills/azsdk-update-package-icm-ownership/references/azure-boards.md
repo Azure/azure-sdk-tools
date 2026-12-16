@@ -8,9 +8,9 @@ Use the [shared Azure Boards configuration](azure-boards.json) for the language 
 
 ## Find the plan
 
-Run `az boards query --org https://dev.azure.com/azure-sdk --project Release --wiql <query> -o json`, passing `lookupQuery` as one argument after replacing `{{field}}` with the full package field for the selected language. Before replacing `{{package}}`, trim the name and require only letters, digits, or `@/._-`; ask the user to correct unexpected characters. Pass user values as literal CLI arguments, not executable shell text.
+Run `az boards query --org https://dev.azure.com/azure-sdk --project Release --wiql <query> -o json`, passing `lookupQuery` as one argument after replacing `{{field}}` with the full package field for the selected language. Before replacing `{{package}}`, trim the name, require only letters, digits, or `@/._-` (ask the user to correct unexpected characters), and double any single quote. Pass user values as literal CLI arguments, not executable shell text.
 
-Read the newest result with `az boards work-item show --org https://dev.azure.com/azure-sdk --id <id> -o json`, verify the package field matches exactly, and compare the current ownership fields. If several exact matches share the newest date, list them in the confirmation and let the user pick one.
+The query uses `CONTAINS`, so results can include longer names. Working newest first, read each result with `az boards work-item show --org https://dev.azure.com/azure-sdk --id <id> -o json`, skip it unless the package field equals the trimmed name exactly (case-insensitive), and compare the current ownership fields of the first exact match. If several exact matches share the newest date, list them in the confirmation and let the user pick one.
 
 ## Write and verify
 

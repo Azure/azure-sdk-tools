@@ -1,5 +1,11 @@
 # Release History
 
+## 0.2.11 (2026-12-15)
+
+### Features Added
+
+- Move forwarded message/title resolution (`POST /message/resolve`) and downloaded Teams image embedding (`POST /activity/convert`) to the backend, and remove `JavaScriptCode` actions and `integrationAccount` dependencies from `pipelines/logicapp/template.json`.
+
 ## 0.2.10 (2026-12-15)
 
 ### Bugs Fixed

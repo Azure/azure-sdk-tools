@@ -184,8 +184,16 @@ All `*.eval.yaml` files in this directory and its subdirectories run in the
 [the Vally configuration](../../.vally.yaml), not the hermetic mock pipeline.
 The live pipeline runs daily at 09:00 UTC on `main` and can be queued manually.
 
+The [shard setup](../../scripts/setup-typespec-dependencies.yml) downloads the
+Copilot CLI version specified by the azsdk CLI's SDK and sets
+`AZSDK_COPILOT_CLI_PATH` for customization MCP calls. If the version is missing,
+it warns and installs the latest version instead. The shared `azsdk.dll` artifact
+contains the version, but not the executable.
+
 For local setup, run `npm ci` in `evals/fixtures/typespec-dependencies` and
 set `AZSDK_EVAL_NODE_MODULES` to its `node_modules` full path before running Vally.
+Use a locally bundled Copilot CLI or set `AZSDK_COPILOT_CLI_PATH` to an installed
+executable.
 
 ```powershell
 $env:AZSDK_EVAL_NODE_MODULES="<repo-root>\evals\fixtures\typespec-dependencies\node_modules"

@@ -21,6 +21,16 @@ namespace Azure.Sdk.Tools.Cli.Models.AzureDevOps
         public static string FormatSDKReleaseMonth(string? sdkReleaseMonth) =>
             IsAutoSDKReleaseMonth(sdkReleaseMonth) ? "auto (no target month set)" : sdkReleaseMonth ?? string.Empty;
 
+        // Days after creation before an 'auto' plan with no SDK release and no merged SDK PR is warned, then abandoned.
+        // Pending confirmation of both values.
+        public const int AutoTargetMonthWarningDays = 30;
+        public const int AutoTargetMonthAbandonDays = 60;
+
+        public bool IsAutoTargetMonthPastDays(DateTimeOffset now, int days) =>
+            CreatedDate != default && CreatedDate <= now.UtcDateTime.AddDays(-days);
+
+        public DateTime GetAutoTargetMonthAbandonDate() => CreatedDate.AddDays(AutoTargetMonthAbandonDays);
+
         // Snapshot revision used to reject automatic updates if the plan changed during the scan.
         public int Revision { get; set; }
 

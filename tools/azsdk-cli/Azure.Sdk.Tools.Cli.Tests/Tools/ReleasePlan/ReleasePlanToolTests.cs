@@ -1588,12 +1588,21 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                 WorkItemId = 803,
                 ReleasePlanId = 83,
                 APISpecProjectPath = typeSpecProjectPath,
-                SDKReleaseMonth = "auto"
+                SDKReleaseMonth = "auto",
+                CreatedDate = new DateTime(2026, 8, 26, 0, 0, 0, DateTimeKind.Utc)
+            };
+            var dueAutoPlan = new ReleasePlanWorkItem
+            {
+                WorkItemId = 804,
+                ReleasePlanId = 84,
+                APISpecProjectPath = typeSpecProjectPath,
+                SDKReleaseMonth = "auto",
+                CreatedDate = new DateTime(2026, 8, 25, 0, 0, 0, DateTimeKind.Utc)
             };
             mockDevOps.Setup(x => x.GetReleasePlanByTypeSpecProjectPathAsync(typeSpecProjectPath, It.IsAny<bool>(), It.IsAny<ApiReleaseType>(), null, It.IsAny<CancellationToken>()))
                 .ReturnsAsync(expectedReleasePlan);
             mockDevOps.Setup(x => x.GetActiveReleasePlansByTypeSpecProjectPathAsync(typeSpecProjectPath, ApiReleaseType.Unknown, It.IsAny<CancellationToken>()))
-                .ReturnsAsync([pastDuePlan, dueSoonPlan, autoPlan, expectedReleasePlan]);
+                .ReturnsAsync([pastDuePlan, dueSoonPlan, autoPlan, dueAutoPlan, expectedReleasePlan]);
             var timeProvider = new FixedTimeProvider(new DateTimeOffset(2026, 9, 24, 0, 0, 0, TimeSpan.Zero));
             var tool = new ReleasePlanTool(mockDevOps.Object, gitHelper, typeSpecHelper, logger, userHelper, gitHubService, environmentHelper, inputSanitizer, httpClient, Mock.Of<INpxHelper>(), Mock.Of<IRawOutputHelper>(), Mock.Of<INotificationService>(), timeProvider);
 
@@ -1603,6 +1612,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             Assert.That(response.Warnings, Has.Some.Contains("Release plan 82").And.Contains("October 1, 2026"));
             Assert.That(response.Warnings, Has.None.Contains("Release plan 77"));
             Assert.That(response.Warnings, Has.None.Contains("Release plan 83"));
+            Assert.That(response.Warnings, Has.Some.Contains("Release plan 84").And.Contains("abandoned in 30 more days"));
             Assert.That(response.NextSteps, Has.Some.Contains("azsdk_update_release_plan_target"));
             Assert.That(response.NextSteps, Has.Some.Contains("abandon"));
         }
@@ -3087,7 +3097,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
         [TestCase("grace", "grace_period")]
         [TestCase("current_month", "not_overdue")]
         [TestCase("invalid_month", "invalid_target_month")]
-        [TestCase("auto_month", "auto_target_month")]
+        [TestCase("auto_month", "auto_target_month_not_due")]
         [TestCase("unknown_type", "unknown_release_type")]
         [TestCase("released", "sdk_released")]
         [TestCase("active_pr", "sdk_pr_approved")]
@@ -3116,6 +3126,7 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
                     break;
                 case "auto_month":
                     plan.SDKReleaseMonth = "Auto";
+                    plan.CreatedDate = new DateTime(2026, 10, 1, 0, 0, 0, DateTimeKind.Utc);
                     break;
                 case "unknown_type":
                     plan.ReleasePlanType = "Unknown";
@@ -3179,6 +3190,146 @@ namespace Azure.Sdk.Tools.Cli.Tests.Tools.ReleasePlan
             notification.VerifyNoOtherCalls();
             github.Verify(x => x.GetPullRequestAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<int>(), It.IsAny<CancellationToken>()),
                 Times.Exactly(scenario is "active_pr" or "merged_pr" or "merged_spec" ? 2 : 0));
+        }
+
+        private static readonly DateTimeOffset _autoMaintenanceNow = new(2026, 11, 1, 0, 0, 0, TimeSpan.Zero);
+
+        private static ReleasePlanWorkItem CreateAutoMaintenancePlan(int workItemId, int ageInDays)
+        {
+            var created = _autoMaintenanceNow.UtcDateTime.AddDays(-ageInDays);
+            return new ReleasePlanWorkItem
+            {
+                WorkItemId = workItemId, ReleasePlanId = workItemId / 10, Revision = 7, Status = "In Progress",
+                Title = "Contoso release", ApiReleaseType = ApiReleaseType.GA, SDKReleaseMonth = "auto",
+                CreatedDate = created, ChangedDate = created
+            };
+        }
+
+        [Test]
+        public async Task Test_list_overdue_warns_auto_plans_from_30_days_after_creation()
+        {
+            var youngPlan = CreateAutoMaintenancePlan(610, 29);
+            var duePlan = CreateAutoMaintenancePlan(620, 30);
+            var openPrPlan = CreateAutoMaintenancePlan(630, 45);
+            openPrPlan.SDKInfo = [new SDKInfo { Language = "Python", SdkPullRequestUrl = "https://github.com/Azure/azure-sdk-for-python/pull/42" }];
+            var monthPlan = new ReleasePlanWorkItem { WorkItemId = 640, ReleasePlanId = 64, SDKReleaseMonth = "September 2026" };
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync([youngPlan, duePlan, openPrPlan, monthPlan]);
+            var github = new Mock<IGitHubService>(MockBehavior.Strict);
+            github.Setup(x => x.GetPullRequestAsync("Azure", "azure-sdk-for-python", 42, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CreateMaintenancePullRequest("open", merged: false));
+            var tool = CreateOverdueMaintenanceTool(service.Object, github.Object, now: _autoMaintenanceNow);
+
+            var response = await tool.ListOverdueReleasePlans();
+
+            Assert.That(response.ResponseError, Is.Null);
+            Assert.That(response.ReleasePlanDetailsList, Is.EqualTo(new[] { duePlan, openPrPlan, monthPlan }));
+            Assert.That(response.PlanWarnings!.Keys, Is.EquivalentTo(new[] { 620, 630 }));
+            Assert.That(response.PlanWarnings[620], Does.Contain("Release plan 62").And.Contain("no target release month")
+                .And.Contain("October 2, 2026").And.Contain("abandoned in 30 more days").And.Contain("December 1, 2026"));
+            Assert.That(response.PlanWarnings[630], Does.Contain("It has no SDK release and no merged SDK pull request.")
+                .And.Contain("abandoned in 15 more days"));
+            Assert.That(response.ToString(), Does.Contain("Warning: Release plan 62"));
+        }
+
+        [TestCase("released")]
+        [TestCase("merged_pr")]
+        public async Task Test_auto_plan_with_release_or_merged_pr_is_not_warned_or_abandoned(string scenario)
+        {
+            var listPlan = CreateAutoMaintenancePlan(710, 45);
+            var abandonPlan = CreateAutoMaintenancePlan(720, 90);
+            var github = new Mock<IGitHubService>(MockBehavior.Strict);
+            foreach (var plan in new[] { listPlan, abandonPlan })
+            {
+                plan.SDKInfo = scenario == "released"
+                    ? [new SDKInfo { ReleaseStatus = "Released", SdkPullRequestUrl = "not-a-pr-url" }]
+                    : [new SDKInfo { Language = "Python", SdkPullRequestUrl = "https://github.com/Azure/azure-sdk-for-python/pull/42" }];
+            }
+            github.Setup(x => x.GetPullRequestAsync("Azure", "azure-sdk-for-python", 42, It.IsAny<CancellationToken>()))
+                .ReturnsAsync(CreateMaintenancePullRequest("closed", merged: true));
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.SetupSequence(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>()))
+                .ReturnsAsync([listPlan])
+                .ReturnsAsync([abandonPlan]);
+            var tool = CreateOverdueMaintenanceTool(service.Object, github.Object, now: _autoMaintenanceNow);
+
+            var list = await tool.ListOverdueReleasePlans();
+            var preview = await tool.AbandonOverdueReleasePlans(dryRun: true);
+
+            Assert.That(list.ReleasePlanDetailsList, Is.Empty);
+            Assert.That(list.PlanWarnings, Is.Null);
+            Assert.That(preview.ExitCode, Is.Zero);
+            Assert.That(preview.ReleasePlanDetailsList, Is.Empty);
+            using var json = JsonDocument.Parse(JsonSerializer.Serialize(preview));
+            var expectedCategory = scenario == "released" ? "sdk_released" : "sdk_pr_merged";
+            Assert.That(json.RootElement.GetProperty("preview_summary").GetProperty("skipped_by_reason")
+                .GetProperty(expectedCategory).GetInt32(), Is.EqualTo(1));
+        }
+
+        [TestCase(59, false)]
+        [TestCase(60, true)]
+        public async Task Test_abandon_overdue_auto_plan_is_eligible_from_60_days_after_creation(int ageInDays, bool eligible)
+        {
+            var plan = CreateAutoMaintenancePlan(810, ageInDays);
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
+            var notification = new Mock<INotificationService>(MockBehavior.Strict);
+            var tool = CreateOverdueMaintenanceTool(service.Object, new Mock<IGitHubService>(MockBehavior.Strict).Object,
+                notification.Object, now: _autoMaintenanceNow);
+
+            var preview = await tool.AbandonOverdueReleasePlans(dryRun: true);
+
+            Assert.That(preview.ExitCode, Is.Zero);
+            using var json = JsonDocument.Parse(JsonSerializer.Serialize(preview));
+            var summary = json.RootElement.GetProperty("preview_summary");
+            if (eligible)
+            {
+                Assert.That(preview.ReleasePlanDetailsList, Is.EqualTo(new[] { plan }));
+                Assert.That(preview.EligibilityReasons![810], Does.Contain("no target month").And.Contain("at least 60 days ago"));
+            }
+            else
+            {
+                Assert.That(preview.ReleasePlanDetailsList, Is.Empty);
+                Assert.That(summary.GetProperty("skipped_by_reason").GetProperty("auto_target_month_not_due").GetInt32(), Is.EqualTo(1));
+            }
+            AssertDryRunHasNoSideEffects(service, notification);
+        }
+
+        [Test]
+        public async Task Test_abandon_overdue_auto_plan_with_recent_activity_is_not_abandoned()
+        {
+            var plan = CreateAutoMaintenancePlan(910, 90);
+            plan.ChangedDate = _autoMaintenanceNow.UtcDateTime.AddDays(-5);
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
+            var notification = new Mock<INotificationService>(MockBehavior.Strict);
+            var tool = CreateOverdueMaintenanceTool(service.Object, new Mock<IGitHubService>(MockBehavior.Strict).Object,
+                notification.Object, now: _autoMaintenanceNow);
+
+            var response = await tool.AbandonOverdueReleasePlans();
+
+            Assert.That(response.ExitCode, Is.Zero);
+            Assert.That(response.ReleasePlanDetailsList, Is.Empty);
+            Assert.That(response.EligibilityReasons![910], Does.Contain("within the last 30 days"));
+            service.Verify(x => x.UpdateWorkItemAsync(It.IsAny<int>(), It.IsAny<Dictionary<string, string>>(), It.IsAny<int>(), It.IsAny<CancellationToken>()), Times.Never);
+        }
+
+        [Test]
+        public async Task Test_abandon_overdue_reports_error_for_auto_plan_without_created_date()
+        {
+            var plan = CreateAutoMaintenancePlan(920, 90);
+            plan.CreatedDate = default;
+            var service = new Mock<IDevOpsService>(MockBehavior.Strict);
+            service.Setup(x => x.ListOverdueReleasePlansAsync(It.IsAny<CancellationToken>())).ReturnsAsync([plan]);
+            var tool = CreateOverdueMaintenanceTool(service.Object, new Mock<IGitHubService>(MockBehavior.Strict).Object,
+                new Mock<INotificationService>(MockBehavior.Strict).Object, now: _autoMaintenanceNow);
+
+            var preview = await tool.AbandonOverdueReleasePlans(dryRun: true);
+
+            Assert.That(preview.ExitCode, Is.EqualTo(1));
+            Assert.That(preview.ReleasePlanDetailsList, Is.Empty);
+            Assert.That(preview.ResponseErrors, Has.Some.Contains("creation date"));
         }
 
         [Test]

@@ -476,6 +476,29 @@ public class NotificationServiceTests
 
     [TestCase(false)]
     [TestCase(true)]
+    public void MaintenanceEmail_AutoTargetMonth_UsesCreationDate(bool abandoned)
+    {
+        var plan = CreateMaintenancePlan();
+        plan.SDKReleaseMonth = "auto";
+        plan.CreatedDate = new DateTime(2026, 11, 1, 0, 0, 0, DateTimeKind.Utc);
+
+        var email = CreateMaintenanceEmail(abandoned, plan);
+
+        Assert.That(email.Body, Does.Contain("created on <strong>November 1, 2026</strong>"));
+        Assert.That(email.Body, Does.Not.Contain("Its target release month was"));
+        if (abandoned)
+        {
+            Assert.That(email.Body, Does.Contain("It had no target release month").And.Contain("at least 60 days ago"));
+        }
+        else
+        {
+            Assert.That(email.Subject, Is.EqualTo("Your Azure SDK Release Plan (42) may be abandoned soon"));
+            Assert.That(email.Body, Does.Contain("has no target release month").And.Contain("on or after December 31, 2026, 60 days after it was created,"));
+        }
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
     public void MaintenanceEmail_RejectsNullPlan(bool abandoned)
     {
         Assert.Throws<ArgumentNullException>(() => CreateMaintenanceEmail(abandoned, null!));

@@ -1,5 +1,11 @@
 # Release History
 
+## 0.6.62 (Unreleased)
+
+### Features Added
+
+- `release-plan create` and `update-release-target` accept a blank `--release-month` or `auto` for plans without a fixed target month. The plan is stored with `auto`. Such plans are warned 30 days after creation if no SDK is released and no SDK PR is merged, and `abandon-overdue` can abandon them 60 days after creation if, in addition, there is no recent activity.
+
 ## 0.6.61 (2026-12-09)
 
 ### Bugs Fixed

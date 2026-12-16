@@ -266,7 +266,7 @@ namespace Azure.Sdk.Tools.Cli.Services
                 query += " AND [System.WorkItemType] = 'Release Plan'";
                 query += " AND [System.State] IN ('In Progress','Not Started','New')";
                 query += " AND [Custom.SDKReleasemonth] <> ''";
-                query += $" AND [Custom.SDKReleasemonth] <> '{ReleasePlanWorkItem.AutoSDKReleaseMonth}'";
+                query += $" AND ([Custom.SDKReleasemonth] <> '{ReleasePlanWorkItem.AutoSDKReleaseMonth}' OR [System.CreatedDate] <= @Today - {ReleasePlanWorkItem.AutoTargetMonthWarningDays})";
 
                 var releasePlanWorkItems = await FetchWorkItemsPagedAsync(query, ct: ct);
                 var releasePlans = await Task.WhenAll(releasePlanWorkItems.Select(workItem => MapWorkItemToReleasePlanAsync(workItem, ct, requireSpecDetails: true)));
@@ -275,6 +275,10 @@ namespace Azure.Sdk.Tools.Cli.Services
                 var today = new DateTime(utcNow.Year, utcNow.Month, 1);
                 var overduePlans = releasePlans.Where(releasePlan =>
                 {
+                    if (ReleasePlanWorkItem.IsAutoSDKReleaseMonth(releasePlan.SDKReleaseMonth))
+                    {
+                        return releasePlan.IsAutoTargetMonthPastDays(utcNow, ReleasePlanWorkItem.AutoTargetMonthWarningDays);
+                    }
                     if (DateTime.TryParseExact(releasePlan.SDKReleaseMonth, ["MMMM yyyy", "MMM yyyy"], CultureInfo.InvariantCulture, DateTimeStyles.None, out var releaseDate))
                     {
                         var normalizedReleaseDate = new DateTime(releaseDate.Year, releaseDate.Month, 1);

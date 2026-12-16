@@ -35,6 +35,10 @@ internal sealed class ReleasePlanEmailContent
     public DateTime SentOnUtc { get; }
     public DateTime? CleanupDate { get; }
     public string? GraceMonth { get; }
+    public bool IsAutoTargetMonth => ReleasePlanWorkItem.IsAutoSDKReleaseMonth(_plan.SDKReleaseMonth);
+    public bool HasCreatedDate => _plan.CreatedDate != default;
+    public string CreatedOn => _plan.CreatedDate.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture);
+    public DateTime AutoAbandonDate => _plan.GetAutoTargetMonthAbandonDate();
     public string FutureMonth => SentOnUtc.AddMonths(1).ToString("MMMM yyyy", CultureInfo.InvariantCulture);
 
     public string OverviewAndDetails =>

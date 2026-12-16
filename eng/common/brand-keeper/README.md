@@ -34,3 +34,6 @@ names as `unknown`; it never fails the build.
 ## Updating the pinned version
 
 Replace the version in `version.txt` with a version published to the azure-sdk-tools feed.
+The tool's CI saves the Linux, Windows and macOS x64 native packages to the feed when it
+publishes. A platform whose native package is missing from the feed still installs cleanly but
+leaves the names as `unknown`.

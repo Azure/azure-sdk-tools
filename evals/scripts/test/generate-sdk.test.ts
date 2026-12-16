@@ -35,10 +35,9 @@ for (const { repository, cloneRepo, scenario } of repositories.flatMap(repositor
             }
             const success = scenario === "success" || scenario === "success with CI npm config";
             const config = resolve(workspace, "specification", "widget", "resource-manager", "Microsoft.Widget", "Widget", "tspconfig.yaml");
-            const azsdk = resolve(workspace, ".artifacts", "mcp", "cli", process.platform === "win32" ? "azsdk.exe" : "azsdk");
+            const azsdk = resolve(workspace, ".artifacts", "mcp", "cli", "azsdk.dll");
             const sdkRepo = resolve(workspace, repository.name);
             const packageFile = resolve(sdkRepo, ...repository.packageFile);
-            const sdkRepoName = repository.name === "azure-sdk-for-js" ? undefined : repository.name;
             if (!cloneRepo) {
                 await mkdir(resolve(sdkRepo, "eng", "common", "tsp-client"), { recursive: true });
             }
@@ -57,10 +56,10 @@ for (const { repository, cloneRepo, scenario } of repositories.flatMap(repositor
                     calls.push({ file, args, options });
                     if ((file === "git" && args[0] === "clone" && scenario === "clone failure")
                         || (file === "git" && args.includes("sparse-checkout") && scenario === "sparse-checkout failure")
-                        || (file === azsdk && scenario === "generation failure")) {
+                        || (file === "dotnet" && args[0] === azsdk && scenario === "generation failure")) {
                         throw failure;
                     }
-                    if (file === azsdk && success) {
+                    if (file === "dotnet" && args[0] === azsdk && success) {
                         await mkdir(dirname(packageFile), { recursive: true });
                         await writeFile(packageFile, "");
                     }
@@ -74,13 +73,13 @@ for (const { repository, cloneRepo, scenario } of repositories.flatMap(repositor
                     return { stdout: "", stderr: "" };
                 },
             };
-            const generate = () => generateSdk(sdkRepoName, cloneRepo ? undefined : false, commands);
+            const generate = () => generateSdk(repository.name, cloneRepo, commands);
             const cloneCallCount = cloneRepo ? 2 : 0;
 
             if (success) {
                 await generate();
                 assert.deepEqual(calls.map(({ file }) => file), [
-                    ...(cloneRepo ? ["git", "git"] : []), "npm", azsdk,
+                    ...(cloneRepo ? ["git", "git"] : []), "npm", "dotnet",
                 ]);
                 if (cloneRepo) {
                     assert.deepEqual(calls[0].args, [
@@ -99,6 +98,7 @@ for (const { repository, cloneRepo, scenario } of repositories.flatMap(repositor
                     scenario === "success with CI npm config" ? npmUserConfig : undefined,
                 );
                 assert.deepEqual(calls[cloneCallCount + 1].args, [
+                    azsdk,
                     "package", "generate", "--local-sdk-repo-path", sdkRepo,
                     "--tsp-config-path", config, "--output", "json",
                 ]);

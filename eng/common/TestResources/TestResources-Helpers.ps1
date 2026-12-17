@@ -251,11 +251,15 @@ function LoadCloudConfig([string] $env) {
     return $config
 }
 
-function MergeHashes([hashtable] $source, [psvariable] $dest) {
-    foreach ($key in $source.Keys) {
+function MergeHashes([hashtable] $source, [psvariable] $dest, [switch] $HideValues) {
+    foreach ($key in $source.PSBase.Keys) {
         if ($dest.Value.Contains($key) -and $dest.Value[$key] -ne $source[$key]) {
-            Write-Warning ("Overwriting '$($dest.Name).$($key)' with value '$($dest.Value[$key])' " +
-                "to new value '$($source[$key])'")
+            if ($HideValues) {
+                Write-Warning "Overwriting '$($dest.Name).$key'"
+            } else {
+                Write-Warning ("Overwriting '$($dest.Name).$($key)' with value '$($dest.Value[$key])' " +
+                    "to new value '$($source[$key])'")
+            }
         }
         $dest.Value[$key] = $source[$key]
     }
@@ -319,22 +323,21 @@ function LintBicepFile([string] $path) {
     }
 
     if ($LASTEXITCODE) {
-        Write-Error "Failed linting bicep file '$path'"
-        throw
+        throw "Failed linting bicep file '$path'"
     }
 
-    $clean = $true
     foreach ($line in $output) {
-        $line = $line.ToString()
-
         # See https://learn.microsoft.com/azure/azure-resource-manager/bicep/bicep-config-linter for lints.
-        if ($line.Contains('outputs-should-not-contain-secrets')) {
-            $clean = $false
+        if ($line.ToString().Contains('outputs-should-not-contain-secrets')) {
+            # Report only the caller's warning when the template may expose secrets.
+            return $false
         }
-        Write-Warning $line
     }
 
-    $clean
+    foreach ($line in $output) {
+        Write-Warning $line.ToString()
+    }
+    return $true
 }
 
 function BuildDeploymentOutputs(
@@ -342,13 +345,8 @@ function BuildDeploymentOutputs(
     [object]$azContext,
     [object]$deployment,
     [hashtable]$environmentVariables,
-    [switch]$Plaintext
+    [switch]$HideValues
 ) {
-    # Bicep lint cannot validate credentials or caller-provided values added by this helper.
-    if ($Plaintext -and ($ServicePrincipalAuth -or $environmentVariables.Count)) {
-        throw 'Plaintext .env output cannot be used with -ServicePrincipalAuth or nonempty -EnvironmentVariables. No file written.'
-    }
-
     $serviceDirectoryPrefix = BuildServiceDirectoryPrefix $serviceName
     # Add default values
     $deploymentOutputs = [Ordered]@{
@@ -368,14 +366,10 @@ function BuildDeploymentOutputs(
         $deploymentOutputs["${serviceDirectoryPrefix}TENANT_ID"] = $azContext.Tenant.Id;
     }
 
-    MergeHashes $environmentVariables $(Get-Variable deploymentOutputs)
+    MergeHashes $environmentVariables $(Get-Variable deploymentOutputs) -HideValues:$HideValues
 
     foreach ($key in $deployment.Outputs.Keys) {
         $variable = $deployment.Outputs[$key]
-
-        if ($Plaintext -and $variable.Type -eq 'SecureString') {
-            throw 'Plaintext .env output cannot contain secure deployment outputs. No file written.'
-        }
 
         # Work around bug that makes the first few characters of environment variables be lowercase.
         $key = $key.ToUpperInvariant()
@@ -406,7 +400,7 @@ function SetDeploymentOutputs(
     $isBicep = $templateFile.originalFilePath -and $templateFile.originalFilePath.EndsWith(".bicep")
     $writeEncryptedFile = $OutFile -and $IsWindows -and $Language -eq 'dotnet'
     $writePlaintextFile = $OutFile -and $isBicep -and !$writeEncryptedFile
-    $deploymentOutputs = BuildDeploymentOutputs $serviceName $azContext $deployment $deploymentEnvironmentVariables -Plaintext:$writePlaintextFile
+    $deploymentOutputs = BuildDeploymentOutputs $serviceName $azContext $deployment $deploymentEnvironmentVariables -HideValues:$writePlaintextFile
 
     # Azure SDK for .NET on Windows uses DPAPI-encrypted, JSON-encoded environment variables.
     if ($writeEncryptedFile) {
@@ -423,26 +417,37 @@ function SetDeploymentOutputs(
     # Any Bicep template in a repo that has opted into .env files.
     elseif ($writePlaintextFile) {
         $bicepTemplateFile = $templateFile.originalFilePath
-
-        # Make sure the file would not write secrets to .env file.
-        if (!(LintBicepFile $bicepTemplateFile)) {
-            throw "$bicepTemplateFile may write secrets. No file written."
-        }
         $outputFile = $bicepTemplateFile | Split-Path | Join-Path -ChildPath '.env'
-
-        # Make sure the file would be ignored.
         git check-ignore -- "$outputFile" > $null
-        if ($?) {
-            $environmentText = foreach ($kv in $deploymentOutputs.GetEnumerator()) {
-                "$($kv.Key)=`"$($kv.Value)`""
-            }
-
-            Set-Content $outputFile -Value $environmentText -Force
-            Write-Host "Test environment settings`n$environmentText`nstored in $outputFile"
-        }
-        else {
+        if ($LASTEXITCODE -eq 1) {
             throw "$outputFile is not ignored by .gitignore. No file written."
         }
+        if ($LASTEXITCODE -ne 0) {
+            throw "Could not check whether $outputFile is ignored by git. No file written."
+        }
+
+        # Bicep lint cannot validate credentials or caller-provided values added by this helper.
+        $skipReason = if ($ServicePrincipalAuth -or $environmentVariables.PSBase.Count) {
+            'Plaintext .env output cannot be used with -ServicePrincipalAuth or nonempty -EnvironmentVariables.'
+        } elseif ($deployment.Outputs -and ($deployment.Outputs.GetEnumerator() | Where-Object { $_.Value.Type -eq 'SecureString' })) {
+            'Plaintext .env output cannot contain secure deployment outputs.'
+        } elseif (!(LintBicepFile $bicepTemplateFile)) {
+            "$bicepTemplateFile may write secrets."
+        }
+        if ($skipReason) {
+            Write-Warning "$skipReason No .env file written."
+            if ($SelfContainedPostScript) {
+                throw 'Cannot write a self-contained post-deployment script with unsafe plaintext deployment outputs.'
+            }
+            return @{}, $deploymentOutputs
+        }
+
+        $environmentText = foreach ($kv in $deploymentOutputs.GetEnumerator()) {
+            "$($kv.Key)=`"$($kv.Value)`""
+        }
+
+        Set-Content $outputFile -Value $environmentText -Force
+        Write-Host "Test environment settings`n$environmentText`nstored in $outputFile"
     }
     else {
         if (!$CI) {

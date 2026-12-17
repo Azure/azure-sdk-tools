@@ -55,6 +55,7 @@ try {
         process {}
     }
     function SetResourceNetworkAccessRules {}
+    function bicep {}
 }
 
 Describe 'Test resource group names' {
@@ -112,6 +113,8 @@ Describe 'Deployment hook parameters' {
             $OutFile = $true
             $Language = 'java'
             $ServicePrincipalAuth = $false
+            $SelfContainedPostScript = $null
+            $CI = $false
             $resourceGroup = @{ ResourceGroupName = 'rg-example'; Location = 'westus' }
             $context = @{
                 Subscription = @{ Id = 'subscription-id' }
@@ -128,16 +131,17 @@ Describe 'Deployment hook parameters' {
             $templateFile = @{ originalFilePath = (Join-Path $repo.FullName 'test-resources.bicep') }
             $outputFile = Join-Path $repo.FullName '.env'
             $deployment = @{ Outputs = @{ EXAMPLE_ENDPOINT = @{ Type = 'String'; Value = 'https://example.test' } } }
-            Mock LintBicepFile { $true }
-    }
+            Mock IsBicepInstalled { $true }
+            Mock bicep {}
+        }
 
-    AfterEach {
+        AfterEach {
             Pop-Location
         }
 
         It 'does not create or replace a file with unvalidated outputs' -ForEach @(
             @{ InjectPrincipal = $true; ExtraVariables = @{}; OutputType = 'String'; Expected = '*-ServicePrincipalAuth*' }
-            @{ InjectPrincipal = $false; ExtraVariables = @{ EXAMPLE_CLIENT_ID = 'fake-secret' }; OutputType = 'String'; Expected = '*-EnvironmentVariables*' }
+            @{ InjectPrincipal = $false; ExtraVariables = @{ Count = 0; EXAMPLE_SUBSCRIPTION_ID = 'fake-secret' }; OutputType = 'String'; Expected = '*-EnvironmentVariables*' }
             @{ InjectPrincipal = $false; ExtraVariables = @{}; OutputType = 'SecureString'; Expected = '*secure deployment outputs*' }
         ) {
             $ServicePrincipalAuth = $InjectPrincipal
@@ -145,7 +149,15 @@ Describe 'Deployment hook parameters' {
             $deployment.Outputs.EXAMPLE_ENDPOINT.Type = $OutputType
             Set-Content -LiteralPath $outputFile -Value 'previous contents'
 
-            { SetDeploymentOutputs 'example' $context $deployment $templateFile $ExtraVariables } | Should -Throw $Expected
+            $records = @(SetDeploymentOutputs 'example' $context $deployment $templateFile $ExtraVariables *>&1)
+            $warnings = $records | Where-Object { $_ -is [System.Management.Automation.WarningRecord] } | Out-String
+            $warnings | Should -BeLike $Expected
+            $warnings | Should -Not -Match 'fake-secret'
+            $results = $records | Where-Object { $_ -is [hashtable] }
+            $results[0].Count | Should -Be 0
+            if ($ExtraVariables.PSBase.Count) {
+                $results[1].EXAMPLE_SUBSCRIPTION_ID | Should -BeExactly 'fake-secret'
+            }
             Get-Content -LiteralPath $outputFile | Should -BeExactly 'previous contents'
         }
 
@@ -154,23 +166,79 @@ Describe 'Deployment hook parameters' {
 
             Get-Content -LiteralPath $outputFile | Should -Contain 'EXAMPLE_ENDPOINT="https://example.test"'
             Get-Content -LiteralPath $outputFile | Should -Contain 'EXAMPLE_SUBSCRIPTION_ID="subscription-id"'
-            Should -Invoke LintBicepFile -Exactly 1
+            Should -Invoke bicep -Exactly 1
         }
 
-        It 'still rejects template lint findings even when errors are configured to continue' {
-            Mock LintBicepFile { $false }
+        It 'stops when the Bicep lint command fails even when errors are configured to continue' {
+            Mock bicep { $global:LASTEXITCODE = 1 }
             $ErrorActionPreference = 'Continue'
 
-            { SetDeploymentOutputs 'example' $context $deployment $templateFile } | Should -Throw '*may write secrets*'
+            { SetDeploymentOutputs 'example' $context $deployment $templateFile } | Should -Throw '*Failed linting bicep file*'
             $outputFile | Should -Not -Exist
         }
 
-        It 'does not write a file that repository rules do not ignore' {
+        It 'fails if the output file is not ignored, even when outputs are unsafe' -ForEach @(
+            @{ InjectPrincipal = $false }
+            @{ InjectPrincipal = $true }
+        ) {
             Set-Content -LiteralPath '.gitignore' -Value '!.env'
             $ErrorActionPreference = 'Continue'
+            $ServicePrincipalAuth = $InjectPrincipal
 
             { SetDeploymentOutputs 'example' $context $deployment $templateFile } | Should -Throw '*not ignored*'
             $outputFile | Should -Not -Exist
+        }
+
+        It 'skips plaintext for <OutputKey> without logging outputs and still runs the hook and cleanup' -ForEach @(
+            @{ InjectPrincipal = $true; OutputKey = 'EXAMPLE_CLIENT_SECRET'; Warning = '*-ServicePrincipalAuth*'; LintCalls = 0 }
+            @{ InjectPrincipal = $false; OutputKey = 'EXAMPLE_TOKEN'; Warning = '*may write secrets*'; LintCalls = 1 }
+        ) {
+            $secret = 'fake-secret-for-deployment-test'
+            $ServicePrincipalAuth = $InjectPrincipal
+            if ($InjectPrincipal) {
+                $TestApplicationSecret = $secret
+            } else {
+                $deployment.Outputs[$OutputKey] = @{ Type = 'String'; Value = $secret }
+                Mock bicep { "lint diagnostic with $secret"; 'Warning outputs-should-not-contain-secrets' }
+            }
+            $deployment.ProvisioningState = 'Succeeded'
+            $templateFile.jsonFilePath = Join-Path $repo.FullName 'test-resources.compiled.json'
+            Set-Content -LiteralPath $templateFile.jsonFilePath -Value '{}'
+            Set-Content -LiteralPath (Join-Path $repo.FullName 'test-resources-post.ps1') -Value @'
+param($ResourceGroupName, $DeploymentOutputs)
+if ($DeploymentOutputs[$OutputKey] -cne $secret) {
+    throw 'The post-deployment hook did not receive the expected output.'
+}
+Write-Host 'Post-deployment hook received its outputs.'
+'@
+            $serviceName = 'example'
+            $ResourceType = 'test'
+            $ResourceGroupName = $resourceGroup.ResourceGroupName
+            $EnvironmentVariables = @{}
+            $shellExportFormat = 'export {0}={1}'
+            $compiledTemplatePaths = @($templateFile.jsonFilePath)
+            $exitActions = @({})
+            Mock Remove-AzResourceGroupDeployment {}
+
+            $records = @(& $runDeploymentOutputPhase *>&1)
+
+            ($records | Where-Object { $_ -is [System.Management.Automation.WarningRecord] }) | Should -BeLike $Warning
+            $logs = $records | Out-String
+            $logs | Should -Match 'Post-deployment hook received its outputs.'
+            $logs | Should -Not -Match "$secret|export EXAMPLE_"
+            $outputFile | Should -Not -Exist
+            $templateFile.jsonFilePath | Should -Not -Exist
+            Should -Invoke bicep -Exactly $LintCalls
+            Should -Invoke Remove-AzResourceGroupDeployment -Exactly 1
+        }
+
+        It 'does not serialize rejected outputs to a self-contained hook' {
+            $ServicePrincipalAuth = $true
+            $SelfContainedPostScript = Join-Path $repo.FullName 'self-contained.ps1'
+
+            { SetDeploymentOutputs 'example' $context $deployment $templateFile } | Should -Throw '*self-contained post-deployment script*'
+            $outputFile | Should -Not -Exist
+            $SelfContainedPostScript | Should -Not -Exist
         }
     }
 

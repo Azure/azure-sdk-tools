@@ -297,6 +297,7 @@ export async function verifySdkDiff(packagePath: string, expectedDiffFile: strin
         "diff", "--no-color", "--no-ext-diff", "--no-textconv", "HEAD", "--", pathspec,
     ], options);
     const actual = stdout.replace(/\r\n/g, "\n");
+    console.log(`Actual SDK diff:\n${actual}`);
     if (!actual) {
         throw new Error(`SDK package has no changes relative to HEAD: ${packageRoot}`);
     }

@@ -15,7 +15,7 @@ Follow this lifecycle when implementing, testing, reviewing, or releasing change
 ## 2. Implement, test, and bump versions
 
 - Follow [sdk-ai-bots-python.instructions.md](./sdk-ai-bots-python.instructions.md) for Python changes.
-- Add unit tests for new behavior, failure paths, and route authorization, and run the affected package's local test, build, and type-check commands before pushing.
+- Add unit tests for new behavior, failure paths, and route authorization, and run the affected package's local checks before pushing: `npx vitest run` plus `npm run build` for `azure-sdk-qa-bot`, `npm test` for `azure-sdk-qa-bot-knowledge-sync`, and the CI `pytest` / `pyright` commands in `pipelines/server-ci.yml` or component READMEs for Python packages.
 - Bump versions only when a deployed package's runtime changes:
   - `azure-sdk-qa-bot-agent` backend server or `feedback-jobs`: update `VERSION` in `_version.py` and add an entry to `CHANGELOG.md` (not needed for `agents/*/`-only or `pipelines/logicapp*`-only changes).
   - `azure-sdk-qa-bot`: update `version` in `package.json` and `package-lock.json`, plus `DOCKER_IMAGE_TAG` in `env/.env.dev`, `env/.env.preprod`, and `env/.env.prod`.
@@ -25,11 +25,13 @@ Follow this lifecycle when implementing, testing, reviewing, or releasing change
 - Run a fresh-context code review before opening or merging a PR.
 - Update `SECURITY.md`, `README.md`, or [TROUBLESHOOTING.md](../../tools/sdk-ai-bots/azure-sdk-qa-bot-agent/TROUBLESHOOTING.md) when behavior or security controls change, and flag `Chatbot-Threat-Model.md` / `.tm7` updates in `Azure/azure-sdk-pr` when trust boundaries, auth, tools, or models change.
 
-## 4. Developer workflow: deploy to `dev`, evaluate, and promote
+## 4. Developer workflow: deploy, evaluate, and promote
 
-- Deploy via the repository's Azure DevOps CD pipelines rather than ad-hoc local deploys, using your working branch and the narrowest target for the changed component per [DEVELOP.md](../../tools/sdk-ai-bots/azure-sdk-qa-bot-agent/DEVELOP.md) and [azure-sdk-qa-bot-agent/README.md](../../tools/sdk-ai-bots/azure-sdk-qa-bot-agent/README.md#deployment).
+*(Applies to developers and coding agents; do not enforce these deployment/manual-testing steps in PR diff reviews.)*
+
+- Deploy via the documented pipelines or package workflows rather than ad-hoc manual commands, using your working branch and the narrowest target per [DEVELOP.md](../../tools/sdk-ai-bots/azure-sdk-qa-bot-agent/DEVELOP.md), [azure-sdk-qa-bot-agent/README.md](../../tools/sdk-ai-bots/azure-sdk-qa-bot-agent/README.md#deployment), and [azure-sdk-qa-bot/README.md](../../tools/sdk-ai-bots/azure-sdk-qa-bot/README.md#deployment).
 - Test agent changes in the `dev` Teams channel using `[branch:<your-branch>] <question>`, and run Foundry evaluations from the same branch: `full` for targeted scenarios, `core` across all scenarios for shared changes, or `full` across all scenarios plus safety cases for high-risk changes.
-- Promote environments sequentially (`dev` -> `preview` -> `prod`, never in parallel).
+- Promote environments sequentially, never in parallel: `server` (`dev` -> `preview` -> `prod`), `azure-sdk-qa-bot` (`dev` -> `preprod` -> `prod`), `logicapp` (`dev` -> `test` -> `prod`), `chat_agent` / `azure_mcp_server_agent` / `knowledge-sync` / `wiki-index` (`dev` -> `prod`), and `chatbot_evolution_agent` / `feedback-jobs` / `logicapp-mirror` (`prod`-only).
 - Use the repository skills for evaluation and prompt-improvement workflows:
   - Run local evaluations: [sdk-ai-bot-run-evaluation](../skills/sdk-ai-bot-run-evaluation/SKILL.md)
   - Curate or update evaluation datasets: [sdk-ai-bot-eval-dataset](../skills/sdk-ai-bot-eval-dataset/SKILL.md)

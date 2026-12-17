@@ -50,6 +50,8 @@ from utils.azure_memory_store import (
 )
 from utils.memory_context_provider import MemoryContextProvider
 from utils.content_sanitization import install_log_sanitization
+from utils.background_tasks import BackgroundTaskTracker
+from utils.client_lifecycle import AsyncCloser, shutdown_clients
 from utils.tool_security import ToolOutputSecurityMiddleware
 
 logger = logging.getLogger(__name__)
@@ -57,9 +59,6 @@ logger = logging.getLogger(__name__)
 # -- Agent configuration constants ----------------------------------------
 MAX_TOOL_CALL_ITERATIONS = 8
 MAX_TOOL_CALLS_PER_TURN = 10
-
-# Strong refs to fire-and-forget startup tasks so they aren't GC'd mid-flight.
-_background_tasks: set[asyncio.Task] = set()
 
 
 def _get_chat_skill_dir() -> Path:
@@ -75,6 +74,14 @@ def _load_instructions(file_path: Path) -> str:
 
 async def main() -> None:
     """Start the hosted Chat Agent as an HTTP server."""
+    closers: list[AsyncCloser] = []
+    try:
+        await _run(closers)
+    finally:
+        await shutdown_clients(*reversed(closers))
+
+
+async def _run(closers: list[AsyncCloser]) -> None:
     await app_config.init()
 
     # NOTE: Do NOT attach a manual OTel LoggingHandler here.
@@ -117,7 +124,9 @@ async def main() -> None:
 
     async def _init_mcp(factory):
         try:
-            return await factory()
+            tool = await factory()
+            closers.append(tool.close)
+            return tool
         except Exception:
             logger.exception("%s failed to initialize, skipped", factory.__name__)
             return None
@@ -125,8 +134,7 @@ async def main() -> None:
     # Ensuring the memory store is idempotent and usually a no-op, so run it in
     # the background instead of gating readiness on it.
     memory_init_task = asyncio.create_task(_init_memory())
-    _background_tasks.add(memory_init_task)
-    memory_init_task.add_done_callback(_background_tasks.discard)
+    BackgroundTaskTracker.instance().track(memory_init_task)
 
     # Only the MCP tools must exist before building the agent; create in
     # parallel (connection is lazy).

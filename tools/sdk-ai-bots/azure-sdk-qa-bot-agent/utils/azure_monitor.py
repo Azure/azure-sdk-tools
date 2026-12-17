@@ -126,6 +126,14 @@ def _get_logs_client() -> LogsQueryClient:
     return _logs_client
 
 
+async def close_logs_client() -> None:
+    """Close and clear the shared log query client if it was created."""
+    global _logs_client
+    client, _logs_client = _logs_client, None
+    if client is not None:
+        await client.close()
+
+
 @dataclass
 class TraceSpan:
     """Normalized App Insights row for downstream agent consumption."""

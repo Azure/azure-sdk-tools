@@ -48,16 +48,13 @@ from services.intention_service import IntentionService
 from services.knowledge_service import KnowledgeService
 from services.qa_dashboard_service import QADashboardService
 from services.thread_memory_service import ThreadMemoryService
-from utils.azure_ai_foundry import close_clients
-from utils.azure_cosmosdb import close_cosmos_client
 from _version import VERSION
-from utils.azure_credential import close_credential
-from utils.azure_storage import close_storage_client
 from utils.azure_monitor import (
     configure_metrics,
     record_chat_request,
     record_chat_duration,
 )
+from utils.client_lifecycle import shutdown_clients
 from utils.background_tasks import BackgroundTaskTracker
 from utils.content_sanitization import install_log_sanitization
 from utils.dashboard_identity import DashboardIdentity, get_dashboard_identity
@@ -124,15 +121,12 @@ configure_metrics()
 async def lifespan(application: FastAPI):
     """Startup / shutdown lifecycle for the FastAPI app."""
     logger.info("Backend server starting up")
-    await app_config.init()
-    yield
-    # Cleanup SDK clients on shutdown
-    logger.info("Backend server shutting down")
-    await BackgroundTaskTracker.instance().shutdown()
-    await close_clients()
-    await close_cosmos_client()
-    await close_storage_client()
-    await close_credential()
+    try:
+        await app_config.init()
+        yield
+    finally:
+        logger.info("Backend server shutting down")
+        await shutdown_clients()
 
 
 app = FastAPI(

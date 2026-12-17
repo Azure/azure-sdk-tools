@@ -87,6 +87,6 @@ def get_credential() -> AsyncTokenCredential:
 async def close_credential() -> None:
     """Close the credential.  Safe to call even if never created."""
     global _credential
-    if _credential is not None:
-        await _credential.close()
-        _credential = None
+    credential, _credential = _credential, None
+    if credential is not None:
+        await credential.close()

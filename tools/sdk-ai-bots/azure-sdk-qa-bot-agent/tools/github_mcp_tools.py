@@ -41,9 +41,20 @@ from mcp import types as mcp_types
 from config.app_config import get as cfg
 from tools import _MCP_MAX_OUTPUT_CHARS, truncating_mcp_parser
 from utils.azure_credential import get_credential
+from utils.client_lifecycle import close_resources
 from utils.runtime_env import is_static_github_token_allowed
 
 logger = logging.getLogger(__name__)
+
+_mcp_http_clients: set[httpx.AsyncClient] = set()
+
+
+async def close_github_mcp_clients() -> None:
+    """Close HTTP clients owned by GitHub MCP tools, including failed startups."""
+    clients = list(_mcp_http_clients)
+    _mcp_http_clients.clear()
+    await close_resources(*(client.aclose for client in clients))
+
 
 _GITHUB_API = "https://api.github.com"
 _GITHUB_MCP_URL = "https://api.githubcopilot.com/mcp/"
@@ -1245,6 +1256,7 @@ async def create_github_mcp_tool(
         ),
         event_hooks={"request": [_inject_auth]},
     )
+    _mcp_http_clients.add(http_client)
 
     mcp_tool = MCPStreamableHTTPTool(
         name="github",

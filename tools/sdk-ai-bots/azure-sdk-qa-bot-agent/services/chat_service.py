@@ -74,6 +74,7 @@ from openai.types.responses.response_input_item_param import ResponseInputItemPa
 from config.tenant_config import TenantID
 from typing import cast
 from utils.background_tasks import BackgroundTaskTracker
+from utils.client_lifecycle import close_resources
 
 logger = logging.getLogger(__name__)
 
@@ -169,7 +170,18 @@ class ChatService:
             req.tenant_id,
         )
         openai_client = self._get_openai_client(agent_name)
+        try:
+            return await self._chat_with_client(req, agent, openai_client)
+        finally:
+            if self._project_client is not None and self._openai_client is None:
+                await close_resources(openai_client.close)
 
+    async def _chat_with_client(
+        self,
+        req: ChatRequest,
+        agent: AgentVersionDetails,
+        openai_client: AsyncOpenAI,
+    ) -> ChatResponse:
         # Stateless calls (no customer conversation_id) skip conversation
         # threading and reuse a warm sandbox; threaded calls resolve history.
         stateless = not req.conversation_id

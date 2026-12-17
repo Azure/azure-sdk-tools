@@ -27,6 +27,7 @@ COPY tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/ ./tools/
 COPY tools/sdk-ai-bots/azure-sdk-qa-bot-agent/utils/ ./utils/
 COPY tools/sdk-ai-bots/azure-sdk-qa-bot-agent/skills/ ./skills/
 COPY tools/sdk-ai-bots/azure-sdk-qa-bot-agent/server.py .
+COPY tools/sdk-ai-bots/azure-sdk-qa-bot-agent/channel_mirror_routes.py .
 COPY tools/sdk-ai-bots/azure-sdk-qa-bot-agent/_version.py .
 
 RUN chown -R appuser:appuser /app

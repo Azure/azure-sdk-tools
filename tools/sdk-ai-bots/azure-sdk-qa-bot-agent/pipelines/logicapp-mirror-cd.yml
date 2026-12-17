@@ -1,0 +1,67 @@
+# Deployment pipeline for the Azure SDK QA Bot Channel Mirror Logic App.
+# Each run deploys the Mirror for the selected team (Azure SDK or Azure MCP Server).
+
+name: Deploy Azure SDK QA Bot Channel Mirror Logic App
+
+trigger: none
+pr: none
+
+parameters:
+  - name: team
+    displayName: 'Production Teams Team'
+    type: string
+    default: azure_sdk
+    values:
+      - azure_sdk
+      - azure_mcp_server
+
+variables:
+  - template: /eng/pipelines/templates/variables/globals.yml
+  - template: /eng/pipelines/templates/variables/image.yml
+  - group: 'Azure SDK QA Bot Prod Variables'
+  - name: workingDirectory
+    value: '$(System.DefaultWorkingDirectory)/tools/sdk-ai-bots/azure-sdk-qa-bot-agent'
+
+extends:
+  template: /eng/pipelines/templates/stages/1es-redirect.yml
+  parameters:
+    Use1ESOfficial: true
+    stages:
+      - stage: DeployMirrorLogicApp
+        displayName: 'Deploy ${{ parameters.team }} Channel Mirror Logic App (prod)'
+        jobs:
+          - job: Deploy
+            displayName: 'ARM Template Deployment'
+            pool:
+              name: $(LINUXPOOL)
+              image: $(LINUXVMIMAGE)
+              os: linux
+            steps:
+              - checkout: self
+                displayName: 'Checkout repository'
+
+              - task: AzureCLI@2
+                displayName: 'Deploy Channel Mirror Logic App'
+                inputs:
+                  azureSubscription: $(SERVICE_CONNECTION)
+                  scriptType: bash
+                  scriptLocation: inlineScript
+                  workingDirectory: $(workingDirectory)
+                  inlineScript: |
+                    set -euo pipefail
+
+                    TEMPLATE_FILE="pipelines/logicapp-mirror/template.json"
+                    PARAMS_FILE="pipelines/logicapp-mirror/parameters.${{ parameters.team }}.prod.json"
+
+                    echo "Deploying Channel Mirror Logic App to resource group: $(RESOURCE_GROUP)"
+                    echo "Template: $TEMPLATE_FILE"
+                    echo "Parameters: $PARAMS_FILE"
+
+                    az deployment group create \
+                      --resource-group "$(RESOURCE_GROUP)" \
+                      --template-file "$TEMPLATE_FILE" \
+                      --parameters "@$PARAMS_FILE" \
+                      --name "logicapp-mirror-${{ parameters.team }}-$(Build.BuildId)" \
+                      --verbose
+
+                    echo "Channel Mirror Logic App deployment completed successfully."

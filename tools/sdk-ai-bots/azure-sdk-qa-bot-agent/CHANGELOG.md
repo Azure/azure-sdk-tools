@@ -1,5 +1,17 @@
 # Release History
 
+## 0.2.11 (2026-12-15)
+
+### Features Added
+
+- Move forwarded message/title resolution (`POST /message/resolve`) and downloaded Teams image embedding (`POST /activity/convert`) to the backend, and remove `JavaScriptCode` actions and `integrationAccount` dependencies from `pipelines/logicapp/template.json`.
+
+## 0.2.10 (2026-12-15)
+
+### Bugs Fixed
+
+- Prevent user memory scope collisions by deriving per-user scopes with SHA-256 (`build_user_memory_scope`) and appending a deterministic SHA-256 suffix in `sanitize_scope` whenever disallowed characters or length limits require normalization.
+
 ## 0.2.9 (2026-12-14)
 
 ### Features Added

@@ -293,13 +293,12 @@ class ChatService:
 
         if response.status != "completed":
             logger.warning(
-                "Agent response not completed: id=%s, status=%s, error=%s, "
-                "incomplete_details=%s, usage=%s, conversation=%s",
+                "Agent response not completed: id=%s, status=%s, has_error=%s, "
+                "has_incomplete_details=%s, conversation=%s",
                 response.id,
                 response.status,
-                response.error,
-                response.incomplete_details,
-                response.usage,
+                response.error is not None,
+                response.incomplete_details is not None,
                 agent_conversation_id,
             )
         else:
@@ -781,8 +780,8 @@ class ChatService:
             channel = get_support_channel(raw_target)
             if channel is None:
                 logger.warning(
-                    "Ignoring unrecognized support channel placeholder: %s",
-                    raw_target,
+                    "Ignoring unrecognized support channel placeholder: target_len=%d",
+                    len(raw_target),
                 )
             else:
                 resolved_name = channel.name
@@ -919,6 +918,10 @@ class ChatService:
                     decoded = response_model.model_validate_json(json_str)
                     results.setdefault(tool_name, []).append(decoded)
             except Exception as e:
-                logger.warning("Failed to decode tool output for %s: %s", tool_name, e)
+                logger.warning(
+                    "Failed to decode tool output for %s: error_type=%s",
+                    tool_name,
+                    type(e).__name__,
+                )
 
         return results

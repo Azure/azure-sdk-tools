@@ -1,5 +1,11 @@
 # Release History
 
+## 0.2.12 (2026-12-17)
+
+### Bugs Fixed
+
+- Replace raw user messages, search queries, stream payloads, and conversation-derived agent output in application and debug logs with metadata-only diagnostics.
+
 ## 0.2.11 (2026-12-15)
 
 ### Features Added

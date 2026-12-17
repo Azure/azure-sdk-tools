@@ -67,10 +67,6 @@ _ALLOWED_OUTCOMES = {
 _JOB_TIMEOUT_SECS = 600
 _STALE_JOB_TIMEOUT = timedelta(minutes=20)
 
-# Keep informational logs bounded; the structured result is persisted in
-# Cosmos, so logs need only a diagnostic preview.
-_AGENT_REPLY_LOG_PREVIEW_CHARS = 4000
-
 
 class ChatbotEvolutionAgentService:
     """Own the synchronous lifecycle of hosted evolution-agent jobs."""
@@ -181,10 +177,11 @@ class ChatbotEvolutionAgentService:
             await self._validate_issue_route(result)
             self._apply_result(record, result, mode=mode)
         except Exception as exc:
-            logger.exception(
-                "Chatbot evolution agent %s failed for job %s",
+            logger.error(
+                "Chatbot evolution agent %s failed for job %s: error_type=%s",
                 mode.value,
                 record.id,
+                type(exc).__name__,
             )
             persisted = await self._load_job(record.id, record.tenant_id)
             if persisted is not None:
@@ -197,10 +194,12 @@ class ChatbotEvolutionAgentService:
             await upsert_qa_record(record.to_cosmos())
             return None
 
-        preview = agent_text.strip()
-        if len(preview) > _AGENT_REPLY_LOG_PREVIEW_CHARS:
-            preview = preview[:_AGENT_REPLY_LOG_PREVIEW_CHARS] + " ...[truncated]"
-        logger.info("Evolution job %s agent result: %s", record.id, preview)
+        logger.info(
+            "Evolution job %s agent result: response_len=%d, outcome=%s",
+            record.id,
+            len(agent_text),
+            result.outcome.value,
+        )
         await upsert_qa_record(record.to_cosmos())
         return result
 

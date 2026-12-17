@@ -16,8 +16,8 @@ Follow this lifecycle when implementing, testing, reviewing, or releasing change
 
 - Follow [sdk-ai-bots-python.instructions.md](./sdk-ai-bots-python.instructions.md) for Python changes.
 - Add unit tests for new behavior, failure paths, and route authorization, and run the affected package's local test, build, and type-check commands before pushing.
-- Bump versions only for the package(s) that changed:
-  - `azure-sdk-qa-bot-agent`: update `VERSION` in `_version.py` and add an entry to `CHANGELOG.md`.
+- Bump versions only when a deployed package's runtime changes:
+  - `azure-sdk-qa-bot-agent` backend server or `feedback-jobs`: update `VERSION` in `_version.py` and add an entry to `CHANGELOG.md` (not needed for `agents/*/`-only or `pipelines/logicapp*`-only changes).
   - `azure-sdk-qa-bot`: update `version` in `package.json` and `package-lock.json`, plus `DOCKER_IMAGE_TAG` in `env/.env.dev`, `env/.env.preprod`, and `env/.env.prod`.
 
 ## 3. Pre-PR review and documentation

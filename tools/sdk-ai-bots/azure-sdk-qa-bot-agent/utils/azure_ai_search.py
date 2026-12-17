@@ -36,6 +36,7 @@ from azure.search.documents.models import (
     VectorizableTextQuery,
 )
 from utils.azure_credential import get_credential
+from utils.client_lifecycle import close_resources
 
 from config.app_config import get as cfg
 from config.tenant_config import get_knowledge_source
@@ -243,6 +244,7 @@ class SearchClient:
             int(settings("AI_SEARCH_CANDIDATE_TOPK", str(max(self._top_k * 4, 20)))),
         )
         self._credential = get_credential()
+        self._closed = False
         self._kb_client = KnowledgeBaseRetrievalClient(
             self._endpoint,
             credential=self._credential,
@@ -678,14 +680,15 @@ class SearchClient:
         return backfilled
 
     async def close(self) -> None:
-        await self._kb_client.close()
-        await self._search_client.close()
-        await self._indexer_client.close()
-        close_method = getattr(self._credential, "close", None)
-        if close_method is not None:
-            result = close_method()
-            if result is not None:
-                await result
+        """Close owned clients once, leaving the shared credential to its owner."""
+        if self._closed:
+            return
+        self._closed = True
+        await close_resources(
+            self._kb_client.close,
+            self._search_client.close,
+            self._indexer_client.close,
+        )
 
 
 def _escape_odata(value: str) -> str:
@@ -753,3 +756,11 @@ def get_search_client() -> SearchClient:
     if _client is None:
         _client = SearchClient()
     return _client
+
+
+async def close_search_client() -> None:
+    """Close and clear the shared search client if it was created."""
+    global _client
+    client, _client = _client, None
+    if client is not None:
+        await client.close()

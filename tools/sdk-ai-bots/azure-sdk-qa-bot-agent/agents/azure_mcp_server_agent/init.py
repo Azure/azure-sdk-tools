@@ -37,6 +37,8 @@ from utils.azure_ai_foundry import (
     get_project_client,
 )
 from utils.content_sanitization import install_log_sanitization
+from utils.background_tasks import BackgroundTaskTracker
+from utils.client_lifecycle import AsyncCloser, shutdown_clients
 from utils.azure_memory_store import ensure_user_memory_store
 from utils.memory_context_provider import MemoryContextProvider
 from utils.tool_security import ToolOutputSecurityMiddleware
@@ -46,7 +48,6 @@ logger = logging.getLogger(__name__)
 MAX_TOOL_CALL_ITERATIONS = 5
 MAX_TOOL_CALLS_PER_TURN = 10
 GITHUB_APP_INSTALLATION_OWNER = "Microsoft"
-_background_tasks: set[asyncio.Task] = set()
 
 
 def _load_instructions(file_path: Path) -> str:
@@ -57,6 +58,14 @@ def _load_instructions(file_path: Path) -> str:
 
 async def main() -> None:
     """Start the Azure MCP Server hosted agent."""
+    closers: list[AsyncCloser] = []
+    try:
+        await _run(closers)
+    finally:
+        await shutdown_clients(*reversed(closers))
+
+
+async def _run(closers: list[AsyncCloser]) -> None:
     await app_config.init()
 
     agent_client = get_agent_client()
@@ -88,12 +97,13 @@ async def main() -> None:
             logger.exception("Memory store initialization failed, skipped")
 
     memory_init_task = asyncio.create_task(_init_memory())
-    _background_tasks.add(memory_init_task)
-    memory_init_task.add_done_callback(_background_tasks.discard)
+    BackgroundTaskTracker.instance().track(memory_init_task)
 
     async def _init_mcp(factory, **kwargs):
         try:
-            return await factory(**kwargs)
+            tool = await factory(**kwargs)
+            closers.append(tool.close)
+            return tool
         except Exception:
             logger.exception("%s failed to initialize, skipped", factory.__name__)
             return None

@@ -74,6 +74,7 @@ from openai.types.responses.response_input_item_param import ResponseInputItemPa
 from config.tenant_config import TenantID
 from typing import cast
 from utils.background_tasks import BackgroundTaskTracker
+from utils.client_lifecycle import close_resources
 
 logger = logging.getLogger(__name__)
 
@@ -116,6 +117,7 @@ class ChatService:
         self._settings = settings or cfg
         self._project_client = project_client
         self._openai_client = openai_client
+        self._owned_openai_clients: list[AsyncOpenAI] = []
         self._stateless_session_ids: dict[tuple[str, str], str] = {}
 
     def _get_project_client(self) -> AIProjectClient:
@@ -128,8 +130,15 @@ class ChatService:
             resolved = agent_name or self._settings(
                 "AI_FOUNDRY_AGENT_NAME", "azure-sdk-chat-agent"
             )
-            return self._project_client.get_openai_client(agent_name=resolved)
+            client = self._project_client.get_openai_client(agent_name=resolved)
+            self._owned_openai_clients.append(client)
+            return client
         return get_openai_client(agent_name)
+
+    async def close(self) -> None:
+        """Close only OpenAI clients created by this scoped service."""
+        clients, self._owned_openai_clients = self._owned_openai_clients, []
+        await close_resources(*(client.close for client in clients))
 
     def _get_stateless_session_id(
         self, agent_name: str, agent_version: str

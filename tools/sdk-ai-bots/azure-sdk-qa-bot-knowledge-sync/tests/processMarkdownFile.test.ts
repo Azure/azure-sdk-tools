@@ -3,6 +3,7 @@ import { processMarkdownFile, processSourceDirectory } from '../src/DailySyncKno
 import { ConfigurationLoader } from '../src/services/ConfigurationLoader';
 import { BlobService } from '../src/services/StorageService';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 const tmpDirs: string[] = [];
@@ -16,7 +17,7 @@ vi.mock('../src/services/StorageService', () => ({
 
 describe('processMarkdownFile', () => {
   it('generates filename from path when frontmatter missing', () => {
-  const tempDir = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
   tmpDirs.push(tempDir);
     const filePath = path.join(tempDir, 'nested', 'file.md');
     fs.mkdirSync(path.dirname(filePath), { recursive: true });
@@ -30,7 +31,7 @@ describe('processMarkdownFile', () => {
   });
 
   it('lowercases filename when fileNameLowerCase flag set', () => {
-  const tempDir = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+  const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
   tmpDirs.push(tempDir);
     const filePath = path.join(tempDir, 'Name.md');
     fs.writeFileSync(filePath, '---\ntitle: Title\npermalink: MyFile\n---\n');
@@ -40,7 +41,7 @@ describe('processMarkdownFile', () => {
   });
 
   it('processes only configured specs paths and preserves repository-relative citations', async () => {
-    const root = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
     tmpDirs.push(root);
     const included = [
       'documentation/contributing/typespec-development-process.md',
@@ -74,7 +75,7 @@ describe('processMarkdownFile', () => {
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, '# Repository guidance\n\nContent.');
     }
-    const target = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
     tmpDirs.push(target);
     const sources = ConfigurationLoader.getDocumentationSources()
       .filter(source => source.folder === 'azure_rest_api_specs_docs');
@@ -98,13 +99,13 @@ describe('processMarkdownFile', () => {
   });
 
   it('preserves directory-relative and single-file filenames without a citation root', async () => {
-    const root = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
     tmpDirs.push(root);
     const docs = path.join(root, 'documentation');
     fs.mkdirSync(docs);
     const file = path.join(docs, 'guide.md');
     fs.writeFileSync(file, '# Guide\n\nContent.');
-    const target = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
     tmpDirs.push(target);
     const source = { path: docs, folder: 'folder' };
     for (const sourceDir of [docs, file]) {
@@ -114,13 +115,13 @@ describe('processMarkdownFile', () => {
   });
 
   it('uses the citation root for metadata overrides while restricting the scan', async () => {
-    const root = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
     tmpDirs.push(root);
     const docs = path.join(root, 'documentation');
     fs.mkdirSync(docs);
     fs.writeFileSync(path.join(docs, 'guide.md'), '# Guide\n\nContent.');
     fs.writeFileSync(path.join(root, 'unselected.md'), '# Other\n\nContent.');
-    const target = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
     tmpDirs.push(target);
     const result = await processSourceDirectory(
       docs, {
@@ -142,11 +143,11 @@ describe('processMarkdownFile', () => {
   });
 
   it('matches ignored paths with either separator without affecting generated sources', async () => {
-    const root = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
     tmpDirs.push(root);
     fs.mkdirSync(path.join(root, 'nested'));
     fs.writeFileSync(path.join(root, 'nested', 'guide.md'), '# Excluded\n\nContent.');
-    const target = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
     tmpDirs.push(target);
     for (const ignoredPath of ['nested/', 'nested\\']) {
       const result = await processSourceDirectory(
@@ -155,7 +156,7 @@ describe('processMarkdownFile', () => {
       );
       expect(result.totalProcessed).toBe(0);
     }
-    const generatedRoot = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+    const generatedRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
     tmpDirs.push(generatedRoot);
     fs.writeFileSync(path.join(generatedRoot, 'nested#excluded.md'), '# Excluded\n\nContent.');
     fs.writeFileSync(path.join(generatedRoot, 'included#guide.md'), '# Included\n\nContent.');
@@ -173,14 +174,14 @@ describe('processMarkdownFile', () => {
   });
 
   it('keeps excluding root reference files and dated release notes', async () => {
-    const root = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
     tmpDirs.push(root);
     for (const relativePath of ['reference/guide.md', 'references/guide.md', 'release-2026-11-09.md', 'guide.md']) {
       const file = path.join(root, relativePath);
       fs.mkdirSync(path.dirname(file), { recursive: true });
       fs.writeFileSync(file, '# Guide\n\nContent.');
     }
-    const target = fs.mkdtempSync(path.join(process.cwd(), 'tmp-'));
+    const target = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-test-'));
     tmpDirs.push(target);
     for (const citationRoot of [undefined, root]) {
       const result = await processSourceDirectory(
@@ -189,6 +190,79 @@ describe('processMarkdownFile', () => {
       expect(result.totalProcessed).toBe(1);
       expect(result.changedFiles.map(file => file.filename)).toEqual(['guide.md']);
     }
+  });
+
+  it.each([
+    '../typespec_docs/qa-proof.md',
+    '../../escaped.txt',
+    '..\\typespec_docs\\qa-proof.md',
+    'nested/../escaped.md',
+    '/escaped.txt',
+    'C:\\escaped.txt',
+    '.',
+    'sub//file.md',
+    'sub/file.md/',
+  ])('rejects unsafe permalink %j without writing outside the target directory', async (permalink) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-sec-'));
+    tmpDirs.push(root);
+    const sourceDir = path.join(root, 'source');
+    const alloyTargetDir = path.join(root, 'temp_docs', 'alloy_framework_docs');
+    const siblingTargetDir = path.join(root, 'temp_docs', 'typespec_docs');
+    fs.mkdirSync(sourceDir, { recursive: true });
+    fs.mkdirSync(alloyTargetDir, { recursive: true });
+    fs.mkdirSync(siblingTargetDir, { recursive: true });
+
+    const mdFile = path.join(sourceDir, 'doc.md');
+    fs.writeFileSync(
+      mdFile,
+      `---\ntitle: Traversal sentinel\npermalink: ${permalink}\n---\nBenign body.\n`
+    );
+
+    const source = { path: '', folder: 'alloy_framework_docs', fileNameLowerCase: true } as any;
+    expect(() => processMarkdownFile(mdFile, source, sourceDir)).toThrow(/Invalid output filename/);
+
+    await expect(
+      processSourceDirectory(sourceDir, source, alloyTargetDir, new Map(), new BlobService())
+    ).rejects.toThrow(/Invalid output filename/);
+
+    expect(fs.existsSync(path.join(siblingTargetDir, 'qa-proof.md'))).toBe(false);
+    expect(fs.existsSync(path.join(root, 'escaped.txt'))).toBe(false);
+  });
+
+  it('rejects symlink escapes and contains valid nested permalinks within targetDir and blob namespace', async () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-sec-'));
+    tmpDirs.push(root);
+    const sourceDir = path.join(root, 'source');
+    const outsideDir = path.join(root, 'outside');
+    const targetDir = path.join(root, 'temp_docs', 'alloy_framework_docs');
+    fs.mkdirSync(sourceDir, { recursive: true });
+    fs.mkdirSync(outsideDir, { recursive: true });
+    fs.mkdirSync(targetDir, { recursive: true });
+
+    // Valid nested relative permalink stays inside targetDir and its blob namespace.
+    const validFile = path.join(sourceDir, 'valid.md');
+    fs.writeFileSync(validFile, '---\ntitle: Valid Nested\npermalink: guides/SubPage.md\n---\nHello.\n');
+    const source = { path: '', folder: 'alloy_framework_docs', fileNameLowerCase: true } as any;
+    const validResult = await processSourceDirectory(
+      sourceDir, source, targetDir, new Map(), new BlobService()
+    );
+    expect(validResult.changedFiles.map(f => ({ filename: f.filename, blobPath: f.blobPath }))).toEqual([
+      { filename: 'guides/SubPage.md', blobPath: 'alloy_framework_docs/guides/subpage.md' }
+    ]);
+    expect(fs.existsSync(path.join(targetDir, 'guides', 'SubPage.md'))).toBe(true);
+
+    // Symlinked directory inside targetDir pointing outside targetDir must be rejected.
+    fs.symlinkSync(outsideDir, path.join(targetDir, 'linked'), process.platform === 'win32' ? 'junction' : 'dir');
+    fs.writeFileSync(validFile, '---\ntitle: Symlink Escape\npermalink: linked/escaped.md\n---\nHello.\n');
+    await expect(
+      processSourceDirectory(sourceDir, source, targetDir, new Map(), new BlobService())
+    ).rejects.toThrow(/escapes target directory/);
+    expect(fs.existsSync(path.join(outsideDir, 'escaped.md'))).toBe(false);
+
+    // Source file outside sourceDir must be rejected.
+    const outsideSource = path.join(outsideDir, 'secret.md');
+    fs.writeFileSync(outsideSource, '---\ntitle: Outside\npermalink: out.md\n---\nSecret.\n');
+    expect(() => processMarkdownFile(outsideSource, source, sourceDir)).toThrow(/escapes source directory/);
   });
 
   afterAll(() => {

@@ -180,6 +180,29 @@ async def test_backend_resolves_before_returning_and_saving_the_answer(
 
 
 @pytest.mark.asyncio
+async def test_incomplete_response_logs_metadata_without_payload(placeholder_chat, caplog):
+    private_text = "private-chat-text"
+    state = placeholder_chat
+    state.invoke.return_value = ("trace-id", SimpleNamespace(
+        id="response-1", status="incomplete", output=[], output_text=private_text,
+        error=SimpleNamespace(message=private_text),
+        incomplete_details=SimpleNamespace(reason=private_text),
+        usage=None,
+    ))
+
+    result = await state.service.chat(ChatRequest(
+        tenant_id="typespec_channel_qa_bot",
+        message=ChatMessage(role="user", content=private_text),
+    ))
+    await asyncio.gather(*state.tasks)
+
+    assert result.answer == private_text
+    assert private_text not in caplog.text
+    assert "has_error=True" in caplog.text
+    assert "has_incomplete_details=True" in caplog.text
+
+
+@pytest.mark.asyncio
 async def test_failed_backend_lookup_saves_plain_handles(placeholder_chat):
     from models.identity import ResolveGitHubUsersResult
 

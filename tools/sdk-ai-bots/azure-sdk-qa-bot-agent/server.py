@@ -321,15 +321,15 @@ async def handle_chat(req: ChatRequest):
         record_chat_duration(tenant, elapsed, success=False)
         logger.warning("Chat routing failed: tenant=%s error=%s", tenant, exc)
         raise HTTPException(status_code=exc.status_code, detail=str(exc)) from exc
-    except Exception:
+    except Exception as exc:
         elapsed = time.perf_counter() - start
         record_chat_duration(tenant, elapsed, success=False)
         logger.error(
-            "Chat failed: tenant=%s, conversation=%s, elapsed=%.2fs",
+            "Chat failed: tenant=%s, conversation=%s, elapsed=%.2fs, error_type=%s",
             tenant,
             req.conversation_id,
             elapsed,
-            exc_info=True,
+            type(exc).__name__,
         )
         raise
 
@@ -449,11 +449,11 @@ async def retrieve_knowledge(req: KnowledgeRetrieveRequest):
             len(resp.knowledge_list) if resp.knowledge_list else 0,
         )
         return resp
-    except Exception:
+    except Exception as exc:
         logger.error(
-            "Knowledge retrieval failed: tenant=%s",
+            "Knowledge retrieval failed: tenant=%s, error_type=%s",
             req.tenant_id,
-            exc_info=True,
+            type(exc).__name__,
         )
         raise
 

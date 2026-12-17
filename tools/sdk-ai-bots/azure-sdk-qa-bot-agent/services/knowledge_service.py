@@ -69,5 +69,5 @@ class KnowledgeService:
             return KnowledgeRetrieveResponse(has_result=has_result, knowledge_list=search_result.results)
             
         except Exception as e:
-            logger.error("search_knowledge_base failed: %s", str(e), exc_info=True)
+            logger.error("search_knowledge_base failed: error_type=%s", type(e).__name__)
             raise

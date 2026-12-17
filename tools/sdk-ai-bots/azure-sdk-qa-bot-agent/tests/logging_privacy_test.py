@@ -10,20 +10,30 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
+import httpx
 import pytest
 from agent_framework import Message
+from openai import APIStatusError, BadRequestError, NotFoundError
+from openai.types.responses import (
+    ResponseFunctionToolCall,
+    ResponseFunctionToolCallOutputItem,
+)
 
 _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
+from models.chat import ChatRequest, Message as ChatMessage
 from models.conversation import ConversationType
 from models.feedback import ChatbotEvolutionAgentResult
 from models.knowledge import KnowledgeChunk
+from models.knowledge_retrieve import KnowledgeRetrieveRequest
 from models.qa_record import FeedbackStatus, QARecord, QAStatus
+from services.chat_service import ChatService
 from services.chatbot_evolution_agent_service import ChatbotEvolutionAgentService
+from services.knowledge_service import KnowledgeService
 from services.thread_memory_service import ThreadMemoryService
-from tools.knowledge_tools import KnowledgeTools
+from tools.knowledge_tools import KnowledgeTools, _resolve_source_filters
 from utils.azure_ai_foundry_agent import HostedAgentClient
 from utils.azure_ai_search import NON_WIKI_FILTER, SearchClient
 from utils.memory_context_provider import MemoryContextProvider
@@ -256,4 +266,132 @@ async def test_retriever_failure_logs_only_metadata(monkeypatch, caplog) -> None
         assert retriever.await_args.kwargs["query"] == _PRIVATE_TEXT
     assert _PRIVATE_TEXT not in caplog.text
     assert f"query_len={len(_PRIVATE_TEXT)}" in caplog.text
+    assert "error_type=RuntimeError" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "error_class, status, code",
+    [
+        (BadRequestError, 400, None),
+        (NotFoundError, 404, None),
+        (APIStatusError, 500, None),
+        (APIStatusError, 424, "session_not_ready"),
+        (BadRequestError, 400, "content_filter"),
+        (RuntimeError, None, None),
+    ],
+)
+async def test_invocation_error_logs_only_metadata(error_class, status, code, caplog) -> None:
+    error = (
+        error_class(_PRIVATE_TEXT)
+        if status is None else error_class(
+            _PRIVATE_TEXT,
+            response=httpx.Response(
+                status, request=httpx.Request("POST", "https://example.test")
+            ),
+            body={"code": code, "message": _PRIVATE_TEXT},
+        )
+    )
+    client = SimpleNamespace(responses=SimpleNamespace(create=AsyncMock(side_effect=error)))
+    hosted = HostedAgentClient(
+        client, max_retries=1, retry_delay=0, session_ready_max_attempts=2,
+    )
+    caplog.set_level(logging.DEBUG)
+
+    if code == "content_filter":
+        _, response = await hosted.invoke(conversation_items=[], agent_ref={})
+        assert response.id == "content-filter"
+    else:
+        with pytest.raises(RuntimeError, match=_PRIVATE_TEXT):
+            await hosted.invoke(conversation_items=[], agent_ref={})
+    assert _PRIVATE_TEXT not in caplog.text
+    assert f"error_type={error_class.__name__}" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["close", "poll"])
+async def test_auxiliary_stream_errors_log_only_metadata(operation, caplog) -> None:
+    failing = AsyncMock(side_effect=RuntimeError(_PRIVATE_TEXT))
+    caplog.set_level(logging.DEBUG)
+
+    if operation == "close":
+        await HostedAgentClient(AsyncMock()).close_stream(SimpleNamespace(close=failing))
+    else:
+        response = SimpleNamespace(id="response-1", output_text="")
+        client = SimpleNamespace(responses=SimpleNamespace(retrieve=failing))
+        actual = await HostedAgentClient(client)._poll_response(
+            response, max_retries=1, retry_delay=0,
+        )
+        assert actual is response
+
+    failing.assert_awaited_once()
+    assert _PRIVATE_TEXT not in caplog.text
+    assert "error_type=RuntimeError" in caplog.text
+
+
+def test_rejected_model_identifiers_log_only_metadata(caplog) -> None:
+    caplog.set_level(logging.DEBUG)
+
+    filters = _resolve_source_filters([_PRIVATE_TEXT])
+    cleaned, name, link = ChatService._extract_support_channel_from_text(
+        f"Answer {{{{channel:{_PRIVATE_TEXT}}}}}"
+    )
+
+    assert filters == {_PRIVATE_TEXT: f"context_id eq '{_PRIVATE_TEXT}'"}
+    assert cleaned == "Answer"
+    assert name is None and link is None
+    assert _PRIVATE_TEXT not in caplog.text
+    assert f"source_name_len={len(_PRIVATE_TEXT)}" in caplog.text
+    assert f"target_len={len(_PRIVATE_TEXT)}" in caplog.text
+
+
+def test_tool_output_validation_logs_only_metadata(caplog) -> None:
+    items = [
+        ResponseFunctionToolCall.model_construct(
+            id="call-1", call_id="call-1", type="function_call",
+            name="search_knowledge_base", arguments="{}",
+        ),
+        ResponseFunctionToolCallOutputItem.model_construct(
+            id="output-1", call_id="call-1", type="function_call_output",
+            output=json.dumps({"results": _PRIVATE_TEXT}),
+        ),
+    ]
+    caplog.set_level(logging.DEBUG)
+
+    assert ChatService()._extract_tool_results(items) == {}
+
+    assert _PRIVATE_TEXT not in caplog.text
+    assert "error_type=ValidationError" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["chat", "knowledge", "knowledge-service"])
+async def test_propagated_errors_log_only_metadata(operation, monkeypatch, caplog) -> None:
+    import server
+
+    error = RuntimeError(_PRIVATE_TEXT)
+    failing = AsyncMock(side_effect=error)
+    knowledge_request = KnowledgeRetrieveRequest(
+        tenant_id="typespec_channel_qa_bot", query=_PRIVATE_TEXT,
+    )
+    if operation == "chat":
+        monkeypatch.setattr(server._chat_service, "chat", failing)
+        invocation = server.handle_chat(ChatRequest(
+            tenant_id="typespec_channel_qa_bot",
+            message=ChatMessage(role="user", content=_PRIVATE_TEXT),
+        ))
+    elif operation == "knowledge":
+        monkeypatch.setattr(server._knowledge_service, "retrieve", failing)
+        invocation = server.retrieve_knowledge(knowledge_request)
+    else:
+        service = KnowledgeService()
+        monkeypatch.setattr(service._knowledge_tools, "search_knowledge_base", failing)
+        invocation = service.retrieve(knowledge_request)
+    caplog.set_level(logging.DEBUG)
+
+    with pytest.raises(RuntimeError) as raised:
+        await invocation
+
+    assert raised.value is error
+    assert _PRIVATE_TEXT not in caplog.text
     assert "error_type=RuntimeError" in caplog.text

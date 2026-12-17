@@ -2,15 +2,9 @@
 
 ## 0.6.62 (Unreleased)
 
-### Features Added
-
-### Breaking Changes
-
 ### Bugs Fixed
 
 - Disabled configuration reload-on-change so `azsdk mcp` no longer recursively watches its working directory for `appsettings*.json` changes. In large repositories, such as those with pnpm `node_modules` junctions, the watcher could consume gigabytes of memory and millions of handles. ([#17325](https://github.com/Azure/azure-sdk-tools/issues/17325))
-
-### Other Changes
 
 ## 0.6.61 (2026-12-09)
 

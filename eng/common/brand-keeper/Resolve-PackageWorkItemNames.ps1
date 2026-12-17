@@ -1,5 +1,5 @@
 # Proposes DisplayName and ServiceName for brand-new packages with the
-# @azure-tools/brand-keeper version pinned in the adjacent version.txt (see README.md). Requires
+# @azure-tools/brand-keeper version pinned in the adjacent package.json (see README.md). Requires
 # Node.js and a COPILOT_GITHUB_TOKEN. The caller decides whether a package needs names.
 #
 # Any failure keeps the names 'unknown'; it never fails the build.
@@ -52,10 +52,9 @@ function Resolve-PackageWorkItemNames {
       return $unknown
     }
 
-    $version = (Get-Content -Raw "$PSScriptRoot/version.txt").Trim()
     New-Item -ItemType Directory -Force -Path $BrandKeeperInstallPath | Out-Null
-    Copy-Item -Force "$PSScriptRoot/.npmrc" $BrandKeeperInstallPath
-    npm --prefix $BrandKeeperInstallPath install --no-save --no-audit --no-fund "@azure-tools/brand-keeper@$version" | Write-Host
+    Copy-Item -Force "$PSScriptRoot/package.json", "$PSScriptRoot/.npmrc" $BrandKeeperInstallPath
+    npm --prefix $BrandKeeperInstallPath install --no-package-lock --no-audit --no-fund | Write-Host
     if ($LASTEXITCODE -ne 0) {
       Write-Host "npm install exited with code $LASTEXITCODE; keeping 'unknown' names."
       return $unknown

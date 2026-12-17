@@ -72,9 +72,9 @@ Describe "Resolve-PackageWorkItemNames.ps1" -Tag "UnitTest" {
             $names = Resolve-TestNames
             $names.DisplayName | Should -Be "Resource Management - Widgets"
             $names.ServiceName | Should -Be "Widgets"
-            $version = (Get-Content -Raw (Join-Path $PSScriptRoot "../../common/brand-keeper/version.txt")).Trim()
-            ($script:installArgs -join " ") | Should -Be "--prefix $BrandKeeperInstallPath install --no-save --no-audit --no-fund @azure-tools/brand-keeper@$version"
+            ($script:installArgs -join " ") | Should -Be "--prefix $BrandKeeperInstallPath install --no-package-lock --no-audit --no-fund"
             Join-Path $BrandKeeperInstallPath ".npmrc" | Should -Exist
+            Join-Path $BrandKeeperInstallPath "package.json" | Should -Exist
             ($script:execArgs -join " ") | Should -Match "^--prefix .+ exec --no -- brand-keeper propose .*--language python .*--repo-root /repo"
         }
 

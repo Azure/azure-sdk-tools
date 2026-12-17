@@ -1,11 +1,15 @@
 """Internal endpoints called by the Teams channel mirror workflows."""
 
-from fastapi import APIRouter, HTTPException, Response
+from fastapi import APIRouter, Depends, HTTPException, Response
 
 from services import channel_mirror_service as mirror
+from utils.route_auth import require_service_caller
 
 
-router = APIRouter(prefix="/channel-mirror")
+router = APIRouter(
+    prefix="/channel-mirror",
+    dependencies=[Depends(require_service_caller)],
+)
 
 
 @router.get("/targets")

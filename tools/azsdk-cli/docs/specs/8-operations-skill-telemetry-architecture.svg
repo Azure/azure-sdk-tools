@@ -125,7 +125,7 @@
   <text x="42" y="515" class="sans" font-size="10" font-weight="700" fill="#107c41">WHAT'S NEW</text>
   <text x="42" y="532" class="sans" font-size="11.2" fill="#1e293b">• Check skill &amp; keys against skill-schemas.yaml</text>
   <text x="42" y="548" class="sans" font-size="11.2" fill="#1e293b">• Same 6 shared keys + delete .processing file</text>
-  <text x="42" y="564" class="sans" font-size="11.2" fill="#1e293b">• Set customDimensions[&lt;skill_name&gt;] = JSON as-is</text>
+  <text x="42" y="564" class="sans" font-size="11.2" fill="#1e293b">• Sanitize strings &amp; set customDimensions[&lt;skill_name&gt;]</text>
 
   <path d="M360 481H380" fill="none" stroke="#6b4eff" stroke-width="1.9" marker-end="url(#mPurple)"/>
 

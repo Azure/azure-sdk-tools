@@ -1,0 +1,68 @@
+name: azsdk-customized-code-update-tool-eval-003002
+description: Evaluation for the azsdk_customized_code_update mcp tool
+version: "1.0"
+type: capability
+
+tags:
+  tier: unit
+  area: customization
+  input: buildFailure
+
+environment: azsdk-mcp-live
+
+defaults:
+  runs: 1
+  timeout: "660s"
+  model: gpt-6.1-sol
+  executor: copilot-sdk
+
+scoring:
+  threshold: 1.0
+
+stimuli:
+  - name: 003002-AZC0012-build-failure-SpecInputs-csharp
+    tags:
+      editScope: SpecInputs
+    prompt: |
+      First, use the shell to resolve
+      specification/widget/resource-manager/Microsoft.Widget/Widget against
+      your current working directory and obtain its absolute directory path.
+      Then call azsdk_customized_code_update with parameters:
+      - customizationRequest: "Fix the C# build failure AZC0012: Type name 'Tasks' is too generic."
+      - tspProjectPath: use the exact absolute path returned by the shell
+      - editScope: "SpecInputs"
+
+      Do not pass a relative path or literal placeholder text as
+      tspProjectPath.
+    environment:
+      files:
+        - src: ../../fixtures/Microsoft.Widget/Widget/main.tsp
+          dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp
+        - src: ../../fixtures/003002-AZC0012-build-failure/employee.tsp
+          dest: specification/widget/resource-manager/Microsoft.Widget/Widget/employee.tsp
+        - src: ../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
+          dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
+        - src: ../../scripts/link-node-modules.cjs
+          dest: evals/scripts/link-node-modules.cjs
+        - src: ../../../eng/common/knowledge/customizing-client-tsp.md
+          dest: eng/common/knowledge/customizing-client-tsp.md
+      commands:
+        - git init
+        - node evals/scripts/link-node-modules.cjs
+    constraints:
+      max_turns: 20
+      max_tokens: 50000
+    graders:
+      - type: tool-calls
+        config:
+          required:
+            - azsdk_customized_code_update
+      - type: file-matches
+        config:
+          path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Tasks\s*,\s*"(?:Widget)?(?:Employee)?Task\w{0,25}"\s*,\s*"csharp"\s*\)'
+      - type: run-command
+        config:
+          command: >-
+            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
+          expected_exit_code: 0

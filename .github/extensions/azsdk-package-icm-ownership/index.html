@@ -19,18 +19,27 @@
                 <select id="language" required disabled></select>
             </div>
             <div class="field">
-                <label for="package">Package name</label>
+                <label for="package">Package name <span class="muted">(full or partial)</span></label>
                 <input id="package" type="text" maxlength="200" required spellcheck="false">
             </div>
             <button type="submit" class="primary" id="search" disabled>Search</button>
         </form>
 
         <p id="status" role="status">Loading languages...</p>
-        <p id="error" role="alert" hidden></p>
+        <div id="error" role="alert" hidden>
+            <p id="error-text"></p>
+            <div id="error-help" hidden>
+                <pre id="error-commands"></pre>
+            </div>
+            <div class="buttons">
+                <button type="button" class="primary" id="retry" hidden>Retry</button>
+                <button type="button" id="copy-commands" hidden>Copy commands</button>
+            </div>
+        </div>
 
         <section id="matches" aria-labelledby="matches-title" hidden>
             <h2 id="matches-title">Choose a Release Plan</h2>
-            <p>These exact matches share the newest creation time.</p>
+            <p id="matches-help"></p>
             <div class="field" id="choices"></div>
         </section>
 

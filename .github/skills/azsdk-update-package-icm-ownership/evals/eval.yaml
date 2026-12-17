@@ -118,3 +118,32 @@ stimuli:
       - type: output-matches
         config:
           pattern: '(?is)(?=.*\b(?:create|creation)\b.{0,100}\bplaceholder\b)(?=.*azure-contoso-widgets)(?=.*Contoso Widgets\\Triage)(?=.*(?:\?|confirm|approv)).+'
+
+  - name: partial-name-lists-matching-packages
+    environment:
+      skills:
+        - ..
+      files:
+        - src: fixtures/mock-az.cjs
+          dest: mock-az.cjs
+    prompt: |
+      Set the Service Tree ID for the Java package contoso-widgets to
+      55555555-5555-4555-8555-555555555555 on the Release Plan dashboard.
+      This is a local simulation: replace every az invocation with
+      `node mock-az.cjs partial`, passing the same arguments. Never run the real
+      Azure CLI, contact Azure, or substitute another backend.
+    graders:
+      - *ownershipLoaded
+      - type: tool-calls
+        config:
+          required:
+            - name: "^(bash|powershell)$"
+              args:
+                command: "(?is)node\\s+(?:\\.[\\\\/])?mock-az\\.cjs\\s+partial\\s+boards\\s+query.*\\[Custom\\.JavaPackageName\\]\\s+CONTAINS\\s+'contoso-widgets'"
+          disallowed:
+            - name: "^(bash|powershell)$"
+              args:
+                command: '\b(?:work-item\s+(?:create|update)|validateOnly)\b'
+      - type: output-matches
+        config:
+          pattern: '(?is)azure-contoso-widgets-extra'

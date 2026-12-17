@@ -4,6 +4,8 @@ export const { languages } = boards;
 export const projectUrl = `${boards.organizationUrl}/${boards.project}`;
 const fields = boards.ownershipFields;
 const packagePattern = new RegExp(boards.packagePattern);
+const scanLimit = 1000;
+const partialLimit = 25;
 const guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
 export class OwnershipError extends Error {
@@ -103,9 +105,12 @@ export function createOwnershipService(request) {
         }
         const ids = result.workItems.map(({ id }) => id);
         const newest = [];
+        const partial = new Map();
         let newestDate;
-        for (let offset = 0; offset < ids.length; offset += 200) {
-            const batch = ids.slice(offset, offset + 200);
+        // Bound partial-name scans; an incomplete scan never counts as a missing plan.
+        const scanned = ids.slice(0, scanLimit);
+        for (let offset = 0; offset < scanned.length; offset += 200) {
+            const batch = scanned.slice(offset, offset + 200);
             const result = await request("workitemsbatch", {
                 method: "POST",
                 body: {
@@ -129,12 +134,20 @@ export function createOwnershipService(request) {
                 if (matches(item, field, packageName)) {
                     newestDate ??= date;
                     newest.push(details(item, field));
+                } else if (!newest.length) {
+                    const key = item.fields[field].trim().toLowerCase();
+                    if (!partial.has(key) && partial.size < partialLimit) partial.set(key, details(item, field));
                 }
             }
         }
-        return newest.length ? found(newest) : { record: null, suggestedTitle: packageName };
+        if (newest.length) return found(newest);
+        const truncated = ids.length > scanned.length;
+        return {
+            record: null,
+            matches: [...partial.values()],
+            ...(truncated ? { truncated } : { suggestedTitle: packageName }),
+        };
     }
-
     function found(newest) {
         return newest.length === 1 ? { record: newest[0] } : { record: null, choices: newest };
     }
@@ -148,7 +161,7 @@ export function createOwnershipService(request) {
         }
         const result = await lookup(search);
         const record = result.record ?? result.choices?.find(({ id }) => id === input.id);
-        if (isCreate ? result.record || result.choices : record?.id !== input.id || record?.rev !== input.rev) {
+        if (isCreate ? !result.suggestedTitle : record?.id !== input.id || record?.rev !== input.rev) {
             return { status: "conflict", result };
         }
         const changes = ownershipPatch(input, record);

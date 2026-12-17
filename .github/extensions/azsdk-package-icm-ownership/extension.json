@@ -18,7 +18,7 @@
       "actions": [
         {
           "name": "lookup",
-          "description": "Read the newest exact Release Plan for a package and language without making changes.",
+          "description": "Read the newest Release Plan for an exact package name and language without making changes. When no exact match exists, returns up to 25 packages whose names contain the text, each with its newest Release Plan.",
           "inputSchema": {
             "type": "object",
             "additionalProperties": false,

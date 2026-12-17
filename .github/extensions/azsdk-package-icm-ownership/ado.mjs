@@ -4,11 +4,33 @@ import { promisify } from "node:util";
 import { OwnershipError, projectUrl } from "./ownership.mjs";
 
 const exec = promisify(execFile);
-const args = ["account", "get-access-token", "--resource", "499b84ac-1321-427f-aa17-267ca6975798", "--output", "json", "--only-show-errors"];
+// The azure-sdk organization uses the Microsoft tenant. Requesting it explicitly makes the token independent of the selected subscription.
+export const defaultTenant = "72f988bf-86f1-41af-91ab-2d7cd011db47";
+const engSysSubscription = "a18897a6-7e44-457d-9260-f2854c0aca42";
+const guid = /^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i;
 
-function tokenProvider(env) {
+function runAz(cliArgs) {
+    const options = { cwd: homedir(), timeout: 15_000, windowsHide: true };
+    return process.platform === "win32"
+        ? exec("cmd.exe", ["/d", "/c", "az", ...cliArgs], options)
+        : exec("az", cliArgs, options);
+}
+
+function signIn(tenant) {
+    return `az login --tenant ${tenant}\naz account set --subscription ${engSysSubscription}`;
+}
+
+function cliError(error, tenant) {
+    const output = `${error?.stderr ?? ""}${error?.stdout ?? ""}`;
+    if (error?.code === "ENOENT" || /is not recognized|command not found/i.test(output)) {
+        return new OwnershipError("auth", "Azure CLI is not installed. Install it from https://aka.ms/installazurecli, then run these commands and select Retry:\n" + signIn(tenant));
+    }
+    return new OwnershipError("auth", "Azure CLI is not signed in to the Microsoft tenant. Run these commands, then select Retry:\n" + signIn(tenant));
+}
+
+function tokenProvider(env, run) {
     let cached;
-    return async () => {
+    const authorize = async () => {
         const override = env.AZSDK_ADO_TOKEN?.trim();
         if (override) {
             const type = env.AZSDK_ADO_TOKEN_TYPE ?? "bearer";
@@ -17,26 +39,35 @@ function tokenProvider(env) {
             }
             return type === "pat" ? `Basic ${Buffer.from(`:${override}`).toString("base64")}` : `Bearer ${override}`;
         }
-        if (cached?.expiresAt > Date.now() + 60_000) return cached.header;
+        const tenant = env.AZSDK_ADO_TENANT?.trim() || defaultTenant;
+        if (!guid.test(tenant)) throw new OwnershipError("auth", "AZSDK_ADO_TENANT must be a tenant GUID.");
+        if (cached?.tenant === tenant && cached.expiresAt > Date.now() + 60_000) return cached.header;
+        let stdout;
         try {
-            const options = { cwd: homedir(), timeout: 15_000, windowsHide: true };
-            const { stdout } = process.platform === "win32"
-                ? await exec("cmd.exe", ["/d", "/c", "az", ...args], options)
-                : await exec("az", args, options);
-            const { accessToken, expires_on } = JSON.parse(stdout);
-            if (typeof accessToken !== "string" || !accessToken || /\s/.test(accessToken)) {
-                throw new Error("Missing Azure CLI access token.");
-            }
-            cached = { header: `Bearer ${accessToken}`, expiresAt: Number(expires_on) * 1000 };
-            return cached.header;
-        } catch {
-            throw new OwnershipError("auth", "Could not get an Azure DevOps token. Install Azure CLI and run az login with an account that can access the Release project.");
+            ({ stdout } = await run(["account", "get-access-token", "--resource", "499b84ac-1321-427f-aa17-267ca6975798",
+                "--tenant", tenant, "--output", "json", "--only-show-errors"]));
+        } catch (error) {
+            throw cliError(error, tenant);
         }
+        let token;
+        try {
+            token = JSON.parse(stdout);
+        } catch {
+            token = undefined;
+        }
+        if (typeof token?.accessToken !== "string" || !token.accessToken || /\s/.test(token.accessToken)) {
+            throw cliError(undefined, tenant);
+        }
+        cached = { tenant, header: `Bearer ${token.accessToken}`, expiresAt: Number(token.expires_on) * 1000 };
+        return cached.header;
     };
+    authorize.reset = () => { cached = undefined; };
+    authorize.signIn = () => signIn(env.AZSDK_ADO_TENANT?.trim() || defaultTenant);
+    return authorize;
 }
 
-export function createAdoRequest({ env = process.env, fetchResponse = fetch } = {}) {
-    const authorize = tokenProvider(env);
+export function createAdoRequest({ env = process.env, fetchResponse = fetch, runCli = runAz } = {}) {
+    const authorize = tokenProvider(env, runCli);
     return async (path, { method = "GET", body, patch = false } = {}) => {
         const authorization = await authorize();
         let response;
@@ -59,7 +90,10 @@ export function createAdoRequest({ env = process.env, fetchResponse = fetch } = 
                 : "Could not reach Azure DevOps. Check your connection and search again.");
         }
         if (response.status === 401 || response.status === 403 || (response.status >= 300 && response.status < 400)) {
-            throw new OwnershipError("auth", "Azure DevOps denied access. Check your Azure CLI sign-in and permissions for the Release project.");
+            authorize.reset();
+            throw new OwnershipError("auth", env.AZSDK_ADO_TOKEN?.trim()
+                ? "Azure DevOps rejected AZSDK_ADO_TOKEN. Check that it is current and can read the azure-sdk Release project."
+                : "Azure CLI is signed in, but that account cannot read the azure-sdk Release project. Sign in with your Microsoft account using these commands, then select Retry:\n" + authorize.signIn());
         }
         if (!response.ok) {
             const error = new OwnershipError("ado_request", patch

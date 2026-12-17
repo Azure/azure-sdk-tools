@@ -24,9 +24,17 @@ function message(value) {
     status.textContent = value;
 }
 
-function fail(error) {
+let retryAction = null;
+
+function fail(error, retry = null) {
     status.textContent = "";
-    errorMessage.textContent = error.message;
+    const [summary, ...commands] = error.message.split("\n");
+    $("error-text").textContent = summary;
+    $("error-commands").textContent = commands.join("\n");
+    $("error-help").hidden = !commands.length;
+    $("copy-commands").hidden = !commands.length;
+    retryAction = retry && ["auth", "ado_unreachable", "ado_request", "ado_response"].includes(error.code) ? retry : null;
+    $("retry").hidden = !retryAction;
     errorMessage.hidden = false;
 }
 
@@ -79,7 +87,9 @@ function showRecord(item) {
 
 function showEditor(item, title) {
     $("editor-title").textContent = item ? "Update ownership" : "Add ownership";
-    $("editor-package").textContent = `${language.selectedOptions[0].textContent} / ${search.packageName}`;
+    $("editor-package").textContent = item
+        ? `${language.selectedOptions[0].textContent} / ${search.packageName}`
+        : `Creates a new placeholder Release Plan for ${language.selectedOptions[0].textContent} / ${search.packageName}`;
     $("title-field").hidden = Boolean(item);
     $("title").value = title ?? "";
     $("service").value = item?.serviceId ?? "";
@@ -93,30 +103,60 @@ function showEditor(item, title) {
     $("save").disabled = busy;
 }
 
+function planButton(item, label, onSelect) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.className = "choice";
+    const name = document.createElement("span");
+    name.className = "choice-name";
+    name.textContent = label;
+    const meta = document.createElement("span");
+    meta.className = "choice-meta";
+    const owners = [item.serviceId && "Service Tree ID set", item.productId && "Product Service Tree ID set", item.icmNote && `IcM: ${item.icmNote}`]
+        .filter(Boolean).join(" \u00b7 ") || "No ownership set";
+    meta.textContent = `#${item.id} ${item.title} \u2014 ${owners}`;
+    button.append(name, meta);
+    button.addEventListener("click", onSelect);
+    return button;
+}
+
 function showLookup(result, changed = false) {
     if (result.record) {
         showRecord(result.record);
         message(changed ? "The Release Plan changed. Review the current values before updating again." : "Exact match found.");
     } else if (result.choices) {
-        const buttons = result.choices.map((item) => {
-            const button = document.createElement("button");
-            button.type = "button";
-            button.textContent = `#${item.id}: ${item.title}`;
-            button.addEventListener("click", () => {
-                showRecord(item);
-                message(`Selected Release Plan #${item.id}.`);
-                $("edit").focus();
-            });
-            return button;
-        });
-        $("choices").replaceChildren(...buttons);
+        $("matches-title").textContent = "Choose a Release Plan";
+        $("matches-help").textContent = "These exact matches share the newest creation time.";
+        $("choices").replaceChildren(...result.choices.map((item) => planButton(item, item.title, () => {
+            showRecord(item);
+            message(`Selected Release Plan #${item.id}.`);
+            $("edit").focus();
+        })));
         $("matches").hidden = false;
         message(changed ? "The lookup changed. Choose a Release Plan before updating again." : "Multiple exact matches found.");
     } else if (changed) {
         message("The Release Plan is no longer the newest exact match. Search again before making changes.");
     } else {
-        showEditor(null, result.suggestedTitle);
-        message("No exact match found. Add ownership by creating a placeholder Release Plan.");
+        const partial = result.matches ?? [];
+        if (partial.length) {
+            $("matches-title").textContent = "Packages containing this name";
+            $("matches-help").textContent = result.truncated
+                ? `Showing the newest ${partial.length} package names. Refine your search to see others.`
+                : "Newest Release Plan for each package, newest first. Choose one to see or update its ownership.";
+            $("choices").replaceChildren(...partial.map((item) => planButton(item, item.packageName, () => {
+                packageInput.value = item.packageName;
+                void lookup();
+            })));
+            $("matches").hidden = false;
+        }
+        if (result.suggestedTitle) {
+            showEditor(null, result.suggestedTitle);
+            message(partial.length
+                ? `No Release Plan uses exactly "${search.packageName}". Choose a package below, or use Add ownership to create a new placeholder Release Plan for "${search.packageName}".`
+                : "No exact match found. Add ownership by creating a placeholder Release Plan.");
+        } else {
+            message("Too many Release Plans contain this name to confirm an exact match is missing. Refine your search.");
+        }
     }
 }
 
@@ -128,7 +168,7 @@ async function lookup() {
     try {
         showLookup(await request("lookup", search));
     } catch (error) {
-        fail(error);
+        fail(error, lookup);
     } finally {
         setBusy(false);
     }
@@ -247,18 +287,39 @@ $("confirm").addEventListener("click", async () => {
     }
 });
 
-try {
-    const { options, initial } = await request("config");
-    language.replaceChildren(...options.map(({ id, label }) => new Option(label, id)));
-    language.disabled = false;
-    searchButton.disabled = false;
-    if (initial) {
-        language.value = initial.language;
-        packageInput.value = initial.packageName;
-        await lookup();
-    } else {
-        message("Enter the exact package name and select its SDK language.");
+$("retry").addEventListener("click", () => {
+    const action = retryAction;
+    if (busy || !action) return;
+    errorMessage.hidden = true;
+    void action();
+});
+$("copy-commands").addEventListener("click", async () => {
+    try {
+        await navigator.clipboard.writeText($("error-commands").textContent);
+        $("copy-commands").textContent = "Copied";
+    } catch {
+        getSelection().selectAllChildren($("error-commands"));
+        $("copy-commands").textContent = "Press Ctrl+C to copy";
     }
-} catch (error) {
-    fail(error);
+    setTimeout(() => { $("copy-commands").textContent = "Copy commands"; }, 2000);
+});
+
+async function loadConfig() {
+    try {
+        const { options, initial } = await request("config");
+        language.replaceChildren(...options.map(({ id, label }) => new Option(label, id)));
+        language.disabled = false;
+        searchButton.disabled = false;
+        if (initial) {
+            language.value = initial.language;
+            packageInput.value = initial.packageName;
+            await lookup();
+        } else {
+            message("Enter a full or partial package name and select its SDK language.");
+        }
+    } catch (error) {
+        fail(error, loadConfig);
+    }
 }
+
+await loadConfig();

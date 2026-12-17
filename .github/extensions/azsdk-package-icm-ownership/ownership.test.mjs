@@ -120,6 +120,48 @@ test("authentication failures never turn into missing plans", async () => {
     await assert.rejects(createOwnershipService(request).lookup(search), { code: "auth" });
 });
 
+test("Azure CLI tokens are requested for the Microsoft tenant and refreshed after access is denied", async () => {
+    const runs = [];
+    let status = 403;
+    const request = createAdoRequest({
+        env: {},
+        runCli: async (args) => {
+            runs.push(args);
+            if (runs.length === 1) throw Object.assign(new Error("failed"), { stderr: "Please run 'az login' to setup account." });
+            return { stdout: JSON.stringify({ accessToken: `token-${runs.length}`, expires_on: Date.now() / 1000 + 3600 }) };
+        },
+        fetchResponse: async () => status === 200 ? Response.json({ workItems: [] }) : new Response(null, { status }),
+    });
+    await assert.rejects(request("wiql"), { code: "auth", message: /not signed in[\s\S]*az login --tenant 72f988bf-86f1-41af-91ab-2d7cd011db47/ });
+    assert.deepEqual(runs[0].slice(runs[0].indexOf("--tenant"), runs[0].indexOf("--tenant") + 2), ["--tenant", "72f988bf-86f1-41af-91ab-2d7cd011db47"]);
+    await assert.rejects(request("wiql"), { code: "auth", message: /cannot read the azure-sdk Release project/ });
+    status = 200;
+    await request("wiql");
+    assert.equal(runs.length, 3);
+    const missing = createAdoRequest({ env: {}, runCli: async () => { throw Object.assign(new Error("x"), { code: "ENOENT" }); } });
+    await assert.rejects(missing("wiql"), { code: "auth", message: /not installed/ });
+});
+
+test("partial names list the newest plan per package and only offer a placeholder when the scan is complete", async () => {
+    const { service } = fixture([
+        item(9, "2026-03-05T00:00:00Z", { [packageField]: `${search.packageName}-extra` }),
+        item(8, "2026-03-04T00:00:00Z", { [packageField]: `${search.packageName}-extra` }),
+        item(7, "2026-03-03T00:00:00Z", { [packageField]: `${search.packageName}-core`, "Custom.ServiceTreeID": serviceId }),
+    ]);
+    const result = await service.lookup({ ...search, packageName: "contoso-widgets" });
+    assert.deepEqual(result.matches.map(({ id, packageName }) => [id, packageName]),
+        [[9, `${search.packageName}-extra`], [7, `${search.packageName}-core`]]);
+    assert.equal(result.suggestedTitle, "contoso-widgets");
+    assert.equal((await service.lookup(search)).record, null);
+
+    const many = Array.from({ length: 1001 }, (_, index) => item(2000 - index, "2026-03-01T00:00:00Z", { [packageField]: `pkg-${index}` }));
+    const truncated = await fixture(many).service.lookup({ ...search, packageName: "pkg" });
+    assert.equal(truncated.truncated, true);
+    assert.equal(truncated.matches.length, 25);
+    assert.equal(truncated.suggestedTitle, undefined);
+    assert.equal((await fixture(many).service.preview({ ...search, packageName: "pkg", mode: "create", serviceId })).status, "conflict");
+});
+
 test("loopback saves require a one-use confirmation bound to the reviewed inputs", async (t) => {
     const { service, calls } = fixture();
     const { server, url } = await startServer(service, search);

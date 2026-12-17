@@ -42,6 +42,8 @@ steps:
         -QueueName q1 -IdentityResourceGroup '${{ parameters.identityResourceGroup }}'
 ```
 
+Alternatively, sparse-clone just `ci/shared` at run time from a branch given as a pipeline parameter. The Python SDK does this with [Get-SharedTestResources.ps1](https://github.com/Azure/azure-sdk-for-python/blob/main/sdk/ai/azure-ai-projects/tests/samples/ci/Get-SharedTestResources.ps1), which reads the repository URL and this folder's path from the `TEST_RESOURCE_REPO` and `TEST_RESOURCE_REPO_FOLDER` variables in the Foundry SDK Library group. Every job that uses `ci/shared` must pull it, because jobs run on separate agents.
+
 A typical run has three stages:
 
 1. **Plan:** `New-ResourceDeploymentPlan.ps1` runs once per queue, offline.
@@ -83,7 +85,7 @@ None of these checks need Azure access:
 ```powershell
 cd tools/azure-ai-projects-test-resources
 pwsh -NoProfile -Command "Import-Module Pester -RequiredVersion 4.10.1; Invoke-Pester -Script ./validation"
-python -m pytest validation/test_search_indexing.py validation/test_bundle_assets.py -q
+python -m pytest validation/test_search_indexing.py validation/test_bundle_assets.py validation/test_shared_contract.py -q
 pwsh -NoProfile -File validation/Test-BicepTemplates.ps1 -IdentityInfrastructurePath identities
 ```
 

@@ -50,6 +50,7 @@ public class ServiceApiReadinessServiceTests
     private bool _changeHead;
     private bool _missingHeadRepository;
     private bool _truncatedFiles;
+    private bool _truncatedSdkTree;
 
     [SetUp]
     public void SetUp()
@@ -73,6 +74,7 @@ public class ServiceApiReadinessServiceTests
         _changeHead = false;
         _missingHeadRepository = false;
         _truncatedFiles = false;
+        _truncatedSdkTree = false;
         _github = new Mock<IGitHubService>();
         _github.Setup(service => service.GetAuthToken(It.IsAny<CancellationToken>())).Returns("github-test-token");
         var credential = new Mock<TokenCredential>();
@@ -648,15 +650,60 @@ public class ServiceApiReadinessServiceTests
         Assert.That(ArmRequests().Count(), Is.EqualTo(1));
     }
 
-    [Test]
-    public async Task PackageDiscoveryReusesGenerationLocationReadsAcrossChangedFiles()
+    [TestCase(250)]
+    [TestCase(2051)]
+    public async Task GeneratedSourceDirectoriesDoNotRequireIndividualMetadataProbes(int changedFileCount)
     {
+        _changedFiles.Clear();
+        _changedFiles.AddRange(Enumerable.Range(0, changedFileCount)
+            .Select(index => $"{Package}/src/generated/group{index}/Client.cs"));
+
+        var result = await CheckAsync();
+
+        Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
+        Assert.That(result.Packages.Single().DirectoryPath, Is.EqualTo(Package));
+        Assert.That(_requests.Count(request => request.Uri.AbsolutePath.EndsWith("/tsp-location.yaml", StringComparison.Ordinal)), Is.EqualTo(1));
+        Assert.That(_requests.Count(request => request.Uri.AbsolutePath.Contains("/git/trees/", StringComparison.Ordinal)), Is.EqualTo(1));
+    }
+
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task SdkTreeRetainsNearestPackageDiscovery(bool truncatedSdkTree)
+    {
+        _truncatedSdkTree = truncatedSdkTree;
+        var nestedPackage = $"{Package}/nested-package";
+        AddPackage(nestedPackage, Metadata, Version);
+
+        var result = await CheckAsync();
+
+        Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
+        Assert.That(result.Packages.Select(package => package.DirectoryPath),
+            Is.EquivalentTo(new[] { Package, nestedPackage }));
+    }
+
+    [Test]
+    public async Task MissingServiceTreeDoesNotExcludePackage()
+    {
+        _directories[Key(_repository, Head, "sdk")] = [];
+
+        var result = await CheckAsync();
+
+        Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
+        Assert.That(result.Packages.Single().DirectoryPath, Is.EqualTo(Package));
+        Assert.That(_requests.Any(request => request.Uri.AbsolutePath.Contains("/git/trees/", StringComparison.Ordinal)), Is.False);
+    }
+
+    [TestCase(false, 1)]
+    [TestCase(true, 2)]
+    public async Task PackageDiscoveryReusesGenerationLocationReadsAcrossChangedFiles(bool truncatedSdkTree, int expectedLocationReads)
+    {
+        _truncatedSdkTree = truncatedSdkTree;
         _changedFiles.Add($"{Package}/src/Generated2.cs");
         _changedFiles.Add($"{Package}/src/Generated3.cs");
         var response = await CheckAsync();
         var locations = _requests.Where(request => request.Uri.AbsolutePath.EndsWith("/tsp-location.yaml", StringComparison.Ordinal));
         Assert.That(response.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
-        Assert.That(locations.Count(), Is.EqualTo(2));
+        Assert.That(locations.Count(), Is.EqualTo(expectedLocationReads));
         Assert.That(locations.GroupBy(request => request.Uri).All(group => group.Count() == 1), Is.True);
     }
 
@@ -1497,7 +1544,22 @@ public class ServiceApiReadinessServiceTests
                 status = _removedFiles.Contains(filename) ? "removed" : _renamedFiles.ContainsKey(filename) ? "renamed" : "modified",
                 previous_filename = _renamedFiles.GetValueOrDefault(filename)
             }).ToArray();
-            return Json(_truncatedFiles ? Enumerable.Repeat(files[0], 100).ToArray() : files);
+            var page = int.Parse(QueryHelpers.ParseQuery(uri.Query)["page"].ToString());
+            return Json(_truncatedFiles ? Enumerable.Repeat(files[0], 100).ToArray() : files.Skip((page - 1) * 100).Take(100).ToArray());
+        }
+        var treeMarker = "/git/trees/";
+        var treeIndex = path.IndexOf(treeMarker, StringComparison.Ordinal);
+        if (treeIndex > 0)
+        {
+            var tree = path[(treeIndex + treeMarker.Length)..].Split('|');
+            var prefix = Key(tree[0], tree[1], tree[2] + "/");
+            var entries = _files.Keys.Where(candidate => candidate.StartsWith(prefix, StringComparison.Ordinal))
+                .Select(candidate => new { path = candidate[prefix.Length..], type = "blob" }).ToArray();
+            return Json(new
+            {
+                truncated = _truncatedSdkTree,
+                tree = _truncatedSdkTree ? entries.Take(1) : entries
+            });
         }
         var marker = "/contents/";
         var contentIndex = path.IndexOf(marker, StringComparison.Ordinal);
@@ -1539,7 +1601,8 @@ public class ServiceApiReadinessServiceTests
                 .Select(name => new
                 {
                     name,
-                    type = _files.ContainsKey(Key(repository, commit, filePath + "/" + name)) ? "file" : "dir"
+                    type = _files.ContainsKey(Key(repository, commit, filePath + "/" + name)) ? "file" : "dir",
+                    sha = Key(repository, commit, filePath + "/" + name)
                 }).ToArray();
             if (children.Length > 0)
             {

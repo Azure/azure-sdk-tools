@@ -332,15 +332,26 @@ public sealed class SdkPackageMetadataHelper(HttpClient http, string token)
         var packages = new HashSet<string>(StringComparer.Ordinal);
         var knownAtHead = new HashSet<string>(StringComparer.Ordinal);
         var issues = new List<string>();
-        foreach (var file in changedFiles.OrderBy(entry => entry.Key, StringComparer.Ordinal))
+        var serviceDirectoryIndex = sdk.Language == SdkLanguage.Go ? ^2 : ^1;
+        var files = changedFiles.OrderBy(entry => entry.Key, StringComparer.Ordinal)
+            .Select(file => (File: file, Directories: GetPackageDirectories(file.Key, sdk.Language)))
+            .Where(entry => entry.Directories.Length > 0)
+            .ToArray();
+        var hasPinnedBase = GeneratedSdkMetadataHelper.IsCommitSha(sdk.BaseSha) && !string.IsNullOrEmpty(sdk.BaseRepository);
+        foreach (var service in files.GroupBy(entry => entry.Directories[serviceDirectoryIndex], StringComparer.Ordinal))
         {
-            var directories = GetPackageDirectories(file.Key, sdk.Language);
-            if (directories.Length == 0)
+            await ExcludeDirectoriesWithoutGenerationMetadataAsync(sdk.Repository, sdk.HeadSha, service.Key,
+                service.SelectMany(entry => entry.Directories), ct);
+            if (hasPinnedBase && service.Any(entry => !entry.File.Value))
             {
-                continue;
+                await ExcludeDirectoriesWithoutGenerationMetadataAsync(sdk.BaseRepository, sdk.BaseSha, service.Key,
+                    service.Where(entry => !entry.File.Value).SelectMany(entry => entry.Directories), ct);
             }
+        }
+        foreach (var (file, directories) in files)
+        {
             var package = await FindPackageRootAsync(directories, sdk.Repository, sdk.HeadSha, ct);
-            if (!file.Value && GeneratedSdkMetadataHelper.IsCommitSha(sdk.BaseSha) && !string.IsNullOrEmpty(sdk.BaseRepository))
+            if (!file.Value && hasPinnedBase)
             {
                 var previousPackage = await FindPackageRootAsync(directories, sdk.BaseRepository, sdk.BaseSha, ct);
                 if (previousPackage is not null && (package is null || previousPackage.StartsWith($"{package}/", StringComparison.Ordinal)))
@@ -360,6 +371,38 @@ public sealed class SdkPackageMetadataHelper(HttpClient http, string token)
             }
         }
         return new(packages, knownAtHead, issues);
+    }
+
+    private async Task ExcludeDirectoriesWithoutGenerationMetadataAsync(
+        string repository, string commit, string serviceDirectory, IEnumerable<string> candidateDirectories, CancellationToken ct)
+    {
+        var separator = serviceDirectory.LastIndexOf('/');
+        var parent = serviceDirectory[..separator];
+        var name = serviceDirectory[(separator + 1)..];
+        var listing = await ReadGitHubAsync($"repos/{repository}/contents/{parent}?ref={commit}", ct) as JsonArray;
+        var treeSha = ReadJsonString(listing?.FirstOrDefault(entry =>
+            ReadJsonString(entry?["name"]) == name && ReadJsonString(entry?["type"]) == "dir")?["sha"]);
+        if (string.IsNullOrEmpty(treeSha))
+        {
+            return;
+        }
+        var tree = await ReadGitHubAsync($"repos/{repository}/git/trees/{Uri.EscapeDataString(treeSha)}?recursive=1", ct);
+        if (tree?["truncated"]?.GetValue<bool>() != false || tree["tree"] is not JsonArray entries)
+        {
+            return;
+        }
+        var generationFiles = entries.Where(entry => ReadJsonString(entry?["type"]) == "blob")
+            .Select(entry => ReadJsonString(entry?["path"]))
+            .Where(path => path == GenerationLocationFile || path.EndsWith($"/{GenerationLocationFile}", StringComparison.Ordinal))
+            .Select(path => $"{serviceDirectory}/{path}").ToHashSet(StringComparer.Ordinal);
+        foreach (var directory in candidateDirectories.Distinct(StringComparer.Ordinal))
+        {
+            if ((directory == serviceDirectory || directory.StartsWith($"{serviceDirectory}/", StringComparison.Ordinal)) &&
+                !generationFiles.Contains($"{directory}/{GenerationLocationFile}"))
+            {
+                _generationLocations.TryAdd((repository, commit, directory), Task.FromResult<string?>(null));
+            }
+        }
     }
 
     private async Task<string?> FindPackageRootAsync(IEnumerable<string> directories, string repository, string commit, CancellationToken ct)

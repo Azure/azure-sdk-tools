@@ -11,6 +11,7 @@ classification for downstream Agent Optimizer dataset curation.
 """
 
 import asyncio
+from contextlib import AsyncExitStack
 import logging
 import os
 import sys
@@ -203,7 +204,11 @@ async def main() -> None:
     )
 
     server = ResponsesHostServer(agent)
-    await server.run_async()
+    async with AsyncExitStack() as cleanup:
+        cleanup.push_async_callback(candidate_project_client.close)
+        cleanup.push_async_callback(prod_chat_service.close)
+        cleanup.push_async_callback(candidate_chat_service.close)
+        await server.run_async()
 
 
 if __name__ == "__main__":

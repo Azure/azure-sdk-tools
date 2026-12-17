@@ -360,11 +360,9 @@ class TestExtractEpisode:
         mock_openai.chat.completions.create = AsyncMock(
             return_value=mock_openai_response
         )
-        mock_project_client = SimpleNamespace(get_openai_client=lambda: mock_openai)
-
         with patch(
-            "services.thread_memory_service.get_project_client",
-            return_value=mock_project_client,
+            "services.thread_memory_service.get_default_openai_client",
+            return_value=mock_openai,
         ), patch("services.thread_memory_service.cfg", return_value="gpt-4.1"):
             formatted = svc._format_thread(_EXPERT_THREAD)
             episode = await svc._call_llm(formatted)
@@ -390,11 +388,9 @@ class TestExtractEpisode:
 
         mock_openai = AsyncMock()
         mock_openai.chat.completions.create = AsyncMock(return_value=null_response)
-        mock_project_client = SimpleNamespace(get_openai_client=lambda: mock_openai)
-
         with patch(
-            "services.thread_memory_service.get_project_client",
-            return_value=mock_project_client,
+            "services.thread_memory_service.get_default_openai_client",
+            return_value=mock_openai,
         ), patch("services.thread_memory_service.cfg", return_value="gpt-4.1"):
             formatted = svc._format_thread(_EXPERT_THREAD)
             episode = await svc._call_llm(formatted)

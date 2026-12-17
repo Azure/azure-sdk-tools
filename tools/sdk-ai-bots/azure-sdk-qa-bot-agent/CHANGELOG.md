@@ -1,5 +1,11 @@
 # Release History
 
+## 0.2.12 (2026-12-17)
+
+### Bugs Fixed
+
+- Reuse lifecycle-managed OpenAI clients for intention classification, thread memory extraction, chat, and evolution jobs, and close clients owned by explicitly configured services on shutdown.
+
 ## 0.2.11 (2026-12-15)
 
 ### Features Added

@@ -116,6 +116,7 @@ class ChatService:
         self._settings = settings or cfg
         self._project_client = project_client
         self._openai_client = openai_client
+        self._openai_clients: dict[str, AsyncOpenAI] = {}
         self._stateless_session_ids: dict[tuple[str, str], str] = {}
 
     def _get_project_client(self) -> AIProjectClient:
@@ -128,8 +129,19 @@ class ChatService:
             resolved = agent_name or self._settings(
                 "AI_FOUNDRY_AGENT_NAME", "azure-sdk-chat-agent"
             )
-            return self._project_client.get_openai_client(agent_name=resolved)
+            if resolved not in self._openai_clients:
+                self._openai_clients[resolved] = self._project_client.get_openai_client(
+                    agent_name=resolved
+                )
+            return self._openai_clients[resolved]
         return get_openai_client(agent_name)
+
+    async def close(self) -> None:
+        """Close clients created by this service, not caller-owned dependencies."""
+        for client in self._openai_clients.values():
+            await client.close()
+        self._openai_clients.clear()
+        self._stateless_session_ids.clear()
 
     def _get_stateless_session_id(
         self, agent_name: str, agent_version: str

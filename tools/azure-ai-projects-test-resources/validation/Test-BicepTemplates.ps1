@@ -313,8 +313,8 @@ if ($embedding['properties']['model']['name'] -cne 'text-embedding-3-small' -or
     throw 'Search index dimensions must match the pinned embedding model deployment.'
 }
 $service = @($standardResources | Where-Object Type -ceq 'Microsoft.Search/searchServices')[0].Definition
-if ($service['sku']['name'] -cne 'basic' -or $service['properties']['semanticSearch'] -cne 'free') {
-    throw 'The Search sample requires the Basic service tier with semantic free enabled.'
+if ($service['sku']['name'] -cne 'standard' -or $service['properties']['semanticSearch'] -cne 'free') {
+    throw 'The Search sample requires the Standard (S1) service tier with semantic free enabled.'
 }
 $scriptContent = [IO.File]::ReadAllText((Join-Path $infra 'search-indexing.py'))
 $loadedScripts = @($searchTemplate['variables'].GetEnumerator() |

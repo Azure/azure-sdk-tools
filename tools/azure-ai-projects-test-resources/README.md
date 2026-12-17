@@ -14,7 +14,7 @@ Everything a test pipeline needs is under `ci/shared/`, so consuming it is a sin
 | `ci/shared/Invoke-ResourceProvisioning.ps1` | Admission mode (`-BatchPlanDirectory`/`-ResolvedPlanDirectory`) resolves the shared identities read-only and publishes resolved plans. Worker mode (`-PlanPath`/`-StatePath`/`-QueueName`/`-ConfirmProvisioning`) deploys one fresh resource group. |
 | `ci/shared/Remove-SampleResources.ps1` | Deletes only the resource group recorded in the state file, using `az group delete --no-wait`, and records `CleanupRequested`. |
 | `ci/shared/SampleCiHelpers.ps1` | Shared helpers dot-sourced by the scripts above. |
-| `ci/shared/infra/` | Worker Bicep: Foundry account and project, models, AI Search, Function App, Bing, browser automation, and OpenAPI connections. |
+| `ci/shared/infra/` | Worker Bicep: Foundry account and project, models, AI Search (Standard S1), Function App, Bing, browser automation, and OpenAPI connections. |
 | `ci/shared/function_app/`, `ci/shared/search_documents/` | Assets deployed by `infra/`. Keep the folder layout: the templates reference these folders by relative path. |
 | `identities/` | Administrator-only bootstrap for the permanent shared managed identities and their role grants. Not copied to test pipelines. |
 | `validation/` | Offline Pester, pytest, and Bicep checks for `ci/shared` and `identities`. Not copied to test pipelines. |

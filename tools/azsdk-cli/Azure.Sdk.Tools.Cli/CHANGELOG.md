@@ -6,6 +6,10 @@
 
 - `release-plan create` and `update-release-target` accept a blank `--release-month` or `auto` for plans without a fixed target month. The plan is stored with `auto`. Such plans are warned 30 days after creation if no SDK is released and no SDK PR is merged, and `abandon-overdue` can abandon them 60 days after creation if, in addition, there is no recent activity.
 
+### Bugs Fixed
+
+- Disabled configuration reload-on-change so `azsdk mcp` no longer recursively watches its working directory for `appsettings*.json` changes. In large repositories, such as those with pnpm `node_modules` junctions, the watcher could consume gigabytes of memory and millions of handles. ([#17325](https://github.com/Azure/azure-sdk-tools/issues/17325))
+
 ## 0.6.61 (2026-12-09)
 
 ### Bugs Fixed

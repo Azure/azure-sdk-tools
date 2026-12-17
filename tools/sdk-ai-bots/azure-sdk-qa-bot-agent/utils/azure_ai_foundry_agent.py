@@ -321,7 +321,7 @@ class HostedAgentClient:
         response: OpenAIResponse | None = None
         last_event_type: str | None = None
         async for event in stream:
-            logger.debug("Stream event: type=%s, content=%s", event.type, event)
+            logger.debug("Stream event: type=%s", event.type)
             last_event_type = event.type
             if event.type == STREAM_EVENT_RESPONSE_COMPLETED:
                 response = event.response
@@ -332,11 +332,11 @@ class HostedAgentClient:
             ):
                 failed = getattr(event, "response", None)
                 logger.error(
-                    "Agent stream %s: error=%s, incomplete_details=%s, status=%s, "
+                    "Agent stream %s: has_error=%s, has_incomplete_details=%s, status=%s, "
                     "conversation=%s",
                     event.type,
-                    getattr(failed, "error", None),
-                    getattr(failed, "incomplete_details", None),
+                    getattr(failed, "error", None) is not None,
+                    getattr(failed, "incomplete_details", None) is not None,
                     getattr(failed, "status", None),
                     agent_conversation_id,
                 )

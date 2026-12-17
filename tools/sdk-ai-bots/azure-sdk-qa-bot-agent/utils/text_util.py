@@ -164,5 +164,5 @@ def preprocess_message(text: str) -> str:
     result = preprocess_html_content(text)
     result = BRANCH_PREFIX_RE.sub(lambda match: match.group(1) or "", result, count=1)
     result = replace_keywords(result)
-    logger.info("Preprocessed message: %s", result)
+    logger.info("Preprocessed message: output_len=%d", len(result))
     return result

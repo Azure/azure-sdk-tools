@@ -272,9 +272,9 @@ class KnowledgeTools:
         )
 
         logger.info(
-            "Search completed: mode=%s, queries=%s, raw_chunks=%d",
+            "Search completed: mode=%s, query_count=%d, raw_chunks=%d",
             search_mode,
-            capped_queries,
+            len(capped_queries),
             len(raw_chunks),
         )
 

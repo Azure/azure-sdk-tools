@@ -147,12 +147,13 @@ Describe 'Deployment hook parameters' {
             $ServicePrincipalAuth = $InjectPrincipal
             $TestApplicationSecret = 'fake-secret'
             $deployment.Outputs.EXAMPLE_ENDPOINT.Type = $OutputType
+            $deployment.Outputs.EXAMPLE_ENDPOINT.Value = 'fake-secret-output'
             Set-Content -LiteralPath $outputFile -Value 'previous contents'
 
             $records = @(SetDeploymentOutputs 'example' $context $deployment $templateFile $ExtraVariables *>&1)
             $warnings = $records | Where-Object { $_ -is [System.Management.Automation.WarningRecord] } | Out-String
             $warnings | Should -BeLike $Expected
-            $warnings | Should -Not -Match 'fake-secret'
+            $records | Where-Object { $_ -isnot [hashtable] } | Out-String | Should -Not -Match 'fake-secret'
             $results = $records | Where-Object { $_ -is [hashtable] }
             $results[0].Count | Should -Be 0
             if ($ExtraVariables.PSBase.Count) {

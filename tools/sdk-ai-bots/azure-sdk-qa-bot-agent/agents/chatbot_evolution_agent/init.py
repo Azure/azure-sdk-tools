@@ -124,12 +124,10 @@ async def _run(closers: list[AsyncCloser]) -> None:
         settings=candidate_config.get,
         project_client=candidate_project_client,
     )
-    closers.append(candidate_chat_service.close)
     prod_project_client = get_project_client()
     prod_chat_service = ChatService(
         project_client=prod_project_client,
     )
-    closers.append(prod_chat_service.close)
     chatagent_tools = ChatAgentTools(
         candidate_chat_service=candidate_chat_service,
         prod_chat_service=prod_chat_service,

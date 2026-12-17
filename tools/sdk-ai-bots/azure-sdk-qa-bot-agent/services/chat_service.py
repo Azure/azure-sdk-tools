@@ -117,7 +117,6 @@ class ChatService:
         self._settings = settings or cfg
         self._project_client = project_client
         self._openai_client = openai_client
-        self._owned_openai_clients: list[AsyncOpenAI] = []
         self._stateless_session_ids: dict[tuple[str, str], str] = {}
 
     def _get_project_client(self) -> AIProjectClient:
@@ -130,15 +129,8 @@ class ChatService:
             resolved = agent_name or self._settings(
                 "AI_FOUNDRY_AGENT_NAME", "azure-sdk-chat-agent"
             )
-            client = self._project_client.get_openai_client(agent_name=resolved)
-            self._owned_openai_clients.append(client)
-            return client
+            return self._project_client.get_openai_client(agent_name=resolved)
         return get_openai_client(agent_name)
-
-    async def close(self) -> None:
-        """Close only OpenAI clients created by this scoped service."""
-        clients, self._owned_openai_clients = self._owned_openai_clients, []
-        await close_resources(*(client.close for client in clients))
 
     def _get_stateless_session_id(
         self, agent_name: str, agent_version: str
@@ -178,7 +170,18 @@ class ChatService:
             req.tenant_id,
         )
         openai_client = self._get_openai_client(agent_name)
+        try:
+            return await self._chat_with_client(req, agent, openai_client)
+        finally:
+            if self._project_client is not None and self._openai_client is None:
+                await close_resources(openai_client.close)
 
+    async def _chat_with_client(
+        self,
+        req: ChatRequest,
+        agent: AgentVersionDetails,
+        openai_client: AsyncOpenAI,
+    ) -> ChatResponse:
         # Stateless calls (no customer conversation_id) skip conversation
         # threading and reuse a warm sandbox; threaded calls resolve history.
         stateless = not req.conversation_id

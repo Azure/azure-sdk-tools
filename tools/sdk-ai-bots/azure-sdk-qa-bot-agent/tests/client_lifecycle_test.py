@@ -125,25 +125,56 @@ async def test_foundry_cleanup_attempts_every_transport_once(monkeypatch, failed
 
 
 @pytest.mark.asyncio
-async def test_scoped_chat_service_closes_only_clients_it_creates() -> None:
+@pytest.mark.parametrize("source", ["scoped", "injected", "shared"])
+@pytest.mark.parametrize("exit_mode", ["normal", "error", "cancel"])
+async def test_chat_service_closes_only_request_owned_clients(
+    monkeypatch, source, exit_mode
+) -> None:
+    from models.chat import ChatRequest, ChatResponse, Message
+    from services import chat_service
     from services.chat_service import ChatService
 
-    clients = [SimpleNamespace(close=AsyncMock()) for _ in range(2)]
-    clients[0].close.side_effect = RuntimeError("close failed")
+    clients = [
+        SimpleNamespace(close=AsyncMock(side_effect=RuntimeError("close failed")))
+        for _ in range(2)
+    ]
+    client = clients[0]
     project = SimpleNamespace(get_openai_client=MagicMock(side_effect=clients), close=AsyncMock())
-    service = ChatService(project_client=project)
-    assert service._get_openai_client("one") is clients[0]
-    assert service._get_openai_client("two") is clients[1]
-    await service.close()
-    await service.close()
-    for client in clients:
-        client.close.assert_awaited_once()
+    service = ChatService(
+        project_client=project if source != "shared" else None,
+        openai_client=client if source == "injected" else None,
+    )
+    monkeypatch.setattr(chat_service, "get_project_client", lambda: project)
+    monkeypatch.setattr(chat_service, "get_openai_client", lambda _: client)
+    monkeypatch.setattr(service, "_resolve_agent_configuration", lambda _: ("agent", "1"))
+    monkeypatch.setattr(service, "_resolve_request_version", AsyncMock(return_value=None))
+    agent = SimpleNamespace(name="agent", version="1")
+    monkeypatch.setattr(service, "_get_agent", AsyncMock(return_value=agent))
+    response = ChatResponse(id="response", answer="answer", has_result=True)
+    error = (
+        asyncio.CancelledError() if exit_mode == "cancel"
+        else ValueError("request failed") if exit_mode == "error"
+        else None
+    )
+    invoke = AsyncMock(return_value=response, side_effect=error)
+    monkeypatch.setattr(service, "_chat_with_client", invoke)
+    request = ChatRequest(
+        tenant_id="typespec_channel_qa_bot",
+        message=Message(role="user", content="question"),
+    )
+    if error is None:
+        assert await service.chat(request) is response
+        assert await service.chat(request) is response
+        assert project.get_openai_client.call_count == (2 if source == "scoped" else 0)
+    else:
+        with pytest.raises(type(error)) as raised:
+            await service.chat(request)
+        assert raised.value is error
+    assert client.close.await_count == int(source == "scoped")
+    assert clients[1].close.await_count == int(source == "scoped" and error is None)
     project.close.assert_not_awaited()
-    injected_client = SimpleNamespace(close=AsyncMock())
-    injected_service = ChatService(openai_client=injected_client)
-    assert injected_service._get_openai_client() is injected_client
-    await injected_service.close()
-    injected_client.close.assert_not_awaited()
+    last_client = clients[1] if source == "scoped" and error is None else client
+    invoke.assert_awaited_with(request, agent, last_client)
 
 
 @pytest.mark.asyncio
@@ -289,7 +320,7 @@ async def test_hosted_agent_shutdown(
     if agent_name == "chatbot_evolution_agent":
         for constructor in ("create_project_client", "SearchClient", "create_blob_service_client"):
             monkeypatch.setattr(module, constructor, MagicMock(return_value=resource(constructor)))
-        services = [resource("candidate_chat"), resource("prod_chat")]
+        services = [MagicMock(), MagicMock()]
         monkeypatch.setattr(module, "ChatService", MagicMock(side_effect=services))
     monkeypatch.setattr(module, "KnowledgeTools", MagicMock())
     for factory in (

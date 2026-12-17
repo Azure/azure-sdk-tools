@@ -609,6 +609,8 @@ If `$SupportsTestResourcesDotenv=$true` in language repos' `LanguageSettings.ps1
 and if `.env` files are gitignore'd, and if a service directory's `test-resources.bicep`
 file does not expose secrets based on `bicep lint`, a `.env` file is written next to
 `test-resources.bicep` that can be loaded by a test harness to be used for recording tests.
+Plaintext output does not support `-ServicePrincipalAuth`, nonempty `-EnvironmentVariables`,
+or secure deployment outputs. Use `-OutFile:$false` to skip writing the file.
 
 ```yaml
 Type: SwitchParameter

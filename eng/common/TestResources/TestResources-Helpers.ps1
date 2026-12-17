@@ -281,16 +281,13 @@ function IsAzCliBicepInstalled() {
     }
 }
 
-function BuildBicepFile([System.IO.FileSystemInfo] $file) {
+function BuildBicepFile([System.IO.FileSystemInfo] $file, [string] $templateFilePath) {
     $useBicepCli = IsBicepInstalled
 
     if (!$useBicepCli -and !(IsAzCliBicepInstalled)) {
         Write-Error "A bicep file was found at '$($file.FullName)' but the Azure Bicep CLI is not installed. See https://aka.ms/bicep-install"
         throw
     }
-
-    $tmp = $env:TEMP ? $env:TEMP : [System.IO.Path]::GetTempPath()
-    $templateFilePath = Join-Path $tmp "$ResourceType-resources.$(New-Guid).compiled.json"
 
     # Az can deploy bicep files natively, but by compiling here it becomes easier to parse the
     # outputted json for mismatched parameter declarations.
@@ -304,8 +301,6 @@ function BuildBicepFile([System.IO.FileSystemInfo] $file) {
         Write-Error "Failure building bicep file '$($file.FullName)'"
         throw
     }
-
-    return $templateFilePath
 }
 
 function LintBicepFile([string] $path) {
@@ -342,7 +337,18 @@ function LintBicepFile([string] $path) {
     $clean
 }
 
-function BuildDeploymentOutputs([string]$serviceName, [object]$azContext, [object]$deployment, [hashtable]$environmentVariables) {
+function BuildDeploymentOutputs(
+    [string]$serviceName,
+    [object]$azContext,
+    [object]$deployment,
+    [hashtable]$environmentVariables,
+    [switch]$Plaintext
+) {
+    # Bicep lint cannot validate credentials or caller-provided values added by this helper.
+    if ($Plaintext -and ($ServicePrincipalAuth -or $environmentVariables.Count)) {
+        throw 'Plaintext .env output cannot be used with -ServicePrincipalAuth or nonempty -EnvironmentVariables. No file written.'
+    }
+
     $serviceDirectoryPrefix = BuildServiceDirectoryPrefix $serviceName
     # Add default values
     $deploymentOutputs = [Ordered]@{
@@ -366,6 +372,10 @@ function BuildDeploymentOutputs([string]$serviceName, [object]$azContext, [objec
 
     foreach ($key in $deployment.Outputs.Keys) {
         $variable = $deployment.Outputs[$key]
+
+        if ($Plaintext -and $variable.Type -eq 'SecureString') {
+            throw 'Plaintext .env output cannot contain secure deployment outputs. No file written.'
+        }
 
         # Work around bug that makes the first few characters of environment variables be lowercase.
         $key = $key.ToUpperInvariant()
@@ -393,11 +403,13 @@ function SetDeploymentOutputs(
     [hashtable]$environmentVariables = @{}
 ) {
     $deploymentEnvironmentVariables = $environmentVariables.Clone()
-    $deploymentOutputs = BuildDeploymentOutputs $serviceName $azContext $deployment $deploymentEnvironmentVariables
     $isBicep = $templateFile.originalFilePath -and $templateFile.originalFilePath.EndsWith(".bicep")
+    $writeEncryptedFile = $OutFile -and $IsWindows -and $Language -eq 'dotnet'
+    $writePlaintextFile = $OutFile -and $isBicep -and !$writeEncryptedFile
+    $deploymentOutputs = BuildDeploymentOutputs $serviceName $azContext $deployment $deploymentEnvironmentVariables -Plaintext:$writePlaintextFile
 
     # Azure SDK for .NET on Windows uses DPAPI-encrypted, JSON-encoded environment variables.
-    if ($OutFile -and $IsWindows -and $Language -eq 'dotnet') {
+    if ($writeEncryptedFile) {
             $outputFile = "$($templateFile.originalFilePath).env"
 
             $environmentText = $deploymentOutputs | ConvertTo-Json;
@@ -409,12 +421,12 @@ function SetDeploymentOutputs(
             Write-Host "Test environment settings`n$environmentText`nstored into encrypted $outputFile"
     }
     # Any Bicep template in a repo that has opted into .env files.
-    elseif ($OutFile -and $isBicep) {
+    elseif ($writePlaintextFile) {
         $bicepTemplateFile = $templateFile.originalFilePath
 
         # Make sure the file would not write secrets to .env file.
         if (!(LintBicepFile $bicepTemplateFile)) {
-            Write-Error "$bicepTemplateFile may write secrets. No file written."
+            throw "$bicepTemplateFile may write secrets. No file written."
         }
         $outputFile = $bicepTemplateFile | Split-Path | Join-Path -ChildPath '.env'
 
@@ -429,7 +441,7 @@ function SetDeploymentOutputs(
             Write-Host "Test environment settings`n$environmentText`nstored in $outputFile"
         }
         else {
-            Write-Error "$outputFile is not ignored by .gitignore. No file written."
+            throw "$outputFile is not ignored by .gitignore. No file written."
         }
     }
     else {

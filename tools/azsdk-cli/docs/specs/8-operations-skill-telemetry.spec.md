@@ -66,7 +66,7 @@ Copilot has no separate "skill-finished" hook—only **`PostToolUse`** (`azsdk_t
 Skill owners and the framework only agree on **two local rules**:
 
 1. **File path**: `<git-dir>/.telemetry/azsdk-skill-telemetry/<skill_name>.ready.json` (inside `.git/`, keeping `git status` clean and worktrees isolated; skipped when `AZSDKTOOLS_COLLECT_TELEMETRY=false`).
-2. **File format**: `{ "skill_name": "<skill_name>", "skill_result": { ... } }` (shared fields like `ClientName`, `SessionId`, `DevDeviceId`, `Version`, and `EventId` are added automatically by `azsdk`).
+2. **File format (Hybrid model)**: `{ "skill_name": "<skill_name>", "spec_path": [...], "skill_result": { ... } }` — `azsdk` automatically attaches the 6 core fields (`ClientName`, `SessionId`, `DevDeviceId`, `Version`, `EventId`, `SkillName`), promotes optional controlled common fields (such as `spec_path`, `operation_status`, `language`, `package_name`) to fixed top-level `customDimensions` columns, and stores skill-specific metrics (`skill_result`) in `customDimensions["<skill_name>"]` JSON.
 
 Delivery is **non-blocking and one-shot**: the hook renames `.ready.json` → `<guid>.processing` (preventing duplicate pickup), starts `azsdk` in the background, and exits immediately; `azsdk` **deletes** `.processing` after uploading.
 
@@ -94,24 +94,39 @@ To prevent unreviewed telemetry fields (either from unreviewed `SKILL.md` edits 
 1. **PR Gate (Single `CODEOWNERS` Approval Point in OpenTelemetry Format)**:
    - All opt-in skill schemas live in **`eng/common/telemetry/skill-schemas.yaml`** in `azure-sdk-tools`, owned in `.github/CODEOWNERS` by **privacy reviewers**—designated schema reviewers within the **Azure SDK EngSys team** (initially Catalina `@catalinaperalta` and Praveen `@praveenkuttappan`, with the option to move to a dedicated GitHub team alias later: `/eng/common/telemetry/skill-schemas.yaml @catalinaperalta @praveenkuttappan`). Approved changes sync automatically to downstream repos (`azure-rest-api-specs`, `azure-sdk-for-<lang>`) via `sync-eng-common` (protected from direct downstream edits by `eng-common-workflow-enforcer.yml`).
    - Each skill defines a standard OpenTelemetry `attribute_group` (`id: azsdk.skill_result.<skill_name>`) using standard OpenTelemetry attribute types (`string`, `int`, `double`, `boolean`, `string[]`, `int[]`, `double[]`, `boolean[]`, or enum `members`), `brief`, `examples`, and an `annotations` block (`data_classification`) confirmed by the Azure SDK EngSys privacy reviewers so the agreed DataX classification is recorded right in the PR diff when future fields are added.
+   - **Hybrid field structure (controlled common fields + per-skill JSON)**: Commonly useful cross-skill fields (`azsdk.skill_result.common`—such as `spec_path`, `operation_status`, `language`, `package_name`) are exposed as fixed top-level properties classified once in DataX, while variable or nested skill-specific payloads (such as `updated_file_count` or file-change summaries in `azure-typespec-author`) remain inside `customDimensions["<skill_name>"]` JSON rather than flattening arbitrary skill keys.
    - **Attribute type guidance**: Schemas should prefer enums (`members`), numeric types (`int`, `double`), and `boolean`s over free-form `string`s; any `string` or `string[]` attribute must state both its justification and expected format in `brief`. Routine `SKILL.md` prompt edits never trigger privacy review unless telemetry attributes change:
 
    ```yaml
    groups:
-     - id: azsdk.skill_result.azure-typespec-author
+     - id: azsdk.skill_result.common
        type: attribute_group
        stability: development
-       brief: "Result attributes for the azure-typespec-author skill."
+       brief: "Controlled cross-skill top-level attributes classified once in DataX."
        annotations:
-         data_classification: System Metadata # Confirmed by Azure SDK EngSys privacy reviewers & set in DataX
+         data_classification: System Metadata
        attributes:
          - id: spec_path
            type: string[]
            stability: development
-           requirement_level: recommended
-           brief: "Repo-relative TypeSpec directories (format: specification/<service>/...); needed as string[] to track per-service authoring coverage."
+           requirement_level: opt_in
+           brief: "Repo-relative TypeSpec directories (format: specification/<service>/...); needed as string[] to track per-service coverage across TypeSpec and SDK skills."
            examples:
              - ["specification/contoso/resource-manager/Microsoft.Contoso"]
+
+     - id: azsdk.skill_result.azure-typespec-author
+       type: attribute_group
+       stability: development
+       brief: "Skill-specific result attributes for azure-typespec-author."
+       annotations:
+         data_classification: System Metadata # Confirmed by Azure SDK EngSys privacy reviewers & set in DataX
+       attributes:
+         - id: updated_file_count
+           type: int
+           stability: development
+           requirement_level: recommended
+           brief: "Number of TypeSpec files modified during the authoring run."
+           examples: [2]
    ```
 
 2. **Runtime Gate (Allowlist Enforcement Against `main` Before Upload)**:
@@ -167,15 +182,16 @@ azsdk ingest-telemetry \
 
 #### 2. Skill finishes — `skill_result` (Steps 2b → 3, new & opt-in)
 
-After validation passes, the skill strips the local machine root and writes `.git/.telemetry/azsdk-skill-telemetry/azure-typespec-author.ready.json` (local disk only):
+After validation passes, the skill strips the local machine root and writes `.git/.telemetry/azsdk-skill-telemetry/azure-typespec-author.ready.json` (local disk only), combining the controlled common field `spec_path` with its skill-specific `skill_result`:
 
 ```json
 {
   "skill_name": "azure-typespec-author",
+  "spec_path": [
+    "specification/contoso/resource-manager/Microsoft.Contoso"
+  ],
   "skill_result": {
-    "spec_path": [
-      "specification/contoso/resource-manager/Microsoft.Contoso"
-    ]
+    "updated_file_count": 2
   }
 }
 ```
@@ -192,13 +208,13 @@ azsdk ingest-telemetry \
 
 #### 3. `azsdk` validates against `skill-schemas.yaml`, sanitizes strings & uploads to App Insights `dependencies` (Step 4, shared)
 
-`azsdk` checks `azure-typespec-author` and `spec_path` against `eng/common/telemetry/skill-schemas.yaml`, runs `SkillTelemetrySanitizer` on string elements (repo-relative `specification/...` passes through unchanged), writes both events to `dependencies` with the same columns and 6 shared keys plus `customDimensions["azure-typespec-author"]`, and deletes `.processing`:
+`azsdk` checks `spec_path` (`azsdk.skill_result.common`) and `updated_file_count` (`azsdk.skill_result.azure-typespec-author`) against `eng/common/telemetry/skill-schemas.yaml`, runs `SkillTelemetrySanitizer` on string elements (public repo-relative `specification/...` passes through unchanged), writes both events to `dependencies`, and deletes `.processing`:
 
-| `dependencies` column | Row 1: `skill_invocation` (existing) | Row 2: `skill_result` (new) |
+| `dependencies` column | Row 1: `skill_invocation` (existing) | Row 2: `skill_result` (new — Hybrid) |
 | --- | --- | --- |
 | `timestamp` / `duration` / `success` | Current UTC / `~0.7` ms / `true` | Current UTC / `~0.7` ms / `true` |
 | `name` | `skill_invocation` | `skill_result` |
-| `customDimensions` *(JSON column)* | 6 shared keys (`EventId`, `ClientName`, `SessionId`, `DevDeviceId`, `Version`, `SkillName`) | **Same 6 shared keys** + `"azure-typespec-author": "<skill_result JSON>"` |
+| `customDimensions` *(JSON column)* | 6 shared keys (`EventId`, `ClientName`, `SessionId`, `DevDeviceId`, `Version`, `SkillName`) | **Same 6 shared keys** + common `"spec_path"` + `"azure-typespec-author": "<skill_result JSON>"` |
 
 `customDimensions` values *(note: `azsdk` also sets `MacAddressHash`, plus `IsDebugEnvironment = "true"` in `#if DEBUG`)*:
 
@@ -225,19 +241,20 @@ azsdk ingest-telemetry \
   "DevDeviceId": "9f7d7be7-0b94-4a3c-99ea-6f54921588fa",
   "Version": "0.6.59.0",
   "SkillName": "azure-typespec-author",
-  "azure-typespec-author": "{\"spec_path\":[\"specification/contoso/resource-manager/Microsoft.Contoso\"]}"
+  "spec_path": "[\"specification/contoso/resource-manager/Microsoft.Contoso\"]",
+  "azure-typespec-author": "{\"updated_file_count\":2}"
 }
 ```
 
 #### 4. DataX syncs to Kusto for Power BI (Steps 5–6, shared)
 
-[DataX Data Handling](https://dev.azure.com/devdiv/0bdbc590-a062-4c3f-b0f6-9383f67865ee/_wiki/wikis/0697b06a-8006-47d8-a46e-f413db3b3c3f?pagePath=%2FTelemetry%20%26%20Data%2FHow%20to%20use%20the%20data%20platform%2Fdata_handling) checks the [GDPR Catalog](https://gdpr.datasmart.ms/?q=ProductCode%20%3D%20%27ai.azsdktmcpdependencies%27%20AND%20EntityName%20%3D%20%27skill_invocation%27) before copying rows to Kusto. **EngSys (`azsdkexp`) registers `skill_result` + 6 shared keys once and classifies the approved `PropertyName = azure-typespec-author` row** (no DataX portal work needed from the skill owner):
+[DataX Data Handling](https://dev.azure.com/devdiv/0bdbc590-a062-4c3f-b0f6-9383f67865ee/_wiki/wikis/0697b06a-8006-47d8-a46e-f413db3b3c3f?pagePath=%2FTelemetry%20%26%20Data%2FHow%20to%20use%20the%20data%20platform%2Fdata_handling) checks the [GDPR Catalog](https://gdpr.datasmart.ms/?q=ProductCode%20%3D%20%27ai.azsdktmcpdependencies%27%20AND%20EntityName%20%3D%20%27skill_invocation%27) before copying rows to Kusto. **EngSys (`azsdkexp`) registers `skill_result` + shared/common keys (`spec_path`, etc.) once, and classifies one `PropertyName = azure-typespec-author` row for the skill's custom JSON** (no DataX portal work needed from the skill owner):
 
 | `EntityName` | `PropertyName` | `SampleValue` (in `gdpr.datasmart.ms`) | `DataClassification` | `OwnerAlias` |
 | --- | --- | --- | --- | --- |
 | `skill_invocation` *(existing)* | `(blank)` *(event row)* + 6 shared keys | `"vscode"`, `"azure-typespec-author"`, ... | `System Metadata` (`Complete = True`) | `azsdkexp` |
-| `skill_result` *(new — shared)* | `(blank)` *(event row)* + 6 shared keys | `"vscode"`, `"azure-typespec-author"`, ... | `System Metadata` (`Complete = True`, once by EngSys) | `azsdkexp` |
-| `skill_result` *(new — skill JSON)* | `azure-typespec-author` | `{"spec_path":["specification/contoso/resource-manager/Microsoft.Contoso"]}` | Classified by EngSys per [GDPR guide](https://dev.azure.com/devdiv/DevDiv/_wiki/wikis/DevDiv.wiki/226/Telemetry-Catalog-How-should-I-classify-my-telemetry-point-%28GDPR-Classification%29) (`Complete = True`) | `azsdkexp` |
+| `skill_result` *(new — shared & common)* | `(blank)` + 6 shared keys + controlled common keys (`spec_path`, ...) | `"vscode"`, `["specification/contoso/..."]`, ... | `System Metadata` (`Complete = True`, once by EngSys) | `azsdkexp` |
+| `skill_result` *(new — skill JSON)* | `azure-typespec-author` | `{"updated_file_count":2}` | Classified by EngSys per [GDPR guide](https://dev.azure.com/devdiv/DevDiv/_wiki/wikis/DevDiv.wiki/226/Telemetry-Catalog-How-should-I-classify-my-telemetry-point-%28GDPR-Classification%29) (`Complete = True`) | `azsdkexp` |
 
 Once classified, DataX copies the row into Kusto (`RawEventsDependencies`), where the [Azure SDK Power BI dashboard](https://msit.powerbi.com/groups/01cceac6-7b9c-4346-ad3c-efd317c2607e/orgapps/42ba6108-b0d0-405e-b977-8100c10e3b33/report/13f15157-06c5-45f1-9043-94bc8133633a/ReportPage1?experience=power-bi) reads `skill_result` alongside `skill_invocation`.
 
@@ -253,7 +270,7 @@ The Framework only needs **five one-time deliverables** across the pipeline (onl
 3. **`azsdk` CLI ingestion & string sanitizer (`tools/azsdk-cli`)**:
    - Add `--event-type skill_result --event-file <path>`: validate `skill_name` and `skill_result` attributes/types against a fetched-and-cached `main` copy of `eng/common/telemetry/skill-schemas.yaml` (stripping unapproved keys), sanitize `string` and `string[]` values via `SkillTelemetrySanitizer`, write `dependencies` (`name = "skill_result"`) with the 6 shared fields plus `customDimensions["<skill_name>"]`, and delete `.processing` *(see* [*Appendix — Required Code Changes*](#required-code-changes-in-azure-sdk-tools)*)*.
 4. **DataX GDPR Catalog classification (`gdpr.datasmart.ms`)**:
-   - EngSys registers `EntityName = skill_result` (`(blank)` event row) and the 6 shared keys (`clientname`, `sessionid`, `devdeviceid`, `version`, `eventid`, `skillname`) once as `System Metadata` (`Complete = True`, `OwnerAlias = azsdkexp`), and classifies each approved `<skill_name>` property in `gdpr.datasmart.ms` when onboarding a skill in `skill-schemas.yaml`.
+   - EngSys registers `EntityName = skill_result` (`(blank)` event row), the 6 core keys, and controlled common keys (`spec_path`, `operation_status`, `language`, etc.) once as `System Metadata` (`Complete = True`, `OwnerAlias = azsdkexp`), and classifies each approved `<skill_name>` JSON property in `gdpr.datasmart.ms` when onboarding a skill in `skill-schemas.yaml`.
 5. **Power BI Shared Semantic Model (`azure-sdk/internal/bi-reports` — requires support from Redmond team members with Kusto access)**:
    - **Why**: Querying Kusto directly in Power BI Desktop requires `DevDiv Data Readers` access, which many skill owners do not have.
    - **Change**: Update the Import-mode `AzSdk Skills - Overview` shared semantic model once in [azure-sdk/internal/bi-reports](https://dev.azure.com/azure-sdk/internal/_git/bi-reports) so its scheduled Kusto import automatically unpacks `skill_result` JSON into ready-to-chart columns.
@@ -301,9 +318,9 @@ The Framework only needs **five one-time deliverables** across the pipeline (onl
 
 ### DataX Mapping Options: Option 1 vs. Option 2
 
-**Option 1 (Recommended)** is shown in the [End-to-End Example](#end-to-end-example) (`EntityName = skill_result`, `PropertyName = azure-typespec-author`).
+**Option 1 (Recommended — Hybrid)** is shown in the [End-to-End Example](#end-to-end-example) (`EntityName = skill_result`, fixed common `spec_path` + per-skill `PropertyName = azure-typespec-author`).
 
-**Option 2 (Alternative)** uses the **exact same** `.ready.json` file, but `azsdk` sets `dependencies.name = "skill_result.azure-typespec-author"` and promotes each key inside `skill_result` into its own `customDimensions` property (registered separately in `gdpr.datasmart.ms`):
+**Option 2 (Alternative)** uses the **exact same** `.ready.json` file, but `azsdk` sets `dependencies.name = "skill_result.azure-typespec-author"` and flattens every skill-specific key inside `skill_result` into its own `customDimensions` property (registered separately per skill in `gdpr.datasmart.ms`):
 
 ```json
 {
@@ -313,13 +330,14 @@ The Framework only needs **five one-time deliverables** across the pipeline (onl
   "DevDeviceId": "a1b2c3d4...",
   "Version": "1.0.0-dev...",
   "SkillName": "azure-typespec-author",
-  "spec_path": "[\"specification/contoso/resource-manager/Microsoft.Contoso\"]"
+  "spec_path": "[\"specification/contoso/resource-manager/Microsoft.Contoso\"]",
+  "updated_file_count": "2"
 }
 ```
 
 | Option | Pros | Cons |
 | --- | --- | --- |
-| **Option 1** *(Recommended — 1 JSON blob per skill)* | Only **1 GDPR Catalog row** per skill; **zero Catalog edits or 24h wait** when adding new fields that match the skill's recorded `annotations.data_classification`. *(If a future field ever requires a different classification, `azsdk` can emit just that field as `<skill_name>.<field>` without changing existing skills.)* | All fields in `skill_result` share **one** `DataClassification` (recorded in `skill-schemas.yaml` `annotations` for PR diff visibility); new fields are gated by **`eng/common/telemetry/skill-schemas.yaml` (`CODEOWNERS` + runtime `main` allowlist)** rather than DataX per-field quarantine. |
+| **Option 1** *(Recommended — Hybrid: controlled common fields + 1 JSON blob per skill)* | Fixed common fields (`spec_path`, `operation_status`, `language`, etc.) are classified **once**, plus only **1 GDPR Catalog row** per skill for variable/nested JSON; **zero Catalog edits or 24h wait** when adding fields of the same `data_classification`. | Skill-specific fields inside `customDimensions["<skill_name>"]` share **one** `DataClassification` (recorded in `skill-schemas.yaml` `annotations` for PR diff visibility); new fields are gated by **`eng/common/telemetry/skill-schemas.yaml` (`CODEOWNERS` + runtime `main` allowlist)** rather than DataX per-field quarantine. |
 | **Option 2** *(Alternative — 1 property per field)* | Can set **different GDPR classifications / security levels per field** (e.g., `System Metadata` on one field, `EUPI` hashing or `InternalOnly = True` on another—likely not needed today), and DataX automatically holds unregistered new fields in `Unclassified`. | High Catalog overhead (**`7 + N` rows** per skill, repeating shared keys per skill) and a **~24h wait** every time a new field is added. |
 
 ### DataX GDPR Governance and Opt-Out

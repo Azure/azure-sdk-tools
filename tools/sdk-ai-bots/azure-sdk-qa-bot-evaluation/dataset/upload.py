@@ -75,8 +75,10 @@ def upload(target_dir: Path, scenario_filter: str | None, registry_path: Path) -
     registry = load_registry(registry_path)
     uploaded: dict[str, str] = {}
 
-    credential = _credential()
-    with AIProjectClient(endpoint=endpoint, credential=credential) as project_client:
+    with (
+        _credential() as credential,
+        AIProjectClient(endpoint=endpoint, credential=credential) as project_client,
+    ):
         for f in files:
             scenario = f.stem
             # Fail fast if any row is not 'pass' / invalid before publishing.

@@ -5,39 +5,44 @@ applyTo: "tools/sdk-ai-bots/**"
 
 # Chatbot security and Responsible AI requirements
 
-Apply these rules when editing or reviewing code, prompts, pipelines, or templates under `tools/sdk-ai-bots/`. See [azure-sdk-qa-bot-agent/SECURITY.md](../../tools/sdk-ai-bots/azure-sdk-qa-bot-agent/SECURITY.md) for current control details and [Microsoft Responsible AI Principles](https://www.microsoft.com/ai/principles-and-approach) for the RAI baseline.
+Apply these principles when designing, implementing, or reviewing any feature, agent, route, pipeline, or template under `tools/sdk-ai-bots/`. See [azure-sdk-qa-bot-agent/SECURITY.md](../../tools/sdk-ai-bots/azure-sdk-qa-bot-agent/SECURITY.md) for current control implementations and [Microsoft Responsible AI Principles](https://www.microsoft.com/ai/principles-and-approach) for the RAI baseline.
 
-## Route, caller, and RBAC boundaries
+## 1. Minimize attack surface and enforce authorization at every entry point
 
-- Require `Depends(require_service_caller)` or `Depends(require_dashboard_caller)` on every FastAPI route and `APIRouter` in `azure-sdk-qa-bot-agent` except `/ping`, and cover new routes in `tests/route_auth_test.py`.
-- Keep FastAPI OpenAPI docs disabled, single-tenant Entra EasyAuth enabled, and App Service IP restrictions plus TLS 1.2 enforced.
-- Require Bot Framework JWT validation or `createEntraCallerMiddleware` with `validateTrustedServiceUrl` on `azure-sdk-qa-bot` inbound routes, and validate backend URLs with `validateBackendEndpoint` before acquiring or sending Managed Identity tokens.
-- Keep Q&A agents read-only; restrict write-capable Evolution Agent RBAC strictly to candidate sandbox resources.
+- Enforce explicit authentication and caller-role authorization in application code on every HTTP route, webhook, or trigger; never rely solely on network/IP filters, obscurity, or scheduling.
+- Reuse `require_service_caller` for backend service endpoints, `require_dashboard_caller` for read-only user endpoints, and Bot Framework JWT or Entra caller validation on frontend endpoints, with authorization tests in `tests/route_auth_test.py`.
+- Disable unneeded public schema, debug, or anonymous endpoints and restrict access to the corporate tenant and explicit caller allowlists.
 
-## Credentials, subprocesses, shell, and path safety
+## 2. Use least-privilege identities and isolate credentials
 
-- Use passwordless Entra Managed Identities and Key Vault `Sign`/`Verify` GitHub App tokens; never add static API keys, SSH keys, local-auth fallbacks, or unguarded `GITHUB_TOKEN` overrides in production or hosted runtimes.
-- Pass `build_mcp_subprocess_env()` when spawning stdio MCP subprocesses so unrelated environment variables and shell functions are stripped.
-- Execute external commands shell-free with argument arrays and `--` separators, and pass git credentials via environment config rather than clone URLs or error logs; never use `exec`, `execSync`, `shell: true`, or `shell=True`.
-- Validate local paths and frontmatter `permalink` values against traversal and enforce canonical path containment before reading or writing files; validate Blob keys as safe relative POSIX paths within registered containers or source folders.
+- Authenticate with passwordless Entra Managed Identities and Key Vault signing; never embed static secrets, keys, or unguarded token overrides in code, config, URLs, or error logs.
+- Grant each process, agent, and data store the narrowest permissions required; keep Q&A agents read-only and isolate write-capable automation from production data planes.
+- Prevent ambient credential leakage by passing an explicit minimal environment allowlist when spawning child processes such as stdio MCP servers via `build_mcp_subprocess_env()`.
 
-## Prompt injection, memory trust, query, and outbound boundaries
+## 3. Enforce data-classification and write boundaries in code
 
-- Route Evolution Agent external writes through `ToolInputSanitizationMiddleware` and fail-closed `EvolutionWritePolicyMiddleware`; restrict candidate KB edits to candidate sandbox clients with path and ETag checks.
-- Wrap untrusted external MCP outputs in `<untrusted_tool_output>`, filter GitHub authored bodies by author association, inject retrieved memories only as `user`-role `<memory_context>`, and gate shared `experience-episodes` extraction on `is_trusted_team_member`.
-- Escape model-supplied AI Search OData filters with `_escape_odata()`, use parameterized Cosmos DB queries, and validate App Insights `trace_id` values against `^[0-9a-fA-F]{32}$` before building KQL.
-- Use Foundry hosted `web_search` with curated domain allowlists instead of container HTTP fetches; enforce `validate_teams_image_url` + `ActivityConverterService._resolve_inline_image_url` message-context scoping on Graph image URLs, and `follow_redirects=False` plus size limits in `get_image_data_uri()`.
+- Never treat LLM prompts or instructions as a security boundary; enforce authorization, destination allowlists, and sanitization in deterministic code or middleware before tool execution.
+- Prevent sensitive internal data from crossing to less-restricted destinations without sanitization and explicit policy or human approval; reuse `ToolInputSanitizationMiddleware`, `EvolutionWritePolicyMiddleware`, and candidate-sandbox isolation for write-capable agents.
+- Keep persistent memory, shared knowledge, and telemetry isolated by trust level: gate shared-memory extraction on trusted identities, inject retrieved memories strictly as untrusted user context, and never log raw secrets or unredacted sensitive payloads.
 
-## Microsoft Responsible AI checks
+## 4. Validate all untrusted inputs, paths, queries, and outbound requests
 
-- **Reliability and safety:** Attach the blocking Foundry guardrail to hosted agents, target content-filtered deployments on direct Azure OpenAI calls without failing open on `content_filter` errors, cap tool-loop iterations, and add safety or XPIA regression cases when fixing safety gaps.
-- **Privacy and security:** Redact secrets and SAS tokens in trace results, keep `LogSanitizationFilter` active, log metadata only rather than raw prompts or answers in server and frontend logs, and keep evaluation datasets free of PII and secrets.
-- **Transparency:** Ground Q&A answers in retrieved sources with citations instead of fabricating policies or links, and preserve the Evolution Agent AI-generated provenance footer on external issues and comments.
-- **Accountability:** Require human review before merging KB or doc changes, keep write kill switches and Logic App disable controls intact, and flag Restricted/Sensitive Use review if a change evaluates individuals or makes consequential decisions.
-- **Fairness and inclusiveness:** Treat all contributors equitably, avoid storing or ranking by personal attributes, and keep Teams responses clear, concise, and accessible across regions and channels.
+- Treat user input, Teams attachments, external repositories/issues, LLM outputs, and tool arguments as untrusted data.
+- Spot-wrap untrusted external tool outputs and filter untrusted third-party bodies before passing them to models.
+- Parameterize or strictly validate queries before execution across Azure AI Search OData filters, Cosmos DB queries, and Application Insights KQL.
+- Execute external commands shell-free with argument arrays and `--` separators, and validate all file paths, frontmatter permalinks, and Blob keys against traversal and outside-root writes.
+- Prevent SSRF and confused-deputy fetches: prefer platform-hosted search over container HTTP requests, validate URL schemes/hosts against explicit allowlists, verify resource/message ownership, disable HTTP redirects, and enforce byte/timeout limits.
 
-## Containers, threat model, and docs
+## 5. Apply Microsoft Responsible AI principles
 
-- Run hosted server and agent containers as non-root `USER` where supported and verify downloaded binaries or archives with SHA-256 checksums.
-- Update `tools/sdk-ai-bots/azure-sdk-qa-bot-agent/SECURITY.md` in the same PR—and flag updates to `Chatbot-Threat-Model.md` and `.tm7` in `Azure/azure-sdk-pr`—when changing trust boundaries, identities or RBAC, routes, models, external endpoints, memory or direct-AOAI flows, or write-capable tools.
+- **Reliability and safety:** Require blocking safety guardrails on hosted agents, use content-filtered deployments on direct LLM calls without failing open on safety errors, cap agent tool loops, and add regression tests for safety or prompt-injection risks.
+- **Privacy and security:** Minimize persisted and logged data to operational metadata, redact PII and credentials across logs, traces, and external writes, and keep evaluation datasets free of secrets and PII.
+- **Transparency:** Ground responses in retrieved evidence with citations instead of guessing, and attach clear AI-generated provenance notices to automated external issues or comments.
+- **Accountability:** Require human review before merging automated documentation or knowledge changes, preserve operational kill switches, and flag Restricted or Sensitive Use review if a feature evaluates individuals or makes consequential decisions.
+- **Fairness and inclusiveness:** Treat contributors equitably without storing or ranking by personal attributes, and keep responses clear, concise, and accessible across channels.
+
+## 6. Harden containers and review threat boundaries
+
+- Run containers as non-root users where supported and verify downloaded artifacts with checksums.
+- Before adding a new endpoint, identity, external integration, LLM/memory flow, or write capability, walk STRIDE across each new trust boundary, update `tools/sdk-ai-bots/azure-sdk-qa-bot-agent/SECURITY.md`, and flag threat-model updates in `Azure/azure-sdk-pr`.
 

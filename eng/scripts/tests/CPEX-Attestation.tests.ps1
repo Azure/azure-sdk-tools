@@ -775,6 +775,56 @@ Describe 'Parse release plans' {
             $status -ceq "Completed"
         }
     }
+
+    Context 'Release plan has a product ID but no product type' {
+        BeforeEach {
+            $releasePlanWithoutType = @{
+                fields = @{
+                    "Custom.DataScope" = "Yes"
+                    "Custom.MgmtScope" = "No"
+                    "Custom.ReleasePlanType" = "APEX Public Preview"
+                    "Custom.ProductServiceTreeID" = "123456789-09876541-23124981234"
+                    "Custom.ProductName" = "Product Name"
+                };
+                url = "Fake URL";
+                id = "0"
+            }
+
+            Mock -CommandName Get-ReleasePlansForCPEXAttestation -MockWith { $releasePlanWithoutType }
+            Mock -CommandName UpdateWorkItem -MockWith {}
+            Mock -CommandName AddAttestationEntry -MockWith {}
+            Mock -CommandName SendEmailNotification -MockWith {}
+        }
+
+        It 'uses the product type from the triage work item and saves it on the release plan' {
+            Mock -CommandName Invoke-Query -MockWith { @{ fields = @{ "Custom.ProductType" = "Sku" } } }
+
+            & (Join-Path $PSScriptRoot '../Invoke-CPEX-Attestation-Automation.ps1') -AzureSDKEmailUri "FAKE-URI" -TableName "FAKE-TABLE-NAME"
+
+            Should -Invoke -CommandName Invoke-Query -Times 1 -Exactly -ParameterFilter {
+                $wiql -match "\[System\.WorkItemType\] = 'Triage'" -and
+                $wiql -match "\[Custom\.ProductServiceTreeID\] = '123456789-09876541-23124981234'"
+            }
+            Should -Invoke -CommandName UpdateWorkItem -Times 1 -Exactly -ParameterFilter {
+                $id -eq "0" -and $fields -ceq '"Custom.ProductType=Sku"'
+            }
+            Should -Invoke -CommandName AddAttestationEntry -Times 1 -Exactly -ParameterFilter { $targetType -ceq "ProductSku" }
+            Should -Invoke -CommandName Update-AttestationStatusInWorkItem -Times 1 -Exactly -ParameterFilter {
+                $workItemId -eq "0" -and $status -ceq "Completed"
+            }
+        }
+
+        It 'reports a clear error when the triage work item has no product type either' {
+            Mock -CommandName Invoke-Query -MockWith { ,@() }
+
+            & (Join-Path $PSScriptRoot '../Invoke-CPEX-Attestation-Automation.ps1') -AzureSDKEmailUri "FAKE-URI" -TableName "FAKE-TABLE-NAME"
+
+            Should -Invoke -CommandName Write-Warning -Times 1 -Exactly -ParameterFilter { $Message -match "Set Product Type on the release plan" }
+            Should -Invoke -CommandName UpdateWorkItem -Times 0 -Exactly
+            Should -Invoke -CommandName AddAttestationEntry -Times 0 -Exactly
+            Should -Invoke -CommandName Update-AttestationStatusInWorkItem -Times 0 -Exactly
+        }
+    }
 }
 
 # --------------------- Add Attestation Entry to Kusto Database ---------------------

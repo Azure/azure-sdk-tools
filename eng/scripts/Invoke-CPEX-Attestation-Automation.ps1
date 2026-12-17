@@ -66,6 +66,19 @@ function AddAttestationEntry($targetId, $actionItemId, $status, $targetType, $ur
     }
 }
 
+function GetProductTypeFromTriage($productServiceTreeId) {
+    $query = "SELECT [System.Id] FROM WorkItems WHERE [System.WorkItemType] = 'Triage'"
+    $query += " AND [Custom.ProductServiceTreeID] = '$productServiceTreeId'"
+    $query += " AND [Custom.ProductType] IN ('Feature', 'Offering', 'Sku')"
+    $query += " ORDER BY [System.Id] DESC"
+
+    $triage = Invoke-Query @("Custom.ProductType") $query | Select-Object -First 1
+    if (!$triage) {
+        throw "Product type is missing on the release plan and on the product's triage work item. Set Product Type on the release plan."
+    }
+    return $triage.fields["Custom.ProductType"]
+}
+
 function SendEmailNotification($emailTo, $emailCC, $emailSubject, $emailBody) {
     try {
         $body = @{ EmailTo = $emailTo; CC = $emailCC; Subject = $emailSubject; Body = $emailBody} | ConvertTo-Json -Depth 3
@@ -211,10 +224,6 @@ foreach ($releasePlan in $releasePlans) {
         $productName = $fields["Custom.ProductName"]
         $url = $releasePlan.url
 
-        if ($productType -eq "Sku") {
-            $productType = "ProductSku"
-        }
-        
         $kpiId = switch ($mgmtScope) {
             'Yes' {
                 switch -Wildcard ($lifecycle) {
@@ -249,6 +258,14 @@ foreach ($releasePlan in $releasePlans) {
         }
 
         if ($kpiId) {
+            # A product ID can be added to a release plan without its product type, for example by a manual edit.
+            if (!$productType) {
+                $productType = GetProductTypeFromTriage $productServiceTreeId
+                $null = UpdateWorkItem -id $releasePlan.id -fields "`"Custom.ProductType=${productType}`""
+            }
+            if ($productType -eq "Sku") {
+                $productType = "ProductSku"
+            }
             AddAttestationEntry $productServiceTreeId $kpiId $COMPLETED $productType $url $productName
         }
 

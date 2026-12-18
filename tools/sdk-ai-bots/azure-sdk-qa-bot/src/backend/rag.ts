@@ -65,6 +65,7 @@ export type Role = 'user' | 'assistant' | 'system';
 
 // Message interface
 export interface Message {
+  id?: string;
   role: Role;
   content: string;
   raw_content?: string;
@@ -99,6 +100,7 @@ export interface CompletionRequestPayload {
   additional_infos?: AdditionalInfo[];
   conversation_id?: string;
   conversation_type?: string;
+  is_direct_mention?: boolean;
 }
 
 export type QuestionCategory = 'unknown' | 'branded' | 'unbranded';
@@ -107,6 +109,28 @@ export type QuestionCategory = 'unknown' | 'branded' | 'unbranded';
 export interface IntensionResult {
   question: string;
   category: QuestionCategory;
+}
+
+export type AspectValue = 'pass' | 'limited' | 'fail';
+
+export interface AspectResult {
+  value: AspectValue;
+  reason: string;
+}
+
+export interface EvidenceAspects {
+  support: AspectResult;
+  fit: AspectResult;
+  source_quality: AspectResult;
+  consistency: AspectResult;
+  coverage: AspectResult;
+}
+
+export type ProvisionalBand = 'High' | 'Medium' | 'Low';
+
+export interface EvidenceAssessment {
+  aspects: EvidenceAspects;
+  provisional_band: ProvisionalBand;
 }
 
 // Completion response interface
@@ -124,6 +148,8 @@ export interface CompletionResponsePayload {
   route_channel_name?: string;
   route_channel_link?: string;
   trace_id?: string;
+  assessment?: EvidenceAssessment | null;
+  suppress_reply?: boolean;
   mentions?: TeamsMention[] | null;
 }
 

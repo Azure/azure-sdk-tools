@@ -30,12 +30,14 @@ from models.chat import (
     ChatRequest,
     ChatResponse,
     ConversationItem,
+    EvidenceAssessment,
     Role,
 )
 from models.conversation import ConversationMessage, ConversationType
 from models.knowledge import DocumentContext, Reference, SearchKnowledgeBaseResult
 from models.support_channel import get_support_channel
 from services.conversation_service import ConversationService
+from services.evidence_assessment_service import provisional_band
 from services.teams_mention_service import resolve_answer_mentions
 from tools import TOOL_REGISTRY
 from skills.tenant_skills import (
@@ -318,14 +320,94 @@ class ChatService:
         )
         chat_response.agent_name = agent.name
         chat_response.trace_id = trace_id
-        BackgroundTaskTracker.instance().track(
-            asyncio.create_task(
-                self._save_bot_answer_to_conversation(
-                    req, response.id, chat_response.answer, trace_id
+        chat_response.suppress_reply = await self._should_suppress_reply(
+            req, chat_response
+        )
+        if chat_response.suppress_reply:
+            if agent_conversation_id:
+                await self._reset_hosted_conversation_to_visible_messages(
+                    req, openai_client, tenant_system_item
+                )
+        else:
+            BackgroundTaskTracker.instance().track(
+                asyncio.create_task(
+                    self._save_bot_answer_to_conversation(
+                        req, response.id, chat_response.answer, trace_id
+                    )
                 )
             )
-        )
         return chat_response
+
+    async def _reset_hosted_conversation_to_visible_messages(
+        self,
+        req: ChatRequest,
+        openai_client: AsyncOpenAI,
+        tenant_system_item: ResponseInputItemParam,
+    ) -> None:
+        """Replace active hosted history with visible Cosmos messages after suppressing a reply."""
+        if not req.conversation_id or not req.conversation_type:
+            return
+        try:
+            replay_items = await self._list_message_items(
+                req.conversation_id,
+                req.conversation_type,
+            )
+            replacement = await openai_client.conversations.create()
+            await openai_client.conversations.items.create(
+                conversation_id=replacement.id,
+                items=[tenant_system_item, *replay_items],
+            )
+            await self._conversation_service.save_agent_conversation_mapping(
+                req.conversation_id,
+                req.conversation_type,
+                agent_conversation_id=replacement.id,
+            )
+            logger.info(
+                "Reset hosted conversation after suppressed reply: conversation=%s -> %s (replay_messages=%d)",
+                req.conversation_id,
+                replacement.id,
+                len(replay_items),
+            )
+        except Exception:
+            logger.warning(
+                "Failed to reset hosted conversation after suppressed reply for conversation=%s",
+                req.conversation_id,
+                exc_info=True,
+            )
+
+    async def _should_suppress_reply(
+        self,
+        req: ChatRequest,
+        chat_response: ChatResponse,
+    ) -> bool:
+        """Suppress Low-band automatic replies once another human has joined the thread."""
+        if (
+            req.is_direct_mention
+            or chat_response.assessment is None
+            or chat_response.assessment.provisional_band != "Low"
+            or not req.conversation_id
+            or not req.conversation_type
+            or not req.message.user_id
+        ):
+            return False
+
+        root_match = re.search(r"messageid=([^;]+)", req.conversation_id)
+        if req.message.id and root_match and req.message.id == root_match.group(1):
+            return False
+
+        try:
+            return await self._conversation_service.has_other_user_reply(
+                req.conversation_id,
+                req.conversation_type,
+                req.message.user_id,
+            )
+        except Exception:
+            logger.warning(
+                "Failed to check third-person participation for conversation=%s",
+                req.conversation_id,
+                exc_info=True,
+            )
+            return False
 
     async def _save_bot_answer_to_conversation(
         self,
@@ -687,6 +769,7 @@ class ChatService:
 
         output_text = response.output_text or ""
         structured_output = self._parse_structured_output(output_text)
+
         answer = (
             structured_output.answer
             if structured_output is not None
@@ -707,6 +790,16 @@ class ChatService:
             )
             if structured_output is not None
             else []
+        )
+
+        assessment = (
+            EvidenceAssessment(
+                aspects=structured_output.aspects,
+                provisional_band=provisional_band(structured_output.aspects),
+            )
+            if structured_output is not None
+            and structured_output.aspects is not None
+            else None
         )
 
         # Build full_context from every KB and wiki search when requested.
@@ -732,6 +825,7 @@ class ChatService:
             references=references if references else None,
             full_context=full_context,
             agent_conversation_id=agent_conversation_id,
+            assessment=assessment,
         )
         if (
             route_channel_name

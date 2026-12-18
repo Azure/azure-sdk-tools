@@ -26,7 +26,7 @@ public class FinishedReleasePlanEmail : EmailPayload
 
     public override string Body =>
         $"""
-        <p>Hello {Encode(_plan.Owner)},</p>
+        <p>{Greeting}</p>
         <p>The Azure SDK release plan below is now marked <b>Finished</b>. Thank you for working with the Azure SDK team on this release.</p>
         <h3>Release plan details</h3>
         <table border="1" cellpadding="6" cellspacing="0">
@@ -49,6 +49,10 @@ public class FinishedReleasePlanEmail : EmailPayload
         <p>If anything in this release looks wrong, reply to this email or contact the Azure SDK team.</p>
         <p>Thanks,<br/>Azure SDK Engineering Systems</p>
         """;
+
+    private string Greeting => string.IsNullOrWhiteSpace(_plan.Owner)
+        ? "Hello,"
+        : $"Hello {WebUtility.HtmlEncode(_plan.Owner)},";
 
     private string SpecPullRequest => string.IsNullOrWhiteSpace(_plan.ActiveSpecPullRequest)
         ? _plan.SpecPullRequests.FirstOrDefault() ?? string.Empty

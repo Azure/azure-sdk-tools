@@ -9,7 +9,8 @@ import { createLiveExecutor } from "../lib/live-executor.js";
 
 const configPath = new URL("../../../../../evals/.vally.yaml", import.meta.url);
 const specPath = new URL("../../../../../evals/workflows/live/release-planner.eval.yaml", import.meta.url);
-const present = existsSync(configPath) && existsSync(specPath);
+const pipelinePath = new URL("../../../pipelines/live-eval.yml", import.meta.url);
+const present = existsSync(configPath) && existsSync(specPath) && existsSync(pipelinePath);
 
 it("loads the configured plugin and resolves the live scenario executor without replacing the default",
   { skip: !present }, async () => {
@@ -17,6 +18,7 @@ it("loads the configured plugin and resolves the live scenario executor without 
   const { parse } = await import("yaml");
   const config = parse(readFileSync(configPath, "utf8"));
   const spec = parse(readFileSync(specPath, "utf8"));
+  const pipeline = parse(readFileSync(pipelinePath, "utf8"));
   const registry = createDefaultExecutorRegistry();
   const defaultExecutor = registry.get("copilot-sdk");
   const credentials = {
@@ -30,11 +32,10 @@ it("loads the configured plugin and resolves the live scenario executor without 
   const saved = Object.fromEntries(Object.keys(credentials).map(key => [key, process.env[key]]));
   try {
     Object.assign(process.env, credentials);
-    for (const plugin of config.plugins.executor) {
-      await loadExecutorPlugin(plugin, registry, {
-        cwd: fileURLToPath(new URL("../../../../../evals/", import.meta.url)),
-      });
-    }
+    assert.deepEqual(config.plugins?.executor ?? [], []);
+    const [option, plugin] = pipeline.extends.parameters.vallyArguments;
+    assert.equal(option, "--executor-plugin");
+    await loadExecutorPlugin(plugin, registry, { cwd: fileURLToPath(new URL(".", specPath)) });
     for (const key of ["GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "SDK_TOKEN_ALIAS"]) {
       assert.equal(process.env[key], undefined);
     }
@@ -111,7 +112,7 @@ it("removes the parent credential before actual Vally worker setup commands run"
     const spec = join(root, "credential-order.eval.yaml");
     mkdirSync(join(root, "skills"));
     writeFileSync(join(root, ".vally.yaml"), JSON.stringify({
-      plugins: { executor: [fileURLToPath(new URL("../live-executor.js", import.meta.url))] },
+      plugins: {},
     }));
     writeFileSync(spec, JSON.stringify({
       name: "live-credential-order",
@@ -135,6 +136,7 @@ it("removes the parent credential before actual Vally worker setup commands run"
       fileURLToPath(new URL("../node_modules/@microsoft/vally-cli/dist/index.js", import.meta.url)),
       "eval", "-e", spec, "--skill-dir", join(root, "skills"),
       "--workers", "2", "--output-dir", join(root, "results"), "--require-pass",
+      "--executor-plugin", fileURLToPath(new URL("../live-executor.js", import.meta.url)),
     ], {
       cwd: root,
       env: {
@@ -152,6 +154,32 @@ it("removes the parent credential before actual Vally worker setup commands run"
     });
     assert.equal(result.status, 0, `${result.stdout}\n${result.stderr}`);
     assert.equal(readFileSync(marker, "utf8"), "checkedchecked");
+
+    const mockSpec = JSON.parse(readFileSync(spec, "utf8"));
+    for (const stimulus of mockSpec.stimuli) {
+      stimulus.environment.commands = [
+        "node -e \"require('node:assert/strict').equal(process.env.GITHUB_PERSONAL_ACCESS_TOKEN, "
+        + "'dummy-shared-copilot-credential'); require('node:assert/strict').equal("
+        + "process.env.COPILOT_GITHUB_TOKEN, process.env.GITHUB_PERSONAL_ACCESS_TOKEN)\"",
+      ];
+    }
+    writeFileSync(spec, JSON.stringify(mockSpec));
+    const mock = spawnSync(process.execPath, [
+      fileURLToPath(new URL("../node_modules/@microsoft/vally-cli/dist/index.js", import.meta.url)),
+      "eval", "-e", spec, "--skill-dir", join(root, "skills"),
+      "--workers", "2", "--output-dir", join(root, "mock-results"), "--require-pass",
+    ], {
+      cwd: root,
+      env: {
+        ...process.env,
+        GITHUB_PERSONAL_ACCESS_TOKEN: "dummy-shared-copilot-credential",
+        COPILOT_GITHUB_TOKEN: "dummy-shared-copilot-credential",
+        VALLY_TELEMETRY_OPTOUT: "1",
+      },
+      encoding: "utf8",
+      timeout: 30000,
+    });
+    assert.equal(mock.status, 0, `${mock.stdout}\n${mock.stderr}`);
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

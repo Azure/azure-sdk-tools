@@ -242,7 +242,7 @@ $skills = '../.github/skills'
 & $vally eval -e workflows/mock/release-planner-workflows.eval.yaml --skill-dir $skills
 ```
 
-**The release-planner live workflow** (~15 min, real DevOps writes to the
+**The release-planner live workflow** (~25 min, real DevOps writes to the
 test area; prime the spec clone once):
 
 Use Azure CLI authentication authorized for DevOps test-area writes and pipeline
@@ -250,11 +250,13 @@ queueing. Set `COPILOT_GITHUB_TOKEN` to a Copilot-enabled token and
 `GITHUB_PERSONAL_ACCESS_TOKEN` to a separate token with `contents: read` and
 `pull_requests: write` on `Azure/azure-sdk-for-java`. A stored `gh auth login`
 session alone does not satisfy the live executor.
+Run only trusted setup and agent code: credential routing is not an OS sandbox.
 
 ```powershell
 $env:GITHUB_COPILOT_API_TOKEN = $env:COPILOT_GITHUB_TOKEN
 node ../eng/common/scripts/eval/sync-eval-git-repo.ts
-& $vally eval -e workflows/live/release-planner.eval.yaml --skill-dir $skills --workers 1
+& $vally eval -e workflows/live/release-planner.eval.yaml --skill-dir $skills --workers 1 `
+  --executor-plugin ..\..\..\eng\common\scripts\eval\live-executor.js
 ```
 
 ### 4. Pick a different scenario

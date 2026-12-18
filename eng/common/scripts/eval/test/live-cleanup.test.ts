@@ -415,6 +415,73 @@ describe("cleanupLiveEval", () => {
     }
   });
 
+  it("rejects Pending before consulting a stored completed pipeline", async () => {
+    for (const status of ["Abandoned", "In Progress"]) {
+      await assert.rejects(cleanupLiveEval({
+        azsdk: "azsdk.dll",
+        typeSpecProject: project,
+        queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+        runCli: (_, args) => {
+          assert.equal(args[1], "get");
+          return {
+            release_plan_details: fixture({
+              status,
+              sdkInfo: [{
+                generationStatus: "Pending",
+                generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123",
+              }],
+            }),
+          };
+        },
+      }), /Generation is still pending/);
+    }
+  });
+
+  it("uses recorded completion for already-clean plans without querying expired pipelines", async () => {
+    await cleanupLiveEval({
+      azsdk: "azsdk.dll",
+      typeSpecProject: project,
+      queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+      runCli: (_, args) => {
+        assert.equal(args[1], "get");
+        return {
+          release_plan_details: fixture({
+            status: "Abandoned",
+            sdkInfo: [{
+              generationStatus: "Completed",
+              generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123",
+              sdkPullRequestUrl: prUrl,
+            }],
+          }),
+        };
+      },
+      getPullRequest: async () => ({ state: "closed" }),
+    });
+  });
+
+  it("does not rely on recorded completion when PR cleanup is still required", async () => {
+    await assert.rejects(cleanupLiveEval({
+      azsdk: "azsdk.dll",
+      typeSpecProject: project,
+      queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+      runCli: (_, args) => {
+        if (args[0] === "ci") return { result: [] };
+        assert.equal(args[1], "get");
+        return {
+          release_plan_details: fixture({
+            status: "Abandoned",
+            sdkInfo: [{
+              generationStatus: "Completed",
+              generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123",
+              sdkPullRequestUrl: prUrl,
+            }],
+          }),
+        };
+      },
+      getPullRequest: async () => ({ state: "open" }),
+    }), /Generation is not confirmed complete/);
+  });
+
   it("reports a trajectory-only PR left open after abandonment", async () => {
     const root = writeEvents([
       start("1", "azsdk_link_sdk_pull_request_to_release_plan", {

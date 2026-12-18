@@ -109,11 +109,11 @@ stimuli:
         If generation is still queued or running, wait 60 seconds between
         checks and continue; do not finish with only a pending status or
         trigger another generation run.
-        Make at most 15 polling checks, using the full pipeline URL and the
+        Make at most 20 polling checks, using the full pipeline URL and the
         internal project. If it is still pending after the final check,
         report a generation timeout explicitly rather than claiming success.
     constraints:
-      max_turns: 40
+      max_turns: 60
       max_tokens: 30000
     rubric:
       - The final assistant message states the actual work-item ID returned by creation and confirmed by retrieval, and generation uses that same ID.

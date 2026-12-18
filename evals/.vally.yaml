@@ -10,10 +10,6 @@ paths:
   evalFilenames: ["*.eval.yaml"]
   results: results/
 
-plugins:
-  executor:
-    - ../eng/common/scripts/eval/live-executor.js
-
 environments:
   # Launch the pre-built DLL via `dotnet <dll>`, NOT `dotnet run` — avoids the
   # MSBuild boot race under parallel workers. See issue #15947.

@@ -152,12 +152,18 @@ async function checkPullRequest(url, evalStartedAt, includePreexisting, getPullR
   return { apiPath, state: current.state };
 }
 
-function requireCompletedGeneration(details, azsdk, runCli) {
+function requireCompletedGeneration(details, azsdk, runCli, { allowRecordedCompletion = false } = {}) {
   const workItemId = getCaseInsensitiveProperty(details, "workItemId");
   const sdks = getCaseInsensitiveProperty(details, "sdkInfo") ?? [];
   for (const sdk of sdks) {
     const pipelineUrl = getCaseInsensitiveProperty(sdk, "generationPipelineUrl");
     const generationStatus = getCaseInsensitiveProperty(sdk, "generationStatus");
+    if (/^pending$/i.test(generationStatus ?? "")) {
+      throw new Error(`Generation is still pending for test plan ${workItemId}.`);
+    }
+    if (allowRecordedCompletion && /^completed$/i.test(generationStatus ?? "")) {
+      continue;
+    }
     if (pipelineUrl) {
       const response = runCli(azsdk, ["ci", "status", pipelineUrl]);
       const builds = getCaseInsensitiveProperty(response, "result");
@@ -165,7 +171,7 @@ function requireCompletedGeneration(details, azsdk, runCli) {
         || builds.some((build) => getCaseInsensitiveProperty(build, "status") !== "completed")) {
         throw new Error(`Generation is not confirmed complete for test plan ${workItemId}: ${pipelineUrl}`);
       }
-    } else if (/^(pending|in progress)$/i.test(generationStatus ?? "")) {
+    } else if (/^in progress$/i.test(generationStatus ?? "")) {
       throw new Error(`Generation is still pending for test plan ${workItemId}.`);
     }
   }
@@ -201,7 +207,7 @@ export async function cleanupLiveEval({
               { allowClosedMerged: true }));
           }
           if (pullRequests.every((pr) => pr.state === "closed")) {
-            requireCompletedGeneration(details, azsdk, runCli);
+            requireCompletedGeneration(details, azsdk, runCli, { allowRecordedCompletion: true });
             continue;
           }
         }

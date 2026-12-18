@@ -380,11 +380,11 @@ export async function processSourceDirectory(
     const unchangedFiles: ProcessedMarkdownFile[] = [];
     
     // Helper function to process a single file
-    const processSingleFile = (fullPath: string, fileSourceDir: string): void => {
+    const processSingleFile = (fullPath: string, fileSourceDir: string, scanRoot: string): void => {
         totalProcessed++;
         
         try {
-            const processed = processMarkdownFile(fullPath, source, fileSourceDir);
+            const processed = processMarkdownFile(fullPath, source, fileSourceDir, scanRoot);
             
             if (!processed.isValid) {
                 return;
@@ -431,7 +431,8 @@ export async function processSourceDirectory(
     const isFile = fs.existsSync(sourceDir) && fs.statSync(sourceDir).isFile();
     
     if (isFile) {
-        processSingleFile(sourceDir, citationRoot ?? path.dirname(sourceDir));
+        const scanRoot = path.dirname(sourceDir);
+        processSingleFile(sourceDir, citationRoot ?? scanRoot, scanRoot);
         
         return { totalProcessed, changedDocuments, unchangedDocuments, changedFiles, metadataChangedFiles, unchangedFiles };
     }
@@ -464,7 +465,7 @@ export async function processSourceDirectory(
                     continue;
                 }
                 
-                processSingleFile(fullPath, citationRoot ?? sourceDir);
+                processSingleFile(fullPath, citationRoot ?? sourceDir, sourceDir);
             }
         }
     }
@@ -636,11 +637,13 @@ export function extractReleaseInfo(content: string): { title: string; releaseDat
 export function processMarkdownFile(
     filePath: string,
     source: DocumentationSource,
-    sourceDir: string
+    sourceDir: string,
+    scanRoot?: string
 ): ProcessedMarkdownFile {
     const canonicalSourceDir = fs.realpathSync(path.resolve(sourceDir));
+    const canonicalScanRoot = scanRoot ? fs.realpathSync(path.resolve(scanRoot)) : canonicalSourceDir;
     const canonicalFilePath = fs.realpathSync(path.resolve(filePath));
-    if (isOutsideBase(canonicalSourceDir, canonicalFilePath)) {
+    if (isOutsideBase(canonicalScanRoot, canonicalFilePath) || isOutsideBase(canonicalSourceDir, canonicalFilePath)) {
         throw new Error(`Source file escapes source directory: ${filePath}`);
     }
 

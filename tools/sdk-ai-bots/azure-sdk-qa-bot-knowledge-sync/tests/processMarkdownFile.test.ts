@@ -232,6 +232,47 @@ describe('processMarkdownFile', () => {
     ).toThrow('Source file escapes source directory');
   });
 
+  it('rejects files outside scan root even when inside citationRoot', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-scanroot-'));
+    tmpDirs.push(root);
+    const docs = path.join(root, 'documentation');
+    fs.mkdirSync(docs, { recursive: true });
+    const inside = path.join(docs, 'guide.md');
+    const unselected = path.join(root, 'unselected.md');
+    fs.writeFileSync(inside, '# Guide\n\nInside scan root.');
+    fs.writeFileSync(unselected, '# Secret\n\nOutside scan root.');
+
+    const source = { path: docs, folder: 'folder' };
+    expect(processMarkdownFile(inside, source, root, docs).filename).toBe('documentation#guide.md');
+    expect(() => processMarkdownFile(unselected, source, root, docs)).toThrow(
+      'Source file escapes source directory'
+    );
+  });
+
+  it('rejects symlinks resolving outside scan root even when inside citationRoot', async (ctx) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-symlink-'));
+    tmpDirs.push(root);
+    const docs = path.join(root, 'documentation');
+    const target = path.join(root, 'staging');
+    fs.mkdirSync(docs, { recursive: true });
+    fs.mkdirSync(target, { recursive: true });
+    const unselected = path.join(root, 'unselected.md');
+    fs.writeFileSync(unselected, '# Secret\n\nOutside scan root.');
+    try {
+      fs.symlinkSync(unselected, path.join(docs, 'alias.md'));
+    } catch (err) {
+      if (process.platform === 'win32' && (err as NodeJS.ErrnoException).code === 'EPERM') {
+        ctx.skip();
+      }
+      throw err;
+    }
+
+    await expect(
+      processSourceDirectory(docs, { path: docs, folder: 'folder' }, target, new Map(), new BlobService(), root)
+    ).rejects.toThrow('Source file escapes source directory');
+    expect(fs.readdirSync(target)).toEqual([]);
+  });
+
   afterAll(() => {
     for (const dir of tmpDirs) {
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }

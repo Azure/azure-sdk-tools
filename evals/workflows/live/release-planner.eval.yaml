@@ -27,8 +27,8 @@ description: |
     - do so in the expected order — enforced per-turn via `turn:`-scoped
       graders rather than a same-turn tool sequence.
 
-  Demonstrates Vally's environment.git fixture hook + live MCP + Copilot SDK
-  executor + real DevOps in one shot.
+  Demonstrates Vally's environment.git fixture hook + live MCP + live Copilot
+  SDK executor adapter + real DevOps in one shot.
 
   Prerequisite: a clone of Azure/azure-rest-api-specs at the path referenced
   by environment.git.source below. Locally, run
@@ -52,6 +52,8 @@ defaults:
   runs: 1
   timeout: 35m
   model: gpt-6.1-sol
+  # Requires --executor-plugin pointing to eng/common/scripts/eval/live-executor.js
+  # and GITHUB_PERSONAL_ACCESS_TOKEN; see evals/README.md for live commands.
   executor: azsdk-live
 
 stimuli:

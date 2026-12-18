@@ -6,7 +6,9 @@ function redact(value, secret) {
     return value.map(item => redact(item, secret));
   }
   if (value instanceof Error) {
-    const result = Object.create(Object.getPrototypeOf(value));
+    const result = value instanceof DOMException
+      ? new DOMException(redact(value.message, secret), redact(value.name, secret))
+      : Object.create(Object.getPrototypeOf(value));
     for (const key of Object.getOwnPropertyNames(value)) {
       const descriptor = Object.getOwnPropertyDescriptor(value, key);
       // Materialize V8's lazy stack accessor before cloning the error.

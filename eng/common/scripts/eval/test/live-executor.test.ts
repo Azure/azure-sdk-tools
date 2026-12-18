@@ -124,4 +124,22 @@ describe("live MCP executor authentication", () => {
     assert.equal(original.message, `startup ${token}`);
     assert.equal(original.cause.errors[0].message, `nested ${token}`);
   });
+
+  it("preserves the DOMException brand when redacting an aborted request", async () => {
+    const controller = new AbortController();
+    controller.abort(new DOMException(`cancelled ${token}`, "AbortError"));
+    const executor = createLiveExecutor({
+      name: "copilot-sdk",
+      async execute() { controller.signal.throwIfAborted(); },
+    }, { GITHUB_PERSONAL_ACCESS_TOKEN: token });
+    await assert.rejects(executor.execute(stimulus, options()), error => {
+      assert.ok(error instanceof DOMException);
+      assert.equal(error.name, "AbortError");
+      assert.equal(error.message, "cancelled [REDACTED]");
+      assert.equal(error.code, DOMException.ABORT_ERR);
+      assert.ok(!error.stack.includes(token));
+      return true;
+    });
+    assert.equal(controller.signal.reason.message, `cancelled ${token}`);
+  });
 });

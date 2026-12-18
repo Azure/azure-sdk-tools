@@ -2,6 +2,7 @@
 // Licensed under the MIT License.
 
 using Azure.Sdk.Tools.Cli.Models;
+using Azure.Sdk.Tools.Cli.Models.AzureDevOps;
 
 namespace Azure.Sdk.Tools.Mock.Handlers.ReleasePlan;
 
@@ -16,7 +17,11 @@ public class UpdateReleasePlanTargetHandler : IMockToolHandler
     public CommandResponse Handle(Dictionary<string, object?>? arguments)
     {
         var workItemId = arguments?.GetValueOrDefault("workItemId")?.ToString() ?? "0";
-        var targetMonth = arguments?.GetValueOrDefault("targetReleaseMonthYear")?.ToString() ?? "";
+        var targetMonth = arguments?.GetValueOrDefault("targetReleaseMonthYear")?.ToString();
+        if (string.IsNullOrWhiteSpace(targetMonth) || ReleasePlanWorkItem.IsAutoSDKReleaseMonth(targetMonth))
+        {
+            targetMonth = ReleasePlanWorkItem.AutoSDKReleaseMonth;
+        }
 
         return workItemId switch
         {

@@ -29,14 +29,20 @@ namespace Azure.Sdk.Tools.Cli.Services.Notification.Templates
                 : [releasePlan.ReleasePlanSubmittedByEmail];
         }
 
-        public override string Subject => $"Your Azure SDK Release Plan ({_content.Id}) is now past due";
+        public override string Subject => _content.IsAutoTargetMonth
+            ? $"Your Azure SDK Release Plan ({_content.Id}) may be abandoned soon"
+            : $"Your Azure SDK Release Plan ({_content.Id}) is now past due";
+
+        private string Introduction => _content.IsAutoTargetMonth
+            ? $"<p>Your <a href=\"{_content.Url}\">Azure SDK Release Plan {_content.Id}</a> has no target release month{(_content.HasCreatedDate ? $" and was created on <strong>{_content.CreatedOn}</strong>" : string.Empty)}. Please review the details below and take the action that matches your release.</p>"
+            : $"<p>Your <a href=\"{_content.Url}\">Azure SDK Release Plan {_content.Id}</a> is past due. Its target release month was <strong>{_content.TargetMonth}</strong>. Please review the details below and take the action that matches your release.</p>";
 
         public override string Body =>
             $"""
             <html>
             <body>
                 <p>Hello {_content.Owner},</p>
-                <p>Your <a href="{_content.Url}">Azure SDK Release Plan {_content.Id}</a> is past due. Its target release month was <strong>{_content.TargetMonth}</strong>. Please review the details below and take the action that matches your release.</p>
+                {Introduction}
                 {_content.OverviewAndDetails}
                 <p><strong>Why you are receiving this reminder:</strong> {ReleaseWorkSummary}</p>
                 {AbandonmentNotice}
@@ -61,6 +67,13 @@ namespace Azure.Sdk.Tools.Cli.Services.Notification.Templates
         {
             get
             {
+                if (_content.IsAutoTargetMonth)
+                {
+                    var abandonDate = _content.HasCreatedDate
+                        ? $"on or after {_content.AutoAbandonDate.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)}, {ReleasePlanWorkItem.AutoTargetMonthAbandonDays} days after it was created,"
+                        : $"{ReleasePlanWorkItem.AutoTargetMonthAbandonDays} days after it was created";
+                    return $"<p><strong>What happens if you take no action:</strong> A Release Plan without a target release month may be marked <strong>Abandoned</strong> {abandonDate} if no SDK is recorded as released, no linked SDK pull request is merged, no open SDK pull request is approved, and the inactivity checks also pass. Setting a target release month moves this Release Plan to the month-based cleanup rules.</p>";
+                }
                 if (_hasInactiveWork == null)
                 {
                     return "<p><strong>What happens if you take no action:</strong> This verification result does not establish that your Release Plan is inactive. Automatic abandonment requires a successful eligibility check. A later monthly check may mark it <strong>Abandoned</strong> if it remains overdue, its grace month has ended, and eligibility is confirmed. Update the target release month now if the release is still planned.</p>";

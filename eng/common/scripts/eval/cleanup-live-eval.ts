@@ -89,6 +89,26 @@ export async function findProjectPlans(typeSpecProject, { runCommand = runJson, 
   return result.workItems.map((item) => ({ kind: "workItemId", id: item.id, pullRequestUrls: [] }));
 }
 
+export async function isGenerationPipelineMissing(pipelineUrl, { runCommand = runJson, request = fetch } = {}) {
+  const url = new URL(pipelineUrl);
+  const match = url.pathname.match(/^\/azure-sdk\/([a-z0-9_-]+)\/_build\/results\/?$/i);
+  const buildId = url.searchParams.get("buildId");
+  if (url.origin !== "https://dev.azure.com" || !match || !/^[1-9]\d*$/.test(buildId ?? "")) {
+    throw new Error("Cannot verify expiration of an unrecognized generation pipeline URL.");
+  }
+  const { accessToken } = runCommand("az", [
+    "account", "get-access-token", "--resource", "499b84ac-1321-427f-aa17-267ca6975798",
+    "--output", "json",
+  ]);
+  const response = await request(
+    `https://dev.azure.com/azure-sdk/${match[1]}/_apis/build/builds/${buildId}?api-version=7.1`,
+    { headers: { Authorization: `Bearer ${accessToken}` }, redirect: "error", signal: AbortSignal.timeout(30_000) },
+  );
+  if (response.status === 404) return true;
+  if (!response.ok) throw new Error(`Generation pipeline expiration check failed: ${response.status}`);
+  return false;
+}
+
 function planIdentifierArgs(plan) {
   return plan.kind === "workItemId"
     ? ["--work-item-id", String(plan.id)]
@@ -152,7 +172,8 @@ async function checkPullRequest(url, evalStartedAt, includePreexisting, getPullR
   return { apiPath, state: current.state };
 }
 
-function requireCompletedGeneration(details, azsdk, runCli, { allowRecordedCompletion = false } = {}) {
+async function requireCompletedGeneration(details, azsdk, runCli,
+  { allowMissingPipeline = false, isPipelineMissing } = {}) {
   const workItemId = getCaseInsensitiveProperty(details, "workItemId");
   const sdks = getCaseInsensitiveProperty(details, "sdkInfo") ?? [];
   for (const sdk of sdks) {
@@ -161,16 +182,22 @@ function requireCompletedGeneration(details, azsdk, runCli, { allowRecordedCompl
     if (/^pending$/i.test(generationStatus ?? "")) {
       throw new Error(`Generation is still pending for test plan ${workItemId}.`);
     }
-    if (allowRecordedCompletion && /^completed$/i.test(generationStatus ?? "")) {
-      continue;
-    }
     if (pipelineUrl) {
-      const response = runCli(azsdk, ["ci", "status", pipelineUrl]);
-      const builds = getCaseInsensitiveProperty(response, "result");
-      if (!Array.isArray(builds) || builds.length === 0
-        || builds.some((build) => getCaseInsensitiveProperty(build, "status") !== "completed")) {
-        throw new Error(`Generation is not confirmed complete for test plan ${workItemId}: ${pipelineUrl}`);
+      let builds;
+      let lookupError;
+      try {
+        builds = getCaseInsensitiveProperty(runCli(azsdk, ["ci", "status", pipelineUrl]), "result");
+      } catch (error) {
+        lookupError = error;
       }
+      if (Array.isArray(builds) && builds.length > 0) {
+        if (builds.some((build) => getCaseInsensitiveProperty(build, "status") !== "completed")) {
+          throw new Error(`Generation is not confirmed complete for test plan ${workItemId}: ${pipelineUrl}`);
+        }
+        continue;
+      }
+      if (allowMissingPipeline && await isPipelineMissing(pipelineUrl)) continue;
+      throw lookupError ?? new Error(`Generation is not confirmed complete for test plan ${workItemId}: ${pipelineUrl}`);
     } else if (/^in progress$/i.test(generationStatus ?? "")) {
       throw new Error(`Generation is still pending for test plan ${workItemId}.`);
     }
@@ -181,6 +208,7 @@ export async function cleanupLiveEval({
   resultsDir, azsdk, typeSpecProject,
   now = Date.now(),
   runCli = runAzSdk, queryPlans = findProjectPlans, getPullRequest = githubRequest,
+  isPipelineMissing = isGenerationPipelineMissing,
 }) {
   const candidates = typeSpecProject
     ? { plans: await queryPlans(typeSpecProject), eventFiles: [] }
@@ -207,7 +235,8 @@ export async function cleanupLiveEval({
               { allowClosedMerged: true }));
           }
           if (pullRequests.every((pr) => pr.state === "closed")) {
-            requireCompletedGeneration(details, azsdk, runCli, { allowRecordedCompletion: true });
+            await requireCompletedGeneration(details, azsdk, runCli,
+              { allowMissingPipeline: true, isPipelineMissing });
             continue;
           }
         }
@@ -246,7 +275,7 @@ export async function cleanupLiveEval({
         const checked = await checkPullRequest(url, candidates.startedAt, Boolean(typeSpecProject), getPullRequest);
         pullRequests.push({ url, ...checked });
       }
-      requireCompletedGeneration(plan.details, azsdk, runCli);
+      await requireCompletedGeneration(plan.details, azsdk, runCli, { isPipelineMissing });
       if (getCaseInsensitiveProperty(plan.details, "status") === "Abandoned"
         && pullRequests.every((pr) => pr.state === "closed")) {
         continue;

@@ -150,7 +150,8 @@ Live scenarios need a primed `azure-rest-api-specs` clone — run
 [`sync-eval-git-repo.ts`](../eng/common/scripts/eval/sync-eval-git-repo.ts)
 (`node ../eng/common/scripts/eval/sync-eval-git-repo.ts`; local-only
 helper, auto-refreshes every 24h) before invoking the
-`scenarios-live` / `nightly` suite.
+`scenarios-live` / `nightly` suite. Both need the live credentials and explicit
+executor-plugin option shown in the Quickstart.
 
 **Skill evals (already in repo, _not_ part of this PR)** — for reference:
 
@@ -243,7 +244,7 @@ $liveExecutor = (Resolve-Path '..\eng\common\scripts\eval\live-executor.js').Pat
 & $vally eval -e workflows/mock/release-planner-workflows.eval.yaml --skill-dir $skills
 ```
 
-**The release-planner live workflow** (~25 min, real DevOps writes to the
+**The release-planner live workflow** (~30 min, real DevOps writes to the
 test area; prime the spec clone once):
 
 Use Azure CLI authentication authorized for DevOps test-area writes and pipeline

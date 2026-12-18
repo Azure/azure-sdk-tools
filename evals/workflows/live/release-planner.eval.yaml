@@ -50,7 +50,7 @@ environment: azsdk-mcp-live
 
 defaults:
   runs: 1
-  timeout: 30m
+  timeout: 35m
   model: gpt-6.1-sol
   executor: azsdk-live
 

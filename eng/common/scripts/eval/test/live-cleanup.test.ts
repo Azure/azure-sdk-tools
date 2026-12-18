@@ -86,6 +86,20 @@ describe("isGenerationPipelineMissing", () => {
     }
   });
 
+  it("reports the failing endpoint and transport cause without request credentials", async () => {
+    const failure = new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
+    await assert.rejects(isGenerationPipelineMissing(pipelineUrl, {
+      runCommand: () => ({ accessToken: "test-token" }),
+      request: async () => { throw failure; },
+    }), (error) => {
+      assert.match(error.message, /GET https:\/\/dev.azure.com\/azure-sdk\/internal\/_apis\/build\/builds\/123/);
+      assert.match(error.message, /UND_ERR_CONNECT_TIMEOUT/);
+      assert.equal(error.message.includes("test-token"), false);
+      assert.equal(error.cause, failure);
+      return true;
+    });
+  });
+
   it("rejects unrecognized pipeline URLs before obtaining credentials", async () => {
     for (const url of [
       "https://example.com/azure-sdk/internal/_build/results?buildId=123",

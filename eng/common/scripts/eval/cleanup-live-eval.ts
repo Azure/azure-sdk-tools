@@ -66,6 +66,19 @@ function runAzSdk(azsdk, command) {
   return runJson("dotnet", [azsdk, ...command, "--output", "json"]);
 }
 
+async function requestWithContext(url, options, request = fetch) {
+  try {
+    return await request(url, options);
+  } catch (error) {
+    const endpoint = new URL(url);
+    const detail = error.cause?.code ?? error.cause?.message;
+    throw new Error(
+      `${options.method ?? "GET"} ${endpoint.origin}${endpoint.pathname} failed: ${error.message}${detail ? ` (${detail})` : ""}`,
+      { cause: error },
+    );
+  }
+}
+
 export async function findProjectPlans(typeSpecProject, { runCommand = runJson, request = fetch } = {}) {
   const escapedPath = typeSpecProject.replaceAll("'", "''");
   const query = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = 'release'"
@@ -77,11 +90,11 @@ export async function findProjectPlans(typeSpecProject, { runCommand = runJson, 
     "account", "get-access-token", "--resource", "499b84ac-1321-427f-aa17-267ca6975798",
     "--output", "json",
   ]);
-  const response = await request("https://dev.azure.com/azure-sdk/release/_apis/wit/wiql?api-version=7.1", {
+  const response = await requestWithContext("https://dev.azure.com/azure-sdk/release/_apis/wit/wiql?api-version=7.1", {
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query }),
-  });
+  }, request);
   if (!response.ok) {
     throw new Error(`Test release-plan query failed: ${response.status}`);
   }
@@ -100,9 +113,10 @@ export async function isGenerationPipelineMissing(pipelineUrl, { runCommand = ru
     "account", "get-access-token", "--resource", "499b84ac-1321-427f-aa17-267ca6975798",
     "--output", "json",
   ]);
-  const response = await request(
+  const response = await requestWithContext(
     `https://dev.azure.com/azure-sdk/${match[1]}/_apis/build/builds/${buildId}?api-version=7.1`,
     { headers: { Authorization: `Bearer ${accessToken}` }, redirect: "error", signal: AbortSignal.timeout(30_000) },
+    request,
   );
   if (response.status === 404) {
     const error = await response.json().catch(() => null);
@@ -138,7 +152,7 @@ async function githubRequest(pathname, options = {}) {
   if (!token) {
     throw new Error("GITHUB_TOKEN is required to clean up generated SDK pull requests.");
   }
-  const response = await fetch(`https://api.github.com${pathname}`, {
+  const response = await requestWithContext(`https://api.github.com${pathname}`, {
     ...options,
     headers: {
       Accept: "application/vnd.github+json",
@@ -265,7 +279,7 @@ export async function cleanupLiveEval({
       }
       verifiedPlans.set(workItemId, existing);
     } catch (error) {
-      errors.push(error.message);
+      errors.push(`Test release plan ${candidate.id}: ${error.message}`);
     }
   }
 

@@ -1,0 +1,25 @@
+{
+  "organizationUrl": "https://dev.azure.com/azure-sdk",
+  "project": "Release",
+  "workItemType": "Release Plan",
+  "placeholderTag": "placeholder release plan",
+  "defaultProductType": "Offering",
+  "packagePattern": "^[A-Za-z0-9@/._-]+$",
+  "lookupQuery": "SELECT [System.Id], [System.CreatedDate] FROM WorkItems WHERE [System.TeamProject] = 'Release' AND [System.WorkItemType] = 'Release Plan' AND [{{field}}] CONTAINS '{{package}}' AND NOT [System.Tags] CONTAINS 'Release Planner App Test' ORDER BY [System.CreatedDate] DESC, [System.Id] DESC",
+  "excludedTag": "Release Planner App Test",
+  "languages": {
+    "net": { "label": ".NET", "field": "Custom.DotnetPackageName" },
+    "python": { "label": "Python", "field": "Custom.PythonPackageName" },
+    "js": { "label": "JavaScript", "field": "Custom.JavaScriptPackageName" },
+    "java": { "label": "Java", "field": "Custom.JavaPackageName" },
+    "go": { "label": "Go", "field": "Custom.GoPackageName" },
+    "net-provisioning": { "label": ".NET Provisioning", "field": "Custom.DotnetProvisioningPackageName" },
+    "js-provisioning": { "label": "JavaScript Provisioning", "field": "Custom.JavaScriptProvisioningPackageName" }
+  },
+  "ownershipFields": {
+    "serviceId": "Custom.ServiceTreeID",
+    "productId": "Custom.ProductServiceTreeID",
+    "productType": "Custom.ProductType",
+    "icmNote": "Custom.IcmNote"
+  }
+}

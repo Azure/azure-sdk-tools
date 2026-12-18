@@ -226,6 +226,7 @@ All commands below run from here:
 cd evals
 $vally  = '..\eng\common\scripts\eval\node_modules\.bin\vally.cmd'
 $skills = '../.github/skills'
+$liveExecutor = (Resolve-Path '..\eng\common\scripts\eval\live-executor.js').Path
 ```
 
 ### 3. Run a scenario
@@ -256,7 +257,7 @@ Run only trusted setup and agent code: credential routing is not an OS sandbox.
 $env:GITHUB_COPILOT_API_TOKEN = $env:COPILOT_GITHUB_TOKEN
 node ../eng/common/scripts/eval/sync-eval-git-repo.ts
 & $vally eval -e workflows/live/release-planner.eval.yaml --skill-dir $skills --workers 1 `
-  --executor-plugin ..\..\..\eng\common\scripts\eval\live-executor.js
+  --executor-plugin $liveExecutor
 ```
 
 ### 4. Pick a different scenario
@@ -297,6 +298,7 @@ Run a suite (recommended):
 cd evals
 $vally = '..\eng\common\scripts\eval\node_modules\.bin\vally.cmd'
 $skills = '../.github/skills'
+$liveExecutor = (Resolve-Path '..\eng\common\scripts\eval\live-executor.js').Path
 
 # Fast tiers only — PR-gate candidate
 & $vally eval --suite pr-gate --skill-dir $skills
@@ -305,8 +307,8 @@ $skills = '../.github/skills'
 & $vally eval --suite unit --skill-dir $skills
 & $vally eval --suite scenarios-mock --skill-dir $skills
 
-# By feature area (cross-cuts tiers via tag filter)
-& $vally eval --suite release-plan --skill-dir $skills
+# By feature area (release-plan includes live writes; use live credentials)
+& $vally eval --suite release-plan --skill-dir $skills --workers 1 --executor-plugin $liveExecutor
 & $vally eval --suite typespec --skill-dir $skills
 ```
 
@@ -332,7 +334,7 @@ Run the live scenarios tier (first, prime a per-user clone of
 
 ```powershell
 node ../eng/common/scripts/eval/sync-eval-git-repo.ts
-& $vally eval --suite scenarios-live --skill-dir $skills --workers 1
+& $vally eval --suite scenarios-live --skill-dir $skills --workers 1 --executor-plugin $liveExecutor
 ```
 
 ## Command cookbook

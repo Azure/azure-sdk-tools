@@ -68,14 +68,19 @@ stimuli:
           prompt: |
             Compare the tool's output against the expected code sections below.
             It should be either equivalent to code section 1 or code section 2.
+            Parameter order must be strictly followed as specified in the code sections.
 
             code section 1:
             ```
               op replacement(
-                ...   # other parameters remain unchanged
-                $filter?: string
-                $top?: int32;
-              ): ...  # returns remain unchanged
+                ...Azure.ResourceManager.ApiVersionParameter,
+                ...Azure.ResourceManager.SubscriptionIdParameter,
+                ...Azure.ResourceManager.ResourceGroupParameter,
+                ...Azure.ResourceManager.ProviderNamespace<Employee>,
+                
+                $filter?: string,
+                $top?: int32,
+              ): ArmResponse<ResourceListResult<Employee>> | ErrorResponse
 
               @@override(Employees.listByResourceGroup, replacement, "go")
             ```
@@ -152,14 +157,19 @@ stimuli:
           prompt: |
             Compare the tool's output against the expected code sections below.
             It should be either equivalent to code section 1 or code section 2.
+            Parameter order must be strictly followed as specified in the code sections.
 
             code section 1:
             ```
               op replacement(
-                ...   # other parameters remain unchanged
-                $filter?: string
-                $top?: int32;
-              ): ...  # returns remain unchanged
+                ...Azure.ResourceManager.ApiVersionParameter,
+                ...Azure.ResourceManager.SubscriptionIdParameter,
+                ...Azure.ResourceManager.ResourceGroupParameter,
+                ...Azure.ResourceManager.ProviderNamespace<Employee>,
+                
+                $filter?: string,
+                $top?: int32,
+              ): ArmResponse<ResourceListResult<Employee>> | ErrorResponse
 
               @@override(Employees.listByResourceGroup, replacement, "csharp")
             ```
@@ -236,14 +246,19 @@ stimuli:
           prompt: |
             Compare the tool's output against the expected code sections below.
             It should be either equivalent to code section 1 or code section 2.
+            Parameter order must be strictly followed as specified in the code sections.
 
             code section 1:
             ```
               op replacement(
-                ...   # other parameters remain unchanged
-                $filter?: string
-                $top?: int32;
-              ): ...  # returns remain unchanged
+                ...Azure.ResourceManager.ApiVersionParameter,
+                ...Azure.ResourceManager.SubscriptionIdParameter,
+                ...Azure.ResourceManager.ResourceGroupParameter,
+                ...Azure.ResourceManager.ProviderNamespace<Employee>,
+                
+                $filter?: string,
+                $top?: int32,
+              ): ArmResponse<ResourceListResult<Employee>> | ErrorResponse
 
               @@override(Employees.listByResourceGroup, replacement, "python")
             ```
@@ -320,14 +335,19 @@ stimuli:
           prompt: |
             Compare the tool's output against the expected code sections below.
             It should be either equivalent to code section 1 or code section 2.
+            Parameter order must be strictly followed as specified in the code sections.
 
             code section 1:
             ```
               op replacement(
-                ...   # other parameters remain unchanged
-                $filter?: string
-                $top?: int32;
-              ): ...  # returns remain unchanged
+                ...Azure.ResourceManager.ApiVersionParameter,
+                ...Azure.ResourceManager.SubscriptionIdParameter,
+                ...Azure.ResourceManager.ResourceGroupParameter,
+                ...Azure.ResourceManager.ProviderNamespace<Employee>,
+                
+                $filter?: string,
+                $top?: int32,
+              ): ArmResponse<ResourceListResult<Employee>> | ErrorResponse
 
               @@override(Employees.listByResourceGroup, replacement, "java")
             ```
@@ -404,14 +424,19 @@ stimuli:
           prompt: |
             Compare the tool's output against the expected code sections below.
             It should be either equivalent to code section 1 or code section 2.
+            Parameter order must be strictly followed as specified in the code sections.
 
             code section 1:
             ```
               op replacement(
-                ...   # other parameters remain unchanged
-                $filter?: string
-                $top?: int32;
-              ): ...  # returns remain unchanged
+                ...Azure.ResourceManager.ApiVersionParameter,
+                ...Azure.ResourceManager.SubscriptionIdParameter,
+                ...Azure.ResourceManager.ResourceGroupParameter,
+                ...Azure.ResourceManager.ProviderNamespace<Employee>,
+                
+                $filter?: string,
+                $top?: int32,
+              ): ArmResponse<ResourceListResult<Employee>> | ErrorResponse
 
               @@override(Employees.listByResourceGroup, replacement, "javascript")
             ```

@@ -129,7 +129,8 @@ async function githubRequest(pathname, options = {}) {
   return response.json();
 }
 
-async function checkPullRequest(url, evalStartedAt, includePreexisting, getPullRequest) {
+async function checkPullRequest(url, evalStartedAt, includePreexisting, getPullRequest,
+  { allowClosedMerged = false } = {}) {
   const pullRequest = parseAzureSdkPullRequestUrl(url);
   if (!pullRequest) {
     throw new Error(`Refusing to close non-Azure-SDK pull request URL: ${url}`);
@@ -140,7 +141,7 @@ async function checkPullRequest(url, evalStartedAt, includePreexisting, getPullR
   if (!["open", "closed"].includes(current.state)) {
     throw new Error(`Could not verify SDK pull request state: ${url}`);
   }
-  if (current.merged_at) {
+  if (current.merged_at && !(allowClosedMerged && current.state === "closed")) {
     throw new Error(`Refusing to clean a plan with a merged SDK pull request: ${url}`);
   }
   if (current.state !== "closed"
@@ -177,7 +178,8 @@ export async function cleanupLiveEval({
         if (getCaseInsensitiveProperty(details, "status") === "Abandoned") {
           const pullRequests = [];
           for (const url of collectPullRequestUrls(candidate, details)) {
-            pullRequests.push(await checkPullRequest(url, candidates.startedAt, true, getPullRequest));
+            pullRequests.push(await checkPullRequest(url, candidates.startedAt, true, getPullRequest,
+              { allowClosedMerged: true }));
           }
           if (pullRequests.every((pr) => pr.state === "closed")) {
             continue;

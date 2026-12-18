@@ -336,6 +336,48 @@ describe("cleanupLiveEval", () => {
     }
   });
 
+  it("skips an already abandoned plan with only closed, merged PRs without mutation", async () => {
+    await cleanupLiveEval({
+      azsdk: "azsdk.dll",
+      typeSpecProject: project,
+      queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+      runCli: (_, args) => {
+        assert.equal(args[1], "get");
+        return {
+          release_plan_details: fixture({
+            status: "Abandoned", sdkInfo: [{ sdkPullRequestUrl: prUrl }],
+          }),
+        };
+      },
+      getPullRequest: async () => ({ state: "closed", merged_at: "2026-01-02T00:00:00Z" }),
+    });
+  });
+
+  it("still refuses mutation involving merged PRs when a plan or another PR needs cleanup", async () => {
+    for (const status of ["In Progress", "Abandoned"]) {
+      await assert.rejects(cleanupLiveEval({
+        azsdk: "azsdk.dll",
+        typeSpecProject: project,
+        queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+        runCli: (_, args) => {
+          assert.equal(args[1], "get");
+          return {
+            release_plan_details: fixture({
+              status,
+              sdkInfo: [
+                { sdkPullRequestUrl: prUrl },
+                { sdkPullRequestUrl: "https://github.com/Azure/azure-sdk-for-java/pull/50171" },
+              ],
+            }),
+          };
+        },
+        getPullRequest: async apiPath => apiPath.endsWith("/50170")
+          ? { state: "closed", merged_at: "2026-01-02T00:00:00Z" }
+          : { state: "open" },
+      }), /Refusing to clean a plan with a merged SDK pull request/);
+    }
+  });
+
   it("reports a trajectory-only PR left open after abandonment", async () => {
     const root = writeEvents([
       start("1", "azsdk_link_sdk_pull_request_to_release_plan", {

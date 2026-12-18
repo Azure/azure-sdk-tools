@@ -50,7 +50,7 @@ public class ServiceApiReadinessServiceTests
     private bool _changeHead;
     private bool _missingHeadRepository;
     private bool _truncatedFiles;
-    private bool _truncatedSdkTree;
+    private bool _truncatedServiceTree;
 
     [SetUp]
     public void SetUp()
@@ -74,7 +74,7 @@ public class ServiceApiReadinessServiceTests
         _changeHead = false;
         _missingHeadRepository = false;
         _truncatedFiles = false;
-        _truncatedSdkTree = false;
+        _truncatedServiceTree = false;
         _github = new Mock<IGitHubService>();
         _github.Setup(service => service.GetAuthToken(It.IsAny<CancellationToken>())).Returns("github-test-token");
         var credential = new Mock<TokenCredential>();
@@ -650,27 +650,33 @@ public class ServiceApiReadinessServiceTests
         Assert.That(ArmRequests().Count(), Is.EqualTo(1));
     }
 
-    [TestCase(250)]
-    [TestCase(2051)]
-    public async Task GeneratedSourceDirectoriesDoNotRequireIndividualMetadataProbes(int changedFileCount)
+    [TestCase(250, false)]
+    [TestCase(2051, false)]
+    [TestCase(2051, true)]
+    public async Task GeneratedSourceDirectoriesSkipGenerationLocationReads(int changedFileCount, bool filesRemoved)
     {
         _changedFiles.Clear();
         _changedFiles.AddRange(Enumerable.Range(0, changedFileCount)
             .Select(index => $"{Package}/src/generated/group{index}/Client.cs"));
+        if (filesRemoved)
+        {
+            _removedFiles.UnionWith(_changedFiles);
+        }
+        var checkedCommits = filesRemoved ? 2 : 1; // Removed files are also checked at the PR base.
 
         var result = await CheckAsync();
 
         Assert.That(result.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
         Assert.That(result.Packages.Single().DirectoryPath, Is.EqualTo(Package));
-        Assert.That(_requests.Count(request => request.Uri.AbsolutePath.EndsWith("/tsp-location.yaml", StringComparison.Ordinal)), Is.EqualTo(1));
-        Assert.That(_requests.Count(request => request.Uri.AbsolutePath.Contains("/git/trees/", StringComparison.Ordinal)), Is.EqualTo(1));
+        Assert.That(_requests.Count(request => request.Uri.AbsolutePath.EndsWith("/tsp-location.yaml", StringComparison.Ordinal)), Is.EqualTo(checkedCommits));
+        Assert.That(_requests.Count(request => request.Uri.AbsolutePath.Contains("/git/trees/", StringComparison.Ordinal)), Is.EqualTo(checkedCommits));
     }
 
     [TestCase(false)]
     [TestCase(true)]
-    public async Task SdkTreeRetainsNearestPackageDiscovery(bool truncatedSdkTree)
+    public async Task ServiceTreeKeepsNearestPackageRoot(bool truncatedServiceTree)
     {
-        _truncatedSdkTree = truncatedSdkTree;
+        _truncatedServiceTree = truncatedServiceTree;
         var nestedPackage = $"{Package}/nested-package";
         AddPackage(nestedPackage, Metadata, Version);
 
@@ -695,9 +701,9 @@ public class ServiceApiReadinessServiceTests
 
     [TestCase(false, 1)]
     [TestCase(true, 2)]
-    public async Task PackageDiscoveryReusesGenerationLocationReadsAcrossChangedFiles(bool truncatedSdkTree, int expectedLocationReads)
+    public async Task PackageDiscoveryReusesGenerationLocationReadsAcrossChangedFiles(bool truncatedServiceTree, int expectedLocationReads)
     {
-        _truncatedSdkTree = truncatedSdkTree;
+        _truncatedServiceTree = truncatedServiceTree;
         _changedFiles.Add($"{Package}/src/Generated2.cs");
         _changedFiles.Add($"{Package}/src/Generated3.cs");
         var response = await CheckAsync();
@@ -1557,8 +1563,8 @@ public class ServiceApiReadinessServiceTests
                 .Select(candidate => new { path = candidate[prefix.Length..], type = "blob" }).ToArray();
             return Json(new
             {
-                truncated = _truncatedSdkTree,
-                tree = _truncatedSdkTree ? entries.Take(1) : entries
+                truncated = _truncatedServiceTree,
+                tree = _truncatedServiceTree ? entries.Take(1) : entries
             });
         }
         var marker = "/contents/";

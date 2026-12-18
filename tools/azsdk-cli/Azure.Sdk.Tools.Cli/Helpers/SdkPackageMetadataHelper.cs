@@ -332,19 +332,20 @@ public sealed class SdkPackageMetadataHelper(HttpClient http, string token)
         var packages = new HashSet<string>(StringComparer.Ordinal);
         var knownAtHead = new HashSet<string>(StringComparer.Ordinal);
         var issues = new List<string>();
-        var serviceDirectoryIndex = sdk.Language == SdkLanguage.Go ? ^2 : ^1;
+        var serviceDirectoryDepth = GetServiceDirectoryDepth(sdk.Language);
         var files = changedFiles.OrderBy(entry => entry.Key, StringComparer.Ordinal)
             .Select(file => (File: file, Directories: GetPackageDirectories(file.Key, sdk.Language)))
             .Where(entry => entry.Directories.Length > 0)
             .ToArray();
         var hasPinnedBase = GeneratedSdkMetadataHelper.IsCommitSha(sdk.BaseSha) && !string.IsNullOrEmpty(sdk.BaseRepository);
-        foreach (var service in files.GroupBy(entry => entry.Directories[serviceDirectoryIndex], StringComparer.Ordinal))
+        var services = files.GroupBy(entry => string.Join('/', entry.File.Key.Split('/').Take(serviceDirectoryDepth)), StringComparer.Ordinal);
+        foreach (var service in services)
         {
-            await ExcludeDirectoriesWithoutGenerationMetadataAsync(sdk.Repository, sdk.HeadSha, service.Key,
+            await RecordMissingGenerationLocationsAsync(sdk.Repository, sdk.HeadSha, service.Key,
                 service.SelectMany(entry => entry.Directories), ct);
             if (hasPinnedBase && service.Any(entry => !entry.File.Value))
             {
-                await ExcludeDirectoriesWithoutGenerationMetadataAsync(sdk.BaseRepository, sdk.BaseSha, service.Key,
+                await RecordMissingGenerationLocationsAsync(sdk.BaseRepository, sdk.BaseSha, service.Key,
                     service.Where(entry => !entry.File.Value).SelectMany(entry => entry.Directories), ct);
             }
         }
@@ -373,7 +374,7 @@ public sealed class SdkPackageMetadataHelper(HttpClient http, string token)
         return new(packages, knownAtHead, issues);
     }
 
-    private async Task ExcludeDirectoriesWithoutGenerationMetadataAsync(
+    private async Task RecordMissingGenerationLocationsAsync(
         string repository, string commit, string serviceDirectory, IEnumerable<string> candidateDirectories, CancellationToken ct)
     {
         var separator = serviceDirectory.LastIndexOf('/');
@@ -391,14 +392,14 @@ public sealed class SdkPackageMetadataHelper(HttpClient http, string token)
         {
             return;
         }
-        var generationFiles = entries.Where(entry => ReadJsonString(entry?["type"]) == "blob")
+        var generationLocationFiles = entries.Where(entry => ReadJsonString(entry?["type"]) == "blob")
             .Select(entry => ReadJsonString(entry?["path"]))
             .Where(path => path == GenerationLocationFile || path.EndsWith($"/{GenerationLocationFile}", StringComparison.Ordinal))
             .Select(path => $"{serviceDirectory}/{path}").ToHashSet(StringComparer.Ordinal);
         foreach (var directory in candidateDirectories.Distinct(StringComparer.Ordinal))
         {
             if ((directory == serviceDirectory || directory.StartsWith($"{serviceDirectory}/", StringComparison.Ordinal)) &&
-                !generationFiles.Contains($"{directory}/{GenerationLocationFile}"))
+                !generationLocationFiles.Contains($"{directory}/{GenerationLocationFile}"))
             {
                 _generationLocations.TryAdd((repository, commit, directory), Task.FromResult<string?>(null));
             }
@@ -431,7 +432,7 @@ public sealed class SdkPackageMetadataHelper(HttpClient http, string token)
     private static string[] GetPackageDirectories(string changedFile, SdkLanguage language)
     {
         var segments = changedFile.Split('/');
-        var serviceDirectoryDepth = language == SdkLanguage.Go ? 3 : 2;
+        var serviceDirectoryDepth = GetServiceDirectoryDepth(language);
         if (segments.Length <= serviceDirectoryDepth + 1 || segments[0] != "sdk" || segments[1] == "test" ||
             segments.Any(segment => segment is "" or "." or ".." || segment.Contains('\\')) ||
             language == SdkLanguage.Go && segments[1] != "resourcemanager")
@@ -441,6 +442,8 @@ public sealed class SdkPackageMetadataHelper(HttpClient http, string token)
         return Enumerable.Range(2, segments.Length - 2).Reverse()
             .Select(length => string.Join('/', segments.Take(length))).ToArray();
     }
+
+    private static int GetServiceDirectoryDepth(SdkLanguage language) => language == SdkLanguage.Go ? 3 : 2;
 
     private static string? NormalizeSpecRepository(string value)
     {

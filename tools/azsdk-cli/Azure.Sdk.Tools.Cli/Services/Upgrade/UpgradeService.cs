@@ -24,7 +24,11 @@ public class UpgradeService(
     private const string UpgradeFullCommandName = SharedCommandNames.BaseExecutableName + " " + SharedCommandNames.UpgradeCommandName;
     private const string ConfigDirectoryName = "." + SharedCommandNames.BaseExecutableName;
     private const string CacheFileName = "upgrade-cache.json";
-    private const string TempDownloadDirectory = "azsdk-upgrade";
+    private const string TempDownloadDirectoryPrefix = SharedCommandNames.BaseExecutableName + "-upgrade-";
+    private const UnixFileMode OwnerOnlyMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
+    private const UnixFileMode GroupOrOtherMode =
+        UnixFileMode.GroupRead | UnixFileMode.GroupWrite | UnixFileMode.GroupExecute |
+        UnixFileMode.OtherRead | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute;
     private const string GitHubReleasesUrl = "https://api.github.com/repos/Azure/azure-sdk-tools/releases";
     private const string ReleaseTagPrefix = SharedCommandNames.BaseExecutableName + "_";
     private const string AssetFileNamePrefix = "Azure.Sdk.Tools.Cli-standalone-";
@@ -233,8 +237,7 @@ public class UpgradeService(
 
         logger.LogInformation("Downloading upgrade from {Url}", downloadUrl);
 
-        var tempDir = Path.Combine(Path.GetTempPath(), TempDownloadDirectory, $"{SharedCommandNames.BaseExecutableName}-upgrade-{Guid.NewGuid():N}");
-        Directory.CreateDirectory(tempDir);
+        var tempDir = CreatePrivateUpgradeDirectory();
 
         var downloadPath = await DownloadFile(downloadUrl, tempDir, ct);
         var extractedExePath = await ExtractAndFindExecutable(downloadPath, tempDir, ct);
@@ -247,9 +250,15 @@ public class UpgradeService(
             };
         }
 
-        if (OperatingSystem.IsLinux() || OperatingSystem.IsMacOS())
+        EnsurePrivateDirectory(tempDir);
+        EnsureSafeExecutable(extractedExePath, tempDir);
+
+        if (!OperatingSystem.IsWindows())
         {
-            File.SetUnixFileMode(extractedExePath, File.GetUnixFileMode(extractedExePath) | UnixFileMode.UserExecute);
+            var mode = File.GetUnixFileMode(extractedExePath);
+            var executableMode = (mode | UnixFileMode.UserExecute) &
+                ~(UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit);
+            File.SetUnixFileMode(extractedExePath, executableMode);
         }
 
         var currentExePath = GetCurrentExecutablePath();
@@ -482,7 +491,7 @@ public class UpgradeService(
         // Use ProcessHelper with explicit argument list to avoid shell injection
         var options = new ProcessOptions(
             "tar",
-            ["-xzf", archivePath, "-C", targetDir],
+            ["--no-same-owner", "--no-same-permissions", "-xzf", archivePath, "-C", targetDir],
             logOutputStream: false,
             timeout: TimeSpan.FromMinutes(2)
         );
@@ -683,6 +692,83 @@ public class UpgradeService(
 
         return filePath;
     }
+
+    /// <summary>
+    /// Creates a new, unpredictably named upgrade directory directly under the OS temp directory.
+    /// A fixed shared parent (e.g. /tmp/azsdk-upgrade) could be pre-created or controlled by another
+    /// local user, allowing the extracted executable to be swapped before it is launched.
+    /// CreateTempSubdirectory creates the directory atomically (mkdtemp on Unix), so it is always
+    /// newly created and owned by the current user.
+    /// </summary>
+    protected virtual string CreatePrivateUpgradeDirectory()
+    {
+        var dir = Directory.CreateTempSubdirectory(TempDownloadDirectoryPrefix);
+        if (!OperatingSystem.IsWindows())
+        {
+            File.SetUnixFileMode(dir.FullName, OwnerOnlyMode);
+        }
+        EnsurePrivateDirectory(dir.FullName);
+        return dir.FullName;
+    }
+
+    /// <summary>
+    /// Fails closed unless the path is a real directory (not a symlink/reparse point)
+    /// that has no group or other permissions on Unix.
+    /// </summary>
+    public static void EnsurePrivateDirectory(string path)
+    {
+        var info = new DirectoryInfo(path);
+        if (!info.Exists)
+        {
+            throw new InvalidOperationException($"Upgrade directory '{path}' does not exist.");
+        }
+        if (IsLink(info))
+        {
+            throw new InvalidOperationException($"Upgrade directory '{path}' must not be a symbolic link or reparse point.");
+        }
+        if (!OperatingSystem.IsWindows() && (info.UnixFileMode & GroupOrOtherMode) != 0)
+        {
+            throw new InvalidOperationException($"Upgrade directory '{path}' must only be accessible by the current user.");
+        }
+    }
+
+    /// <summary>
+    /// Fails closed unless the executable is a regular file located inside rootDir,
+    /// with no symbolic links or reparse points between rootDir and the file.
+    /// </summary>
+    public static void EnsureSafeExecutable(string executablePath, string rootDir)
+    {
+        var root = Path.TrimEndingDirectorySeparator(Path.GetFullPath(rootDir));
+        var fullPath = Path.GetFullPath(executablePath);
+        var comparison = OperatingSystem.IsWindows() ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal;
+
+        if (!fullPath.StartsWith(root + Path.DirectorySeparatorChar, comparison))
+        {
+            throw new InvalidOperationException($"Upgrade executable '{executablePath}' is outside of the upgrade directory.");
+        }
+
+        var file = new FileInfo(fullPath);
+        if (!file.Exists || IsLink(file))
+        {
+            throw new InvalidOperationException($"Upgrade executable '{executablePath}' must be a regular file.");
+        }
+
+        for (var dir = file.Directory; dir != null && !string.Equals(Path.TrimEndingDirectorySeparator(dir.FullName), root, comparison); dir = dir.Parent)
+        {
+            if (IsLink(dir))
+            {
+                throw new InvalidOperationException($"Upgrade executable path '{executablePath}' must not traverse symbolic links.");
+            }
+        }
+
+        if (!OperatingSystem.IsWindows() && (file.UnixFileMode & (UnixFileMode.GroupWrite | UnixFileMode.OtherWrite)) != 0)
+        {
+            throw new InvalidOperationException($"Upgrade executable '{executablePath}' must not be writable by other users.");
+        }
+    }
+
+    private static bool IsLink(FileSystemInfo info) =>
+        info.LinkTarget != null || info.Attributes.HasFlag(FileAttributes.ReparsePoint);
 
     protected virtual async Task<string?> ExtractAndFindExecutable(string archivePath, string extractDir, CancellationToken ct)
     {

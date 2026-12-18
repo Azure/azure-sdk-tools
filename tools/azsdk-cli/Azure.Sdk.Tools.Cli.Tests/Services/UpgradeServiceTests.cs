@@ -20,6 +20,7 @@ public class UpgradeServiceTests
     private Mock<IRawOutputHelper> mockOutputHelper;
     private string testConfigDir;
     private UpgradeService upgradeService;
+    private string? upgradeWorkspace;
 
     private sealed class FakeTimeProvider(DateTimeOffset now) : TimeProvider
     {
@@ -40,6 +41,7 @@ public class UpgradeServiceTests
 
         // Use a unique temp directory for each test to avoid cache interference
         testConfigDir = Path.Combine(Path.GetTempPath(), $"azsdk-test-{Guid.NewGuid():N}");
+        upgradeWorkspace = null;
 
         timeProvider = new FakeTimeProvider(DateTimeOffset.Parse("2026-02-10T00:00:00Z"));
         upgradeService = new UpgradeService(
@@ -54,6 +56,11 @@ public class UpgradeServiceTests
     [TearDown]
     public void TearDown()
     {
+        if (upgradeWorkspace is not null)
+        {
+            Directory.Delete(upgradeWorkspace, recursive: true);
+        }
+
         // Clean up test config directory
         try
         {
@@ -394,15 +401,27 @@ public class UpgradeServiceTests
         serviceMock
             .Protected()
             .Setup<Task<string>>("DownloadFile", ItExpr.IsAny<string>(), ItExpr.IsAny<string>(), ItExpr.IsAny<CancellationToken>())
-            .ReturnsAsync("/tmp/fake-archive.tar.gz");
+            .ReturnsAsync((string url, string targetDir, CancellationToken ct) =>
+            {
+                upgradeWorkspace = targetDir;
+                // Must be a fresh directory directly under the OS temp dir, never inside a shared parent such as /tmp/azsdk-upgrade.
+                Assert.That(Path.GetDirectoryName(targetDir), Is.EqualTo(Path.TrimEndingDirectorySeparator(Path.GetFullPath(Path.GetTempPath()))));
+                Assert.That(Path.GetFileName(targetDir), Does.StartWith("azsdk-upgrade-"));
+                if (!OperatingSystem.IsWindows())
+                {
+                    Assert.That(File.GetUnixFileMode(targetDir),
+                        Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute));
+                }
+
+                return Path.Combine(targetDir, "fake-archive.tar.gz");
+            });
 
         serviceMock
             .Protected()
             .Setup<Task<string?>>("ExtractAndFindExecutable", ItExpr.IsAny<string>(), ItExpr.IsAny<string>(), ItExpr.IsAny<CancellationToken>())
-            .ReturnsAsync(() =>
+            .ReturnsAsync((string archivePath, string extractDir, CancellationToken ct) =>
             {
-                var path = Path.Combine(testConfigDir, "fake-azsdk");
-                Directory.CreateDirectory(testConfigDir);
+                var path = Path.Combine(extractDir, "fake-azsdk");
                 File.WriteAllText(path, "placeholder");
                 return path;
             });
@@ -422,5 +441,74 @@ public class UpgradeServiceTests
         mockProcessHelper.Verify(p => p.Run(It.Is<ProcessOptions>(o =>
             o.Args.Contains("upgrade") &&
             o.Args.Contains("--complete-upgrade")), It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Test]
+    public void EnsureSafeExecutable_RejectsPathOutsideUpgradeDirectory()
+    {
+        upgradeWorkspace = Directory.CreateTempSubdirectory("azsdk-upgrade-test-").FullName;
+        var outside = Directory.CreateTempSubdirectory("azsdk-upgrade-test-outside-").FullName;
+        try
+        {
+            var exe = Path.Combine(outside, "azsdk");
+            File.WriteAllText(exe, "placeholder");
+
+            Assert.Throws<InvalidOperationException>(() => UpgradeService.EnsureSafeExecutable(exe, upgradeWorkspace));
+            Assert.Throws<InvalidOperationException>(() =>
+                UpgradeService.EnsureSafeExecutable(Path.Combine(upgradeWorkspace, "..", Path.GetFileName(outside), "azsdk"), upgradeWorkspace));
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
+    }
+
+    [Test]
+    [Platform(Exclude = "Win")]
+    public void EnsurePrivateDirectory_RejectsDirectoryAccessibleByOtherUsers()
+    {
+        upgradeWorkspace = Directory.CreateTempSubdirectory("azsdk-upgrade-test-").FullName;
+        File.SetUnixFileMode(upgradeWorkspace, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute);
+
+        Assert.Throws<InvalidOperationException>(() => UpgradeService.EnsurePrivateDirectory(upgradeWorkspace));
+    }
+
+    [Test]
+    [Platform(Exclude = "Win")]
+    public void EnsurePrivateDirectory_RejectsSymbolicLink()
+    {
+        upgradeWorkspace = Directory.CreateTempSubdirectory("azsdk-upgrade-test-").FullName;
+        var target = Path.Combine(upgradeWorkspace, "target");
+        Directory.CreateDirectory(target);
+        File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var link = Path.Combine(upgradeWorkspace, "link");
+        Directory.CreateSymbolicLink(link, target);
+
+        Assert.Throws<InvalidOperationException>(() => UpgradeService.EnsurePrivateDirectory(link));
+    }
+
+    [Test]
+    [Platform(Exclude = "Win")]
+    public void EnsureSafeExecutable_RejectsSymlinkedExecutableOrDirectory()
+    {
+        upgradeWorkspace = Directory.CreateTempSubdirectory("azsdk-upgrade-test-").FullName;
+        var outside = Directory.CreateTempSubdirectory("azsdk-upgrade-test-outside-").FullName;
+        try
+        {
+            var attackerExe = Path.Combine(outside, "azsdk");
+            File.WriteAllText(attackerExe, "attacker");
+
+            var exeLink = Path.Combine(upgradeWorkspace, "azsdk");
+            File.CreateSymbolicLink(exeLink, attackerExe);
+            Assert.Throws<InvalidOperationException>(() => UpgradeService.EnsureSafeExecutable(exeLink, upgradeWorkspace));
+
+            var dirLink = Path.Combine(upgradeWorkspace, "extracted");
+            Directory.CreateSymbolicLink(dirLink, outside);
+            Assert.Throws<InvalidOperationException>(() => UpgradeService.EnsureSafeExecutable(Path.Combine(dirLink, "azsdk"), upgradeWorkspace));
+        }
+        finally
+        {
+            Directory.Delete(outside, recursive: true);
+        }
     }
 }

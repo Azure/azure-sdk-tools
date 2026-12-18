@@ -4,6 +4,7 @@
 
 ### Bugs Fixed
 
+- `azsdk upgrade` no longer uses the shared `azsdk-upgrade` temp folder. It atomically creates a unique, owner-only temporary directory, validates it before downloading, extracts without preserving archive ownership, and verifies the extracted executable is a regular, non-linked, owner-controlled file inside that directory before launching it. ([#18000](https://github.com/Azure/azure-sdk-tools/issues/18000))
 - Disabled configuration reload-on-change so `azsdk mcp` no longer recursively watches its working directory for `appsettings*.json` changes. In large repositories, such as those with pnpm `node_modules` junctions, the watcher could consume gigabytes of memory and millions of handles. ([#17325](https://github.com/Azure/azure-sdk-tools/issues/17325))
 
 ## 0.6.61 (2026-12-09)

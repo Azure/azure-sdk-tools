@@ -453,6 +453,9 @@ function Assert-SampleBatchCapacity {
     $catalog = @(Invoke-SampleAzure -Arguments @('cognitiveservices', 'model', 'list', '--location', $first.location, '--subscription', $first.subscriptionId))
     $model = Resolve-SampleModel -Catalog $catalog -Name $first.sampleModel.name -Version $first.sampleModel.version -Sku $first.sampleModel.sku -Capacity $first.sampleModel.capacity
     $null = Get-SampleQuotaAvailable -Usages $usages -UsageName $model.usageName -RequiredCapacity ($Plans.Count * $model.capacity) -Description 'batch sample-model quota'
+    $embeddingModel = Assert-SampleEmbeddingQuota -Catalog $catalog -Usages $usages -QueueCount $Plans.Count `
+        -Description 'batch embedding-model quota'
+    Write-Host ('Embedding admission: {0} {1}, {2}, capacity {3} per queue.' -f $embeddingModel.name, $embeddingModel.version, $embeddingModel.sku, $embeddingModel.capacity)
     Write-Host ('Admission passed for {0} fresh RGs. No cross-run lock or capacity reservation: wait for all cleanup before another run.' -f $Plans.Count)
 }
 
@@ -522,6 +525,31 @@ function Get-SampleQuotaAvailable {
             'existing accounts will not be deleted.')
     }
     return $available
+}
+
+function Assert-SampleEmbeddingQuota {
+    param(
+        [Parameter(Mandatory)] [object[]] $Catalog,
+        [Parameter(Mandatory)] [object[]] $Usages,
+        [Parameter(Mandatory)] [ValidateRange(1, 4)] [int] $QueueCount,
+        [Parameter(Mandatory)] [string] $Description
+    )
+
+    $model = Resolve-SampleModel -Catalog $Catalog -Name 'text-embedding-3-small' -Version '1' `
+        -Sku 'GlobalStandard' -Capacity 10
+    $null = Get-SampleQuotaAvailable -Usages $Usages -UsageName $model.usageName `
+        -RequiredCapacity ($QueueCount * $model.capacity) -Description $Description
+    return $model
+}
+
+function Get-SampleStateDirectory {
+    param([Parameter(Mandatory)] [string] $StatePath)
+
+    $directory = Split-Path -Parent $StatePath
+    if ([string]::IsNullOrWhiteSpace($directory)) {
+        return (Get-Location).Path
+    }
+    return $directory
 }
 
 function Assert-SampleAccountQuota {

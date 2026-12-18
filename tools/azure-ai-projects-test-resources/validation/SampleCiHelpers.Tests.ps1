@@ -437,6 +437,43 @@ Describe 'Model availability preflight' {
     }
 }
 
+Describe 'Embedding model quota preflight' {
+    BeforeEach {
+        $script:embeddingCatalog = @(@{ model = @{
+            name = 'text-embedding-3-small'; format = 'OpenAI'; version = '1'; isDefaultVersion = $true
+            skus = @(@{ name = 'GlobalStandard'; usageName = 'OpenAI.GlobalStandard.text-embedding-3-small';
+                capacity = @{ minimum = 1; maximum = 100; step = 1 } })
+        } })
+        $script:embeddingQuota = @{ name = @{ value = 'OpenAI.GlobalStandard.text-embedding-3-small' }; currentValue = 0; limit = 20 }
+    }
+
+    It 'checks the pinned embedding deployment and aggregate capacity for all queues' {
+        $model = Assert-SampleEmbeddingQuota -Catalog $script:embeddingCatalog -Usages @($script:embeddingQuota) `
+            -QueueCount 2 -Description 'batch embedding-model quota'
+        $model.name | Should Be 'text-embedding-3-small'
+        $model.version | Should Be '1'
+        $model.sku | Should Be 'GlobalStandard'
+        $model.capacity | Should Be 10
+    }
+
+    It 'rejects embedding quota below the aggregate deployment capacity' {
+        $script:embeddingQuota.limit = 19
+        { Assert-SampleEmbeddingQuota -Catalog $script:embeddingCatalog -Usages @($script:embeddingQuota) `
+            -QueueCount 2 -Description 'batch embedding-model quota' } |
+            Should Throw 'Insufficient batch embedding-model quota'
+    }
+}
+
+Describe 'Sample state file paths' {
+    It 'uses the current directory when the state path has no parent component' {
+        Get-SampleStateDirectory -StatePath 'state.json' | Should Be (Get-Location).Path
+    }
+
+    It 'preserves an explicit relative state directory' {
+        Get-SampleStateDirectory -StatePath 'state/state.json' | Should Be 'state'
+    }
+}
+
 Describe 'Foundry account quota preflight' {
     BeforeEach {
         $script:accountQuota = @{ name = @{ value = 'AccountCount' }; currentValue = 3; limit = 200; unit = 'Count' }

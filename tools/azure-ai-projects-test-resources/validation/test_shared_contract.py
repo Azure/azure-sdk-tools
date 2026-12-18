@@ -65,6 +65,20 @@ def test_batch_admission_retains_guards_without_querying_ado():
     assert "pipelines/checks/configurations" not in helper
 
 
+def test_embedding_deployment_is_checked_in_admission_and_before_worker_creation():
+    helper = (SHARED / "SampleCiHelpers.ps1").read_text(encoding="utf-8")
+    assert "function Assert-SampleEmbeddingQuota" in helper
+    assert "'text-embedding-3-small' -Version '1'" in helper
+    assert "-Sku 'GlobalStandard' -Capacity 10" in helper
+    assert "-RequiredCapacity ($QueueCount * $model.capacity)" in helper
+    assert "$embeddingModel = Assert-SampleEmbeddingQuota -Catalog $catalog -Usages $usages -QueueCount $Plans.Count" in helper
+    provisioning = (SHARED / "Invoke-ResourceProvisioning.ps1").read_text(encoding="utf-8")
+    worker_check = provisioning.index("Assert-SampleEmbeddingQuota -Catalog $catalog -Usages $usages -QueueCount 1")
+    resource_creation = provisioning.index("@('deployment', 'sub', 'create')")
+    assert worker_check < resource_creation
+    assert "Get-SampleStateDirectory -StatePath $StatePath" in provisioning
+
+
 def test_provisioning_metadata_is_passed_directly_not_through_environment_variables():
     shared = SHARED
     parameters = (SHARED / "infra/sample-resources.bicepparam").read_text(encoding="utf-8")

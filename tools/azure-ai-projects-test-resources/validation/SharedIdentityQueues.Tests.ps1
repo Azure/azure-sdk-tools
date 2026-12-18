@@ -434,14 +434,24 @@ Describe 'Aggregate four-queue capacity admission' {
             account = @{ name = @{ value = 'AccountCount' }; currentValue = 0; limit = 4; unit = 'Count' }
             search = @{ name = @{ value = 'standard' }; currentValue = 0; limit = 4; unit = 'Count' }
             model = @{ name = @{ value = 'OpenAI.GlobalStandard.gpt5v' }; currentValue = 0; limit = 40 }
+            embedding = @{ name = @{ value = 'OpenAI.GlobalStandard.text-embedding-3-small' }; currentValue = 0; limit = 40 }
             leftovers = @()
-            catalog = @(@{ model = @{
-                name = 'gpt-5.2'; format = 'OpenAI'; version = '2025-12-11'; isDefaultVersion = $true
-                skus = @(@{
-                    name = 'GlobalStandard'; usageName = 'OpenAI.GlobalStandard.gpt5v'
-                    capacity = @{ minimum = 1; maximum = 100; step = 1 }
-                })
-            } })
+            catalog = @(
+                @{ model = @{
+                    name = 'gpt-5.2'; format = 'OpenAI'; version = '2025-12-11'; isDefaultVersion = $true
+                    skus = @(@{
+                        name = 'GlobalStandard'; usageName = 'OpenAI.GlobalStandard.gpt5v'
+                        capacity = @{ minimum = 1; maximum = 100; step = 1 }
+                    })
+                } }
+                @{ model = @{
+                    name = 'text-embedding-3-small'; format = 'OpenAI'; version = '1'; isDefaultVersion = $true
+                    skus = @(@{
+                        name = 'GlobalStandard'; usageName = 'OpenAI.GlobalStandard.text-embedding-3-small'
+                        capacity = @{ minimum = 1; maximum = 100; step = 1 }
+                    })
+                } }
+            )
         }
         Mock Assert-SampleRegionAvailability { }
         Mock Invoke-RestMethod { throw 'Capacity unit tests must not contact the network.' }
@@ -453,7 +463,7 @@ Describe 'Aggregate four-queue capacity admission' {
                 return $script:batchCapacityFixture.leftovers
             }
             if (-not $Sensitive -and $command -ceq "cognitiveservices|usage|list|--location|westus3|--subscription|$subscription") {
-                return @($script:batchCapacityFixture.account, $script:batchCapacityFixture.model)
+                return @($script:batchCapacityFixture.account, $script:batchCapacityFixture.model, $script:batchCapacityFixture.embedding)
             }
             if ($Sensitive -and $command -ceq "rest|--method|get|--subscription|$subscription|--url|https://management.azure.com/subscriptions/$subscription/providers/Microsoft.Search/locations/westus3/usages?api-version=2025-05-01") {
                 return @{ value = @($script:batchCapacityFixture.search) }
@@ -465,7 +475,7 @@ Describe 'Aggregate four-queue capacity admission' {
         }
     }
 
-    It 'admits four queues with exactly four free account and Search slots and forty catalog-key model units' {
+    It 'admits four queues with exact account, Search, sample-model, and embedding-model capacity' {
         Invoke-QueueTestEnvironment {
             $plans = @(New-OfflineQueuePlans -OutputDirectory (Join-Path $TestDrive 'capacity-pass'))
             @(Assert-SampleBatchCapacity -Plans $plans).Count | Should Be 0
@@ -484,6 +494,7 @@ Describe 'Aggregate four-queue capacity admission' {
             $script:batchCapacityFixture.account.limit = 2
             $script:batchCapacityFixture.search.limit = 2
             $script:batchCapacityFixture.model.limit = 20
+            $script:batchCapacityFixture.embedding.limit = 20
             @(Assert-SampleBatchCapacity -Plans $plans).Count | Should Be 0
             Assert-MockCalled Invoke-SampleAzure -Times 4 -Exactly -Scope It
         }
@@ -500,7 +511,8 @@ Describe 'Aggregate four-queue capacity admission' {
     It 'rejects insufficient aggregate <Quota> before any create' -TestCases @(
         @{ Quota = 'account'; Limit = 3; Description = 'batch Foundry account quota'; Calls = 2 },
         @{ Quota = 'search'; Limit = 3; Description = 'batch Search Standard quota'; Calls = 3 },
-        @{ Quota = 'model'; Limit = 39; Description = 'batch sample-model quota'; Calls = 4 }
+        @{ Quota = 'model'; Limit = 39; Description = 'batch sample-model quota'; Calls = 4 },
+        @{ Quota = 'embedding'; Limit = 39; Description = 'batch embedding-model quota'; Calls = 4 }
     ) {
         param($Quota, $Limit, $Description, $Calls)
         Invoke-QueueTestEnvironment {
@@ -510,6 +522,16 @@ Describe 'Aggregate four-queue capacity admission' {
             Assert-MockCalled Invoke-SampleAzure -Times $Calls -Exactly -Scope It
             Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It -ParameterFilter { $Arguments -contains 'create' }
             $script:queueAzureCalls.Count | Should Be 0
+        }
+    }
+
+    It 'rejects an unavailable embedding model SKU before any create' {
+        Invoke-QueueTestEnvironment {
+            $plans = @(New-OfflineQueuePlans -OutputDirectory (Join-Path $TestDrive 'embedding-unavailable'))
+            $script:batchCapacityFixture.catalog = @($script:batchCapacityFixture.catalog[0])
+            { Assert-SampleBatchCapacity -Plans $plans } | Should Throw "Model 'text-embedding-3-small' version '1' with SKU 'GlobalStandard' is unavailable"
+            Assert-MockCalled Invoke-SampleAzure -Times 4 -Exactly -Scope It
+            Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It -ParameterFilter { $Arguments -contains 'create' }
         }
     }
 

@@ -62,6 +62,37 @@ resource queues 'Microsoft.Storage/storageAccounts/queueServices/queues@2023-05-
 
 var queueEndpoint = storage.properties.primaryEndpoints.queue
 var queueServiceUri = endsWith(queueEndpoint, '/') ? substring(queueEndpoint, 0, max(0, length(queueEndpoint) - 1)) : queueEndpoint
+var contentStorageName = toLower('fc${uniqueString(resourceGroup().id, functionAppName)}')
+var contentShareName = 'func-${uniqueString(resourceGroup().id, functionAppName)}'
+
+resource contentStorage 'Microsoft.Storage/storageAccounts@2023-05-01' = {
+  name: contentStorageName
+  location: location
+  kind: 'StorageV2'
+  sku: {
+    name: 'Standard_LRS'
+  }
+  properties: {
+    minimumTlsVersion: 'TLS1_2'
+    supportsHttpsTrafficOnly: true
+    allowBlobPublicAccess: false
+    allowSharedKeyAccess: true
+  }
+}
+
+resource contentFileService 'Microsoft.Storage/storageAccounts/fileServices@2023-05-01' existing = {
+  parent: contentStorage
+  name: 'default'
+}
+
+resource contentShare 'Microsoft.Storage/storageAccounts/fileServices/shares@2023-05-01' = {
+  parent: contentFileService
+  name: contentShareName
+  properties: {
+    shareQuota: 5
+    enabledProtocols: 'SMB'
+  }
+}
 
 resource plan 'Microsoft.Web/serverfarms@2023-12-01' = {
   name: planName
@@ -104,10 +135,15 @@ resource functionApp 'Microsoft.Web/sites@2023-12-01' = {
 resource appSettings 'Microsoft.Web/sites/config@2023-12-01' = {
   parent: functionApp
   name: 'appsettings'
+  dependsOn: [
+    contentShare
+  ]
   properties: {
     AzureWebJobsStorage__accountName: storage.name
     AzureWebJobsStorage__credential: 'managedidentity'
     AzureWebJobsStorage__clientId: identity.properties.clientId
+    WEBSITE_CONTENTAZUREFILECONNECTIONSTRING: 'DefaultEndpointsProtocol=https;AccountName=${contentStorage.name};AccountKey=${contentStorage.listKeys().keys[0].value};EndpointSuffix=${environment().suffixes.storage}'
+    WEBSITE_CONTENTSHARE: contentShareName
     FUNCTIONS_EXTENSION_VERSION: '~4'
     FUNCTIONS_WORKER_RUNTIME: 'python'
     SCM_DO_BUILD_DURING_DEPLOYMENT: 'true'

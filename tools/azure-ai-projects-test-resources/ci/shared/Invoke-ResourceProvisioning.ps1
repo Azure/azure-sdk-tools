@@ -89,7 +89,10 @@ $usages = @(Invoke-SampleAzure -Arguments @('cognitiveservices', 'usage', 'list'
 Assert-SampleAccountQuota -Usages $usages -Location $plan.location
 $null = Get-SampleQuotaAvailable -Usages $usages -UsageName $sampleModel.usageName -RequiredCapacity $sampleModel.capacity `
     -Description "model deployment quota for '$($sampleModel.name)'"
+$embeddingModel = Assert-SampleEmbeddingQuota -Catalog $catalog -Usages $usages -QueueCount 1 `
+    -Description 'worker embedding-model quota'
 Write-Host ('Model preflight: {0} {1}, {2}, capacity {3}.' -f $sampleModel.name, $sampleModel.version, $sampleModel.sku, $sampleModel.capacity)
+Write-Host ('Embedding preflight: {0} {1}, {2}, capacity {3}.' -f $embeddingModel.name, $embeddingModel.version, $embeddingModel.sku, $embeddingModel.capacity)
 
 $groupDeploymentName = 'sample-ci-rg-' + $plan.ownerToken
 $groupArguments = @('--name', $groupDeploymentName, '--location', $plan.location, '--subscription', $subscription,
@@ -112,7 +115,7 @@ $state = @{
     status = 'Provisioning'
     provisioningStep = 'ResourceGroup'
 }
-$stateDirectory = Split-Path -Parent $StatePath
+$stateDirectory = Get-SampleStateDirectory -StatePath $StatePath
 $null = New-Item -ItemType Directory -Path $stateDirectory -Force
 $state | ConvertTo-Json -Depth 15 | Set-Content -LiteralPath $StatePath -Encoding utf8
 '[]' | Set-Content -LiteralPath (Join-Path $stateDirectory 'inventory-before.json') -Encoding utf8

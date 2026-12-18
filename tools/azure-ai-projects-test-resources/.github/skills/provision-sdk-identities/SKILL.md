@@ -34,13 +34,11 @@ skill or modify the script, configuration, or grants.
 
 ## Preview, then apply
 
-Run commands from the `azure-ai-projects-test-resources` folder (the folder
-containing `identities/`), or resolve the script path from this skill's location.
-Pass explicit values to avoid the script's interactive console picker, which
-cannot run in redirected agent shells:
+Run commands from this repository's root. Pass explicit values to avoid the
+script's interactive console picker, which cannot run in redirected agent shells:
 
 ```powershell
-& .\identities\Deploy-Identities.ps1 `
+& .\tools\azure-ai-projects-test-resources\identities\Deploy-Identities.ps1 `
     -SubscriptionId $subscriptionId -Location $location
 ```
 
@@ -57,7 +55,7 @@ without deploying. Preview permission is not deployment approval.
 Only after that approval run:
 
 ```powershell
-& .\identities\Deploy-Identities.ps1 `
+& .\tools\azure-ai-projects-test-resources\identities\Deploy-Identities.ps1 `
     -SubscriptionId $subscriptionId -Location $location -Apply -Confirm:$false
 ```
 

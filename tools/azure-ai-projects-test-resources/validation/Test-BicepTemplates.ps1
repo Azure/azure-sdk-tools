@@ -220,9 +220,10 @@ $functionTemplate = Invoke-BicepCompilation -Path (Join-Path $infra 'function-ap
 $functionResources = @(Get-ArmResources -Template $functionTemplate)
 Assert-NoArmRoleAssignments -Resources $functionResources
 $functionResourceTypes = @('Microsoft.Web/serverfarms', 'Microsoft.Web/sites', 'Microsoft.Web/sites/config',
+    'Microsoft.Storage/storageAccounts', 'Microsoft.Storage/storageAccounts/fileServices/shares',
     'Microsoft.Storage/storageAccounts/queueServices/queues')
 if (@($functionResources | Where-Object { $_.Type -cnotin $functionResourceTypes }).Count -ne 0) {
-    throw 'Function infrastructure must reuse existing storage and identities, and create only its plan, app, settings, and queues.'
+    throw 'Function infrastructure must reuse its identity and queue storage, and create only its plan, app, settings, dedicated content storage, and queues.'
 }
 foreach ($resourceType in $functionResourceTypes) {
     if (@($functionResources | Where-Object { $_.Type -ceq $resourceType }).Count -ne 1) {
@@ -247,19 +248,36 @@ if ($functionSite['properties']['httpsOnly'] -ne $true -or
     throw 'The Function App must use its single existing UAMI, Linux Python runtime, HTTPS, and disabled FTP.'
 }
 $functionSettings = @($functionResources | Where-Object { $_.Type -ceq 'Microsoft.Web/sites/config' })[0].Definition
+$contentStorage = @($functionResources | Where-Object { $_.Type -ceq 'Microsoft.Storage/storageAccounts' })[0].Definition
+$contentShare = @($functionResources | Where-Object { $_.Type -ceq 'Microsoft.Storage/storageAccounts/fileServices/shares' })[0].Definition
+if ($contentStorage['properties']['allowSharedKeyAccess'] -ne $true -or
+    $contentStorage['properties']['allowBlobPublicAccess'] -ne $false -or
+    $contentStorage['properties']['supportsHttpsTrafficOnly'] -ne $true -or
+    $contentShare['properties']['shareQuota'] -ne 5 -or
+    @($contentShare['dependsOn'] | Where-Object { $_ -match "variables\('contentStorageName'\)" }).Count -ne 1) {
+    throw 'Function content must use an HTTPS-only dedicated Azure Files share with the minimal expected quota.'
+}
 if ($functionSettings['properties'] -isnot [System.Collections.IDictionary]) {
     throw 'Fresh Function App settings must be declared directly, without reading the appsettings resource being deployed.'
 }
 $settingsJson = $functionSettings['properties'] | ConvertTo-Json -Depth 20 -Compress
+$contentConnection = [string] $functionSettings['properties']['WEBSITE_CONTENTAZUREFILECONNECTIONSTRING']
+if ($contentConnection -notmatch 'DefaultEndpointsProtocol=https;AccountName=\{0\};AccountKey=\{1\};EndpointSuffix=\{2\}' -or
+    $contentConnection -notmatch "variables\('contentStorageName'\)" -or $contentConnection -notmatch 'listKeys' -or
+    [string] $functionSettings['properties']['WEBSITE_CONTENTSHARE'] -notmatch "variables\('contentShareName'\)" -or
+    $contentShare['name'] -notmatch "variables\('contentShareName'\)") {
+    throw 'Function App settings must reference the dedicated content share and derive its connection key without exposing it in outputs.'
+}
 foreach ($setting in @('AzureWebJobsStorage__accountName', 'AzureWebJobsStorage__credential',
-        'AzureWebJobsStorage__clientId', 'FUNCTIONS_EXTENSION_VERSION', 'FUNCTIONS_WORKER_RUNTIME',
+        'AzureWebJobsStorage__clientId', 'WEBSITE_CONTENTAZUREFILECONNECTIONSTRING', 'WEBSITE_CONTENTSHARE',
+        'FUNCTIONS_EXTENSION_VERSION', 'FUNCTIONS_WORKER_RUNTIME',
     'SCM_DO_BUILD_DURING_DEPLOYMENT', 'ENABLE_ORYX_BUILD', 'STORAGE_INPUT_QUEUE_NAME', 'STORAGE_OUTPUT_QUEUE_NAME',
         'STORAGE_CONNECTION__queueServiceUri', 'STORAGE_CONNECTION__credential', 'STORAGE_CONNECTION__clientId')) {
     if ($settingsJson -notmatch [regex]::Escape($setting)) { throw "Missing Function App setting '$setting'." }
 }
 if ($settingsJson -notmatch 'managedidentity' -or $settingsJson -notmatch '~4' -or
-    $settingsJson -match '(?i)\blist\w*\s*\(') {
-    throw 'Function settings must use managed identity and host v4 without a circular appsettings list operation.'
+    $settingsJson -notmatch 'listKeys\(' -or $settingsJson -match '(?i)\blist\w*\s*\([^)]*appsettings') {
+    throw 'Function settings must use managed identity for host storage and Azure Files only for shared content.'
 }
 $functionNames = @($functionTemplate['outputs']['environment']['value'].Keys | Sort-Object)
 $expectedFunctionNames = @('FUNCTION_APP_NAME', 'FUNCTION_APP_URL', 'STORAGE_INPUT_QUEUE_NAME',
@@ -267,10 +285,10 @@ $expectedFunctionNames = @('FUNCTION_APP_NAME', 'FUNCTION_APP_URL', 'STORAGE_INP
 $functionPlanNames = @(Get-SampleBicepEnvironmentNames -BicepPath (Join-Path $infra 'function-app.bicep') | Sort-Object)
 if (($functionNames -join ',') -cne ($expectedFunctionNames -join ',') -or
     ($functionNames -join ',') -cne ($functionPlanNames -join ',') -or
-    ($functionTemplate | ConvertTo-Json -Depth 100 -Compress) -match 'listKeys|FUNCTION_APP_KEY|connectionString') {
+    ($functionTemplate['outputs'] | ConvertTo-Json -Depth 100 -Compress) -match '(?i)listKeys|FUNCTION_APP_KEY|connectionString|AccountKey') {
     throw 'Function outputs must contain only the five non-secret sample bindings, without storage keys or function keys.'
 }
-Write-Host 'Standalone Function App template compiled; reference defaults, shared identity, keyless settings, and non-secret outputs verified.'
+Write-Host 'Standalone Function App template compiled; managed-identity host storage, private Azure Files content share, and non-secret outputs verified.'
 
 $searchTemplate = Invoke-BicepCompilation -Path (Join-Path $infra 'ai-search.bicep')
 $searchResources = @(Get-ArmResources -Template $searchTemplate)

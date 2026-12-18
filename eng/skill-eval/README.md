@@ -1,15 +1,16 @@
-# skill-eval (CI-only npm project)
+# skill-eval (CI-only workspace package)
 
-This folder exists solely to give the [Skill Evaluations GitHub Actions workflow](../../.github/workflows/skill-eval.yml) a tiny `package.json` it can `npm ci` against, so `@microsoft/vally-cli` and its full transitive dependency tree are pinned by the committed `package-lock.json` instead of resolved fresh from semver ranges on every CI run.
+This folder exists solely to give the [Skill Evaluations GitHub Actions workflow](../../.github/workflows/skill-eval.yml) a `package.json` for `@microsoft/vally-cli`. Its dependency tree is pinned by the repository's root pnpm workspace lockfile.
 
 - Do not add runtime code here.
 - The only dependency should be `@microsoft/vally-cli`, pinned to the version CI should validate skills with.
-- `package-lock.json` must be committed so `npm ci` is deterministic.
+- Keep the Vally dependency tree in the root `pnpm-lock.yaml` so installs are deterministic.
 
 ## Updating the Vally CLI version
 
 1. Bump `@microsoft/vally-cli` in `package.json`.
-2. Run `npm install --package-lock-only --registry https://registry.npmjs.org/` to refresh `package-lock.json`.
+2. Run `pnpm install` from the repository root to refresh `pnpm-lock.yaml`. The
+   workspace deduplicates compatible versions when updating the lockfile.
 3. Commit both files in the same PR. The workflow's path triggers include `eng/skill-eval/**`, so CI will re-run `vally lint` against the new version automatically.
 
 ## Local skill linting
@@ -18,12 +19,12 @@ Use Node.js 24 to match the lint, coverage-check and trusted-reporting jobs. The
 coverage checker requires Node 24.14.1 or later. Dependency `engines` entries state
 minimum supported versions; they do not select the runtime used by these jobs.
 
-Reproduce exactly what CI does by installing from the same lockfile and invoking the local binary:
+CI installs the pnpm version pinned by `packageManager` in the root
+[`package.json`](../../package.json). Use that version to reproduce the install
+from the repository root and invoke the local binary:
 
 ```sh
-cd eng/skill-eval
-npm ci
-cd ../..
+pnpm install --frozen-lockfile
 ./eng/skill-eval/node_modules/.bin/vally lint .
 ```
 

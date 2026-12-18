@@ -485,6 +485,7 @@ tools/test-proxy/docker/docker_build
 
 # pnpm lockfiles outside explicitly managed projects
 pnpm-lock.yaml
+!/pnpm-lock.yaml
 !eng/common/scripts/skill-eval-coverage/pnpm-lock.yaml
 
 # Visual Studio launch settings (frequently user-specific)

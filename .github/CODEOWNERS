@@ -82,7 +82,6 @@
 # Stress
 ###########
 /eng/common/scripts/stress-testing/     @richardpark-msft
-/tools/stress-cluster/                  @richardpark-msft
 
 ###########
 # Docs

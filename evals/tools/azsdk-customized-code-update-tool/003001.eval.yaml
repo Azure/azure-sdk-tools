@@ -4,7 +4,6 @@ version: "1.0"
 type: capability
 
 tags:
-  tier: unit
   area: customization
   input: buildFailure
 

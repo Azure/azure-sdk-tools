@@ -1,5 +1,5 @@
 ---
-description: "Development lifecycle, PR review checklist, and skill index for tools/sdk-ai-bots"
+description: "Development lifecycle, Python coding guidelines, PR review checklist, and skill index for tools/sdk-ai-bots"
 applyTo: "tools/sdk-ai-bots/**"
 ---
 
@@ -14,8 +14,10 @@ Follow this lifecycle when implementing, testing, reviewing, or releasing change
 
 ## 2. Implement, test, and bump versions
 
-- Follow [sdk-ai-bots-python.instructions.md](./sdk-ai-bots-python.instructions.md) for Python changes.
-- Add unit tests for new behavior, failure paths, and route authorization, and run the affected package's local checks before pushing: `npx vitest run` plus `npm run build` for `azure-sdk-qa-bot`, `npm test` for `azure-sdk-qa-bot-knowledge-sync`, and the CI `pytest` / `pyright` commands in `pipelines/server-ci.yml` or component READMEs for Python packages.
+- For Python changes, read and apply the shared [Python coding guidelines](../../tools/sdk-ai-bots/docs/python-coding-guidelines.md) before generating or modifying code (the same standards apply to human-written and agent-generated code):
+  - Following existing patterns means preserving integration and compatibility, not reproducing maintainability problems.
+  - Keep changes focused, and explain unresolved conflicts with legacy code instead of silently changing behavior or performing unrelated refactoring.
+- Add focused unit and behavioral tests for new behavior, failure paths, and route authorization, and run the affected package's local checks before pushing: `npx vitest run` plus `npm run build` for `azure-sdk-qa-bot`, `npm test` for `azure-sdk-qa-bot-knowledge-sync`, and the existing `pytest` / `pyright` commands in `pipelines/server-ci.yml`, CI workflows, or component `README.md` files for Python packages. Report the commands run and any checks that could not be completed.
 - Bump versions only when a deployed package's runtime changes:
   - `azure-sdk-qa-bot-agent` backend server or `feedback-jobs`: update `VERSION` in `_version.py` and add an entry to `CHANGELOG.md` (not needed for `agents/*/`-only or `pipelines/logicapp*`-only changes).
   - `azure-sdk-qa-bot`: update `version` in `package.json` and `package-lock.json`, plus `DOCKER_IMAGE_TAG` in `env/.env.dev`, `env/.env.preprod`, and `env/.env.prod`.

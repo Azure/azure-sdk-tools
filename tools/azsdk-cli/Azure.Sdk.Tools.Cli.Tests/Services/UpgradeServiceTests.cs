@@ -423,6 +423,12 @@ public class UpgradeServiceTests
             {
                 var path = Path.Combine(extractDir, "fake-azsdk");
                 File.WriteAllText(path, "placeholder");
+                if (!OperatingSystem.IsWindows())
+                {
+                    File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite |
+                        UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute);
+                }
+
                 return path;
             });
 
@@ -437,6 +443,13 @@ public class UpgradeServiceTests
         Assert.That(result.ResponseError, Is.Null);
         Assert.That(result.NewVersion, Is.EqualTo("9.9.9"));
         Assert.That(result.DownloadUrl, Is.EqualTo("https://example.test/download"));
+
+        if (!OperatingSystem.IsWindows())
+        {
+            Assert.That(File.GetUnixFileMode(Path.Combine(upgradeWorkspace!, "fake-azsdk")),
+                Is.EqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute |
+                    UnixFileMode.GroupRead | UnixFileMode.GroupExecute | UnixFileMode.OtherRead | UnixFileMode.OtherExecute));
+        }
 
         mockProcessHelper.Verify(p => p.Run(It.Is<ProcessOptions>(o =>
             o.Args.Contains("upgrade") &&
@@ -464,9 +477,14 @@ public class UpgradeServiceTests
     }
 
     [Test]
-    [Platform(Exclude = "Win")]
     public void EnsurePrivateDirectory_RejectsDirectoryAccessibleByOtherUsers()
     {
+        if (OperatingSystem.IsWindows())
+        {
+            Assert.Ignore("Unix file permissions are not supported on Windows.");
+            return;
+        }
+
         upgradeWorkspace = Directory.CreateTempSubdirectory("azsdk-upgrade-test-").FullName;
         File.SetUnixFileMode(upgradeWorkspace, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute | UnixFileMode.OtherWrite | UnixFileMode.OtherExecute);
 
@@ -478,11 +496,8 @@ public class UpgradeServiceTests
     public void EnsurePrivateDirectory_RejectsSymbolicLink()
     {
         upgradeWorkspace = Directory.CreateTempSubdirectory("azsdk-upgrade-test-").FullName;
-        var target = Path.Combine(upgradeWorkspace, "target");
-        Directory.CreateDirectory(target);
-        File.SetUnixFileMode(target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         var link = Path.Combine(upgradeWorkspace, "link");
-        Directory.CreateSymbolicLink(link, target);
+        Directory.CreateSymbolicLink(link, upgradeWorkspace);
 
         Assert.Throws<InvalidOperationException>(() => UpgradeService.EnsurePrivateDirectory(link));
     }

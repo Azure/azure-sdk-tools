@@ -255,7 +255,10 @@ public class UpgradeService(
 
         if (!OperatingSystem.IsWindows())
         {
-            File.SetUnixFileMode(extractedExePath, OwnerOnlyMode);
+            var mode = File.GetUnixFileMode(extractedExePath);
+            var executableMode = (mode | UnixFileMode.UserExecute) &
+                ~(UnixFileMode.SetUser | UnixFileMode.SetGroup | UnixFileMode.StickyBit);
+            File.SetUnixFileMode(extractedExePath, executableMode);
         }
 
         var currentExePath = GetCurrentExecutablePath();

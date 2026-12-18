@@ -40,7 +40,8 @@ extends:
     UseAzSdkAuthentication: true
     azureSubscription: ${{ variables.EvalAzureSubscription }}
     evalEnvironment:
-      GITHUB_TOKEN: $(LIVE_EVAL_GITHUB_TOKEN)
+      GITHUB_PERSONAL_ACCESS_TOKEN: $(LIVE_EVAL_GITHUB_TOKEN)
+      GITHUB_COPILOT_API_TOKEN: $(COPILOT_GITHUB_TOKEN)
     failOnFailedTests: true
     # Live scenarios are end-to-end, so give each shard more headroom than the report-only tiers.
     shardTimeoutInMinutes: 45

@@ -52,7 +52,7 @@ defaults:
   runs: 1
   timeout: 30m
   model: gpt-6.1-sol
-  executor: copilot-sdk
+  executor: azsdk-live
 
 stimuli:
   - name: release-planner-e2e

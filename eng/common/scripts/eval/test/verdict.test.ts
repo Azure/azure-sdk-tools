@@ -112,7 +112,8 @@ describe("eval template authentication source contract", () => {
     const live = load("../../../pipelines/live-eval.yml");
     const stage = load("../../../pipelines/templates/stages/archetype-eval.yml");
     const shard = load("../../../pipelines/templates/jobs/eval-shard.yml");
-    assert.match(live, /^    evalEnvironment:\r?\n      GITHUB_TOKEN: \$\(LIVE_EVAL_GITHUB_TOKEN\)\r?$/m);
+    assert.match(live, /^    evalEnvironment:\r?\n      GITHUB_PERSONAL_ACCESS_TOKEN: \$\(LIVE_EVAL_GITHUB_TOKEN\)\r?\n      GITHUB_COPILOT_API_TOKEN: \$\(COPILOT_GITHUB_TOKEN\)\r?$/m);
+    assert.doesNotMatch(live, /^\s+GITHUB_TOKEN:/m);
     for (const template of [stage, shard, invoke]) {
       assert.match(template, /^  - name: evalEnvironment\r?\n(?:    #[^\r\n]*\r?\n)*    type: object\r?\n    default: \{\}\r?$/m);
       assert.doesNotMatch(template, /LIVE_EVAL_GITHUB_TOKEN/);

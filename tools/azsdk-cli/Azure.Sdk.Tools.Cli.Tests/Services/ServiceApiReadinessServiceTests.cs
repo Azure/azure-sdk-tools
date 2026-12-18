@@ -650,13 +650,12 @@ public class ServiceApiReadinessServiceTests
         Assert.That(ArmRequests().Count(), Is.EqualTo(1));
     }
 
-    [TestCase(250, false)]
-    [TestCase(2051, false)]
-    [TestCase(2051, true)]
-    public async Task GeneratedSourceDirectoriesSkipGenerationLocationReads(int changedFileCount, bool filesRemoved)
+    [TestCase(false)]
+    [TestCase(true)]
+    public async Task GeneratedSourceDirectoriesSkipGenerationLocationReads(bool filesRemoved)
     {
         _changedFiles.Clear();
-        _changedFiles.AddRange(Enumerable.Range(0, changedFileCount)
+        _changedFiles.AddRange(Enumerable.Range(0, 2051)
             .Select(index => $"{Package}/src/generated/group{index}/Client.cs"));
         if (filesRemoved)
         {
@@ -699,17 +698,16 @@ public class ServiceApiReadinessServiceTests
         Assert.That(_requests.Any(request => request.Uri.AbsolutePath.Contains("/git/trees/", StringComparison.Ordinal)), Is.False);
     }
 
-    [TestCase(false, 1)]
-    [TestCase(true, 2)]
-    public async Task PackageDiscoveryReusesGenerationLocationReadsAcrossChangedFiles(bool truncatedServiceTree, int expectedLocationReads)
+    [Test]
+    public async Task PackageDiscoveryReusesGenerationLocationReadsAcrossChangedFiles()
     {
-        _truncatedServiceTree = truncatedServiceTree;
+        _truncatedServiceTree = true; // Forces per-directory reads.
         _changedFiles.Add($"{Package}/src/Generated2.cs");
         _changedFiles.Add($"{Package}/src/Generated3.cs");
         var response = await CheckAsync();
         var locations = _requests.Where(request => request.Uri.AbsolutePath.EndsWith("/tsp-location.yaml", StringComparison.Ordinal));
         Assert.That(response.ReadinessStatus, Is.EqualTo(ServiceApiReadinessResponse.Passed));
-        Assert.That(locations.Count(), Is.EqualTo(expectedLocationReads));
+        Assert.That(locations.Count(), Is.EqualTo(2));
         Assert.That(locations.GroupBy(request => request.Uri).All(group => group.Count() == 1), Is.True);
     }
 

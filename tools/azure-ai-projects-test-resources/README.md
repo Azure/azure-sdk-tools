@@ -1,8 +1,10 @@
 # Azure AI Projects live-test resources
 
-These are language-neutral scripts and Bicep templates that provision, and later remove, the Azure resources needed by the `azure-ai-projects` sample and live tests. Every language SDK (Python, .NET, JavaScript, Java, ...) pulls `ci/shared` during its live-test pipeline, so the SDKs don't keep their own copies.
-
-Each SDK keeps only its language adapter: test or sample selection, the test runner, and result attachments. Everything that creates or deletes Azure resources lives here.
+These language-neutral scripts and Bicep templates provision and clean up Azure
+resources for Azure AI Projects sample and live tests. SDK pipelines can fetch
+`ci/shared` instead of maintaining their own infrastructure copy. Each SDK still
+owns sample selection, test execution, and result attachments. Check the selected
+SDK branch to see which resource source its pipeline uses.
 
 ## Layout
 
@@ -30,7 +32,7 @@ resources:
       type: github
       name: Azure/azure-sdk-tools
       endpoint: Azure
-      ref: refs/heads/main
+      ref: refs/heads/<reviewed-tools-branch>
 
 steps:
   - checkout: self
@@ -42,7 +44,16 @@ steps:
         -QueueName q1 -IdentityResourceGroup '${{ parameters.identityResourceGroup }}'
 ```
 
-Alternatively, sparse-clone just `ci/shared` at run time from a branch given as a pipeline parameter. The Python SDK does this with [Get-SharedTestResources.ps1](https://github.com/Azure/azure-sdk-for-python/blob/main/sdk/ai/azure-ai-projects/tests/samples/ci/Get-SharedTestResources.ps1), which reads the repository URL and this folder's path from the `TEST_RESOURCE_REPO` and `TEST_RESOURCE_REPO_FOLDER` variables in the Foundry SDK Library group. Every job that uses `ci/shared` must pull it, because jobs run on separate agents.
+On Python branches that declare `testResourceBranch` in
+`sdk/ai/azure-ai-projects/tests.yml`, the adapter script
+`tests/samples/ci/Get-SharedTestResources.ps1` sparse-clones `ci/shared` at run
+time. It reads `TEST_RESOURCE_REPO` (`https://github.com/Azure/azure-sdk-tools`)
+and `TEST_RESOURCE_REPO_FOLDER` (`tools\azure-ai-projects-test-resources`) from
+the Foundry SDK Library group. Every job that uses the bundle fetches it
+separately because jobs may run on different agents. `testResourceBranch`
+selects the branch of that resource repository, not the SDK checkout. Use
+`main` only if it already contains the bundle; otherwise pass the published
+tools branch explicitly.
 
 A typical run has three stages:
 
@@ -71,6 +82,109 @@ The pipeline must supply these values:
 ```
 
 `identities/update-search-roles.bicep` lets an administrator add the AI Search data-plane roles to an existing identity set.
+
+## Choose a sample selector and run live tests
+
+These are billable live-test pipelines in `https://dev.azure.com/azure-sdk`,
+project `internal`. Select a reviewed **SDK** branch and check its YAML before
+queuing. Definition defaults may not point to the branch you need.
+
+| SDK | Pipeline ID | YAML path in the SDK repository |
+| --- | --- | --- |
+| Python | `8392` | `sdk/ai/azure-ai-projects/tests.yml` |
+| .NET | `8470` | `sdk/ai/Azure.AI.Projects/tests.yml` |
+
+### Python selectors
+
+Use `selectionKind=sample-path` for package-relative paths, such as
+`samples/agents/tools/sample_agent_mcp_with_project_connection.py`. Use
+`selectionKind=test-id` for collected pytest parameter IDs or full node IDs.
+Matching is case-insensitive, slash-normalized, and covers the whole value.
+Only `*` and `?` are wildcards; semicolons or newlines separate alternatives.
+Do not pass a pytest `-k` expression.
+
+With the SDK's development dependencies installed, run the planner's selector
+from the package root to check discovery without running live tests:
+
+```powershell
+$env:PYTHON_DOTENV_DISABLED = 'true'
+$env:PYTEST_ADDOPTS = ''
+$outputDirectory = Join-Path ([IO.Path]::GetTempPath()) "foundry-selection-$([guid]::NewGuid())"
+$manifest = Join-Path $outputDirectory 'selected-tests.json'
+python .\tests\samples\ci\select_samples.py --selection-kind sample-path `
+    --selection 'samples/agents/tools/sample_agent_mcp*project_connection*.py' `
+    --queue-count 1 --output $manifest
+if ($LASTEXITCODE -ne 0) { throw 'Sample collection or selection failed.' }
+Get-Content -LiteralPath $manifest
+```
+
+Use the manifest's `sample_path`, `test_id`, or `node_id` for the intended test.
+A file present on disk may not be collected by the harness. The pipeline Plan
+also checks resource bindings before provisioning.
+
+### .NET selectors
+
+Use `selectionKind=test-id` with `FullyQualifiedName` or `Name` test filters,
+for example `(FullyQualifiedName~Azure.AI.Projects.Tests.Samples.Sample_AIAgents & Name=AgentsBasics)`.
+Use `=`/`!=` for equality and `~`/`!~` for substring comparisons. Combine
+filters with parentheses, `&`, and `|`; semicolon-separated filters are ORed.
+`selectionKind=sample-path` takes exact `.cs` files or directories relative to
+`sdk/ai`, for example `Azure.AI.Projects/tests/Samples`. Do not use Python globs.
+
+For list-only discovery on the reviewed SDK branch, run from the .NET repo root:
+
+```powershell
+dotnet test .\sdk\ai\Azure.AI.Projects\tests\Azure.AI.Projects.Tests.csproj `
+    --framework net10.0 --configuration Debug --list-tests `
+    /p:UseProjectReferenceToAzureClients=false -- NUnit.DumpXmlTestDiscovery=true
+if ($LASTEXITCODE -ne 0) { throw '.NET discovery failed.' }
+```
+
+Inspect the NUnit discovery XML for test `fullname` and `name`. The planner
+keeps runnable sync cases and excludes manual tests. Use the pipeline Plan
+output to verify the final selection.
+
+### Queue a live run
+
+In VS Code, open this tool folder as a workspace folder to discover its nested
+`.github/skills/`. Use `/provision-sdk-identities` to preview and, after
+approval, create a shared identity set. Use `/trigger-sdk-live-tests` to choose
+a language and identity set and queue a run. Provisioning identities does not
+itself queue tests.
+
+Before queuing, verify that previous Python and .NET runs and their resource
+cleanups have finished. Check that the selected pipeline can access the Library
+group and service connection, that the identity set is valid, and that the
+requested model is available for the target region.
+
+For a Python branch that supports `testResourceBranch`, pass the SDK and tools
+branches separately. Replace the placeholders with reviewed branches and an
+approved identity group. Use the Azure CLI `azure-devops` extension with your
+authenticated context:
+
+```powershell
+$sdkBranch = '<reviewed-python-sdk-branch>'
+$parameters = @(
+    'testResourceBranch=<reviewed-azure-sdk-tools-branch>'
+    'selectionKind=sample-path'
+    'selection=samples/agents/tools/sample_agent_mcp_with_project_connection.py'
+    'testQueueCount=1'
+    'identityResourceGroup=<approved-identity-resource-group>'
+    'modelName=gpt-5.2'
+    'modelVersion=2025-12-11'
+    'modelSku=GlobalStandard'
+    'modelCapacity=10'
+)
+az pipelines run --organization https://dev.azure.com/azure-sdk --project internal `
+    --id 8392 --branch $sdkBranch --parameters @parameters
+if ($LASTEXITCODE -ne 0) { throw 'Pipeline queue request failed.' }
+```
+
+For .NET use ID `8470`, the reviewed .NET branch, a .NET selector, and model
+settings supported by that YAML. The `howie/live-test` branch fetches a pinned
+bundle from Azure Repos and does not declare `testResourceBranch`. Send only
+parameters declared by the selected SDK branch. Never pass secrets as parameters.
+Record the run URL and check the Plan, test results, and cleanup separately.
 
 ## Safety boundaries
 

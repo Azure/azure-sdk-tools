@@ -5,8 +5,8 @@ description: "Create a shared identities resource group for Foundry SDK Python a
 
 # Provision shared SDK identities
 
-Use the existing [deployment script](../../../shared-identities/infra/Deploy-Identities.ps1)
-and [identity configuration](../../../shared-identities/infra/IdentityConfiguration.json).
+Use the existing [deployment script](../../../identities/Deploy-Identities.ps1)
+and [identity configuration](../../../identities/IdentityConfiguration.json).
 This creates a permanent identity resource group shared by Python and .NET, not
 a language-specific test workload. Do not trigger SDK pipelines as part of this
 skill or modify the script, configuration, or grants.
@@ -34,11 +34,13 @@ skill or modify the script, configuration, or grants.
 
 ## Preview, then apply
 
-Run commands from this repository's root. Pass explicit values to avoid the
-script's interactive console picker, which cannot run in redirected agent shells:
+Run commands from the `azure-ai-projects-test-resources` folder (the folder
+containing `identities/`), or resolve the script path from this skill's location.
+Pass explicit values to avoid the script's interactive console picker, which
+cannot run in redirected agent shells:
 
 ```powershell
-& .\shared-identities\infra\Deploy-Identities.ps1 `
+& .\identities\Deploy-Identities.ps1 `
     -SubscriptionId $subscriptionId -Location $location
 ```
 
@@ -55,7 +57,7 @@ without deploying. Preview permission is not deployment approval.
 Only after that approval run:
 
 ```powershell
-& .\shared-identities\infra\Deploy-Identities.ps1 `
+& .\identities\Deploy-Identities.ps1 `
     -SubscriptionId $subscriptionId -Location $location -Apply -Confirm:$false
 ```
 
@@ -70,7 +72,8 @@ not assume the preview name was deployed.
 
 1. Record the actual group name printed by the successful apply invocation and
    query that exact group in the selected subscription with `az group show`.
-   Verify its region and `purpose=azsdk-sample-identities` retention tags.
+   Verify its region and the tags `purpose=azsdk-sample-identities` and
+   `sample-ci-retention=permanent`.
 2. List managed identities in that group and compare them with the deployment's
    `names`, `principalIds`, and `clientIds` outputs and the configured targets.
    Query each new principal's role assignments and verify the configured roles,

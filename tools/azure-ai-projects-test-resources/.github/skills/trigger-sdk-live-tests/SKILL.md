@@ -1,6 +1,6 @@
 ---
 name: trigger-sdk-live-tests
-description: "Queue and monitor Foundry SDK Azure DevOps live-test pipelines for Python (8392) and .NET (8470). Use when asked to trigger Python or dotnet sample tests, choose a sample selector, or run SDK samples in ADO. Not for this repository's offline parity pipeline."
+description: "Queue and monitor Foundry SDK Azure DevOps live-test pipelines for Python (8392) and .NET (8470). Use when asked to trigger Python or dotnet sample tests, choose a sample selector, or run SDK samples in ADO. Not for offline validation of the shared test resources."
 ---
 
 # Trigger SDK live tests
@@ -8,9 +8,9 @@ description: "Queue and monitor Foundry SDK Azure DevOps live-test pipelines for
 ## Scope and prerequisites
 
 These pipelines deploy billable Azure resources. They are in organization
-`https://dev.azure.com/azure-sdk`, project `internal`, not the shared-resource
-repository's Azure DevOps project. Use the existing definitions, not new pipelines.
-Do not queue a live run merely because this skill was loaded.
+`https://dev.azure.com/azure-sdk`, project `internal`, with YAML in the SDK
+repositories, not in `azure-sdk-tools`. Use the existing definitions, not new
+pipelines. Do not queue a live run merely because this skill was loaded.
 
 Read [the repository README](../../../README.md#choose-a-sample-selector-and-run-live-tests)
 for selector discovery, parameter examples, identity prerequisites, and cleanup.
@@ -22,12 +22,13 @@ policies, RBAC, or pipeline defaults.
 ## Procedure
 
 1. Complete the mandatory [language and identity prompts](#mandatory-language-and-identity-prompts)
-   on **every invocation**, before discovery or queueing. Then establish the reviewed SDK branch, intended samples,
-   `selectionKind`, `selection`, existing `identityResourceGroup`, worker count
-   (1 through 4), and explicit model name/version/SKU/capacity. Ask for missing
-   values rather than inventing identity groups, broadening selectors, or assuming
-   `main` contains development work. Default to one worker only when no larger
-   count was requested. Handle only the prompted language in this invocation.
+   on **every invocation**, before discovery or queueing. Then establish the
+   reviewed SDK branch, intended samples, `selectionKind`, `selection`, existing
+   `identityResourceGroup`, worker count (1 through 4), and explicit model
+   name/version/SKU/capacity. Ask for missing values rather than inventing identity
+   groups, broadening selectors, or assuming `main` contains development work.
+   Default to one worker when no count was requested. Handle only the prompted
+   language in this invocation.
 2. Resolve and inspect each selected definition:
 
    ```powershell
@@ -37,8 +38,15 @@ policies, RBAC, or pipeline defaults.
 
    Use `8470` for .NET. Read `tests.yml` and the selector implementation on the
    selected SDK branch, not an unrelated local checkout. Verify the branch exists,
-   record its commit, and confirm the parameter schema. The development branches
-   documented in the README are examples, not permanent defaults.
+   record its commit, and confirm the parameter schema. The SDK branch passed to
+   `--branch` is independent of the resource source:
+   - If the YAML supports `testResourceBranch`, verify the authorized Library
+     values `TEST_RESOURCE_REPO` and `TEST_RESOURCE_REPO_FOLDER` and the selected
+     tools branch. Confirm that the branch contains the bundle under `ci/shared`;
+     use `main` only after confirming the bundle is there.
+   - If the YAML does not support `testResourceBranch`, use only its configured
+     resource source. If the user specifically requested a tools branch, stop
+     and explain the mismatch rather than queuing with different resources.
 3. Derive and verify the selector using README instructions and list-only
    discovery. Python uses whole-string wildcard matching of actual collected
    sample paths or pytest IDs. .NET uses its test-filter expressions or exact
@@ -56,10 +64,11 @@ policies, RBAC, or pipeline defaults.
    run-owned resource groups remain. A completed or canceled run is not proof of
    cleanup. If a run is active, cleanup is uncertain, or permission to inspect is
    missing, stop and report the blocker; do not cancel another owner's run.
-5. Summarize the exact target, branch/commit, selector, model, identity group,
-   workers, and billable provisioning/cleanup behavior. Obtain confirmation to
-   queue if the current user request has not already authorized that exact run.
-   Never start both pipelines concurrently or replay failed samples automatically.
+5. Summarize the exact target, SDK branch/commit, resource source and ref,
+   selector, model, identity group, workers, and billable provisioning/cleanup
+   behavior. Obtain confirmation to queue if the current user request has not
+   already authorized that exact run. Never start both pipelines concurrently or
+   replay failed samples automatically.
 6. Queue once with `az pipelines run --id <id> --branch <branch> --parameters`
    and separate `name=value` arguments, following the README command. Include
    only the supported non-secret template parameters. Check the CLI exit code
@@ -77,10 +86,11 @@ policies, RBAC, or pipeline defaults.
    Verify the Plan selected the intended tests exactly once across workers.
    Follow the run until completion when requested; otherwise clearly report that
    it is still running. Inspect test results and cleanup task/artifact evidence.
-8. Report language, run link, source commit, selection, outcome, and per-queue
-   cleanup status separately. Do not equate successful queueing/provisioning with
-   successful tests. If cleanup failed or cannot be verified, explicitly flag
-   possible billable leftovers and do not queue the next language.
+8. Report language, run link, SDK source commit, shared-resource commit (if
+   logged), selection, outcome, and per-queue cleanup status separately. Do not
+   equate successful queueing/provisioning with successful tests. If cleanup
+   failed or cannot be verified, explicitly flag possible billable leftovers and
+   do not queue the next language.
 
 ## Mandatory language and identity prompts
 
@@ -106,7 +116,8 @@ other language's group as this language's last-used group.
 Resolve the local application-data folder
 with `[Environment]::GetFolderPath('LocalApplicationData')` in PowerShell; if it
 is empty, report the persistence problem rather than guessing a path. Under that
-folder, use `foundry-sdk-test-resources/trigger-sdk-live-tests.json`.
+folder, keep using `foundry-sdk-test-resources/trigger-sdk-live-tests.json` so the
+repository move does not reset existing history.
 On Windows this normally resolves beneath `%LOCALAPPDATA%`. Never store this
 state in the repository, skill file, or Git; never store credentials, tokens, or
 other pipeline parameters there. The JSON shape is (omit languages with no

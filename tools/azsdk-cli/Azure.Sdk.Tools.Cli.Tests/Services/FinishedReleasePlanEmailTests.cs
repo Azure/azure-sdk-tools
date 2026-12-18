@@ -133,6 +133,19 @@ public class FinishedReleasePlanEmailTests
         Assert.That(email.CC, Is.Empty);
     }
 
+    [TestCase("")]
+    [TestCase("  ")]
+    public void MissingOwner_UsesGreetingWithoutName(string owner)
+    {
+        var plan = CreatePlan();
+        plan.Owner = owner;
+
+        var body = new FinishedReleasePlanEmail(plan, CompletedOn).Body;
+
+        Assert.That(body, Does.Contain("<p>Hello,</p>"));
+        Assert.That(body, Does.Not.Contain("Hello Not recorded"));
+    }
+
     [TestCase("", "Service")]
     [TestCase("00000000-0000-0000-0000-000000000001", "")]
     public void MissingProductIdOrType_IncludesKpiAttestationNotice(string productTreeId, string productType)

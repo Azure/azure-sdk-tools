@@ -21,6 +21,13 @@ const options = () => ({
 describe("live MCP executor authentication", () => {
   it("injects only into the test MCP and preserves options, lifecycle, and caller configuration", async () => {
     const input = options();
+    input.env = {
+      GITHUB_TOKEN: token,
+      GITHUB_PERSONAL_ACCESS_TOKEN: token,
+      COPILOT_GITHUB_TOKEN: "dummy-copilot-credential",
+      GITHUB_COPILOT_API_TOKEN: "dummy-judge-credential",
+      KEEP: "preserved",
+    };
     const original = structuredClone(input);
     const result = { events: [], metadata: { model: "test" } };
     let shutDown = false;
@@ -36,7 +43,11 @@ describe("live MCP executor authentication", () => {
         assert.equal(actual.mcpServers["azure-sdk-mcp"].env.GITHUB_TOKEN, token);
         assert.equal(actual.mcpServers["azure-sdk-mcp"].env.AZSDKTOOLS_AGENT_TESTING, "true");
         assert.deepEqual(actual.mcpServers.unrelated, input.mcpServers.unrelated);
-        assert.equal(actual.env.GITHUB_PERSONAL_ACCESS_TOKEN, token);
+        assert.deepEqual(actual.env, {
+          ...input.env,
+          GITHUB_TOKEN: "",
+          GITHUB_PERSONAL_ACCESS_TOKEN: "",
+        });
         return result;
       },
       async shutdown() { shutDown = true; },
@@ -87,5 +98,30 @@ describe("live MCP executor authentication", () => {
     assert.ok(!saved.includes(token));
     assert.ok(saved.includes("[REDACTED]"));
     assert.equal(raw.data.content, `echo ${token}`);
+  });
+
+  it("redacts thrown startup errors, causes, and metadata without mutating the original", async () => {
+    const original = new TypeError(`startup ${token}`, {
+      cause: new AggregateError([new Error(`nested ${token}`)], `cause ${token}`),
+    });
+    original.code = "STARTUP_FAILED";
+    original.details = { stderr: `echo ${token}` };
+    const executor = createLiveExecutor({
+      name: "copilot-sdk",
+      async execute() { throw original; },
+    }, { GITHUB_PERSONAL_ACCESS_TOKEN: token });
+    await assert.rejects(executor.execute(stimulus, options()), error => {
+      assert.ok(error instanceof TypeError);
+      assert.equal(error.code, "STARTUP_FAILED");
+      assert.equal(error.message, "startup [REDACTED]");
+      assert.ok(!error.stack.includes(token));
+      assert.ok(error.cause instanceof AggregateError);
+      assert.equal(error.cause.message, "cause [REDACTED]");
+      assert.equal(error.cause.errors[0].message, "nested [REDACTED]");
+      assert.equal(error.details.stderr, "echo [REDACTED]");
+      return true;
+    });
+    assert.equal(original.message, `startup ${token}`);
+    assert.equal(original.cause.errors[0].message, `nested ${token}`);
   });
 });

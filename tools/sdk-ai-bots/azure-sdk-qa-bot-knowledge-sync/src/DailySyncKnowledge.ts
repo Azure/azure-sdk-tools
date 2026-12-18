@@ -140,14 +140,88 @@ function resolveContainedPath(
     return canonicalCandidatePath;
 }
 
+function assertNoSymlinkComponents(
+    trustedBaseDir: string | undefined,
+    targetPath: string,
+    label: string
+): void {
+    const resolvedTarget = path.resolve(targetPath);
+
+    if (trustedBaseDir) {
+        const resolvedBase = path.resolve(trustedBaseDir);
+        let walkBase = resolvedBase;
+        let relative = path.relative(resolvedBase, resolvedTarget);
+
+        if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+            const canonicalBase = resolveCanonicalPath(resolvedBase);
+            const canonicalRelative = path.relative(canonicalBase, resolvedTarget);
+            if (
+                canonicalRelative !== '..'
+                && !canonicalRelative.startsWith(`..${path.sep}`)
+                && !path.isAbsolute(canonicalRelative)
+            ) {
+                walkBase = canonicalBase;
+                relative = canonicalRelative;
+            } else {
+                const tail: string[] = [];
+                let ancestor = resolvedTarget;
+                while (true) {
+                    if (resolveCanonicalPath(ancestor) === canonicalBase) {
+                        const ancestorStat = fs.lstatSync(ancestor, { throwIfNoEntry: false });
+                        if (ancestorStat?.isSymbolicLink()) {
+                            throw new Error(`Symbolic link not allowed in ${label}: ${ancestor}`);
+                        }
+                        walkBase = ancestor;
+                        relative = tail.join(path.sep);
+                        break;
+                    }
+                    const parent = path.dirname(ancestor);
+                    if (parent === ancestor) {
+                        break;
+                    }
+                    tail.unshift(path.basename(ancestor));
+                    ancestor = parent;
+                }
+            }
+        }
+
+        if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+            if (!relative) {
+                const stat = fs.lstatSync(resolvedTarget, { throwIfNoEntry: false });
+                if (stat?.isSymbolicLink()) {
+                    throw new Error(`Symbolic link not allowed in ${label}: ${resolvedTarget}`);
+                }
+                return;
+            }
+
+            let current = walkBase;
+            for (const segment of relative.split(path.sep)) {
+                current = path.join(current, segment);
+                const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+                if (stat?.isSymbolicLink()) {
+                    throw new Error(`Symbolic link not allowed in ${label}: ${current}`);
+                }
+            }
+            return;
+        }
+    }
+
+    const stat = fs.lstatSync(resolvedTarget, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) {
+        throw new Error(`Symbolic link not allowed in ${label}: ${resolvedTarget}`);
+    }
+}
+
 export function resolveContainedSourcePath(
     workingDir: string,
     sourcePath: string
 ): string {
     const canonicalWorkingDir = resolveCanonicalPath(workingDir);
     const safeSourcePath = validateRelativePath(sourcePath, 'source path', true);
+    const lexicalSourcePath = path.resolve(canonicalWorkingDir, safeSourcePath);
+    assertNoSymlinkComponents(canonicalWorkingDir, lexicalSourcePath, 'source path');
     resolveContainedPath(canonicalWorkingDir, safeSourcePath, 'source path', true);
-    return path.resolve(canonicalWorkingDir, safeSourcePath);
+    return lexicalSourcePath;
 }
 
 function resolveContainedBlobPath(folder: string, fileName: string): string {
@@ -478,6 +552,7 @@ export async function processSourceDirectory(
     };
     
     // Check if sourceDir is actually a file on the filesystem
+    assertNoSymlinkComponents(citationRoot, sourceDir, 'source directory');
     const isFile = fs.existsSync(sourceDir) && fs.statSync(sourceDir).isFile();
     const scanRoot = isFile ? path.dirname(sourceDir) : sourceDir;
     
@@ -697,6 +772,7 @@ export function processMarkdownFile(
         throw new Error(`File path escapes source directory: ${filePath}`);
     }
     if (scanRoot) {
+        assertNoSymlinkComponents(sourceDir, scanRoot, 'scan directory');
         const canonicalScanRoot = fs.realpathSync(scanRoot);
         if (canonicalScanRoot !== canonicalSourceDir && !isWithinDirectory(canonicalScanRoot, canonicalFilePath)) {
             throw new Error(`File path escapes scan directory: ${filePath}`);

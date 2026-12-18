@@ -326,12 +326,12 @@ describe('processMarkdownFile', () => {
     // Single-file source symlink pointing outside its parent scanRoot (docsDir) must also be rejected.
     await expect(
       processSourceDirectory(aliasPath, source, targetDir, new Map(), new BlobService(), root)
-    ).rejects.toThrow(/escapes scan directory/);
+    ).rejects.toThrow(/Symbolic link not allowed/);
 
     expect(fs.readdirSync(targetDir)).toEqual([]);
   });
 
-  it('preserves lexical single-file source path when validating containment so symlinked aliases keep their configured scan boundary', async (ctx) => {
+  it('rejects symlinked single-file source aliases and preserves lexical path for valid sources', async (ctx) => {
     const workingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-sec-'));
     const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-outside-'));
     tmpDirs.push(workingDir, outsideDir);
@@ -342,10 +342,17 @@ describe('processMarkdownFile', () => {
     fs.mkdirSync(docsDir, { recursive: true });
     fs.mkdirSync(targetDir, { recursive: true });
 
+    const validRelPath = 'docs/repo/documentation/guide.md';
+    fs.writeFileSync(path.join(workingDir, validRelPath), '# Guide\n\nContent.');
     const unselectedFile = path.join(repoRoot, 'unselected.md');
     const outsideFile = path.join(outsideDir, 'secret.md');
     fs.writeFileSync(unselectedFile, '# Unselected\n\nContent.');
     fs.writeFileSync(outsideFile, '# Secret\n\nContent.');
+
+    // Valid non-symlink source returns the lexical path under canonical workingDir.
+    expect(resolveContainedSourcePath(workingDir, validRelPath)).toBe(
+      path.resolve(fs.realpathSync(workingDir), validRelPath)
+    );
 
     const aliasRelPath = 'docs/repo/documentation/alias.md';
     const aliasPath = path.join(workingDir, aliasRelPath);
@@ -361,19 +368,72 @@ describe('processMarkdownFile', () => {
       throw error;
     }
 
-    // Symlink escaping workingDir must still be rejected by canonical containment.
-    expect(() => resolveContainedSourcePath(workingDir, outsideAliasRelPath)).toThrow(/escapes target directory/);
-
-    // Symlink staying inside workingDir returns the lexical path (not the canonical target),
-    // preserving documentation/ as scanRoot so processSourceDirectory rejects ../unselected.md.
-    const resolvedSourceDir = resolveContainedSourcePath(workingDir, aliasRelPath);
-    expect(resolvedSourceDir).toBe(path.resolve(fs.realpathSync(workingDir), aliasRelPath));
-    expect(resolvedSourceDir).not.toBe(fs.realpathSync(unselectedFile));
+    // Both outside-workingDir and inside-citationRoot single-file symlinks must be rejected.
+    expect(() => resolveContainedSourcePath(workingDir, outsideAliasRelPath)).toThrow(/Symbolic link not allowed/);
+    expect(() => resolveContainedSourcePath(workingDir, aliasRelPath)).toThrow(/Symbolic link not allowed/);
 
     const source = { path: aliasRelPath, folder: 'folder', citationRoot: 'docs/repo' } as any;
     await expect(
-      processSourceDirectory(resolvedSourceDir, source, targetDir, new Map(), new BlobService(), fs.realpathSync(repoRoot))
-    ).rejects.toThrow(/escapes scan directory/);
+      processSourceDirectory(aliasPath, source, targetDir, new Map(), new BlobService(), fs.realpathSync(repoRoot))
+    ).rejects.toThrow(/Symbolic link not allowed/);
+
+    expect(fs.readdirSync(targetDir)).toEqual([]);
+  });
+
+  it('rejects symlinked configured directories and parent components within citationRoot', async (ctx) => {
+    const workingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-sec-'));
+    tmpDirs.push(workingDir);
+
+    const repoRoot = path.join(workingDir, 'docs', 'repo');
+    const unselectedDir = path.join(repoRoot, 'unselected');
+    const unselectedNestedDir = path.join(unselectedDir, 'nested');
+    const targetDir = path.join(workingDir, 'temp_docs', 'folder');
+    fs.mkdirSync(unselectedNestedDir, { recursive: true });
+    fs.mkdirSync(targetDir, { recursive: true });
+
+    const unselectedDoc = path.join(unselectedDir, 'secret.md');
+    const unselectedNestedDoc = path.join(unselectedNestedDir, 'deep.md');
+    fs.writeFileSync(unselectedDoc, '# Unselected\n\nSecret.');
+    fs.writeFileSync(unselectedNestedDoc, '# Unselected Nested\n\nSecret.');
+
+    const linkedDocsRelPath = 'docs/repo/documentation';
+    const linkedDocsDir = path.join(workingDir, linkedDocsRelPath);
+    try {
+      fs.symlinkSync(unselectedDir, linkedDocsDir, process.platform === 'win32' ? 'junction' : 'dir');
+    } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        ctx.skip();
+      }
+      throw error;
+    }
+
+    // resolveContainedSourcePath rejects both a symlinked configured directory and paths beneath it.
+    expect(() => resolveContainedSourcePath(workingDir, linkedDocsRelPath)).toThrow(/Symbolic link not allowed/);
+    expect(() => resolveContainedSourcePath(workingDir, `${linkedDocsRelPath}/nested`)).toThrow(/Symbolic link not allowed/);
+    expect(() => resolveContainedSourcePath(workingDir, `${linkedDocsRelPath}/secret.md`)).toThrow(/Symbolic link not allowed/);
+
+    const source = { path: linkedDocsRelPath, folder: 'folder', citationRoot: 'docs/repo' } as any;
+
+    // processSourceDirectory rejects a symlinked sourceDir (with or without citationRoot) and paths beneath a symlinked parent.
+    await expect(
+      processSourceDirectory(linkedDocsDir, source, targetDir, new Map(), new BlobService(), repoRoot)
+    ).rejects.toThrow(/Symbolic link not allowed/);
+    await expect(
+      processSourceDirectory(path.join(linkedDocsDir, 'nested'), source, targetDir, new Map(), new BlobService(), repoRoot)
+    ).rejects.toThrow(/Symbolic link not allowed/);
+    await expect(
+      processSourceDirectory(linkedDocsDir, source, targetDir, new Map(), new BlobService())
+    ).rejects.toThrow(/Symbolic link not allowed/);
+
+    // processMarkdownFile rejects a symlinked scanRoot and a scanRoot beneath a symlinked component inside citationRoot.
+    expect(() => processMarkdownFile(path.join(linkedDocsDir, 'secret.md'), source, repoRoot, linkedDocsDir))
+      .toThrow(/Symbolic link not allowed/);
+    expect(() => processMarkdownFile(
+      path.join(linkedDocsDir, 'nested', 'deep.md'),
+      source,
+      fs.realpathSync(repoRoot),
+      path.join(linkedDocsDir, 'nested')
+    )).toThrow(/Symbolic link not allowed/);
 
     expect(fs.readdirSync(targetDir)).toEqual([]);
   });

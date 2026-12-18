@@ -24,6 +24,8 @@ describe("live MCP executor authentication", () => {
     input.env = {
       GITHUB_TOKEN: token,
       GITHUB_PERSONAL_ACCESS_TOKEN: token,
+      GH_TOKEN: token,
+      SDK_TOKEN_ALIAS: token,
       COPILOT_GITHUB_TOKEN: "dummy-copilot-credential",
       GITHUB_COPILOT_API_TOKEN: "dummy-judge-credential",
       KEEP: "preserved",
@@ -44,7 +46,9 @@ describe("live MCP executor authentication", () => {
         assert.equal(actual.mcpServers["azure-sdk-mcp"].env.AZSDKTOOLS_AGENT_TESTING, "true");
         assert.deepEqual(actual.mcpServers.unrelated, input.mcpServers.unrelated);
         assert.deepEqual(actual.env, {
-          ...input.env,
+          COPILOT_GITHUB_TOKEN: "dummy-copilot-credential",
+          GITHUB_COPILOT_API_TOKEN: "dummy-judge-credential",
+          KEEP: "preserved",
           GITHUB_TOKEN: "",
           GITHUB_PERSONAL_ACCESS_TOKEN: "",
         });

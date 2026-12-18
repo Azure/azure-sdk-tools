@@ -19,15 +19,27 @@ it("loads the configured plugin and resolves the live scenario executor without 
   const spec = parse(readFileSync(specPath, "utf8"));
   const registry = createDefaultExecutorRegistry();
   const defaultExecutor = registry.get("copilot-sdk");
-  const saved = process.env.GITHUB_PERSONAL_ACCESS_TOKEN;
+  const credentials = {
+    GITHUB_PERSONAL_ACCESS_TOKEN: "dummy-installation-credential-1234567890",
+    GITHUB_TOKEN: "dummy-installation-credential-1234567890",
+    GH_TOKEN: "dummy-installation-credential-1234567890",
+    SDK_TOKEN_ALIAS: "dummy-installation-credential-1234567890",
+    COPILOT_GITHUB_TOKEN: "dummy-copilot-credential",
+    GITHUB_COPILOT_API_TOKEN: "dummy-judge-credential",
+  };
+  const saved = Object.fromEntries(Object.keys(credentials).map(key => [key, process.env[key]]));
   try {
-    process.env.GITHUB_PERSONAL_ACCESS_TOKEN = "dummy-installation-credential-1234567890";
+    Object.assign(process.env, credentials);
     for (const plugin of config.plugins.executor) {
       await loadExecutorPlugin(plugin, registry, {
         cwd: fileURLToPath(new URL("../../../../../evals/", import.meta.url)),
       });
     }
-    assert.equal(process.env.GITHUB_PERSONAL_ACCESS_TOKEN, undefined);
+    for (const key of ["GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "SDK_TOKEN_ALIAS"]) {
+      assert.equal(process.env[key], undefined);
+    }
+    assert.equal(process.env.COPILOT_GITHUB_TOKEN, credentials.COPILOT_GITHUB_TOKEN);
+    assert.equal(process.env.GITHUB_COPILOT_API_TOKEN, credentials.GITHUB_COPILOT_API_TOKEN);
     const child = spawnSync(process.execPath, [
       "-e", "process.stdout.write(String('GITHUB_PERSONAL_ACCESS_TOKEN' in process.env))",
     ], { encoding: "utf8" });
@@ -41,8 +53,10 @@ it("loads the configured plugin and resolves the live scenario executor without 
     assert.equal(registry.get("copilot-sdk"), defaultExecutor);
     assert.equal(defaultExecutor?.name, "copilot-sdk");
   } finally {
-    if (saved === undefined) delete process.env.GITHUB_PERSONAL_ACCESS_TOKEN;
-    else process.env.GITHUB_PERSONAL_ACCESS_TOKEN = saved;
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
   }
 });
 
@@ -107,7 +121,10 @@ it("removes the parent credential before actual Vally worker setup commands run"
         name, prompt: "Check credential isolation.",
         environment: {
           commands: [
-            "node -e \"require('node:assert/strict').equal(process.env.GITHUB_PERSONAL_ACCESS_TOKEN, undefined); "
+            "node -e \"for (const key of ['GITHUB_PERSONAL_ACCESS_TOKEN','GITHUB_TOKEN','GH_TOKEN','SDK_TOKEN_ALIAS']) "
+            + "require('node:assert/strict').equal(process.env[key], undefined); "
+            + "require('node:assert/strict').equal(process.env.COPILOT_GITHUB_TOKEN, 'dummy-copilot-credential'); "
+            + "require('node:assert/strict').equal(process.env.GITHUB_COPILOT_API_TOKEN, 'dummy-judge-credential'); "
             + `require('node:fs').appendFileSync(new URL('${pathToFileURL(marker).href}'),'checked')\"`,
           ],
         },
@@ -123,6 +140,11 @@ it("removes the parent credential before actual Vally worker setup commands run"
       env: {
         ...process.env,
         GITHUB_PERSONAL_ACCESS_TOKEN: "dummy-installation-credential-1234567890",
+        GITHUB_TOKEN: "dummy-installation-credential-1234567890",
+        GH_TOKEN: "dummy-installation-credential-1234567890",
+        SDK_TOKEN_ALIAS: "dummy-installation-credential-1234567890",
+        COPILOT_GITHUB_TOKEN: "dummy-copilot-credential",
+        GITHUB_COPILOT_API_TOKEN: "dummy-judge-credential",
         VALLY_TELEMETRY_OPTOUT: "1",
       },
       encoding: "utf8",

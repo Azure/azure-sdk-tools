@@ -337,20 +337,57 @@ describe("cleanupLiveEval", () => {
   });
 
   it("skips an already abandoned plan with only closed, merged PRs without mutation", async () => {
+    let generationChecks = 0;
+    const pipelineUrl = "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123";
     await cleanupLiveEval({
       azsdk: "azsdk.dll",
       typeSpecProject: project,
       queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
       runCli: (_, args) => {
+        if (args[0] === "ci") {
+          assert.deepEqual(args, ["ci", "status", pipelineUrl]);
+          generationChecks++;
+          return { result: [{ status: "completed" }] };
+        }
         assert.equal(args[1], "get");
         return {
           release_plan_details: fixture({
-            status: "Abandoned", sdkInfo: [{ sdkPullRequestUrl: prUrl }],
+            status: "Abandoned",
+            sdkInfo: [{ sdkPullRequestUrl: prUrl, generationPipelineUrl: pipelineUrl }],
           }),
         };
       },
       getPullRequest: async () => ({ state: "closed", merged_at: "2026-01-02T00:00:00Z" }),
     });
+    assert.equal(generationChecks, 1);
+  });
+
+  it("does not skip an abandoned plan while any SDK generation is pending or unverified", async () => {
+    for (const merged_at of [null, "2026-01-02T00:00:00Z"]) {
+      for (const generation of [
+        { generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123" },
+        { generationStatus: "Pending" },
+      ]) {
+        for (const builds of [[{ status: "in_progress" }], []]) {
+          await assert.rejects(cleanupLiveEval({
+            azsdk: "azsdk.dll",
+            typeSpecProject: project,
+            queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+            runCli: (_, args) => {
+              if (args[0] === "ci") return { result: builds };
+              assert.equal(args[1], "get");
+              return {
+                release_plan_details: fixture({
+                  status: "Abandoned",
+                  sdkInfo: [{ sdkPullRequestUrl: prUrl }, generation],
+                }),
+              };
+            },
+            getPullRequest: async () => ({ state: "closed", merged_at }),
+          }), /Generation is (not confirmed complete|still pending)/);
+        }
+      }
+    }
   });
 
   it("still refuses mutation involving merged PRs when a plan or another PR needs cleanup", async () => {

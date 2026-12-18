@@ -48,7 +48,10 @@ export function createLiveExecutor(executor, env = process.env) {
           "azure-sdk-mcp": { ...server, env: { ...server.env, GITHUB_TOKEN: token } },
         },
         // Empty overrides mask inherited repository credentials in the Copilot runtime.
-        env: { ...options.env, GITHUB_TOKEN: "", GITHUB_PERSONAL_ACCESS_TOKEN: "" },
+        env: {
+          ...Object.fromEntries(Object.entries(options.env ?? {}).filter(([, value]) => value !== token)),
+          GITHUB_TOKEN: "", GITHUB_PERSONAL_ACCESS_TOKEN: "",
+        },
         ...(options.onRawEvent && {
           onRawEvent: event => options.onRawEvent(redact(event, token)),
         }),

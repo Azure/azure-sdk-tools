@@ -64,7 +64,7 @@ namespace Azure.Sdk.Tools.PerfAutomation
             [Option('l', "language", Required = true)]
             public Language Language { get; set; }
 
-            [Option("language-version", Required = true, HelpText = ".NET: 6|7, Java: 8|17, JS: 16|18, Python: 3.10|3.11, Cpp: N/A, Rust: N/A")]
+            [Option("language-version", Required = true, HelpText = ".NET: 10|11, Java (LTS): 8|11|17|21|25, JS: 22|24|26, Python: 3.11|3.12|3.13|3.14|3.15, Go: 1.26|1.27, Cpp: N/A, Rust: N/A")]
             public string LanguageVersion { get; set; }
 
             [Option("no-async")]

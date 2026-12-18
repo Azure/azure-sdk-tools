@@ -1,8 +1,13 @@
 steps:
   - script: bash "$(Build.SourcesDirectory)/evals/scripts/setup-typespec-dependencies.sh"
     displayName: 'Install TypeSpec fixture dependencies and Copilot CLI for customization evals'
+    condition: and(succeeded(), eq(variables['shardName'], 'area_customization'))
     workingDirectory: $(Build.SourcesDirectory)/evals/fixtures/typespec-dependencies
     env:
       EVAL_ARGS: $(evalArgs)
       EVAL_SOURCES_DIRECTORY: $(Build.SourcesDirectory)
       EVAL_AGENT_TEMP_DIRECTORY: $(Agent.TempDirectory)
+
+  - script: echo "##vso[task.setvariable variable=EVAL_SHARD_THRESHOLD]1.0"
+    displayName: 'Set customization eval threshold'
+    condition: and(succeeded(), eq(variables['shardName'], 'area_customization'))

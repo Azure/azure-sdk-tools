@@ -171,7 +171,7 @@ The scenario tables use the following columns:
 |004008-enum-value-renamed-breaking-change|SpecInputs| Go, java, js, net, python| add @@clientName customization code in client.tsp|✅|
 || CustomCode| Go, java, js, net, python| verify customization code snippet|➖|
 || All| Go, java, js, net, python| add @@clientName customization code in client.tsp|➖|
-|004009-property-optionality-breaking-change|SpecInputs| Go, java, js, net, python| cannot resolve by typespec customization, CustomCodeChangeRequired|✅|
+|004009-property-optionality-breaking-change|SpecInputs| Go, java, js, net, python| reports `CustomCodeChangeRequired` and leaves the workspace unchanged (`diff-empty`)|✅|
 || CustomCode| Go, java, js, net, python| verify customization code snippet|➖|
 || All| Go, java, js, net, python| add @@clientName customization code in client.tsp|➖|
 
@@ -183,8 +183,11 @@ All `*.eval.yaml` files in this directory and its subdirectories run in the
 `azsdk-mcp-live`. They are also included in the `scenarios-live` suite in
 [the Vally configuration](../../.vally.yaml), not the hermetic mock pipeline.
 The live pipeline runs daily at 09:00 UTC on `main` and can be queued manually.
+Customization shards use a 1.0 score threshold so a language regression cannot
+be masked by passing results from other languages. This also requires full scores
+from graded criteria, even when an individual grader's pass threshold is lower.
 
-The [shard setup](../../scripts/setup-typespec-dependencies.yml) downloads the
+The [shard setup](../../scripts/setup-customization-eval.yml) downloads the
 Copilot CLI version specified by the azsdk CLI's SDK and sets
 `AZSDK_COPILOT_CLI_PATH` for customization MCP calls. If the version is missing,
 it warns and installs the latest version instead. The shared `azsdk.dll` artifact

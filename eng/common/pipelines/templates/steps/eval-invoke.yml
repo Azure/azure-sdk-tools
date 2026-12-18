@@ -11,7 +11,7 @@ parameters:
     type: boolean
     default: false
   - name: threshold
-    # Pass-rate gate passed to `vally eval --threshold` and the shard verdict in invoke-eval-shard.js.
+    # Default gate; a pre-eval step can override it with EVAL_SHARD_THRESHOLD.
     type: number
     default: 0.8
   - name: azureSubscription

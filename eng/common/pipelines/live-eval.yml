@@ -43,8 +43,7 @@ extends:
     failOnFailedTests: true
     # Live scenarios are end-to-end, so give each shard more headroom than the report-only tiers.
     shardTimeoutInMinutes: 45
-    # Pass-rate gate for `vally eval`. This tier gates (failOnFailedTests: true), so the threshold
-    # is the real bar the nightly run must clear; raise it here as live coverage stabilizes.
+    # Default gate for live evals; the customization shard sets its own threshold in a separate step.
     threshold: 0.8
-    # Install TypeSpec dependencies and the MCP's Copilot CLI only in customization shards.
-    preEvalTemplate: /evals/scripts/setup-typespec-dependencies.yml
+    # Configure the threshold and install dependencies for the customization shard.
+    preEvalTemplate: /evals/scripts/setup-customization-eval.yml

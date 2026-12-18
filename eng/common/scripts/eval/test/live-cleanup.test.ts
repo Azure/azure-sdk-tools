@@ -473,29 +473,31 @@ describe("cleanupLiveEval", () => {
   });
 
   it("skips already-clean plans only after confirming an unavailable pipeline has expired", async () => {
-    let confirmedMissing = false;
-    await cleanupLiveEval({
-      azsdk: "azsdk.dll",
-      typeSpecProject: project,
-      queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
-      runCli: (_, args) => {
-        if (args[0] === "ci") throw new Error("Historical build unavailable");
-        assert.equal(args[1], "get");
-        return {
-          release_plan_details: fixture({
-            status: "Abandoned",
-            sdkInfo: [{
-              generationStatus: "Not applicable",
-              generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123",
-              sdkPullRequestUrl: prUrl,
-            }],
-          }),
-        };
-      },
-      getPullRequest: async () => ({ state: "closed" }),
-      isPipelineMissing: async () => { confirmedMissing = true; return true; },
-    });
-    assert.equal(confirmedMissing, true);
+    for (const generationStatus of ["Not applicable", "Completed", "In progress"]) {
+      let confirmedMissing = false;
+      await cleanupLiveEval({
+        azsdk: "azsdk.dll",
+        typeSpecProject: project,
+        queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+        runCli: (_, args) => {
+          if (args[0] === "ci") throw new Error("Historical build unavailable");
+          assert.equal(args[1], "get");
+          return {
+            release_plan_details: fixture({
+              status: "Abandoned",
+              sdkInfo: [{
+                generationStatus,
+                generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123",
+                sdkPullRequestUrl: prUrl,
+              }],
+            }),
+          };
+        },
+        getPullRequest: async () => ({ state: "closed" }),
+        isPipelineMissing: async () => { confirmedMissing = true; return true; },
+      });
+      assert.equal(confirmedMissing, true);
+    }
   });
 
   it("does not trust recorded completion while its pipeline is active", async () => {

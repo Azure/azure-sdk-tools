@@ -91,7 +91,7 @@ Line numbers become moot as soon as someone adds a line to the CODEOWNERS file a
 
 ### Where does the team/user and label data come from
 
-The team/user, org visibility and repository label data are stored in Azure Blob Storage. The data is populated by the [github-team-user-store](https://github.com/Azure/azure-sdk-tools/tree/main/tools/github-team-user-store) which runs daily as part of the [pipeline-owners-extraction](https://dev.azure.com/azure-sdk/internal/_build?definitionId=5112). _Note: To be very clear, this information is not secret nor is it exposing anything that can't already be gleaned from the existing CODEOWNERS files or, in the case of labels, inspecting the repository._ This has to be done this way for the following reasons:
+The team/user, org visibility and repository label data are stored in Azure Blob Storage. The data is populated daily by the github-team-user-store tool, which now lives in the private [devdiv/azure-sdk-tools](https://msft.ghe.com/devdiv/azure-sdk-tools/tree/main/dotnet/github-team-user-store) repository. _Note: To be very clear, this information is not secret nor is it exposing anything that can't already be gleaned from the existing CODEOWNERS files or, in the case of labels, inspecting the repository._ This has to be done this way for the following reasons:
 
 - Fetching this information requires a specific GitHub token with specific permissions which cannot be granted GitHub workflows.
 - This is going to run as part of a nightly run as well as a CI pipeline when changes to CODEOWNERS files are made and public pipelines cannot have variables.

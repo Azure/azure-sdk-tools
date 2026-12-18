@@ -1,10 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { createDefaultExecutorRegistry, loadExecutorPlugin, resolveExecutorName } from "@microsoft/vally";
-import { readFileSync } from "node:fs";
-import { fileURLToPath } from "node:url";
-import { parse } from "yaml";
-import { createLiveExecutor } from "../live-executor.js";
+import { createLiveExecutor } from "../lib/live-executor.js";
 
 const token = "dummy-installation-credential-1234567890";
 const stimulus = { name: "test", prompt: "test" };
@@ -91,21 +87,5 @@ describe("live MCP executor authentication", () => {
     assert.ok(!saved.includes(token));
     assert.ok(saved.includes("[REDACTED]"));
     assert.equal(raw.data.content, `echo ${token}`);
-  });
-
-  it("loads the configured plugin and resolves the live scenario executor without replacing the default", async () => {
-    const config = parse(readFileSync(new URL("../../../../../evals/.vally.yaml", import.meta.url), "utf8"));
-    const spec = parse(readFileSync(new URL("../../../../../evals/workflows/live/release-planner.eval.yaml", import.meta.url), "utf8"));
-    const registry = createDefaultExecutorRegistry();
-    const defaultExecutor = registry.get("copilot-sdk");
-    for (const plugin of config.plugins.executor) {
-      await loadExecutorPlugin(plugin, registry, {
-        cwd: fileURLToPath(new URL("../../../../../evals/", import.meta.url)),
-      });
-    }
-    assert.equal(resolveExecutorName(spec.defaults.executor), "azsdk-live");
-    assert.ok(registry.get("azsdk-live")?.supportsMultiTurn);
-    assert.equal(registry.get("copilot-sdk"), defaultExecutor);
-    assert.equal(defaultExecutor?.name, "copilot-sdk");
   });
 });

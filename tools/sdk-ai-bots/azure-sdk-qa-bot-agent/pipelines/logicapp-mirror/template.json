@@ -1,0 +1,280 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "logicAppName": { "type": "string" },
+    "location": { "type": "string" },
+    "sourceGroupId": { "type": "string" },
+    "sourceChannelIds": { "type": "array" },
+    "legacyTargetGroupId": { "type": "string" },
+    "serverBaseUrl": { "type": "string" },
+    "serverAudience": { "type": "string" },
+    "serverIdentityResourceId": { "type": "string" },
+    "teamsConnectionResourceId": { "type": "string" }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Logic/workflows",
+      "apiVersion": "2019-05-01",
+      "name": "[parameters('logicAppName')]",
+      "location": "[parameters('location')]",
+      "identity": {
+        "type": "UserAssigned",
+        "userAssignedIdentities": "[createObject(parameters('serverIdentityResourceId'), createObject())]"
+      },
+      "properties": {
+        "state": "Enabled",
+        "definition": {
+          "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+          "contentVersion": "1.0.0.0",
+          "parameters": {
+            "$connections": { "type": "Object", "defaultValue": {} },
+            "legacyTargetGroupId": { "type": "String" }
+          },
+          "triggers": {
+            "When_a_new_message_is_added": {
+              "type": "ApiConnectionWebhook",
+              "inputs": {
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['teams']['connectionId']"
+                  }
+                },
+                "body": {
+                  "notificationUrl": "@listCallbackUrl()",
+                  "channels": "[parameters('sourceChannelIds')]",
+                  "groupId": "[parameters('sourceGroupId')]"
+                },
+                "path": "/beta/subscriptions/newmessagetrigger/threadType/@{encodeURIComponent('channel')}"
+              }
+            }
+          },
+          "actions": {
+            "Initialize_lookup_failure": {
+              "type": "InitializeVariable",
+              "inputs": {
+                "variables": [
+                  { "name": "lookupFailed", "type": "Boolean", "value": false }
+                ]
+              },
+              "runAfter": {}
+            },
+            "For_each": {
+              "type": "Foreach",
+              "foreach": "@triggerBody()?['value']",
+              "runtimeConfiguration": { "concurrency": { "repetitions": 1 } },
+              "runAfter": { "Initialize_lookup_failure": ["Succeeded"] },
+              "actions": {
+                "Get_message_details": {
+                  "type": "ApiConnection",
+                  "inputs": {
+                    "host": {
+                      "connection": {
+                        "name": "@parameters('$connections')['teams']['connectionId']"
+                      }
+                    },
+                    "method": "post",
+                    "body": {
+                      "recipient": {
+                        "groupId": "[parameters('sourceGroupId')]",
+                        "channelId": "@item()?['channelId']",
+                        "parentMessageId": "@item()?['replyToMessageId']"
+                      }
+                    },
+                    "path": "/beta/teams/messages/@{encodeURIComponent(item()?['messageId'])}/messageType/@{encodeURIComponent('channel')}"
+                  }
+                },
+                "Is_User_Message": {
+                  "type": "If",
+                  "expression": "@and(equals(body('Get_message_details')?['from']?['application'], null), equals(body('Get_message_details')?['messageType'], 'message'))",
+                  "runAfter": { "Get_message_details": ["Succeeded"] },
+                  "actions": {
+                    "Resolve_shadow_channels": {
+                      "type": "Http",
+                      "inputs": {
+                        "method": "GET",
+                        "uri": "[concat(parameters('serverBaseUrl'), '/channel-mirror/targets?source_channel_id=@{encodeURIComponent(item()?[''channelId''])}')]",
+                        "authentication": {
+                          "type": "ManagedServiceIdentity",
+                          "identity": "[parameters('serverIdentityResourceId')]",
+                          "audience": "[parameters('serverAudience')]"
+                        }
+                      }
+                    },
+                    "Compose_message_body": {
+                      "type": "Compose",
+                      "inputs": "@{if(empty(body('Get_message_details')?['subject']), '', concat('<p class=\"editor-paragraph\"><b>', body('Get_message_details')?['subject'], '</b></p>'))}<p class=\"editor-paragraph\"><b>[@{body('Get_message_details')?['from']?['user']?['displayName']}]</b> @{body('Get_message_details')?['body']?['content']}</p>",
+                      "runAfter": { "Resolve_shadow_channels": ["Succeeded"] }
+                    },
+                    "Is_Thread_Root": {
+                      "type": "If",
+                      "expression": "@equals(item()?['messageId'], item()?['replyToMessageId'])",
+                      "runAfter": { "Compose_message_body": ["Succeeded"] },
+                      "actions": {
+                        "For_each_shadow_channel": {
+                          "type": "Foreach",
+                          "foreach": "@body('Resolve_shadow_channels')",
+                          "runtimeConfiguration": { "concurrency": { "repetitions": 1 } },
+                          "actions": {
+                            "Post_new_thread": {
+                              "type": "ApiConnection",
+                              "inputs": {
+                                "host": {
+                                  "connection": {
+                                    "name": "@parameters('$connections')['teams']['connectionId']"
+                                  }
+                                },
+                                "method": "post",
+                                "body": {
+                                  "recipient": {
+                                    "groupId": "@items('For_each_shadow_channel')?['groupId']",
+                                    "channelId": "@items('For_each_shadow_channel')?['channelId']"
+                                  },
+                                  "messageBody": "@{outputs('Compose_message_body')}"
+                                },
+                                "path": "/beta/teams/conversation/message/poster/@{encodeURIComponent('Flow bot')}/location/@{encodeURIComponent('Channel')}"
+                              }
+                            },
+                            "Save_thread_mapping": {
+                              "type": "Http",
+                              "runAfter": { "Post_new_thread": ["Succeeded"] },
+                              "inputs": {
+                                "method": "PUT",
+                                "uri": "[concat(parameters('serverBaseUrl'), '/channel-mirror/thread-mapping')]",
+                                "headers": { "Content-Type": "application/json" },
+                                "authentication": {
+                                  "type": "ManagedServiceIdentity",
+                                  "identity": "[parameters('serverIdentityResourceId')]",
+                                  "audience": "[parameters('serverAudience')]"
+                                },
+                                "body": {
+                                  "sourceChannelId": "@items('For_each')?['channelId']",
+                                  "sourceMessageId": "@items('For_each')?['messageId']",
+                                  "targetChannelId": "@items('For_each_shadow_channel')?['channelId']",
+                                  "targetGroupId": "@items('For_each_shadow_channel')?['groupId']",
+                                  "targetMessageId": "@body('Post_new_thread')?['id']",
+                                  "isFirstTarget": "@equals(items('For_each_shadow_channel')?['channelId'], first(body('Resolve_shadow_channels'))?['channelId'])"
+                                }
+                              }
+                            }
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {
+                          "For_each_shadow_channel_reply": {
+                            "type": "Foreach",
+                            "foreach": "@body('Resolve_shadow_channels')",
+                            "runtimeConfiguration": { "concurrency": { "repetitions": 1 } },
+                            "actions": {
+                              "Get_thread_mapping": {
+                                "type": "Http",
+                                "inputs": {
+                                  "method": "POST",
+                                  "uri": "[concat(parameters('serverBaseUrl'), '/channel-mirror/thread-mapping/lookup')]",
+                                  "headers": { "Content-Type": "application/json" },
+                                  "authentication": {
+                                    "type": "ManagedServiceIdentity",
+                                    "identity": "[parameters('serverIdentityResourceId')]",
+                                    "audience": "[parameters('serverAudience')]"
+                                  },
+                                  "body": {
+                                    "sourceChannelId": "@items('For_each')?['channelId']",
+                                    "sourceMessageId": "@items('For_each')?['replyToMessageId']",
+                                    "targetChannelId": "@items('For_each_shadow_channel_reply')?['channelId']",
+                                    "isFirstTarget": "@equals(items('For_each_shadow_channel_reply')?['channelId'], first(body('Resolve_shadow_channels'))?['channelId'])"
+                                  }
+                                }
+                              },
+                              "Has_mapping": {
+                                "type": "If",
+                                "runAfter": { "Get_thread_mapping": ["Succeeded", "Failed", "TimedOut"] },
+                                "expression": "@equals(actions('Get_thread_mapping')?['status'], 'Succeeded')",
+                                "actions": {
+                                  "Reply_with_a_message_in_a_channel": {
+                                    "type": "ApiConnection",
+                                    "inputs": {
+                                      "host": {
+                                        "connection": {
+                                          "name": "@parameters('$connections')['teams']['connectionId']"
+                                        }
+                                      },
+                                      "method": "post",
+                                      "body": {
+                                        "parentMessageId": "@body('Get_thread_mapping')?['targetMessageId']",
+                                        "recipient": {
+                                          "groupId": "@coalesce(body('Get_thread_mapping')?['targetGroupId'], parameters('legacyTargetGroupId'))",
+                                          "channelId": "@body('Get_thread_mapping')?['targetChannelId']"
+                                        },
+                                        "messageBody": "<p class=\"editor-paragraph\">@{outputs('Compose_message_body')}</p>"
+                                      },
+                                      "path": "/v1.0/teams/conversation/replyWithMessage/poster/@{encodeURIComponent('Flow bot')}/location/@{encodeURIComponent('Channel')}"
+                                    }
+                                  }
+                                },
+                                "else": {
+                                  "actions": {
+                                    "Is_mapping_not_found": {
+                                      "type": "If",
+                                      "expression": "@and(equals(outputs('Get_thread_mapping')?['statusCode'], 404), equals(outputs('Get_thread_mapping')?['body'], json('{\"detail\":\"Thread mapping not found\"}')))",
+                                      "actions": {},
+                                      "else": {
+                                        "actions": {
+                                          "Record_lookup_failure": {
+                                            "type": "SetVariable",
+                                            "inputs": { "name": "lookupFailed", "value": true }
+                                          }
+                                        }
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          }
+                        }
+                      }
+                    }
+                  },
+                  "else": { "actions": {} }
+                }
+              }
+            },
+            "Fail_on_unexpected_lookup_error": {
+              "type": "If",
+              "runAfter": { "For_each": ["Succeeded"] },
+              "expression": "@variables('lookupFailed')",
+              "actions": {
+                "Terminate_failed_lookup": {
+                  "type": "Terminate",
+                  "inputs": {
+                    "runStatus": "Failed",
+                    "runError": {
+                      "code": "MirrorLookupFailed",
+                      "message": "A channel mirror thread lookup failed. See Get_thread_mapping in the run history."
+                    }
+                  }
+                }
+              },
+              "else": { "actions": {} }
+            }
+          },
+          "outputs": {}
+        },
+        "parameters": {
+          "legacyTargetGroupId": { "value": "[parameters('legacyTargetGroupId')]" },
+          "$connections": {
+            "value": {
+              "teams": {
+                "id": "[subscriptionResourceId('Microsoft.Web/locations/managedApis', parameters('location'), 'teams')]",
+                "connectionId": "[parameters('teamsConnectionResourceId')]",
+                "connectionName": "[last(split(parameters('teamsConnectionResourceId'), '/'))]",
+                "connectionProperties": {}
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

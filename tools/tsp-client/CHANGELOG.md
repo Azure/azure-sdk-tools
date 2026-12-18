@@ -7,6 +7,12 @@
 - **Breaking:** pass multiple trace filters by repeating the flag (`--trace a --trace b`) instead of `--trace a b`.
 - Remove the unreachable output directory confirmation prompt; `--no-prompt`/`-y` are still accepted.
 
+## 2026-12-11 - 0.34.0
+
+- **Breaking:** Require Node.js `>=22.13.0`.
+- **Breaking:** Retire the autorest-based `convert` and `sort-swagger` commands. Invoking them now prints a message explaining the removal and suggested alternatives.
+- Dependency upgrades.
+
 ## 2026-10-02 - 0.33.2
 
 - Prefer `main.tsp` over `client.tsp` when discovering a project entrypoint while preserving support for projects containing only `client.tsp`.

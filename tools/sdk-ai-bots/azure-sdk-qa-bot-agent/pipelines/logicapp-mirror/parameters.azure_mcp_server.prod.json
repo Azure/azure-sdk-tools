@@ -1,0 +1,19 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentParameters.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "logicAppName": { "value": "azuremcpserver-channel-mirror-logicapp" },
+    "location": { "value": "westus2" },
+    "sourceGroupId": { "value": "256e3336-e328-4683-a24a-7a36c8a123fc" },
+    "sourceChannelIds": {
+      "value": [
+        "19:Jwo_T5Rls-7KVRFup69ij9R4CoBCqtVuV3_TC7JwfRM1@thread.tacv2"
+      ]
+    },
+    "legacyTargetGroupId": { "value": "07bb6114-8ffb-4e79-b65a-67f19d23e5bc" },
+    "serverBaseUrl": { "value": "https://azuresdkqabot-server-c8czabhzhweadwgu.westus2-01.azurewebsites.net" },
+    "serverAudience": { "value": "899da762-d510-48f2-911a-db9ea0cc41fd" },
+    "serverIdentityResourceId": { "value": "/subscriptions/a18897a6-7e44-457d-9260-f2854c0aca42/resourceGroups/azure-sdk-qa-bot/providers/Microsoft.ManagedIdentity/userAssignedIdentities/azuresdkqabot-identity" },
+    "teamsConnectionResourceId": { "value": "/subscriptions/a18897a6-7e44-457d-9260-f2854c0aca42/resourceGroups/azure-sdk-qa-bot/providers/Microsoft.Web/connections/teams" }
+  }
+}

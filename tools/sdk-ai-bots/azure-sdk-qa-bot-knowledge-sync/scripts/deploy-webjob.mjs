@@ -94,11 +94,8 @@ export async function deploy(env = process.env) {
     if (!site.reserved || !site.kind?.includes('container')) throw new DeploymentError('Expected Linux container App Service');
     // Read only the required existing app settings and scheduler timezone; never replace app identity/configuration.
     const existingSettings = JSON.parse(az(['webapp', 'config', 'appsettings', 'list', ...target,
-        '--query', "[?name=='AZURE_APPCONFIG_ENDPOINT' || name=='AZURE_CLIENT_ID' || name=='BOT_CLIENT_ID' || name=='WEBSITE_TIME_ZONE' || name=='TZ' || name=='WEBSITE_SKIP_RUNNING_KUDUAGENT' || name=='WEBSITES_ENABLE_APP_SERVICE_STORAGE' || name=='WEBJOBS_IDLE_TIMEOUT' || name=='SCM_COMMAND_IDLE_TIMEOUT'].{name:name,value:value}"]));
-    const requiredSettings = env.WEBJOB_NAME === 'knowledge-sync'
-        ? ['AZURE_APPCONFIG_ENDPOINT', 'AZURE_CLIENT_ID', 'BOT_CLIENT_ID']
-        : ['AZURE_APPCONFIG_ENDPOINT', 'AZURE_CLIENT_ID'];
-    for (const name of requiredSettings) {
+        '--query', "[?name=='AZURE_APPCONFIG_ENDPOINT' || name=='AZURE_CLIENT_ID' || name=='WEBSITE_TIME_ZONE' || name=='TZ' || name=='WEBSITE_SKIP_RUNNING_KUDUAGENT' || name=='WEBSITES_ENABLE_APP_SERVICE_STORAGE' || name=='WEBJOBS_IDLE_TIMEOUT' || name=='SCM_COMMAND_IDLE_TIMEOUT'].{name:name,value:value}"]));
+    for (const name of ['AZURE_APPCONFIG_ENDPOINT', 'AZURE_CLIENT_ID']) {
         if (!existingSettings.some(setting => setting.name === name && typeof setting.value === 'string' && setting.value.trim())) {
             throw new DeploymentError(`Required existing app setting missing: ${name}`);
         }

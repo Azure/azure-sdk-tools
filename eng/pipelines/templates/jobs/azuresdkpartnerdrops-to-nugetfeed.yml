@@ -11,6 +11,9 @@ parameters:
   - name: Feed
     type: string
     default: 'public/azure-sdk-for-net'
+  - name: PublishEnvironment
+    type: string
+    default: 'none'
   - name: ShouldSign
     type: boolean
     default: true
@@ -72,6 +75,7 @@ extends:
               ArtifactName: 'packages'
               DependsOn: DownloadPackages
               Feed: ${{ parameters.Feed }}
+              PublishEnvironment: ${{ parameters.PublishEnvironment }}
               UseEsrpForNugetOrg: false
               ShouldSign: ${{ parameters.ShouldSign }}
               ShouldPublish: ${{ parameters.ShouldPublish }}

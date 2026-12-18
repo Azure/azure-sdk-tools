@@ -269,13 +269,24 @@ even when its container image is unchanged. See the [knowledge sync deployment g
 
 ### Logic App Deploy
 
-Deploys the Logic App ARM template for Teams channel message mirroring.
+Deploys the Chat Logic App ARM template. This pipeline does not deploy the
+separate Teams History Collection Logic App.
 
 - **Pipeline**: [logicapp-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-cd.yml) | [Run in ADO](https://dev.azure.com/azure-sdk/internal/_build?definitionId=8177)
-- **Parameters**: `team` (azure_sdk/azure_mcp_server), `environment` (dev/test/prod)
+- **Parameters**: `team` (azure_sdk/azure_mcp_server/api_stewardship_board), `environment` (dev/test/prod)
 - **What it does**:
    1. Runs `az deployment group create` with environment-specific ARM template parameters
    2. Idempotent — safe to re-run
+
+### Teams History Collection Logic App Deploy
+
+Deploys the standalone Teams History Collection Logic App to production. It uses
+the production parameter file and variable group; the chat deployment pipeline
+cannot target this workflow.
+
+- **Pipeline**: [logicapp-teams-collection-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-teams-collection-cd.yml)
+- **Environment**: production only
+- **What it does**: Runs `az deployment group create` with the collection ARM template and production parameters.
 
 ### Channel Mirror Logic App Deploy
 

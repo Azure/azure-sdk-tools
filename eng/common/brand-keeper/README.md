@@ -5,12 +5,12 @@ which proposes the `DisplayName` and `ServiceName` for new packages during
 `eng/common/scripts/Validate-All-Packages.ps1`. The tool's source is in the Azure SDK tools
 `js/brand-keeper` project.
 
-- `package.json` pins the exact tool version as its only dependency. There is no lockfile.
+- `package.json` pins the exact tool version as its only dependency.
 - `.npmrc` points at the public azure-sdk-tools feed, which allows anonymous reads.
 
-The tool is published as a single bundled file with no JavaScript dependencies. Its only
-dependencies are exact-pinned native packages for the current platform, so the exact version in
-`package.json` makes the install reproducible and no lockfile is needed.
+There is deliberately no `package-lock.json`. brand-keeper is published with a locked dependency
+tree. Dependencies are bundled into a single file with platform-specific packages listed as pinned
+optional dependencies. npm installs the appropriate platform-specific package.
 
 ## Usage
 

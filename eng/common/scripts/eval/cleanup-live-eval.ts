@@ -104,7 +104,11 @@ export async function isGenerationPipelineMissing(pipelineUrl, { runCommand = ru
     `https://dev.azure.com/azure-sdk/${match[1]}/_apis/build/builds/${buildId}?api-version=7.1`,
     { headers: { Authorization: `Bearer ${accessToken}` }, redirect: "error", signal: AbortSignal.timeout(30_000) },
   );
-  if (response.status === 404) return true;
+  if (response.status === 404) {
+    const error = await response.json().catch(() => null);
+    if (error?.typeKey === "BuildNotFoundException") return true;
+    throw new Error("Generation pipeline expiration check failed: 404 did not identify a missing build.");
+  }
   if (!response.ok) throw new Error(`Generation pipeline expiration check failed: ${response.status}`);
   return false;
 }
@@ -191,10 +195,11 @@ async function requireCompletedGeneration(details, azsdk, runCli,
         lookupError = error;
       }
       if (Array.isArray(builds) && builds.length > 0) {
-        if (builds.some((build) => getCaseInsensitiveProperty(build, "status") !== "completed")) {
+        const statuses = builds.map((build) => getCaseInsensitiveProperty(build, "status"));
+        if (statuses.every((status) => status === "completed")) continue;
+        if (statuses.some((status) => status !== "completed" && status !== "Not available")) {
           throw new Error(`Generation is not confirmed complete for test plan ${workItemId}: ${pipelineUrl}`);
         }
-        continue;
       }
       if (allowMissingPipeline && await isPipelineMissing(pipelineUrl)) continue;
       throw lookupError ?? new Error(`Generation is not confirmed complete for test plan ${workItemId}: ${pipelineUrl}`);

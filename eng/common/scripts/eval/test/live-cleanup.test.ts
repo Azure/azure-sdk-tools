@@ -61,7 +61,7 @@ describe("isGenerationPipelineMissing", () => {
         request: async (url, options) => {
           assert.equal(url, "https://dev.azure.com/azure-sdk/internal/_apis/build/builds/123?api-version=7.1");
           assert.equal(options.headers.Authorization, "Bearer test-token");
-          return { ok: status === 200, status };
+          return { ok: status === 200, status, json: async () => ({ typeKey: "BuildNotFoundException" }) };
         },
       });
       if (status === 200 || status === 404) {
@@ -69,6 +69,20 @@ describe("isGenerationPipelineMissing", () => {
       } else {
         await assert.rejects(lookup, new RegExp(`expiration check failed: ${status}`));
       }
+    }
+  });
+
+  it("rejects project-level, unrecognized, and malformed 404 responses", async () => {
+    for (const json of [
+      async () => ({ typeKey: "ProjectDoesNotExistException" }),
+      async () => ({}),
+      async () => null,
+      async () => { throw new SyntaxError("Not JSON"); },
+    ]) {
+      await assert.rejects(isGenerationPipelineMissing(pipelineUrl, {
+        runCommand: () => ({ accessToken: "test-token" }),
+        request: async () => ({ ok: false, status: 404, json }),
+      }), /404 did not identify a missing build/);
     }
   });
 
@@ -402,7 +416,7 @@ describe("cleanupLiveEval", () => {
         { generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123" },
         { generationStatus: "Pending" },
       ]) {
-        for (const builds of [[{ status: "in_progress" }], []]) {
+        for (const builds of [[{ status: "in_progress" }], [{ status: "Not available" }], []]) {
           await assert.rejects(cleanupLiveEval({
             azsdk: "azsdk.dll",
             typeSpecProject: project,
@@ -474,29 +488,34 @@ describe("cleanupLiveEval", () => {
 
   it("skips already-clean plans only after confirming an unavailable pipeline has expired", async () => {
     for (const generationStatus of ["Not applicable", "Completed", "In progress"]) {
-      let confirmedMissing = false;
-      await cleanupLiveEval({
-        azsdk: "azsdk.dll",
-        typeSpecProject: project,
-        queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
-        runCli: (_, args) => {
-          if (args[0] === "ci") throw new Error("Historical build unavailable");
-          assert.equal(args[1], "get");
-          return {
-            release_plan_details: fixture({
-              status: "Abandoned",
-              sdkInfo: [{
-                generationStatus,
-                generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123",
-                sdkPullRequestUrl: prUrl,
-              }],
-            }),
-          };
-        },
-        getPullRequest: async () => ({ state: "closed" }),
-        isPipelineMissing: async () => { confirmedMissing = true; return true; },
-      });
-      assert.equal(confirmedMissing, true);
+      for (const lookupThrows of [false, true]) {
+        let confirmedMissing = false;
+        await cleanupLiveEval({
+          azsdk: "azsdk.dll",
+          typeSpecProject: project,
+          queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+          runCli: (_, args) => {
+            if (args[0] === "ci") {
+              if (lookupThrows) throw new Error("Historical build unavailable");
+              return { result: [{ status: "Not available" }] };
+            }
+            assert.equal(args[1], "get");
+            return {
+              release_plan_details: fixture({
+                status: "Abandoned",
+                sdkInfo: [{
+                  generationStatus,
+                  generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123",
+                  sdkPullRequestUrl: prUrl,
+                }],
+              }),
+            };
+          },
+          getPullRequest: async () => ({ state: "closed" }),
+          isPipelineMissing: async () => { confirmedMissing = true; return true; },
+        });
+        assert.equal(confirmedMissing, true);
+      }
     }
   });
 
@@ -550,7 +569,7 @@ describe("cleanupLiveEval", () => {
       typeSpecProject: project,
       queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
       runCli: (_, args) => {
-        if (args[0] === "ci") return { result: [] };
+        if (args[0] === "ci") return { result: [{ status: "Not available" }] };
         assert.equal(args[1], "get");
         return {
           release_plan_details: fixture({

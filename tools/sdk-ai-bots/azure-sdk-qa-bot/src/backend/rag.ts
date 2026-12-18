@@ -1,12 +1,52 @@
 import axios from 'axios';
 import { logger } from '../logging/logger.js';
-import { ragApiPaths } from '../config/config.js';
+import config, { ragApiPaths } from '../config/config.js';
 import { TokenCredential } from '@azure/identity';
 import type { TeamsMention } from '../common/mentions.js';
 
 export interface RAGOptions {
   endpoint: string;
   accessToken?: string;
+}
+
+const LOCAL_HOSTNAMES = new Set(['localhost', '127.0.0.1', '[::1]']);
+
+/**
+ * Validate that a backend endpoint uses HTTPS and targets an explicitly allowlisted host
+ * before acquiring or attaching a Managed Identity bearer token.
+ */
+export function validateBackendEndpoint(
+  endpoint: string,
+  allowedHosts: readonly string[] = config.allowedBackendHosts
+): URL {
+  let parsed: URL;
+  try {
+    parsed = new URL(endpoint);
+  } catch {
+    throw new Error('Invalid backend endpoint URL.');
+  }
+
+  if (parsed.username || parsed.password) {
+    throw new Error('Backend endpoint URL must not contain embedded credentials.');
+  }
+
+  const hostname = parsed.hostname.toLowerCase();
+  const isLocalHttp = config.isLocal && parsed.protocol === 'http:' && LOCAL_HOSTNAMES.has(hostname);
+
+  if (parsed.protocol !== 'https:' && !isLocalHttp) {
+    throw new Error(`Backend endpoint must use https:// scheme (received "${parsed.protocol}").`);
+  }
+
+  if (isLocalHttp) {
+    return parsed;
+  }
+
+  const normalizedAllowedHosts = allowedHosts.map((h) => h.trim().toLowerCase()).filter(Boolean);
+  if (normalizedAllowedHosts.length === 0 || !normalizedAllowedHosts.includes(hostname)) {
+    throw new Error(`Backend endpoint host "${parsed.hostname}" is not in the allowed backend hosts list.`);
+  }
+
+  return parsed;
 }
 
 // Source definitions
@@ -90,10 +130,11 @@ export interface CompletionResponsePayload {
 export function isCompletionResponsePayload(
   response: CompletionResponsePayload | RagApiError | undefined
 ): response is CompletionResponsePayload {
-  const completionResponse = response as CompletionResponsePayload;
+  const completionResponse = response as CompletionResponsePayload | undefined;
   return (
-    completionResponse.id !== undefined &&
-    completionResponse.answer !== undefined
+    Boolean(completionResponse) &&
+    completionResponse!.id !== undefined &&
+    completionResponse!.answer !== undefined
   );
 }
 
@@ -149,36 +190,46 @@ export async function getRAGReply(
   options: RAGOptions,
   meta: object
 ): Promise<CompletionResponsePayload | RagApiError | undefined> {
+  const validatedUrl = validateBackendEndpoint(options.endpoint);
+  const targetUrl = `${validatedUrl.origin}${ragApiPaths.completion}`;
   logger.info(
-    `Post to get reply from RAG on endpoint ${options.endpoint + ragApiPaths.completion} with tenant ${
+    `Post to get reply from RAG on endpoint ${targetUrl} with tenant ${
       payload.tenant_id
     }`,
     meta
   );
   try {
-    logger.info('Completion payload:', {
-      payload: {
-        ...payload,
-        additional_infos: payload.additional_infos?.map((info) => ({
-          ...info,
-          link: info.link.startsWith('data:') ? '[inline image omitted]' : info.link,
-        })),
-      },
+    logger.info('Sending completion request to RAG', {
+      tenantId: payload.tenant_id,
+      conversationId: payload.conversation_id,
+      conversationType: payload.conversation_type,
+      messageLength: payload.message.content?.length ?? 0,
+      additionalInfoCount: payload.additional_infos?.length ?? 0,
+      meta,
     });
-    let headers = {
+    let headers: Record<string, string> = {
         'Content-Type': 'application/json; charset=utf-8',
     };
     if (options.accessToken) {
         headers['Authorization'] = `Bearer ${options.accessToken}`
     }
-    const response = await axios.post(options.endpoint + ragApiPaths.completion, payload, {
+    const response = await axios.post(targetUrl, payload, {
       headers: headers,
+      maxRedirects: 0,
     });
     if (response.status !== 200) {
       logger.warn(`Failed to fetch data from RAG backend. Status: ${response.status}`, { meta });
       return response.data;
     }
-    logger.info('Get response from RAG', { responseBody: response.data, meta });
+    const responsePayload = isCompletionResponsePayload(response.data) ? response.data : undefined;
+    logger.info('Get response from RAG', {
+      status: response.status,
+      responseId: responsePayload?.id,
+      hasResult: responsePayload?.has_result,
+      referenceCount: responsePayload?.references?.length ?? 0,
+      traceId: responsePayload?.trace_id,
+      meta,
+    });
     return response.data;
   } catch (error) {
     logger.warn('Failed to get reply from RAG:', {
@@ -192,29 +243,41 @@ export async function getRAGReply(
 }
 
 export async function sendFeedback(payload: FeedbackRequestPayload, options: RAGOptions, meta: object): Promise<void> {
+  const validatedUrl = validateBackendEndpoint(options.endpoint);
+  const targetUrl = `${validatedUrl.origin}${ragApiPaths.feedback}`;
   logger.info(
-    `Post feedback to RAG on endpoint ${options.endpoint + ragApiPaths.feedback} with tenant ${
-      payload.tenant_id
-    } from user ${payload.user_name || 'unknown'}`,
-    { meta }
+    `Post feedback to RAG on endpoint ${targetUrl} with tenant ${payload.tenant_id}`,
+    {
+      tenantId: payload.tenant_id,
+      conversationId: payload.conversation_id,
+      reaction: payload.reaction,
+      hasComment: Boolean(payload.comment),
+      reasonCount: payload.reasons?.length ?? 0,
+      meta,
+    }
   );
   try {
-    logger.info('Feedback payload:', { payload, meta });
-    let headers = {
+    let headers: Record<string, string> = {
         'Content-Type': 'application/json; charset=utf-8',
     };
     if (options.accessToken) {
         headers['Authorization'] = `Bearer ${options.accessToken}`
     }
-    const response = await axios.post(options.endpoint + ragApiPaths.feedback, payload, {
+    const response = await axios.post(targetUrl, payload, {
       headers: headers,
+      maxRedirects: 0,
     });
     if (response.status !== 200) {
       logger.warn(`Failed to fetch data from feedback backend. Status: ${response.status}`);
     }
     return;
   } catch (error) {
-    logger.warn('Failed to send feedback:', { error, meta });
+    logger.warn('Failed to send feedback:', {
+      error: axios.isAxiosError(error)
+        ? { name: error.name, message: error.message, status: error.response?.status }
+        : error,
+      meta,
+    });
     return;
   }
 }

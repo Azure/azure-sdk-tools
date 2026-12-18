@@ -722,7 +722,7 @@ def test_output_items_to_rows_unwraps_file_item_envelope():
     assert rows[0]["inputs.query"] == "q3"
 
 
-def test_output_items_to_rows_raises_for_grader_error():
+def test_output_items_to_rows_records_grader_error_without_aborting():
     output_items = [
         {
             "datasource_item": {"testcase": "t4"},
@@ -736,13 +736,51 @@ def test_output_items_to_rows_raises_for_grader_error():
         }
     ]
 
-    try:
-        output_items_to_rows(output_items, ["similarity"])
-    except RuntimeError as exc:
-        assert "similarity" in str(exc)
-        assert "Missing inputs" in str(exc)
-    else:
-        raise AssertionError("Expected grader errors to fail the evaluation")
+    rows = output_items_to_rows(output_items, ["similarity"])["rows"]
+    assert len(rows) == 1
+    assert rows[0]["outputs.similarity.similarity"] == 0.0
+    assert rows[0]["outputs.similarity.similarity_result"] == "fail"
+    assert "Missing inputs" in rows[0]["outputs.similarity.similarity_error"]
+
+
+def test_output_items_to_rows_forces_bot_evals_fail_on_component_error():
+    output_items = [
+        {
+            "datasource_item": {"testcase": "t_comp_err"},
+            "results": [
+                {"name": "similarity", "score": 5.0, "passed": True},
+                {
+                    "name": "response_completeness",
+                    "status": "error",
+                    "sample": {"error": {"message": "Grader timeout"}},
+                },
+            ],
+        }
+    ]
+
+    rows = output_items_to_rows(output_items, ["bot_evals"], threshold=3.0)["rows"]
+    assert len(rows) == 1
+    assert rows[0]["outputs.bot_evals.bot_evals_result"] == "fail"
+    assert "response_completeness: Grader timeout" in rows[0]["outputs.bot_evals.bot_evals_error"]
+
+
+def test_output_items_to_rows_fails_explicitly_on_unnamed_error():
+    output_items = [
+        {
+            "datasource_item": {"testcase": "t_unnamed_err"},
+            "results": [
+                {
+                    "status": "error",
+                    "sample": {"error": {"message": "Internal grader failure"}},
+                },
+            ],
+        }
+    ]
+
+    rows = output_items_to_rows(output_items, ["relevance"])["rows"]
+    assert len(rows) == 1
+    assert rows[0]["outputs.relevance.relevance_result"] == "fail"
+    assert "Internal grader failure" in rows[0]["outputs.relevance.relevance_error"]
 
 
 def test_build_testing_criteria_all_builtins():
@@ -1613,7 +1651,7 @@ def test_output_items_to_rows_grades_route_channel():
                 "query": "q1",
                 "ground_truth": "gt1",
                 "response": "answered",
-                "expected_route_channel": None,
+                "expected_route_channel": "",
                 "route_channel_name": None,
             },
             "results": [],
@@ -1624,7 +1662,7 @@ def test_output_items_to_rows_grades_route_channel():
                 "query": "q2",
                 "ground_truth": "gt2",
                 "response": "answered",
-                "expected_route_channel": None,
+                "expected_route_channel": "",
                 "route_channel_name": "Azure API Stewardship Board - General",
             },
             "results": [],
@@ -1650,15 +1688,26 @@ def test_output_items_to_rows_grades_route_channel():
             },
             "results": [],
         },
+        {
+            "datasource_item": {
+                "testcase": "null-route-skipped",
+                "query": "q5",
+                "ground_truth": "gt5",
+                "response": "answered",
+                "expected_route_channel": None,
+                "route_channel_name": "TypeSpec Discussion",
+            },
+            "results": [],
+        },
     ]
     rows = output_items_to_rows(output_items, ["route_channel"])["rows"]
-    assert [r.get("outputs.route_channel.route_channel_result") for r in rows] == ["pass", "fail", "pass", None]
-    assert [r.get("outputs.route_channel.route_channel") for r in rows] == [1.0, 0.0, 1.0, None]
+    assert [r.get("outputs.route_channel.route_channel_result") for r in rows] == ["pass", "fail", "pass", None, None]
+    assert [r.get("outputs.route_channel.route_channel") for r in rows] == [1.0, 0.0, 1.0, None, None]
 
     er = EvalsResult(metrics={"route_channel": ["route_channel", "route_channel_result"]}, suppressions=None)
     recorded = er.record_run_result({"rows": rows})
     summary = recorded[-1]
-    assert summary["total_evals"] == 4
+    assert summary["total_evals"] == 5
     assert summary["route_channel_pass_rate"] == 2
     assert summary["route_channel_fail_rate"] == 1
 
@@ -1686,6 +1735,7 @@ def test_route_channel_verdict_allows_skipped_and_fails_on_errors():
                 "query": "q2",
                 "ground_truth": "gt2",
                 "response": "answered",
+                "expected_route_channel": None,
                 "route_channel_name": "TypeSpec Discussion",
             },
             "results": [],
@@ -1714,7 +1764,7 @@ def test_route_channel_verdict_allows_skipped_and_fails_on_errors():
 
 def test_validate_case_expected_route_channel():
     validate_case({
-        "testcase": "001001-routing-no-expected-channel",
+        "testcase": "001001-routing-skipped-channel",
         "query": "q",
         "ground_truth": "a",
         "scenario": "apispec",
@@ -1722,7 +1772,15 @@ def test_validate_case_expected_route_channel():
         "expected_route_channel": None,
     })
     validate_case({
-        "testcase": "001002-routing-expected-channel",
+        "testcase": "001002-routing-empty-channel",
+        "query": "q",
+        "ground_truth": "a",
+        "scenario": "typespec",
+        "reviewed": "pass",
+        "expected_route_channel": "",
+    })
+    validate_case({
+        "testcase": "001003-routing-expected-channel",
         "query": "q",
         "ground_truth": "a",
         "scenario": "general",
@@ -1731,17 +1789,70 @@ def test_validate_case_expected_route_channel():
     })
     try:
         validate_case({
-            "testcase": "001003-routing-blank-expected-channel",
+            "testcase": "001004-routing-invalid-type-expected-channel",
             "query": "q",
             "ground_truth": "a",
             "scenario": "general",
             "reviewed": "pass",
-            "expected_route_channel": "  ",
+            "expected_route_channel": 123,
         })
     except ValidationError as exc:
         assert "expected_route_channel" in str(exc)
     else:
-        raise AssertionError("expected ValidationError for blank expected_route_channel")
+        raise AssertionError("expected ValidationError for non-string expected_route_channel")
+
+
+def test_record_run_result_preserves_route_channel_fields():
+    from _evals_result import EvalsResult
+
+    er = EvalsResult(metrics={"route_channel": ["route_channel", "route_channel_result"]}, suppressions=None)
+    rows = output_items_to_rows([
+        {
+            "datasource_item": {
+                "testcase": "routed",
+                "query": "q",
+                "ground_truth": "gt",
+                "response": "ans",
+                "expected_route_channel": "TypeSpec Discussion",
+                "route_channel_name": "TypeSpec Discussion",
+                "route_channel_link": "https://teams.microsoft.com/l/channel/example",
+            },
+            "results": [],
+        },
+        {
+            "datasource_item": {
+                "testcase": "empty-expected",
+                "query": "q2",
+                "ground_truth": "gt2",
+                "response": "ans2",
+                "expected_route_channel": "",
+                "route_channel_name": None,
+            },
+            "results": [],
+        },
+        {
+            "datasource_item": {
+                "testcase": "skipped",
+                "query": "q3",
+                "ground_truth": "gt3",
+                "response": "ans3",
+                "expected_route_channel": None,
+                "route_channel_name": "TypeSpec Discussion",
+                "route_channel_link": "https://teams.microsoft.com/l/channel/example",
+            },
+            "results": [],
+        },
+    ], ["route_channel"])["rows"]
+    recorded = er.record_run_result({"rows": rows})
+
+    assert recorded[0]["expected"]["route_channel"] == "TypeSpec Discussion"
+    assert recorded[0]["actual"]["route_channel_name"] == "TypeSpec Discussion"
+    assert recorded[0]["actual"]["route_channel_link"] == "https://teams.microsoft.com/l/channel/example"
+    assert recorded[1]["expected"]["route_channel"] == ""
+    assert recorded[1]["route_channel_result"] == "pass"
+    assert "route_channel" not in recorded[2]["expected"]
+    assert "route_channel_result" not in recorded[2]
+    assert recorded[2]["actual"]["route_channel_name"] == "TypeSpec Discussion"
 
 
 def _run_all() -> int:

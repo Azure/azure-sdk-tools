@@ -61,6 +61,37 @@ async def test_skip_is_persisted_terminal_and_preserves_original_assessment():
     assert not service._can_run(persisted, ChatbotEvolutionAgentMode.analysis)
 
 
+@pytest.mark.asyncio
+async def test_validation_failed_record_is_eligible_for_revalidation():
+    now = datetime.now(timezone.utc)
+    record = QARecord(
+        id="teams_channel:reval", tenant_id="test", conversation_id="reval",
+        conversation_type=ConversationType.teams_channel,
+        qa_status=QAStatus.failed, verdict=BotAnswerVerdict.Incorrect,
+        reasoning="Original answer omitted guidance.", confidence=0.9,
+        feedback=FeedbackState(
+            status=FeedbackStatus.validation_failed,
+            issue_url="https://github.com/Azure/azure-sdk-pr/issues/2958",
+            classification=RootCauseClassification.insufficient_content,
+        ), first_seen_at=now, created_at=now, updated_at=now,
+    )
+    result = ChatbotEvolutionAgentResult(
+        outcome=ChatbotEvolutionAgentOutcome.validation_passed,
+        reasoning="Updated answer now addresses the TypeSpec modeling issue.",
+        confidence=0.95,
+    )
+    service = ChatbotEvolutionAgentService()
+    with (
+        patch.object(service, "_load_job", AsyncMock(return_value=record)),
+        patch.object(service, "_invoke_agent", AsyncMock(return_value=result.model_dump_json())),
+        patch("services.chatbot_evolution_agent_service.upsert_qa_record", AsyncMock()) as save,
+    ):
+        actual = await service.run_job(record.id, record.tenant_id, mode=ChatbotEvolutionAgentMode.validation)
+    assert actual == result
+    persisted = QARecord.from_cosmos(save.await_args.args[0])
+    assert persisted.feedback.status == FeedbackStatus.validation_passed
+
+
 def test_validation_instructions_gate_chat_on_human_disposition():
     root = Path(__file__).resolve().parent.parent
     instruction = (root / "agents/chatbot_evolution_agent/instruction.md").read_text(encoding="utf-8")

@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import logging
 import os
+import re
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Any
@@ -110,6 +111,12 @@ def record_chat_duration(tenant: str, elapsed: float, *, success: bool) -> None:
 # --------------------------------------------------------------------------- #
 
 _logs_client: LogsQueryClient | None = None
+_TRACE_ID_RE = re.compile(r"^[0-9a-fA-F]{32}$")
+
+
+def is_valid_trace_id(trace_id: str) -> bool:
+    """Return True if *trace_id* is a valid 32-character hexadecimal OTel trace ID."""
+    return isinstance(trace_id, str) and bool(_TRACE_ID_RE.fullmatch(trace_id.strip()))
 
 
 def _get_logs_client() -> LogsQueryClient:
@@ -150,6 +157,16 @@ async def query_spans_by_trace_id(
     if not trace_id:
         return []
 
+    normalized_trace_id = trace_id.strip().lower()
+    if not _TRACE_ID_RE.fullmatch(normalized_trace_id):
+        logger.warning(
+            "Rejected invalid trace_id for App Insights query (len=%d)",
+            len(trace_id),
+        )
+        raise ValueError(
+            "Invalid trace_id format; expected 32 hexadecimal characters."
+        )
+
     client = _get_logs_client()
 
     # union dep / req / trace, filter by operation_Id (== OTel trace_id).
@@ -176,7 +193,7 @@ union
           result_code = tostring(resultCode),
           data = tostring(data),
           customDimensions
-""".replace("@trace_id", trace_id.replace("'", "''"))
+""".replace("@trace_id", normalized_trace_id)
 
     try:
         result = await client.query_resource(
@@ -187,7 +204,7 @@ union
             ),
         )
     except Exception:
-        logger.exception("App Insights query failed for trace_id=%s", trace_id)
+        logger.exception("App Insights query failed for trace_id=%s", normalized_trace_id)
         return []
 
     if isinstance(result, LogsQueryResult):

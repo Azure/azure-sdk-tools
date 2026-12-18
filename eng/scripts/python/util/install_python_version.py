@@ -17,9 +17,9 @@ from packaging.version import Version, InvalidVersion
 MANIFEST_LOCATION = "https://raw.githubusercontent.com/actions/python-versions/main/versions-manifest.json"
 
 MAX_INSTALLER_RETRY = 3
-CURRENT_UBUNTU_VERSION = "22.04"  # full title is ubuntu-20.04
+CURRENT_UBUNTU_VERSION = "24.04"  # full title is ubuntu-24.04
 MAX_PRECACHED_VERSION = (
-    "3.11.1"  # reference: https://github.com/actions/runner-images/blob/main/images/linux/Ubuntu2004-Readme.md#python
+    "3.15.2"  # reference: https://github.com/actions/runner-images/blob/main/images/ubuntu/Ubuntu2404-Readme.md#python
 )
 
 UNIX_INSTALL_ARRAY = ["sh", "setup.sh"]
@@ -88,7 +88,7 @@ def get_resolvable_version(requested_version, version_manifest):
         ]
 
         if target_versions:
-            return target_versions[0]
+            return str(target_versions[0])
         else:
             print(f'Unable to select a valid version from manifest for version "{requested_version}"')
 
@@ -181,6 +181,9 @@ if __name__ == "__main__":
         print("Requested version {} is newer than versions pre-cached on agent. Invoking.".format(args.version_spec))
 
         install_file_details = get_installer_url(args.version_spec, version_dict)
+        if not install_file_details:
+            print(f'Unable to find an installer for Python "{args.version_spec}" in the manifest.')
+            exit(1)
         install_selected_python_version(install_file_details["download_url"], args.installer_folder)
     else:
         print(f'Requested version "{args.version_spec}" is precached on the current agent. Skipping installation.')

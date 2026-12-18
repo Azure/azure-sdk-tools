@@ -116,7 +116,7 @@ def _strip_image_tags(text: str) -> str:
 
 def _completion_item(it: dict[str, Any]) -> dict[str, Any]:
     """Project a collected record into the eval ``item`` payload (JSON-safe)."""
-    item = {
+    return {
         "testcase": it.get("testcase", "unknown"),
         "query": _strip_image_tags(it.get("query", "") or ""),
         "ground_truth": _strip_image_tags(it.get("ground_truth", "") or ""),
@@ -127,12 +127,10 @@ def _completion_item(it: dict[str, Any]) -> dict[str, Any]:
         "expected_knowledges": it.get("expected_knowledges", []),
         "references": it.get("references", []),
         "knowledges": it.get("knowledges", []),
+        "expected_route_channel": it.get("expected_route_channel"),
         "route_channel_name": it.get("route_channel_name"),
         "route_channel_link": it.get("route_channel_link"),
     }
-    if "expected_route_channel" in it:
-        item["expected_route_channel"] = it["expected_route_channel"]
-    return item
 
 
 def _retry_foundry_call(
@@ -537,6 +535,7 @@ def output_items_to_rows(
         results = _get(oi, "results", []) or []
         context = item.get("context", "") or ""
         response_id = item.get("response_id", "") or ""
+        expected_route = item.get("expected_route_channel")
 
         row: dict[str, Any] = {
             "inputs.testcase": item.get("testcase", item.get("query", "unknown")),
@@ -544,7 +543,7 @@ def output_items_to_rows(
             "inputs.ground_truth": item.get("ground_truth", ""),
             "inputs.expected_references": item.get("expected_references", []),
             "inputs.expected_knowledges": item.get("expected_knowledges", []),
-            "inputs.expected_route_channel": item.get("expected_route_channel"),
+            "inputs.expected_route_channel": expected_route,
             "inputs.response": item.get("response", ""),
             "inputs.context": context,
             "inputs.execution": {
@@ -558,13 +557,29 @@ def output_items_to_rows(
         }
 
         per_metric: dict[str, float] = {}
+        errored_metrics: dict[str, str] = {}
+        unnamed_errors: list[str] = []
         for r in results:
             name = _get(r, "name", None)
             if _get(r, "status", None) == "error":
                 sample = _get(r, "sample", {}) or {}
                 error = _get(sample, "error", {}) or {}
                 message = _get(error, "message", "Unknown grader error")
-                raise RuntimeError(f"Eval grader {name or 'unknown'} failed: {message}")
+                logging.warning(
+                    "Eval grader %s failed for testcase %s: %s",
+                    name or "unknown",
+                    row["inputs.testcase"],
+                    message,
+                )
+                if name:
+                    errored_metrics[name] = message
+                    per_metric[name] = 0.0
+                    row[f"outputs.{name}.{name}"] = 0.0
+                    row[f"outputs.{name}.{name}_result"] = "fail"
+                    row[f"outputs.{name}.{name}_error"] = message
+                else:
+                    unnamed_errors.append(message)
+                continue
             if not name:
                 continue
             score = _coerce_score(_get(r, "score", 0.0))
@@ -572,6 +587,14 @@ def output_items_to_rows(
             per_metric[name] = score
             row[f"outputs.{name}.{name}"] = score
             row[f"outputs.{name}.{name}_result"] = "pass" if passed else "fail"
+
+        if unnamed_errors:
+            combined_error = "; ".join(unnamed_errors)
+            for ev in evaluators:
+                if f"outputs.{ev}.{ev}_result" not in row:
+                    row[f"outputs.{ev}.{ev}"] = 0.0
+                row[f"outputs.{ev}.{ev}_result"] = "fail"
+                row[f"outputs.{ev}.{ev}_error"] = combined_error
 
         if want_bot_evals and ("similarity" in per_metric or "response_completeness" in per_metric):
             composite = (
@@ -583,18 +606,24 @@ def output_items_to_rows(
             row["outputs.bot_evals.bot_evals_response_completeness"] = per_metric.get(
                 "response_completeness", 0.0
             )
-            row["outputs.bot_evals.bot_evals_result"] = "pass" if composite >= threshold else "fail"
-
-        if want_route_channel and "expected_route_channel" in item:
-            expected_channel = (item.get("expected_route_channel") or "").strip() or None
-            actual_channel = (item.get("route_channel_name") or "").strip() or None
-            if expected_channel is None:
-                route_passed = actual_channel is None
-            else:
-                route_passed = (
-                    actual_channel is not None
-                    and actual_channel.casefold() == expected_channel.casefold()
+            bot_evals_errors = [
+                f"{m}: {errored_metrics[m]}"
+                for m in ("similarity", "response_completeness")
+                if m in errored_metrics
+            ]
+            if bot_evals_errors or unnamed_errors:
+                row["outputs.bot_evals.bot_evals_result"] = "fail"
+                row["outputs.bot_evals.bot_evals_error"] = "; ".join(
+                    bot_evals_errors or unnamed_errors
                 )
+            else:
+                row["outputs.bot_evals.bot_evals_result"] = "pass" if composite >= threshold else "fail"
+
+        # None skips route_channel; "" expects no route channel; non-empty expects that channel.
+        if want_route_channel and expected_route is not None:
+            expected_channel = expected_route.strip()
+            actual_channel = (item.get("route_channel_name") or "").strip()
+            route_passed = actual_channel.casefold() == expected_channel.casefold()
             row["outputs.route_channel.route_channel"] = 1.0 if route_passed else 0.0
             row["outputs.route_channel.route_channel_result"] = "pass" if route_passed else "fail"
 

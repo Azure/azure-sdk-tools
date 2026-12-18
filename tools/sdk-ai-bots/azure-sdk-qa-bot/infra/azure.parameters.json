@@ -20,6 +20,9 @@
     "ragScope": {
       "value": "${{RAG_SERVICE_SCOPE}}"
     },
+    "allowedBackendHosts": {
+      "value": "${{ALLOWED_BACKEND_HOSTS}}"
+    },
     "webAppSKU": {
       "value": "B3"
     },

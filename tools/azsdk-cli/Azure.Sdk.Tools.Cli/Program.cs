@@ -13,6 +13,8 @@ public class Program
 {
     public static WebApplication ServerApp { get; private set; }
 
+    private const string DisableConfigReloadArg = "--hostBuilder:reloadConfigOnChange=false";
+
     public static async Task<int> Main(string[] args)
     {
         return await Run(args);
@@ -37,7 +39,12 @@ public class Program
         // Any args that ASP.NET doesn't recognize will be _ignored_ by the CreateBuilder, so we don't need to ONLY
         // pass unmatched ASP.NET config values like --ASPNET_URLS to the builder. It'll just quietly ignore everything
         // it doesn't recognize.
-        WebApplicationBuilder builder = WebApplication.CreateBuilder(args);
+        //
+        // Disable config reload-on-change. Otherwise the default builder creates a recursive file watcher over the
+        // content root (the current working directory, usually a repo root) to watch appsettings*.json files, which
+        // we don't ship. Under large directory trees (e.g. pnpm node_modules junctions) this can consume gigabytes
+        // of memory and millions of handles. See https://github.com/Azure/azure-sdk-tools/issues/17325
+        WebApplicationBuilder builder = WebApplication.CreateBuilder([DisableConfigReloadArg, .. args]);
 
         // Force validation on startup of any lifetime issues with dependency injection
         // service registrations (e.g. Singleton depending on Scoped or Transient).
@@ -63,7 +70,7 @@ public class Program
 
             // Suppress noisy third-party/framework categories
             if (category.StartsWith("System.Net.Http.HttpClient", StringComparison.Ordinal)
-                || category.StartsWith("GitHub.Copilot", StringComparison.Ordinal)
+                || category.StartsWith("Microsoft.Copilot", StringComparison.Ordinal)
                 || category.StartsWith("Microsoft.AspNetCore", StringComparison.Ordinal))
             {
                 return level >= LogLevel.Warning;

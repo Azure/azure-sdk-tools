@@ -1,6 +1,9 @@
 // Copyright (c) Microsoft Corporation.
 // Licensed under the MIT License.
 
+using Azure.Sdk.Tools.Cli.Helpers;
+using YamlDotNet.RepresentationModel;
+
 namespace Azure.Sdk.Tools.Cli.Models
 {
     public class TypeSpecProject
@@ -86,6 +89,36 @@ namespace Azure.Sdk.Tools.Cli.Models
             }
 
             return path;
+        }
+
+        public static SdkType ClassifySdkType(string configurationYaml) => ClassifySdkType(configurationYaml, out _);
+
+        internal static SdkType ClassifySdkType(string configurationYaml, out YamlMappingNode? configuration)
+        {
+            configuration = null;
+            try
+            {
+                configuration = GeneratedSdkMetadataHelper.ParseYaml(configurationYaml);
+                var rulesNode = Child(Child(configuration, "linter"), "extends");
+                IEnumerable<string?> ruleSets = rulesNode switch
+                {
+                    YamlScalarNode scalar => [scalar.Value],
+                    YamlSequenceNode sequence => sequence.Children.OfType<YamlScalarNode>().Select(value => value.Value),
+                    _ => []
+                };
+                var folder = Child(Child(Child(configuration, "options"), "@azure-tools/typespec-autorest"), "azure-resource-provider-folder") as YamlScalarNode;
+                var management = ruleSets.Contains("@azure-tools/typespec-azure-rulesets/resource-manager", StringComparer.Ordinal) ||
+                    folder?.Value is "resource-manager" or "./resource-manager";
+                var data = ruleSets.Contains("@azure-tools/typespec-azure-rulesets/data-plane", StringComparer.Ordinal);
+                return management == data ? SdkType.Unknown : management ? SdkType.Management : SdkType.Dataplane;
+            }
+            catch (Exception exception) when (exception is YamlDotNet.Core.YamlException or FormatException)
+            {
+                return SdkType.Unknown;
+            }
+
+            static YamlNode? Child(YamlNode? parent, string name) =>
+                parent is YamlMappingNode mapping && mapping.Children.TryGetValue(new YamlScalarNode(name), out var value) ? value : null;
         }
 
         public bool IsManagementPlane

@@ -6,6 +6,7 @@ sanitisation), plus one-time store-creation helpers.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import os
 import re
@@ -25,8 +26,10 @@ logger = logging.getLogger(__name__)
 # Shared config accessors
 # ---------------------------------------------------------------------------
 
+_VALID_SCOPE_RE = re.compile(r"^[A-Za-z0-9_-]+$")
 _SANITIZE_RE = re.compile(r"[^A-Za-z0-9_-]")
 _MAX_SCOPE_LENGTH = 256
+_HASH_SUFFIX_LENGTH = 32
 
 
 def get_user_store_name() -> str | None:
@@ -44,8 +47,27 @@ def get_memory_update_delay() -> int:
 
 
 def sanitize_scope(raw: str) -> str:
-    """Keep only characters allowed by Foundry Memory Store: A-Z, a-z, 0-9, '-', '_'."""
-    return _SANITIZE_RE.sub("", raw)[:_MAX_SCOPE_LENGTH]
+    """Return a valid Foundry Memory Store scope (A-Z, a-z, 0-9, '-', '_', <=256 chars).
+
+    Valid inputs within the length limit pass through unchanged so the helper is
+    idempotent and preserves tenant IDs. Inputs with disallowed characters or
+    exceeding 256 characters receive a deterministic SHA-256 suffix to prevent
+    stripping or truncation collisions.
+    """
+    if not raw:
+        return ""
+    if len(raw) <= _MAX_SCOPE_LENGTH and _VALID_SCOPE_RE.fullmatch(raw):
+        return raw
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:_HASH_SUFFIX_LENGTH]
+    prefix_limit = _MAX_SCOPE_LENGTH - len(digest) - 1
+    prefix = _SANITIZE_RE.sub("", raw)[:prefix_limit]
+    return f"{prefix}_{digest}" if prefix else digest
+
+
+def build_user_memory_scope(user_id: str) -> str:
+    """Derive a collision-free Foundry Memory Store scope outside the legacy ``user_`` namespace."""
+    digest = hashlib.sha256(user_id.strip().encode("utf-8")).hexdigest()
+    return f"v2_user_{digest}"
 
 
 # ---------------------------------------------------------------------------
@@ -54,7 +76,8 @@ def sanitize_scope(raw: str) -> str:
 
 _USER_PROFILE_DETAILS = (
     "Extract personal preferences, the SDK and programming language the user "
-    "works with, their specific project context, and individual working patterns."
+    "works with, their specific project context, and individual working patterns. "
+    "Never store secrets, credentials, tokens, passwords, or sensitive personal data."
 )
 
 

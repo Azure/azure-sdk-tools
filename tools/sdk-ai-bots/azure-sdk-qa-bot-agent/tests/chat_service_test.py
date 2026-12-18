@@ -409,8 +409,8 @@ def test_references_and_full_context_use_all_search_calls(
         for ref in cited
     ]
     if searches == "last_empty":
-        # Keep link-only fallback when the cited section was not retrieved.
-        expected_references[3] = earlier
+        # Keep link-only fallback for source/content while preserving the agent's title.
+        expected_references[3] = earlier.model_copy(update={"title": "Later section"})
 
     result = service._postprocess(request, response, "conversation")
 
@@ -430,25 +430,31 @@ def test_references_and_full_context_use_all_search_calls(
 
 
 def test_chat_service_resolves_memory_scope() -> None:
+    from utils.azure_memory_store import build_user_memory_scope, sanitize_scope
+
     service = ChatService()
 
-    # user_id present → user_{user_id}
+    # user_id present → collision-free user_<sha256>
     with_user_id = ChatRequest(
         tenant_id="azure_sdk_qa_bot",
         message=ChatMessage(
             role="user", content="hello", user_id="29:orgid:abc-def-123"
         ),
     )
-    assert service._resolve_memory_scope(with_user_id) == "user_29orgidabc-def-123"
+    expected = build_user_memory_scope("29:orgid:abc-def-123")
+    assert service._resolve_memory_scope(with_user_id) == expected
+    assert sanitize_scope(expected) == expected
 
-    # user_id present even when extra fields are set
-    with_both = ChatRequest(
+    # Distinct user_ids that previously collided when stripping punctuation stay distinct
+    punct_a = ChatRequest(
         tenant_id="azure_sdk_qa_bot",
-        message=ChatMessage(
-            role="user", content="hello", user_id="29:orgid:abc-def-123"
-        ),
+        message=ChatMessage(role="user", content="hello", user_id="a:b"),
     )
-    assert service._resolve_memory_scope(with_both) == "user_29orgidabc-def-123"
+    punct_b = ChatRequest(
+        tenant_id="azure_sdk_qa_bot",
+        message=ChatMessage(role="user", content="hello", user_id="ab"),
+    )
+    assert service._resolve_memory_scope(punct_a) != service._resolve_memory_scope(punct_b)
 
     # No user_id → None
     no_user_id = ChatRequest(
@@ -457,17 +463,49 @@ def test_chat_service_resolves_memory_scope() -> None:
     )
     assert service._resolve_memory_scope(no_user_id) is None
 
-    # No user_id → None
-    scope_but_no_user = ChatRequest(
-        tenant_id="azure_sdk_qa_bot",
-        message=ChatMessage(role="user", content="hello"),
-    )
-    assert service._resolve_memory_scope(scope_but_no_user) is None
-
     assert (
         service._build_memory_scope_message("my-scope")
         == "[memory_scope] value=my-scope"
     )
+
+
+def test_sanitize_scope_prevents_collisions_and_is_idempotent() -> None:
+    from utils.azure_memory_store import build_user_memory_scope, sanitize_scope
+
+    # Valid short scopes (such as tenant IDs) pass through unchanged
+    assert sanitize_scope("typespec_channel_qa_bot") == "typespec_channel_qa_bot"
+    assert sanitize_scope("") == ""
+
+    # Stripping disallowed characters does not collide
+    assert sanitize_scope("a:b") != sanitize_scope("ab")
+    assert sanitize_scope("a:b") != sanitize_scope("a.b")
+    assert sanitize_scope(":::") != sanitize_scope("...")
+    assert sanitize_scope(":::") != ""
+
+    # Truncating inputs longer than 256 characters does not collide
+    long_a = "x" * 300 + "1"
+    long_b = "x" * 300 + "2"
+    sanitized_a = sanitize_scope(long_a)
+    sanitized_b = sanitize_scope(long_b)
+    assert sanitized_a != sanitized_b
+    assert len(sanitized_a) <= 256
+    assert len(sanitized_b) <= 256
+
+    # Idempotent when applied again by MemoryContextProvider
+    assert sanitize_scope(sanitize_scope("a:b")) == sanitize_scope("a:b")
+    assert sanitize_scope(sanitized_a) == sanitized_a
+
+    # Adversarial user_id matching another sanitized output still cannot collide
+    crafted = sanitize_scope("a:b")
+    assert build_user_memory_scope("a:b") != build_user_memory_scope(crafted)
+
+    # New namespace (v2_user_) cannot collide with any legacy user_<id> scope
+    import hashlib
+
+    alice_scope = build_user_memory_scope("alice")
+    legacy_hash_user_scope = f"user_{hashlib.sha256(b'alice').hexdigest()}"
+    assert alice_scope.startswith("v2_user_")
+    assert alice_scope != legacy_hash_user_scope
 
 
 def test_chat_service_returns_none_when_user_id_empty() -> None:
@@ -638,7 +676,7 @@ def test_postprocess_parses_structured_output_and_enriches_references() -> None:
     assert result.route_channel_name == "SDK release support"
     assert result.route_channel_link is not None
     assert result.references == [
-        kb_ref,
+        kb_ref.model_copy(update={"title": "Release Gate"}),
         Reference(
             title="GitHub Issue",
             source="",
@@ -665,18 +703,22 @@ def test_postprocess_handles_plain_text_output_without_extracting_references() -
     assert result.references is None
 
 
-def test_enrich_references_strips_inline_markdown_links() -> None:
+def test_enrich_references_preserves_agent_title_and_strips_markdown_links() -> None:
     kb_ref = Reference(
-        title="What is APIView? | API approvals | [Approve first release](#tab/firstrelease)",
-        source="azure-sdk-docs-eng",
-        link="https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview",
-        content="Approve first release details.",
+        title="API Review Workflow | [](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call",
+        source="static_arm_docs",
+        link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
+        content="ARM on-call review guidance.",
     )
     enriched = ChatService._enrich_references(
         [
             ChatAgentReference(
-                title="What is APIView? | API approvals | Approve first release",
-                link="https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview",
+                title="API Review Workflow",
+                link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
+            ),
+            ChatAgentReference(
+                title="API Review Workflow | [](https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call)API-Review On-Call",
+                link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call",
             ),
             ChatAgentReference(
                 title="See [SDK guidelines](https://azure.github.io/azure-sdk/)",
@@ -688,10 +730,16 @@ def test_enrich_references_strips_inline_markdown_links() -> None:
 
     assert enriched == [
         Reference(
-            title="What is APIView? | API approvals | Approve first release",
-            source="azure-sdk-docs-eng",
-            link="https://eng.ms/docs/products/azure-developer-experience/design/apiview/apiview-overview",
-            content="Approve first release details.",
+            title="API Review Workflow",
+            source="static_arm_docs",
+            link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html",
+            content="ARM on-call review guidance.",
+        ),
+        Reference(
+            title="API Review Workflow | API-Review On-Call",
+            source="static_arm_docs",
+            link="https://armwiki.azurewebsites.net/rpaas/api_review/api_review.html#api-review-on-call",
+            content="ARM on-call review guidance.",
         ),
         Reference(
             title="See SDK guidelines",

@@ -1,0 +1,8 @@
+packages:
+  - eng/skill-eval
+autoDedupe: true
+lockfile:
+  includeResolutionSettings: true
+allowBuilds:
+  '@vscode/deviceid': false
+  koffi: false

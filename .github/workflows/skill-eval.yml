@@ -10,8 +10,11 @@ on:
       - ".github/skill-eval-coverage.json"
       - ".github/workflows/skill-eval.yml"
       - ".github/workflows/skill-eval-coverage-comment.yml"
+      - "package.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
   # Run the read-only check on every PR update so reverting all skill changes
-  # can clear an earlier comment. Vally lint keeps its original path scope below.
+  # can clear an earlier comment. The coverage job selects when to run Vally lint.
   pull_request:
   workflow_dispatch:
 
@@ -66,12 +69,11 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "24"
-          cache: "npm"
-          cache-dependency-path: eng/skill-eval/package-lock.json
 
-      - name: Install Vally CLI (pinned via lockfile)
-        working-directory: eng/skill-eval
-        run: npm ci
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+
+      - name: Install workspace dependencies (pinned via lockfile)
+        run: pnpm install --frozen-lockfile
 
       - name: Lint skills
         run: ./eng/skill-eval/node_modules/.bin/vally lint .

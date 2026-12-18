@@ -206,9 +206,7 @@ The fastest path from a fresh clone to a green eval. Swap the path after
 
 ```powershell
 # From repo root
-cd eng/skill-eval
-npm ci
-cd ../..
+pnpm install --frozen-lockfile
 dotnet build tools/azsdk-cli/Azure.Sdk.Tools.Cli  -c Debug -o artifacts/mcp/cli
 dotnet build tools/azsdk-cli/Azure.Sdk.Tools.Mock -c Debug -o artifacts/mcp/mock
 ```

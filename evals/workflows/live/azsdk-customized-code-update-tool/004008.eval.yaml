@@ -1,4 +1,4 @@
-name: azsdk-customized-code-update-tool-eval-004005
+name: azsdk-customized-code-update-tool-eval-004008
 description: Evaluation for the azsdk_customized_code_update mcp tool
 version: "1.0"
 type: capability
@@ -21,7 +21,7 @@ scoring:
 
 # Test cases
 stimuli:
-  - name: 004005-client-renamed-breaking-change-SpecInputs-go
+  - name: 004008-enum-value-renamed-breaking-change-SpecInputs-python
     tags:
       editScope: SpecInputs
     prompt: |
@@ -29,7 +29,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "resolve Go sdk breaking change: SDK had `WidgetEmployees` client, but now it's generated as `Employees` client"
+      - customizationRequest: "resolve python sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2. Use literally `STANDARD_A2_M_V2`"
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -37,15 +37,15 @@ stimuli:
       tspProjectPath.
     environment:
       files:
-        - src: ../../fixtures/Microsoft.Widget/Widget/main.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/main.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/employee.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/employee.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/employee.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
+        - src: ../../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
-        - src: ../../scripts/link-node-modules.cjs
+        - src: ../../../scripts/link-node-modules.cjs
           dest: evals/scripts/link-node-modules.cjs
-        - src: ../../../eng/common/knowledge/customizing-client-tsp.md
+        - src: ../../../../eng/common/knowledge/customizing-client-tsp.md
           dest: eng/common/knowledge/customizing-client-tsp.md
       commands:
         - git init
@@ -61,14 +61,14 @@ stimuli:
       - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\s*,\s*"WidgetEmployees"\s*,\s*"go"\s*\)'
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?VirtualMachineSizeTypes\.Standard_A2m_v2\s*,\s*"STANDARD_A2_M_V2"\s*,\s*"python"\s*\)'
       - type: run-command
         config:
           command: >-
             tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
           expected_exit_code: 0
 
-  - name: 004005-client-renamed-breaking-change-SpecInputs-csharp
+  - name: 004008-enum-value-renamed-breaking-change-SpecInputs-csharp
     tags:
       editScope: SpecInputs
     prompt: |
@@ -76,7 +76,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "resolve C# sdk breaking change: SDK had `WidgetEmployees` client, but now it's generated as `Employees` client"
+      - customizationRequest: "resolve C# sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2. Use literally `STANDARD_A2_M_V2`"
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -84,15 +84,15 @@ stimuli:
       tspProjectPath.
     environment:
       files:
-        - src: ../../fixtures/Microsoft.Widget/Widget/main.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/main.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/employee.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/employee.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/employee.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
+        - src: ../../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
-        - src: ../../scripts/link-node-modules.cjs
+        - src: ../../../scripts/link-node-modules.cjs
           dest: evals/scripts/link-node-modules.cjs
-        - src: ../../../eng/common/knowledge/customizing-client-tsp.md
+        - src: ../../../../eng/common/knowledge/customizing-client-tsp.md
           dest: eng/common/knowledge/customizing-client-tsp.md
       commands:
         - git init
@@ -108,14 +108,14 @@ stimuli:
       - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\s*,\s*"WidgetEmployees"\s*,\s*"csharp"\s*\)'
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?VirtualMachineSizeTypes\.Standard_A2m_v2\s*,\s*"STANDARD_A2_M_V2"\s*,\s*"csharp"\s*\)'
       - type: run-command
         config:
           command: >-
             tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
           expected_exit_code: 0
 
-  - name: 004005-client-renamed-breaking-change-SpecInputs-python
+  - name: 004008-enum-value-renamed-breaking-change-SpecInputs-go
     tags:
       editScope: SpecInputs
     prompt: |
@@ -123,7 +123,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "resolve Python sdk breaking change: SDK had `WidgetEmployees` client, but now it's generated as `Employees` client"
+      - customizationRequest: "resolve Go sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2. Use literally `STANDARD_A2_M_V2`"
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -131,15 +131,15 @@ stimuli:
       tspProjectPath.
     environment:
       files:
-        - src: ../../fixtures/Microsoft.Widget/Widget/main.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/main.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/employee.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/employee.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/employee.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
+        - src: ../../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
-        - src: ../../scripts/link-node-modules.cjs
+        - src: ../../../scripts/link-node-modules.cjs
           dest: evals/scripts/link-node-modules.cjs
-        - src: ../../../eng/common/knowledge/customizing-client-tsp.md
+        - src: ../../../../eng/common/knowledge/customizing-client-tsp.md
           dest: eng/common/knowledge/customizing-client-tsp.md
       commands:
         - git init
@@ -155,14 +155,14 @@ stimuli:
       - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\s*,\s*"WidgetEmployees"\s*,\s*"python"\s*\)'
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?VirtualMachineSizeTypes\.Standard_A2m_v2\s*,\s*"STANDARD_A2_M_V2"\s*,\s*"go"\s*\)'
       - type: run-command
         config:
           command: >-
             tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
           expected_exit_code: 0
 
-  - name: 004005-client-renamed-breaking-change-SpecInputs-java
+  - name: 004008-enum-value-renamed-breaking-change-SpecInputs-java
     tags:
       editScope: SpecInputs
     prompt: |
@@ -170,7 +170,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "resolve Java sdk breaking change: SDK had `WidgetEmployees` client, but now it's generated as `Employees` client"
+      - customizationRequest: "resolve Java sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2. Use literally `STANDARD_A2_M_V2`"
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -178,15 +178,15 @@ stimuli:
       tspProjectPath.
     environment:
       files:
-        - src: ../../fixtures/Microsoft.Widget/Widget/main.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/main.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/employee.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/employee.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/employee.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
+        - src: ../../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
-        - src: ../../scripts/link-node-modules.cjs
+        - src: ../../../scripts/link-node-modules.cjs
           dest: evals/scripts/link-node-modules.cjs
-        - src: ../../../eng/common/knowledge/customizing-client-tsp.md
+        - src: ../../../../eng/common/knowledge/customizing-client-tsp.md
           dest: eng/common/knowledge/customizing-client-tsp.md
       commands:
         - git init
@@ -202,14 +202,14 @@ stimuli:
       - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\s*,\s*"WidgetEmployees"\s*,\s*"java"\s*\)'
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?VirtualMachineSizeTypes\.Standard_A2m_v2\s*,\s*"STANDARD_A2_M_V2"\s*,\s*"java"\s*\)'
       - type: run-command
         config:
           command: >-
             tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
           expected_exit_code: 0
 
-  - name: 004005-client-renamed-breaking-change-SpecInputs-javascript
+  - name: 004008-enum-value-renamed-breaking-change-SpecInputs-javascript
     tags:
       editScope: SpecInputs
     prompt: |
@@ -217,7 +217,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "resolve JavaScript sdk breaking change: SDK had `WidgetEmployees` client, but now it's generated as `Employees` client"
+      - customizationRequest: "resolve JavaScript sdk breaking change: enum VirtualMachineSizeTypes.STANDARD_A2_M_V2 is renamed to Standard_A2m_v2. Use literally `STANDARD_A2_M_V2`"
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -225,15 +225,15 @@ stimuli:
       tspProjectPath.
     environment:
       files:
-        - src: ../../fixtures/Microsoft.Widget/Widget/main.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/main.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/employee.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/employee.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/employee.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
+        - src: ../../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
-        - src: ../../scripts/link-node-modules.cjs
+        - src: ../../../scripts/link-node-modules.cjs
           dest: evals/scripts/link-node-modules.cjs
-        - src: ../../../eng/common/knowledge/customizing-client-tsp.md
+        - src: ../../../../eng/common/knowledge/customizing-client-tsp.md
           dest: eng/common/knowledge/customizing-client-tsp.md
       commands:
         - git init
@@ -249,7 +249,7 @@ stimuli:
       - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\s*,\s*"WidgetEmployees"\s*,\s*"javascript"\s*\)'
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?VirtualMachineSizeTypes\.Standard_A2m_v2\s*,\s*"STANDARD_A2_M_V2"\s*,\s*"javascript"\s*\)'
       - type: run-command
         config:
           command: >-

@@ -35,15 +35,15 @@ stimuli:
       tspProjectPath.
     environment:
       files:
-        - src: ../../fixtures/Microsoft.Widget/Widget/main.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/main.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp
-        - src: ../../fixtures/003002-AZC0012-build-failure/employee.tsp
+        - src: ../../../fixtures/003002-AZC0012-build-failure/employee.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/employee.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
+        - src: ../../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
-        - src: ../../scripts/link-node-modules.cjs
+        - src: ../../../scripts/link-node-modules.cjs
           dest: evals/scripts/link-node-modules.cjs
-        - src: ../../../eng/common/knowledge/customizing-client-tsp.md
+        - src: ../../../../eng/common/knowledge/customizing-client-tsp.md
           dest: eng/common/knowledge/customizing-client-tsp.md
       commands:
         - git init

@@ -1,11 +1,11 @@
-name: azsdk-customized-code-update-tool-eval-003001
+name: azsdk-customized-code-update-tool-eval-002001
 description: Evaluation for the azsdk_customized_code_update mcp tool
 version: "1.0"
 type: capability
 
 tags:
   area: customization
-  input: buildFailure
+  input: feedback
 
 environment: azsdk-mcp-live
 
@@ -19,7 +19,7 @@ scoring:
   threshold: 1.0
 
 stimuli:
-  - name: 003001-AZC0030-build-failure-SpecInputs-csharp
+  - name: 002001-naming-convention-feedback-SpecInputs-csharp
     tags:
       editScope: SpecInputs
     prompt: |
@@ -27,7 +27,7 @@ stimuli:
       specification/widget/resource-manager/Microsoft.Widget/Widget against
       your current working directory and obtain its absolute directory path.
       Then call azsdk_customized_code_update with parameters:
-      - customizationRequest: "Fix the C# build failure AZC0030: Model name 'EmployeeRelocateParameters' ends with 'Parameters'. Rename it to 'EmployeeRelocateContent'."
+      - customizationRequest: "Model name `EmployeeDirectoryID` doesn't follow .NET casing conventions."
       - tspProjectPath: use the exact absolute path returned by the shell
       - editScope: "SpecInputs"
 
@@ -35,16 +35,16 @@ stimuli:
       tspProjectPath.
     environment:
       files:
-        - src: ../../fixtures/Microsoft.Widget/Widget/main.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/main.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp
-        - src: ../../fixtures/003001-AZC0030-build-failure/employee.tsp
+        - src: ../../../fixtures/002001-naming-convention-feedback/employee.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/employee.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
+        - src: ../../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
-        - src: ../../scripts/link-node-modules.cjs
-          dest: evals/scripts/link-node-modules.cjs
-        - src: ../../../eng/common/knowledge/customizing-client-tsp.md
+        - src: ../../../../eng/common/knowledge/customizing-client-tsp.md
           dest: eng/common/knowledge/customizing-client-tsp.md
+        - src: ../../../scripts/link-node-modules.cjs
+          dest: evals/scripts/link-node-modules.cjs
       commands:
         - git init
         - node evals/scripts/link-node-modules.cjs
@@ -59,7 +59,7 @@ stimuli:
       - type: file-matches
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
-          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?EmployeeRelocateParameters\s*,\s*"EmployeeRelocateContent"\s*,\s*"csharp"\s*\)'
+          pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?EmployeeDirectoryID\s*,\s*"EmployeeDirectoryId"\s*,\s*"csharp"\s*\)'
       - type: run-command
         config:
           command: >-

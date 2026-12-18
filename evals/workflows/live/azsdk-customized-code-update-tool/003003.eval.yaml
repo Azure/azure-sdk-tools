@@ -38,27 +38,27 @@ stimuli:
     agent_environment:
       commandTimeout: "15m"
       files:
-        - src: ../../fixtures/Microsoft.Widget/Widget/main.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/main.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp
-        - src: ../../fixtures/003003-java-duplicate-field/employee.tsp
+        - src: ../../../fixtures/003003-java-duplicate-field/employee.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/employee.tsp
-        - src: ../../fixtures/003003-java-duplicate-field/tspconfig.yaml
+        - src: ../../../fixtures/003003-java-duplicate-field/tspconfig.yaml
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
-        - src: ../../fixtures/003003-java-duplicate-field/WidgetCustomizations.java
+        - src: ../../../fixtures/003003-java-duplicate-field/WidgetCustomizations.java
           dest: evals/fixtures/003003-java-duplicate-field/WidgetCustomizations.java
-        - src: ../../../eng/common/knowledge/customizing-client-tsp.md
+        - src: ../../../../eng/common/knowledge/customizing-client-tsp.md
           dest: eng/common/knowledge/customizing-client-tsp.md
-        - src: ../../../artifacts/mcp/cli
+        - src: ../../../../artifacts/mcp/cli
           dest: .artifacts/mcp/cli
-        - src: ../../scripts/generate-sdk.ts
+        - src: ../../../scripts/generate-sdk.ts
           dest: evals/scripts/generate-sdk.ts
-        - src: ../../scripts/prepare-java-custom-baseline.ts
+        - src: ../../../scripts/prepare-java-custom-baseline.ts
           dest: evals/scripts/prepare-java-custom-baseline.ts
-        - src: ../../scripts/verify-sdk-code-snippet.ts
+        - src: ../../../scripts/verify-sdk-code-snippet.ts
           dest: evals/scripts/verify-sdk-code-snippet.ts
-        - src: ../../scripts/link-node-modules.cjs
+        - src: ../../../scripts/link-node-modules.cjs
           dest: evals/scripts/link-node-modules.cjs
-        - src: ../../../eng/common/scripts/eval/lib/exec.ts
+        - src: ../../../../eng/common/scripts/eval/lib/exec.ts
           dest: eng/common/scripts/eval/lib/exec.ts
       commands:
         - git init
@@ -84,5 +84,5 @@ stimuli:
           timeout: "60s"
     grading_environment:
       files:
-        - src: ../../fixtures/003003-java-duplicate-field/expected.diff
+        - src: ../../../fixtures/003003-java-duplicate-field/expected.diff
           dest: expected-003003.diff

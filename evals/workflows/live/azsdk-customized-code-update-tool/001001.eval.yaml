@@ -38,15 +38,15 @@ stimuli:
       tspProjectPath.
     environment:
       files:
-        - src: ../../fixtures/Microsoft.Widget/Widget/main.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/main.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/employee.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/employee.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/employee.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
+        - src: ../../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
-        - src: ../../../eng/common/knowledge/customizing-client-tsp.md
+        - src: ../../../../eng/common/knowledge/customizing-client-tsp.md
           dest: eng/common/knowledge/customizing-client-tsp.md
-        - src: ../../scripts/link-node-modules.cjs
+        - src: ../../../scripts/link-node-modules.cjs
           dest: evals/scripts/link-node-modules.cjs
       commands:
         - git init
@@ -84,21 +84,21 @@ stimuli:
     environment:
       commandTimeout: "10m"
       files:
-        - src: ../../fixtures/Microsoft.Widget/Widget/main.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/main.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/employee.tsp
+        - src: ../../../fixtures/Microsoft.Widget/Widget/employee.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/employee.tsp
-        - src: ../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
+        - src: ../../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
-        - src: ../../../eng/common/knowledge/customizing-client-tsp.md
+        - src: ../../../../eng/common/knowledge/customizing-client-tsp.md
           dest: eng/common/knowledge/customizing-client-tsp.md
-        - src: ../../../artifacts/mcp/cli
+        - src: ../../../../artifacts/mcp/cli
           dest: .artifacts/mcp/cli
-        - src: ../../scripts/generate-sdk.ts
+        - src: ../../../scripts/generate-sdk.ts
           dest: evals/scripts/generate-sdk.ts
-        - src: ../../../eng/common/scripts/eval/lib/exec.ts
+        - src: ../../../../eng/common/scripts/eval/lib/exec.ts
           dest: eng/common/scripts/eval/lib/exec.ts
-        - src: ../../scripts/link-node-modules.cjs
+        - src: ../../../scripts/link-node-modules.cjs
           dest: evals/scripts/link-node-modules.cjs
       commands:
         - git init

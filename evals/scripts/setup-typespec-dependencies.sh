@@ -2,7 +2,7 @@
 set -euo pipefail
 
 case "$EVAL_ARGS" in
-  *tools/azsdk-customized-code-update-tool/*) ;;
+  *workflows/live/azsdk-customized-code-update-tool/*) ;;
   *)
     echo "No TypeSpec customization fixtures in this shard."
     exit 0

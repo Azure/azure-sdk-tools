@@ -70,7 +70,7 @@ verify the typespec code and the API specification, and source code
 
 #### SDK package diff verification
 
-Use [verify-sdk-code-snippet.ts](../../scripts/verify-sdk-code-snippet.ts) to check
+Use [verify-sdk-code-snippet.ts](../../../scripts/verify-sdk-code-snippet.ts) to check
 that a package changed and its Git diff against `HEAD` matches an expected diff:
 
 ```powershell
@@ -179,15 +179,15 @@ The scenario tables use the following columns:
 ## CI execution
 
 All `*.eval.yaml` files in this directory and its subdirectories run in the
-[nightly live eval pipeline](../../../eng/common/pipelines/live-eval.yml) against
+[nightly live eval pipeline](../../../../eng/common/pipelines/live-eval.yml) against
 `azsdk-mcp-live`. They are also included in the `scenarios-live` suite in
-[the Vally configuration](../../.vally.yaml), not the hermetic mock pipeline.
+[the Vally configuration](../../../.vally.yaml), not the hermetic mock pipeline.
 The live pipeline runs daily at 09:00 UTC on `main` and can be queued manually.
 Customization shards use a 1.0 score threshold so a language regression cannot
 be masked by passing results from other languages. This also requires full scores
 from graded criteria, even when an individual grader's pass threshold is lower.
 
-The [shard setup](../../scripts/setup-customization-eval.yml) downloads the
+The [shard setup](../../../scripts/setup-customization-eval.yml) downloads the
 Copilot CLI version specified by the azsdk CLI's SDK and sets
 `AZSDK_COPILOT_CLI_PATH` for customization MCP calls. If the version is missing,
 it warns and installs the latest version instead. The shared `azsdk.dll` artifact

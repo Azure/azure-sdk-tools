@@ -265,6 +265,72 @@ describe('processMarkdownFile', () => {
     expect(() => processMarkdownFile(outsideSource, source, sourceDir)).toThrow(/escapes source directory/);
   });
 
+  it('enforces scanRoot containment when citationRoot is broader while preserving citationRoot-relative paths and metadata', () => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-sec-'));
+    tmpDirs.push(root);
+    const docsDir = path.join(root, 'documentation');
+    fs.mkdirSync(docsDir, { recursive: true });
+    const includedFile = path.join(docsDir, 'guide.md');
+    const unselectedFile = path.join(root, 'unselected.md');
+    fs.writeFileSync(includedFile, '# Guide\n\nContent.');
+    fs.writeFileSync(unselectedFile, '# Unselected\n\nSecret.');
+
+    const source = {
+      path: docsDir,
+      folder: 'folder',
+      metadata: { scope: 'branded' },
+      overrides: [{
+        pattern: 'documentation/*.md',
+        metadata: { scope: 'branded', service_type: 'management-plane' }
+      }]
+    } as any;
+
+    // File inside scanRoot succeeds with citationRoot-relative filename and metadata.
+    const valid = processMarkdownFile(includedFile, source, root, docsDir);
+    expect(valid.filename).toBe('documentation#guide.md');
+    expect(valid.blobPath).toBe('folder/documentation#guide.md');
+    expect(valid.metadata).toEqual({ scope: 'branded', service_type: 'management-plane' });
+
+    // File inside citationRoot but outside scanRoot must be rejected.
+    expect(() => processMarkdownFile(unselectedFile, source, root, docsDir)).toThrow(/escapes scan directory/);
+  });
+
+  it('rejects symlinks resolving outside scanRoot even when inside citationRoot', async (ctx) => {
+    const root = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-sec-'));
+    tmpDirs.push(root);
+    const docsDir = path.join(root, 'documentation');
+    const targetDir = path.join(root, 'temp_docs', 'folder');
+    fs.mkdirSync(docsDir, { recursive: true });
+    fs.mkdirSync(targetDir, { recursive: true });
+
+    const unselectedFile = path.join(root, 'unselected.md');
+    fs.writeFileSync(unselectedFile, '# Unselected\n\nContent.');
+
+    const aliasPath = path.join(docsDir, 'alias.md');
+    try {
+      fs.symlinkSync(unselectedFile, aliasPath, 'file');
+    } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        ctx.skip();
+      }
+      throw error;
+    }
+
+    const source = { path: docsDir, folder: 'folder' } as any;
+
+    // Directory scan rejects symlink pointing outside scanRoot (docsDir) even though target is inside citationRoot (root).
+    await expect(
+      processSourceDirectory(docsDir, source, targetDir, new Map(), new BlobService(), root)
+    ).rejects.toThrow(/escapes scan directory/);
+
+    // Single-file source symlink pointing outside its parent scanRoot (docsDir) must also be rejected.
+    await expect(
+      processSourceDirectory(aliasPath, source, targetDir, new Map(), new BlobService(), root)
+    ).rejects.toThrow(/escapes scan directory/);
+
+    expect(fs.readdirSync(targetDir)).toEqual([]);
+  });
+
   afterAll(() => {
     for (const dir of tmpDirs) {
       try { fs.rmSync(dir, { recursive: true, force: true }); } catch { /* ignore */ }

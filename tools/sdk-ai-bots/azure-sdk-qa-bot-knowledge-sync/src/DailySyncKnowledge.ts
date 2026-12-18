@@ -419,11 +419,11 @@ export async function processSourceDirectory(
     const unchangedFiles: ProcessedMarkdownFile[] = [];
     
     // Helper function to process a single file
-    const processSingleFile = (fullPath: string, fileSourceDir: string): void => {
+    const processSingleFile = (fullPath: string, fileSourceDir: string, scanRoot?: string): void => {
         totalProcessed++;
         
         try {
-            const processed = processMarkdownFile(fullPath, source, fileSourceDir);
+            const processed = processMarkdownFile(fullPath, source, fileSourceDir, scanRoot);
             
             if (!processed.isValid) {
                 return;
@@ -469,9 +469,10 @@ export async function processSourceDirectory(
     
     // Check if sourceDir is actually a file on the filesystem
     const isFile = fs.existsSync(sourceDir) && fs.statSync(sourceDir).isFile();
+    const scanRoot = isFile ? path.dirname(sourceDir) : sourceDir;
     
     if (isFile) {
-        processSingleFile(sourceDir, citationRoot ?? path.dirname(sourceDir));
+        processSingleFile(sourceDir, citationRoot ?? scanRoot, scanRoot);
         
         return { totalProcessed, changedDocuments, unchangedDocuments, changedFiles, metadataChangedFiles, unchangedFiles };
     }
@@ -504,7 +505,7 @@ export async function processSourceDirectory(
                     continue;
                 }
                 
-                processSingleFile(fullPath, citationRoot ?? sourceDir);
+                processSingleFile(fullPath, citationRoot ?? scanRoot, scanRoot);
             }
         }
     }
@@ -676,13 +677,20 @@ export function extractReleaseInfo(content: string): { title: string; releaseDat
 export function processMarkdownFile(
     filePath: string,
     source: DocumentationSource,
-    sourceDir: string
+    sourceDir: string,
+    scanRoot?: string
 ): ProcessedMarkdownFile {
     const safeFolder = validateNamespaceFolder(source.folder);
     const canonicalSourceDir = fs.realpathSync(sourceDir);
     const canonicalFilePath = fs.realpathSync(filePath);
     if (!isWithinDirectory(canonicalSourceDir, canonicalFilePath)) {
         throw new Error(`File path escapes source directory: ${filePath}`);
+    }
+    if (scanRoot) {
+        const canonicalScanRoot = fs.realpathSync(scanRoot);
+        if (canonicalScanRoot !== canonicalSourceDir && !isWithinDirectory(canonicalScanRoot, canonicalFilePath)) {
+            throw new Error(`File path escapes scan directory: ${filePath}`);
+        }
     }
 
     const content = fs.readFileSync(canonicalFilePath, 'utf-8');

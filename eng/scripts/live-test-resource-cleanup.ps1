@@ -589,10 +589,13 @@ function Remove-RecoveryServicesVaults() {
   foreach ($vault in $vaults) {
     $vaultErrors = @()
     Write-Host "Tearing down Recovery Services vault '$($vault.Name)' in resource group '$ResourceGroupName'"
+    # Bound the total time spent waiting on backup jobs for a single vault so one vault cannot stall the whole run.
+    $vaultDeadline = [DateTime]::UtcNow.AddMinutes(20)
 
     # Try to unlock vault-level immutability (best-effort; a 'Locked' state cannot be reversed).
+    # Changing immutability on vaults with immutability enabled requires api-version 2026-05-01 or later.
     try {
-      $vaultPatchPath = "$($vault.ID)?api-version=2024-04-01"
+      $vaultPatchPath = "$($vault.ID)?api-version=2026-05-01"
       $vaultPatchBody = @{
         properties = @{
           securitySettings = @{
@@ -675,15 +678,24 @@ function Remove-RecoveryServicesVaults() {
           foreach ($item in $items) {
             try {
               if ($item.PSObject.Properties.Name -contains 'DeleteState' -and $item.DeleteState -eq 'ToBeDeleted') {
+                $remainingSeconds = [int]($vaultDeadline - [DateTime]::UtcNow).TotalSeconds
+                if ($remainingSeconds -le 0) {
+                  throw "Gave up because vault teardown exceeded its time limit."
+                }
+                Write-Host "Undeleting soft-deleted backup item '$($item.Name)' in Recovery Services vault '$($vault.Name)'"
                 $undoJob = Undo-AzRecoveryServicesBackupItemDeletion -Item $item -VaultId $vault.ID -Force -ErrorAction Stop
-                $completedUndoJob = Wait-AzRecoveryServicesBackupJob -Job $undoJob -Timeout 900 -VaultId $vault.ID -ErrorAction Stop
+                $completedUndoJob = Wait-AzRecoveryServicesBackupJob -Job $undoJob -Timeout ([Math]::Min(900, $remainingSeconds)) -VaultId $vault.ID -ErrorAction Stop
                 if ($completedUndoJob.Status -and $completedUndoJob.Status -notin @('Completed', 'CompletedWithWarnings')) {
                   throw "Backup item undo-deletion job ended in state '$($completedUndoJob.Status)'."
                 }
               }
+              $remainingSeconds = [int]($vaultDeadline - [DateTime]::UtcNow).TotalSeconds
+              if ($remainingSeconds -le 0) {
+                throw "Gave up because vault teardown exceeded its time limit."
+              }
               Write-Host "Deleting backup item '$($item.Name)' from Recovery Services vault '$($vault.Name)'"
               $job = Disable-AzRecoveryServicesBackupProtection -Item $item -VaultId $vault.ID -RemoveRecoveryPoints -Force -ErrorAction Stop
-              $completedJob = Wait-AzRecoveryServicesBackupJob -Job $job -Timeout 900 -VaultId $vault.ID -ErrorAction Stop
+              $completedJob = Wait-AzRecoveryServicesBackupJob -Job $job -Timeout ([Math]::Min(900, $remainingSeconds)) -VaultId $vault.ID -ErrorAction Stop
               if ($completedJob.Status -and $completedJob.Status -notin @('Completed', 'CompletedWithWarnings')) {
                 throw "Backup item delete job ended in state '$($completedJob.Status)'."
               }
@@ -1146,6 +1158,27 @@ function DeleteOrUpdateResourceGroups() {
   }
 }
 
+function Wait-ResourceGroupDeleteJobs {
+  param(
+    [array]$PendingDeletes,
+    [System.Collections.Generic.List[string]]$DeleteErrors,
+    [int]$TimeoutSeconds = 900
+  )
+
+  if (!$PendingDeletes) {
+    return
+  }
+  Write-Host "Waiting for $($PendingDeletes.Count) resource group delete job(s) to complete"
+  $deadline = [DateTime]::UtcNow.AddSeconds($TimeoutSeconds)
+  foreach ($pending in $PendingDeletes) {
+    $remainingSeconds = [Math]::Max(1, [int]($deadline - [DateTime]::UtcNow).TotalSeconds)
+    $deleteError = Wait-DeleteJob -Job $pending.Job -DisplayName "Resource group '$($pending.Name)'" -VerifyDeleted $pending.VerifyDeleted -TimeoutSeconds $remainingSeconds
+    if ($deleteError) {
+      $DeleteErrors.Add($deleteError)
+    }
+  }
+}
+
 function DeleteAndPurgeGroups {
   [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
   param(
@@ -1159,6 +1192,7 @@ function DeleteAndPurgeGroups {
   if ($toDelete) {
     Write-Host "Total Resource Groups To Delete: $($toDelete.Count)"
   }
+  $pendingGroupDeletes = @()
   foreach ($rg in $toDelete) {
     try {
       $deleteAfter = GetTag $rg "DeleteAfter"
@@ -1204,10 +1238,11 @@ function DeleteAndPurgeGroups {
         }.GetNewClosure()
         $job = $rg | Remove-AzResourceGroup -Force -AsJob -ErrorAction Stop
         Write-Host $job.Name
-
-        $deleteError = Wait-DeleteJob -Job $job -DisplayName "Resource group '$($rg.ResourceGroupName)'" -VerifyDeleted $verifyDeleted
-        if ($deleteError) {
-          $DeleteErrors.Add($deleteError)
+        $pendingGroupDeletes += @{ Job = $job; Name = $rg.ResourceGroupName; VerifyDeleted = $verifyDeleted }
+        # Run group deletes in parallel batches; starting too many at once exhausts agent connections.
+        if ($pendingGroupDeletes.Count -ge 20) {
+          Wait-ResourceGroupDeleteJobs -PendingDeletes $pendingGroupDeletes -DeleteErrors $DeleteErrors
+          $pendingGroupDeletes = @()
         }
       }
     } catch {
@@ -1216,6 +1251,9 @@ function DeleteAndPurgeGroups {
       $DeleteErrors.Add($errorMsg)
     }
   }
+
+  # Purging below depends on the groups (and their soft-deletable resources) being deleted first.
+  Wait-ResourceGroupDeleteJobs -PendingDeletes $pendingGroupDeletes -DeleteErrors $DeleteErrors
 
   if (!$purgeableResources.Count) {
     return

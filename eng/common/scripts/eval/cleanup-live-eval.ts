@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -66,16 +67,25 @@ function runAzSdk(azsdk, command) {
   return runJson("dotnet", [azsdk, ...command, "--output", "json"]);
 }
 
-async function requestWithContext(url, options, request = fetch) {
-  try {
-    return await request(url, options);
-  } catch (error) {
-    const endpoint = new URL(url);
-    const detail = error.cause?.code ?? error.cause?.message;
-    throw new Error(
-      `${options.method ?? "GET"} ${endpoint.origin}${endpoint.pathname} failed: ${error.message}${detail ? ` (${detail})` : ""}`,
-      { cause: error },
-    );
+export async function requestWithContext(url, options, request = fetch, wait = delay) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await request(url, options);
+    } catch (error) {
+      const code = error.cause?.code ?? error.code;
+      if ((options.method ?? "GET").toUpperCase() === "GET"
+        && ["UND_ERR_SOCKET", "ECONNRESET"].includes(code)
+        && !options.signal?.aborted && attempt < 2) {
+        await wait(1000 * 2 ** attempt, undefined, { signal: options.signal });
+        continue;
+      }
+      const endpoint = new URL(url);
+      const detail = code ?? error.cause?.message;
+      throw new Error(
+        `${options.method ?? "GET"} ${endpoint.origin}${endpoint.pathname} failed: ${error.message}${detail ? ` (${detail})` : ""}`,
+        { cause: error },
+      );
+    }
   }
 }
 

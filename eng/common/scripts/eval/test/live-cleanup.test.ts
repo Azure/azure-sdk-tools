@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 
-import { cleanupLiveEval, findProjectPlans, isGenerationPipelineMissing } from "../cleanup-live-eval.ts";
+import { cleanupLiveEval, findProjectPlans, isGenerationPipelineMissing, requestWithContext } from "../cleanup-live-eval.ts";
 import {
   discoverLiveCleanupCandidates,
   parseAzureSdkPullRequestUrl,
@@ -49,6 +49,61 @@ afterEach(() => {
   while (roots.length > 0) {
     fs.rmSync(roots.pop(), { recursive: true, force: true });
   }
+});
+
+describe("requestWithContext", () => {
+  const url = "https://api.github.com/repos/Azure/azure-sdk-for-java/pulls/50170";
+
+  it("recovers a read after a socket reset without changing the request", async () => {
+    for (const code of ["UND_ERR_SOCKET", "ECONNRESET"]) {
+      let attempts = 0;
+      const waits = [];
+      const options = { headers: { Authorization: "Bearer test-token" } };
+      const response = { ok: true };
+      assert.equal(await requestWithContext(url, options, async (requestedUrl, requestedOptions) => {
+        assert.equal(requestedUrl, url);
+        assert.equal(requestedOptions, options);
+        if (++attempts === 1) throw new TypeError("fetch failed", { cause: { code } });
+        return response;
+      }, async (milliseconds) => { waits.push(milliseconds); }), response);
+      assert.equal(attempts, 2);
+      assert.deepEqual(waits, [1000]);
+    }
+  });
+
+  it("fails closed after three failed reads with bounded backoff", async () => {
+    let attempts = 0;
+    const waits = [];
+    await assert.rejects(requestWithContext(url, {}, async () => {
+      attempts++;
+      throw new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } });
+    }, async (milliseconds) => { waits.push(milliseconds); }), /UND_ERR_SOCKET/);
+    assert.equal(attempts, 3);
+    assert.deepEqual(waits, [1000, 2000]);
+  });
+
+  it("does not retry writes, cancellation, unknown transport errors, or HTTP denials", async () => {
+    for (const options of [
+      { method: "POST" },
+      { method: "PATCH" },
+      { signal: AbortSignal.abort() },
+    ]) {
+      let attempts = 0;
+      await assert.rejects(requestWithContext(url, options, async () => {
+        attempts++;
+        throw new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } });
+      }, async () => assert.fail("This request must not be retried")), /UND_ERR_SOCKET/);
+      assert.equal(attempts, 1);
+    }
+    await assert.rejects(requestWithContext(url, {}, async () => {
+      throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } });
+    }, async () => assert.fail("Unknown transport failures must not be retried")), /ENOTFOUND/);
+    for (const status of [401, 403, 404]) {
+      const response = { ok: false, status };
+      assert.equal(await requestWithContext(url, {}, async () => response,
+        async () => assert.fail("HTTP denials must not be retried")), response);
+    }
+  });
 });
 
 describe("isGenerationPipelineMissing", () => {

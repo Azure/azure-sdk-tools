@@ -1,3 +1,5 @@
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.Configuration.Json;
 using Microsoft.Extensions.Logging;
 
 namespace Azure.Sdk.Tools.Cli.Tests.ProgramTests;
@@ -26,6 +28,17 @@ internal class ProgramTests
             Console.SetOut(originalOut);
             Console.SetError(originalErr);
         }
+    }
+
+    [TestCase("--help")]
+    [TestCase("mcp")]
+    public void CreateAppBuilder_DisablesConfigReloadOnChange(string arg)
+    {
+        var builder = Program.CreateAppBuilder([arg], "hidden", LogLevel.None);
+
+        var jsonSources = ((IConfigurationBuilder)builder.Configuration).Sources.OfType<JsonConfigurationSource>().ToList();
+        Assert.That(jsonSources, Is.Not.Empty);
+        Assert.That(jsonSources.Select(s => s.ReloadOnChange), Has.All.False);
     }
 
     [Test]

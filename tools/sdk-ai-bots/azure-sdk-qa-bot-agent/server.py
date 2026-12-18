@@ -25,6 +25,7 @@ scrub_prohibited_runtime_env()
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request
 from fastapi.responses import FileResponse
+from channel_mirror_routes import router as channel_mirror_router
 from models.bot_config import ChannelConfigResponse
 from models.chat import ChatRequest, ChatResponse
 from models.conversation import ConversationMessage, SaveConversationMessageResponse
@@ -142,6 +143,7 @@ app = FastAPI(
     redoc_url=None,
     openapi_url=None,
 )
+app.include_router(channel_mirror_router)
 
 
 @app.get("/ping")
@@ -371,11 +373,34 @@ async def handle_intention(req: IntentionRequest):
 
 
 @app.post(
+    "/message/resolve",
+    dependencies=[Depends(require_service_caller)],
+)
+async def resolve_message(req: dict[str, Any]):
+    """Resolve forwarded message attachments and post title in a Graph chatMessage."""
+    logger.info("Message resolve request: message=%s", req.get("id"))
+    return _activity_converter_service.resolve_message_details(req)
+
+
+@app.post(
     "/activity/convert",
     dependencies=[Depends(require_service_caller)],
 )
 async def convert_activity(req: dict[str, Any]):
-    """Convert a Microsoft Graph chatMessage into a Bot Framework Activity."""
+    """Convert a Graph chatMessage to a Bot Framework Activity or embed downloaded images."""
+    if "activity" in req or "images" in req:
+        activity = req.get("activity")
+        images = req.get("images")
+        if not isinstance(activity, dict) or not isinstance(images, list):
+            raise HTTPException(
+                status_code=422,
+                detail="Request must include 'activity' object and 'images' list.",
+            )
+        try:
+            return _activity_converter_service.prepare_activity_images(activity, images)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+
     logger.info(
         "Activity conversion request: message=%s, channel=%s",
         req.get("id"),

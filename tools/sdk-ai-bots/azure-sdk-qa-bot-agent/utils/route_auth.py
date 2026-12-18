@@ -7,7 +7,7 @@ sessions before forwarding requests to ``server.py``, populating the
 This module enforces application-level caller separation per route:
 - Service routes (``/agent/*``, ``/completion``, ``/feedback``,
   ``/conversation/save``, ``/message/intention``, ``/activity/convert``,
-  ``/knowledge/retrieve``, ``/config/channel``) accept only allowlisted
+  ``/knowledge/retrieve``, ``/config/channel``, ``/channel-mirror/*``) accept only allowlisted
   non-interactive service identities (Teams Bot Frontend UAMI, Mirroring
   Logic App UAMI, evaluation/feedback service principals).
 - Read-only dashboard routes (``/dashboard/*``, ``/api/dashboard/*``) accept

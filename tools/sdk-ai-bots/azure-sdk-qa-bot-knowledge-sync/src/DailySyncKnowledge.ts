@@ -140,6 +140,16 @@ function resolveContainedPath(
     return canonicalCandidatePath;
 }
 
+export function resolveContainedSourcePath(
+    workingDir: string,
+    sourcePath: string
+): string {
+    const canonicalWorkingDir = resolveCanonicalPath(workingDir);
+    const safeSourcePath = validateRelativePath(sourcePath, 'source path', true);
+    resolveContainedPath(canonicalWorkingDir, safeSourcePath, 'source path', true);
+    return path.resolve(canonicalWorkingDir, safeSourcePath);
+}
+
 function resolveContainedBlobPath(folder: string, fileName: string): string {
     const safeFolder = validateNamespaceFolder(folder);
     const safeFileName = validateRelativePath(fileName, 'blob file name');
@@ -201,7 +211,7 @@ export async function processDailySyncKnowledge(): Promise<void> {
         // Process each documentation source
         for (const source of documentationSources) {
             const safeFolder = validateNamespaceFolder(source.folder);
-            const sourceDir = resolveContainedPath(canonicalWorkingDir, source.path, 'source path', true);
+            const sourceDir = resolveContainedSourcePath(canonicalWorkingDir, source.path);
             const citationRoot = source.citationRoot
                 ? resolveContainedPath(canonicalWorkingDir, source.citationRoot, 'citation root', true)
                 : undefined;

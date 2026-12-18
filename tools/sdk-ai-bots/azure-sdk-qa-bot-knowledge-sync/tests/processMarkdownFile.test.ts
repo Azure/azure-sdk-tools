@@ -1,5 +1,5 @@
 import { describe, it, expect, afterAll, vi } from 'vitest';
-import { processMarkdownFile, processSourceDirectory } from '../src/DailySyncKnowledge';
+import { processMarkdownFile, processSourceDirectory, resolveContainedSourcePath } from '../src/DailySyncKnowledge';
 import { ConfigurationLoader } from '../src/services/ConfigurationLoader';
 import { BlobService } from '../src/services/StorageService';
 import * as fs from 'fs';
@@ -326,6 +326,53 @@ describe('processMarkdownFile', () => {
     // Single-file source symlink pointing outside its parent scanRoot (docsDir) must also be rejected.
     await expect(
       processSourceDirectory(aliasPath, source, targetDir, new Map(), new BlobService(), root)
+    ).rejects.toThrow(/escapes scan directory/);
+
+    expect(fs.readdirSync(targetDir)).toEqual([]);
+  });
+
+  it('preserves lexical single-file source path when validating containment so symlinked aliases keep their configured scan boundary', async (ctx) => {
+    const workingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-sec-'));
+    const outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-outside-'));
+    tmpDirs.push(workingDir, outsideDir);
+
+    const repoRoot = path.join(workingDir, 'docs', 'repo');
+    const docsDir = path.join(repoRoot, 'documentation');
+    const targetDir = path.join(workingDir, 'temp_docs', 'folder');
+    fs.mkdirSync(docsDir, { recursive: true });
+    fs.mkdirSync(targetDir, { recursive: true });
+
+    const unselectedFile = path.join(repoRoot, 'unselected.md');
+    const outsideFile = path.join(outsideDir, 'secret.md');
+    fs.writeFileSync(unselectedFile, '# Unselected\n\nContent.');
+    fs.writeFileSync(outsideFile, '# Secret\n\nContent.');
+
+    const aliasRelPath = 'docs/repo/documentation/alias.md';
+    const aliasPath = path.join(workingDir, aliasRelPath);
+    const outsideAliasRelPath = 'docs/repo/documentation/outside.md';
+    const outsideAliasPath = path.join(workingDir, outsideAliasRelPath);
+    try {
+      fs.symlinkSync(unselectedFile, aliasPath, 'file');
+      fs.symlinkSync(outsideFile, outsideAliasPath, 'file');
+    } catch (error) {
+      if (process.platform === 'win32' && (error as NodeJS.ErrnoException).code === 'EPERM') {
+        ctx.skip();
+      }
+      throw error;
+    }
+
+    // Symlink escaping workingDir must still be rejected by canonical containment.
+    expect(() => resolveContainedSourcePath(workingDir, outsideAliasRelPath)).toThrow(/escapes target directory/);
+
+    // Symlink staying inside workingDir returns the lexical path (not the canonical target),
+    // preserving documentation/ as scanRoot so processSourceDirectory rejects ../unselected.md.
+    const resolvedSourceDir = resolveContainedSourcePath(workingDir, aliasRelPath);
+    expect(resolvedSourceDir).toBe(path.resolve(fs.realpathSync(workingDir), aliasRelPath));
+    expect(resolvedSourceDir).not.toBe(fs.realpathSync(unselectedFile));
+
+    const source = { path: aliasRelPath, folder: 'folder', citationRoot: 'docs/repo' } as any;
+    await expect(
+      processSourceDirectory(resolvedSourceDir, source, targetDir, new Map(), new BlobService(), fs.realpathSync(repoRoot))
     ).rejects.toThrow(/escapes scan directory/);
 
     expect(fs.readdirSync(targetDir)).toEqual([]);

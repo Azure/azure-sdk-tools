@@ -75,9 +75,9 @@
   <circle cx="274" cy="216" r="11" fill="#107c41"/>
   <text x="274" y="220" text-anchor="middle" class="sans" font-size="10.5" font-weight="700" fill="#ffffff">2b</text>
   <text x="292" y="220" class="sans" font-size="10" font-weight="700" fill="#107c41">NEW · OPT-IN PER SKILL</text>
-  <text x="266" y="242" class="sans" font-size="13.5" font-weight="700" fill="#0f172a">Tool Call at End: Write .ready.json</text>
-  <text x="266" y="262" class="mono" font-size="8.9" fill="#107c41">&lt;git-dir&gt;/.telemetry/azsdk-skill-telemetry/&lt;skill_name&gt;.ready.json</text>
-  <text x="266" y="280" class="sans" font-size="11.5" fill="#334155">Fixed snake_case JSON · Skill owns data privacy</text>
+  <text x="266" y="242" class="sans" font-size="13.5" font-weight="700" fill="#0f172a">Tool Call at End: Submit Skill Result</text>
+  <text x="266" y="262" class="sans" font-size="11.5" fill="#107c41">Local publisher takes skill data, not session or client IDs</text>
+  <text x="266" y="280" class="sans" font-size="11.5" fill="#334155">Approved nested attributes · Skill owns data privacy</text>
   <text x="266" y="298" class="sans" font-size="11" font-weight="600" fill="#107c41">Zero network I/O · tool finishes → triggers PostToolUse</text>
 
   <!-- Both tool calls trigger the SINGLE Shared PostToolUse Hook -->
@@ -99,9 +99,9 @@
 
   <rect x="666" y="231" width="402" height="79" rx="7" fill="#edf9f2" stroke="#86efac"/>
   <text x="676" y="247" class="sans" font-size="10" font-weight="700" fill="#107c41">WHAT'S NEW — Event 2: skill_result</text>
-  <text x="676" y="264" class="sans" font-size="11.5" fill="#1e293b">Renames *.ready.json → &lt;guid&gt;.processing &amp; spawns CLI:</text>
-  <text x="676" y="281" class="mono" font-size="10.2" fill="#107c41">azsdk ingest-telemetry --event-type skill_result --event-file</text>
-  <text x="676" y="299" class="sans" font-size="10.8" fill="#047857">Purges queue on opt-out · prevents duplicate sends</text>
+  <text x="676" y="264" class="sans" font-size="11.5" fill="#1e293b">Bind originating session &amp; client before publication</text>
+  <text x="676" y="281" class="mono" font-size="10.2" fill="#107c41">Atomically publish &lt;skill_name&gt;.&lt;result_id&gt;.ready.json</text>
+  <text x="676" y="299" class="sans" font-size="10.8" fill="#047857">Claim as .processing · spawn CLI · purge on opt-out</text>
 
   <!-- ==================== CONVERGENCE BUS ==================== -->
   <path d="M867 322V348H190V372" fill="none" stroke="#6b4eff" stroke-width="2" marker-end="url(#mPurple)"/>
@@ -123,8 +123,8 @@
 
   <rect x="32" y="499" width="316" height="78" rx="7" fill="#edf9f2" stroke="#86efac"/>
   <text x="42" y="515" class="sans" font-size="10" font-weight="700" fill="#107c41">WHAT'S NEW</text>
-  <text x="42" y="532" class="sans" font-size="11.2" fill="#1e293b">• Check skill &amp; keys against skill-schemas.yaml</text>
-  <text x="42" y="548" class="sans" font-size="11.2" fill="#1e293b">• Same 6 shared keys + delete .processing file</text>
+  <text x="42" y="532" class="sans" font-size="11.2" fill="#1e293b">• Validate nested fields against skill-schemas.yaml</text>
+  <text x="42" y="548" class="sans" font-size="11.2" fill="#1e293b">• Use stored session &amp; client; delete .processing</text>
   <text x="42" y="564" class="sans" font-size="11.2" fill="#1e293b">• Sanitize strings &amp; set customDimensions[&lt;skill_name&gt;]</text>
 
   <path d="M360 481H380" fill="none" stroke="#6b4eff" stroke-width="1.9" marker-end="url(#mPurple)"/>
@@ -164,7 +164,7 @@
   <rect x="756" y="499" width="312" height="78" rx="7" fill="#edf9f2" stroke="#86efac"/>
   <text x="766" y="515" class="sans" font-size="10" font-weight="700" fill="#107c41">WHAT'S NEW</text>
   <text x="766" y="532" class="sans" font-size="11.5" fill="#1e293b">• Query name == 'skill_result' (same pattern)</text>
-  <text x="766" y="548" class="sans" font-size="11.5" fill="#1e293b">• Shared semantic model unpacks cd[&lt;skill_name&gt;]</text>
+  <text x="766" y="548" class="sans" font-size="11.5" fill="#1e293b">• Import numeric metrics as fixed-schema rows</text>
   <text x="766" y="564" class="sans" font-size="11.5" fill="#1e293b">• Skill owners build charts without Kusto access</text>
 
   <!-- Footer -->

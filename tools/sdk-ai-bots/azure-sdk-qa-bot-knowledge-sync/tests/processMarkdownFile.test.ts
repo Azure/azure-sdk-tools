@@ -3,6 +3,7 @@ import { processMarkdownFile, processSourceDirectory } from '../src/DailySyncKno
 import { ConfigurationLoader } from '../src/services/ConfigurationLoader';
 import { BlobService } from '../src/services/StorageService';
 import * as fs from 'fs';
+import * as os from 'os';
 import * as path from 'path';
 
 const tmpDirs: string[] = [];
@@ -189,6 +190,46 @@ describe('processMarkdownFile', () => {
       expect(result.totalProcessed).toBe(1);
       expect(result.changedFiles.map(file => file.filename)).toEqual(['guide.md']);
     }
+  });
+
+  it('rejects permalink path traversal and prevents writes outside targetDir', async () => {
+    const workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-traversal-'));
+    tmpDirs.push(workRoot);
+    const sourceDir = path.join(workRoot, 'source');
+    const targetDir = path.join(workRoot, 'staging', 'azure-sdk-guidelines');
+    const siblingDir = path.join(workRoot, 'staging', 'static_curated');
+    fs.mkdirSync(sourceDir, { recursive: true });
+    fs.mkdirSync(targetDir, { recursive: true });
+    fs.mkdirSync(siblingDir, { recursive: true });
+    fs.writeFileSync(
+      path.join(sourceDir, 'poison.md'),
+      '---\ntitle: Poison\npermalink: ../static_curated/pwned.md\n---\nMalicious'
+    );
+
+    const source = { path: sourceDir, folder: 'azure-sdk-guidelines' } as any;
+    await expect(
+      processSourceDirectory(sourceDir, source, targetDir, new Map(), new BlobService())
+    ).rejects.toThrow('Invalid output filename');
+    expect(fs.existsSync(path.join(siblingDir, 'pwned.md'))).toBe(false);
+    expect(fs.readdirSync(targetDir)).toEqual([]);
+  });
+
+  it('rejects unsafe blob folder and source files outside sourceDir', () => {
+    const workRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'ks-bounds-'));
+    tmpDirs.push(workRoot);
+    const sourceDir = path.join(workRoot, 'source');
+    fs.mkdirSync(sourceDir, { recursive: true });
+    const insideFile = path.join(sourceDir, 'doc.md');
+    const outsideFile = path.join(workRoot, 'outside.md');
+    fs.writeFileSync(insideFile, '---\ntitle: Doc\npermalink: ok.html\n---\nBody');
+    fs.writeFileSync(outsideFile, '# Secret');
+
+    expect(() =>
+      processMarkdownFile(insideFile, { path: '', folder: '../static_curated' } as any, sourceDir)
+    ).toThrow('Invalid blob folder');
+    expect(() =>
+      processMarkdownFile(outsideFile, { path: '', folder: 'folder' } as any, sourceDir)
+    ).toThrow('Source file escapes source directory');
   });
 
   afterAll(() => {

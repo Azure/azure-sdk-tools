@@ -47,6 +47,70 @@ interface ProcessSourceDirectoryResult {
     unchangedFiles: ProcessedMarkdownFile[]; // Files that didn't change
 }
 
+const WINDOWS_DRIVE_PREFIX = /^[a-zA-Z]:/;
+
+function isOutsideBase(baseDir: string, targetPath: string): boolean {
+    const rel = path.relative(baseDir, targetPath);
+    return !rel || rel === '..' || rel.startsWith(`..${path.sep}`) || path.isAbsolute(rel);
+}
+
+function assertValidOutputFilename(filename: string): void {
+    if (
+        !filename ||
+        filename === '.' ||
+        filename === '..' ||
+        filename.includes('\0') ||
+        filename.includes('/') ||
+        filename.includes('\\') ||
+        WINDOWS_DRIVE_PREFIX.test(filename)
+    ) {
+        throw new Error(`Invalid output filename: ${filename}`);
+    }
+}
+
+function resolveContainedPath(baseDir: string, target: string, label: string): string {
+    if (!target || target.includes('\0') || WINDOWS_DRIVE_PREFIX.test(target)) {
+        throw new Error(`Invalid ${label}: ${target}`);
+    }
+    const resolvedBase = path.resolve(baseDir);
+    const canonicalBase = fs.existsSync(resolvedBase) ? fs.realpathSync(resolvedBase) : resolvedBase;
+    const resolvedTarget = path.resolve(canonicalBase, target);
+    if (isOutsideBase(canonicalBase, resolvedTarget)) {
+        throw new Error(`Invalid ${label}: ${target}`);
+    }
+    const parentDir = path.dirname(resolvedTarget);
+    if (fs.existsSync(parentDir)) {
+        const canonicalParent = fs.realpathSync(parentDir);
+        if (canonicalParent !== canonicalBase && isOutsideBase(canonicalBase, canonicalParent)) {
+            throw new Error(`Invalid ${label}: ${target}`);
+        }
+    }
+    if (fs.lstatSync(resolvedTarget, { throwIfNoEntry: false })?.isSymbolicLink()) {
+        throw new Error(`Invalid ${label}: ${target}`);
+    }
+    return resolvedTarget;
+}
+
+function resolveContainedBlobPath(folder: string, fileName: string): string {
+    if (
+        !folder ||
+        folder.includes('\0') ||
+        folder.includes('\\') ||
+        folder.startsWith('/') ||
+        folder.endsWith('/') ||
+        WINDOWS_DRIVE_PREFIX.test(folder) ||
+        folder.split('/').some(s => !s || s === '.' || s === '..')
+    ) {
+        throw new Error(`Invalid blob folder: ${folder}`);
+    }
+    assertValidOutputFilename(fileName);
+    const blobPath = path.posix.normalize(`${folder}/${fileName}`);
+    if (!blobPath.startsWith(`${folder}/`)) {
+        throw new Error(`Blob path escapes namespace: ${blobPath}`);
+    }
+    return blobPath;
+}
+
 /**
  * Core processing logic for daily sync knowledge
  */
@@ -100,11 +164,11 @@ export async function processDailySyncKnowledge(): Promise<void> {
         
         // Process each documentation source
         for (const source of documentationSources) {
-            const sourceDir = path.join(workingDir, source.path);
+            const sourceDir = resolveContainedPath(workingDir, source.path, 'source path');
             const citationRoot = source.citationRoot
-                ? path.join(workingDir, source.citationRoot)
+                ? resolveContainedPath(workingDir, source.citationRoot, 'citation root')
                 : undefined;
-            const targetDir = path.join(tempDocsDir, source.folder);
+            const targetDir = resolveContainedPath(tempDocsDir, source.folder, 'target folder');
             
             if (!fs.existsSync(sourceDir)) {
                 console.warn(`Source directory not found: ${sourceDir}`);
@@ -346,7 +410,7 @@ export async function processSourceDirectory(
                     changedDocuments++;
                     changedFiles.push(processed);
                     
-                    const targetFilePath = path.join(targetDir, processed.filename);
+                    const targetFilePath = resolveContainedPath(targetDir, processed.filename, 'target file path');
                     fs.writeFileSync(targetFilePath, processed.content);
                 } else {
                     console.log(`Metadata changed for: ${processed.blobPath}`);
@@ -574,14 +638,20 @@ export function processMarkdownFile(
     source: DocumentationSource,
     sourceDir: string
 ): ProcessedMarkdownFile {
-    const content = fs.readFileSync(filePath, 'utf-8');
+    const canonicalSourceDir = fs.realpathSync(path.resolve(sourceDir));
+    const canonicalFilePath = fs.realpathSync(path.resolve(filePath));
+    if (isOutsideBase(canonicalSourceDir, canonicalFilePath)) {
+        throw new Error(`Source file escapes source directory: ${filePath}`);
+    }
+
+    const content = fs.readFileSync(canonicalFilePath, 'utf-8');
     
     // Process file content
     const processed = convertMarkdown(content);
 
     if (!processed.filename) {
         // If no filename was found in frontmatter, generate one from file path
-        const relativePath = path.relative(sourceDir, filePath);
+        const relativePath = path.relative(canonicalSourceDir, canonicalFilePath);
         processed.filename = relativePath.replace(/[/\\]/g, '#');
         if (source.folder === 'azure-sdk-guidelines') {
             // Skip processing empty filename case for azure-sdk-guidelines
@@ -598,17 +668,19 @@ export function processMarkdownFile(
         }
     }
 
+    assertValidOutputFilename(processed.filename);
+
     // Create blob path based on source folder and file name
     let fileName = processed.filename;
     if (source.fileNameLowerCase) {
         fileName = fileName.toLowerCase().replace(/\s+/g, '-');
     }
-    const blobPath = path.join(source.folder, fileName).replace(/\\/g, '/');
+    const blobPath = resolveContainedBlobPath(source.folder, fileName);
     
     // Resolve metadata if source has metadata configuration
     let metadata: Metadata;
     if (source.metadata) {
-        const relativePath = path.relative(sourceDir, filePath);
+        const relativePath = path.relative(canonicalSourceDir, canonicalFilePath);
         metadata = MetadataResolver.resolveMetadata(
             relativePath,
             source.metadata,
@@ -681,7 +753,10 @@ export function convertMarkdown(content: string): { filename: string; content: s
                 foundTitle = true;
             }
             if (line.startsWith('permalink:')) {
-                filename = line.substring(10).trim().replace(/^["']|["']$/g, '');
+                filename = line.substring(10).trim().replace(/^["']|["']$/g, '').trim();
+                if (filename) {
+                    assertValidOutputFilename(filename);
+                }
             }
             continue;
         }

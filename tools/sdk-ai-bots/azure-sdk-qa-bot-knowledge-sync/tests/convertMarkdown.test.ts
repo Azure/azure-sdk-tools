@@ -16,4 +16,20 @@ describe('convertMarkdown', () => {
     expect(result.filename).toBe('');
     expect(result.content.startsWith('# Sample Title')).toBe(true);
   });
+
+  it.each([
+    '../escape.md',
+    '..\\escape.md',
+    'sub/../../escape.md',
+    '.',
+    '..',
+    '/etc/passwd',
+    'C:\\evil.md',
+    'nested/file.md',
+    '"../quoted.md"',
+    'bad\0name.md',
+  ])('rejects unsafe permalink %j', (permalink) => {
+    const md = `---\ntitle: Sample\npermalink: ${permalink}\n---\nBody`;
+    expect(() => convertMarkdown(md)).toThrow('Invalid output filename');
+  });
 });

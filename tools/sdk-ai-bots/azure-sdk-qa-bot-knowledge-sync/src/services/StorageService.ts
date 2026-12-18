@@ -11,6 +11,19 @@ import {
 } from "@azure/identity";
 import * as crypto from "crypto";
 
+function assertValidBlobPath(blobPath: string): void {
+    if (
+        !blobPath ||
+        blobPath.includes('\0') ||
+        blobPath.includes('\\') ||
+        blobPath.startsWith('/') ||
+        blobPath.endsWith('/') ||
+        blobPath.split('/').some(s => !s || s === '.' || s === '..')
+    ) {
+        throw new Error(`Invalid blob path: ${blobPath}`);
+    }
+}
+
 /**
  * Azure Storage service for managing blob operations
  * Uses Managed Identity for secure authentication
@@ -56,6 +69,7 @@ export class BlobService {
         content: Buffer | string,
         metadata?: Record<string, string>
     ): Promise<void> {
+        assertValidBlobPath(blobPath);
         try {
             const blockBlobClient =
                 this.blobContainerClient.getBlockBlobClient(blobPath);

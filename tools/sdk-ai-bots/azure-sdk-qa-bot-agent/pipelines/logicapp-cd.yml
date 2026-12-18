@@ -1,22 +1,14 @@
-# Deployment pipeline for the Azure SDK QA Bot Logic App.
-# Deploys the Logic App ARM template with environment-specific parameters.
-# Chat dev/test use the shared listener; collection is configured by environment only.
+# Deployment pipeline for the Azure SDK QA Bot Chat Logic App.
+# Chat dev/test use the shared listener; production targets a selected team.
 
-name: Deploy Azure SDK QA Bot Logic App
+name: Deploy Azure SDK QA Bot Chat Logic App
 
 trigger: none
 pr: none
 
 parameters:
-  - name: workflow
-    displayName: 'Logic App Workflow'
-    type: string
-    default: chat
-    values:
-      - chat
-      - teams-collection
   - name: team
-    displayName: 'Chat workflow only: production team (dev/test use azure_sdk)'
+    displayName: 'Production team (dev/test use azure_sdk)'
     type: string
     default: azure_sdk
     values:
@@ -46,21 +38,17 @@ variables:
   - name: listenerTeam
     value: ${{ iif(eq(parameters.environment, 'prod'), parameters.team, 'azure_sdk') }}
   - name: templateFile
-    value: ${{ format('pipelines/logicapp/template.{0}.json', parameters.workflow) }}
-  - ${{ if eq(parameters.workflow, 'chat') }}:
-    - name: parametersFile
-      value: ${{ format('pipelines/logicapp/parameters.chat.{0}.{1}.json', variables.listenerTeam, parameters.environment) }}
-  - ${{ else }}:
-    - name: parametersFile
-      value: ${{ format('pipelines/logicapp/parameters.teams-collection.{0}.json', parameters.environment) }}
+    value: pipelines/logicapp/template.chat.json
+  - name: parametersFile
+    value: ${{ format('pipelines/logicapp/parameters.chat.{0}.{1}.json', variables.listenerTeam, parameters.environment) }}
 
 extends:
   template: /eng/pipelines/templates/stages/1es-redirect.yml
   parameters:
     Use1ESOfficial: true
     stages:
-      - stage: DeployLogicApp
-        displayName: 'Deploy ${{ parameters.workflow }} Logic App (${{ parameters.environment }})'
+      - stage: DeployChatLogicApp
+        displayName: 'Deploy Chat Logic App (${{ parameters.environment }})'
         jobs:
           - job: Deploy
             displayName: 'ARM Template Deployment'
@@ -90,7 +78,7 @@ extends:
                       exit 1
                     fi
 
-                    echo "Workflow: ${{ parameters.workflow }}"
+                    echo "Workflow: chat"
                     echo "Deploying Logic App to resource group: $(RESOURCE_GROUP)"
                     echo "Template: $TEMPLATE_FILE"
                     echo "Parameters: $PARAMS_FILE"
@@ -99,7 +87,7 @@ extends:
                       --resource-group "$(RESOURCE_GROUP)" \
                       --template-file "$TEMPLATE_FILE" \
                       --parameters "@$PARAMS_FILE" \
-                      --name "logicapp-${{ parameters.workflow }}-$(Build.BuildId)" \
+                      --name "logicapp-chat-$(Build.BuildId)" \
                       --verbose
 
                     echo "Logic App deployment completed successfully."

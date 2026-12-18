@@ -7,11 +7,12 @@ Images and files are referenced, not downloaded.
 
 ## Export to JSON
 
-Use the chatbot development Python environment with the agent dependencies
-installed. The collection Logic App must be deployed, your account must be
 authorized to invoke it, and its Teams connection must have access to the channel.
-Deployment uses [logicapp-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-cd.yml)
-with `workflow=teams-collection` and the target `environment`.
+Use the chatbot development Python environment with the agent dependencies
+installed. The production collection Logic App must be deployed, your account
+must be authorized to invoke it, and its Teams connection must have access to
+the channel. It is deployed separately from the chat workflow by
+[logicapp-teams-collection-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-teams-collection-cd.yml).
 
 Obtain the callback URL **without SAS query parameters** and the application's
 ID URI from the target environment's configuration. From

@@ -92,27 +92,32 @@ async def save_history_to_cosmos(history_request, fetch, container):
 
 
 class TeamsCollectionTests(unittest.IsolatedAsyncioTestCase):
-    def test_workflow_templates_parameters_and_shared_deployment(self):
-        pipeline = (PROJECT / "pipelines/logicapp-cd.yml").read_text(encoding="utf-8")
+    def test_workflow_templates_parameters_and_dedicated_deployment(self):
+        chat_pipeline = (PROJECT / "pipelines/logicapp-cd.yml").read_text(encoding="utf-8")
+        collection_pipeline = (PROJECT / "pipelines/logicapp-teams-collection-cd.yml").read_text(
+            encoding="utf-8"
+        )
         guide = (PROJECT.parent / "doc/teams-channel-backfill.md").read_text(
             encoding="utf-8"
         )
-        self.assertIn("- teams-collection", pipeline)
-        self.assertEqual(pipeline.count("- task: AzureCLI@2"), 1)
-        self.assertIn("format('pipelines/logicapp/template.{0}.json', parameters.workflow)", pipeline)
+        self.assertNotIn("teams-collection", chat_pipeline)
+        self.assertEqual(chat_pipeline.count("- task: AzureCLI@2"), 1)
+        self.assertIn("pipelines/logicapp/template.chat.json", chat_pipeline)
         self.assertIn(
             "format('pipelines/logicapp/parameters.chat.{0}.{1}.json', variables.listenerTeam, parameters.environment)",
-            pipeline,
+            chat_pipeline,
         )
-        self.assertIn(
-            "format('pipelines/logicapp/parameters.teams-collection.{0}.json', parameters.environment)",
-            pipeline,
-        )
-        self.assertIn("Chat workflow only:", pipeline)
-        self.assertIn("Unsupported Logic App configuration:", pipeline)
-        self.assertIn("az deployment group create", pipeline)
-        self.assertNotIn("listCallbackUrl", pipeline)
-        self.assertNotIn("az appconfig kv set", pipeline)
+        self.assertEqual(collection_pipeline.count("- task: AzureCLI@2"), 1)
+        self.assertIn("Azure SDK QA Bot Prod Variables", collection_pipeline)
+        self.assertNotIn("name: environment", collection_pipeline)
+        self.assertIn("template.teams-collection.json", collection_pipeline)
+        self.assertIn("parameters.teams-collection.prod.json", collection_pipeline)
+        self.assertNotIn("parameters.teams-collection.dev.json", collection_pipeline)
+        self.assertNotIn("parameters.teams-collection.test.json", collection_pipeline)
+        self.assertIn("az deployment group create", collection_pipeline)
+        self.assertNotIn("listCallbackUrl", collection_pipeline)
+        self.assertNotIn("az appconfig kv set", collection_pipeline)
+        self.assertIn("logicapp-teams-collection-cd.yml", guide)
         self.assertIn("--logic-app-url", guide)
         self.assertIn("--logic-app-scope", guide)
         self.assertIn("--save-to-cosmos", guide)

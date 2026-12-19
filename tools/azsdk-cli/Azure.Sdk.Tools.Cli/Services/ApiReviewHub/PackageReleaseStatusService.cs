@@ -143,7 +143,9 @@ public class PackageReleaseStatusService(
         || language.Equals("java", StringComparison.OrdinalIgnoreCase)
         || language.Equals("python", StringComparison.OrdinalIgnoreCase)
         || language.Equals("go", StringComparison.OrdinalIgnoreCase)
-        || language.Equals("rust", StringComparison.OrdinalIgnoreCase);
+        || language.Equals("rust", StringComparison.OrdinalIgnoreCase)
+        || language.Equals("cpp", StringComparison.OrdinalIgnoreCase)
+        || language.Equals("c++", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsReviewHubNotApplicable(ApiReviewHubReleaseGateResult reviewHubResult) =>
         string.Equals(reviewHubResult.Reason, "repositoryNotSupported", StringComparison.OrdinalIgnoreCase);

@@ -181,21 +181,21 @@ public class PackageReleaseStatusServiceTests
     public async Task GetApprovalStatusAsync_SkipsApiViewFallback_WhenLanguageIsNotSupportedByApiView()
     {
         reviewHubServiceMock
-            .Setup(x => x.GetReleaseGateStatusAsync("https://endpoint", "cpp", "pkg", "1.0.0", "hash", "", It.IsAny<CancellationToken>()))
+            .Setup(x => x.GetReleaseGateStatusAsync("https://endpoint", "swift", "pkg", "1.0.0", "hash", "", It.IsAny<CancellationToken>()))
             .ReturnsAsync(new ApiReviewHubReleaseGateResult
             {
                 IsReleaseApproved = false,
                 Reason = "repositoryNotSupported"
             });
 
-        var result = await service.GetApprovalStatusAsync("https://endpoint", "cpp", "pkg", "1.0.0", "hash", "", CancellationToken.None);
+        var result = await service.GetApprovalStatusAsync("https://endpoint", "swift", "pkg", "1.0.0", "hash", "", CancellationToken.None);
 
         Assert.That(result.IsApproved, Is.False);
         Assert.That(result.FinalSource, Is.EqualTo("None"));
         Assert.That(result.Reason, Is.EqualTo("apiViewLanguageNotSupported"));
         Assert.That(result.ReviewHub.StatusCode, Is.EqualTo(200));
         Assert.That(result.ApiView?.Reason, Is.EqualTo("languageNotSupported"));
-        Assert.That(result.ApiView?.Details, Is.EqualTo(new[] { "APIView does not support cpp for release gating." }));
+        Assert.That(result.ApiView?.Details, Is.EqualTo(new[] { "APIView does not support swift for release gating." }));
         apiViewServiceMock.Verify(x => x.GetApprovalStatusAsync(It.IsAny<string>(), It.IsAny<string>(), It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 

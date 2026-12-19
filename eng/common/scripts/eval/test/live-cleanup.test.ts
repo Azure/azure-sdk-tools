@@ -4,7 +4,7 @@ import os from "node:os";
 import path from "node:path";
 import { afterEach, describe, it } from "node:test";
 
-import { cleanupLiveEval, findProjectPlans } from "../cleanup-live-eval.ts";
+import { cleanupLiveEval, findProjectPlans, isGenerationPipelineMissing, requestWithContext } from "../cleanup-live-eval.ts";
 import {
   discoverLiveCleanupCandidates,
   parseAzureSdkPullRequestUrl,
@@ -49,6 +49,123 @@ afterEach(() => {
   while (roots.length > 0) {
     fs.rmSync(roots.pop(), { recursive: true, force: true });
   }
+});
+
+describe("requestWithContext", () => {
+  const url = "https://api.github.com/repos/Azure/azure-sdk-for-java/pulls/50170";
+
+  it("recovers a read after a socket reset without changing the request", async () => {
+    for (const code of ["UND_ERR_SOCKET", "ECONNRESET"]) {
+      let attempts = 0;
+      const waits = [];
+      const options = { headers: { Authorization: "Bearer test-token" } };
+      const response = { ok: true };
+      assert.equal(await requestWithContext(url, options, async (requestedUrl, requestedOptions) => {
+        assert.equal(requestedUrl, url);
+        assert.equal(requestedOptions, options);
+        if (++attempts === 1) throw new TypeError("fetch failed", { cause: { code } });
+        return response;
+      }, async (milliseconds) => { waits.push(milliseconds); }), response);
+      assert.equal(attempts, 2);
+      assert.deepEqual(waits, [1000]);
+    }
+  });
+
+  it("fails closed after three failed reads with bounded backoff", async () => {
+    let attempts = 0;
+    const waits = [];
+    await assert.rejects(requestWithContext(url, {}, async () => {
+      attempts++;
+      throw new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } });
+    }, async (milliseconds) => { waits.push(milliseconds); }), /UND_ERR_SOCKET/);
+    assert.equal(attempts, 3);
+    assert.deepEqual(waits, [1000, 2000]);
+  });
+
+  it("does not retry writes, cancellation, unknown transport errors, or HTTP denials", async () => {
+    for (const options of [
+      { method: "POST" },
+      { method: "PATCH" },
+      { signal: AbortSignal.abort() },
+    ]) {
+      let attempts = 0;
+      await assert.rejects(requestWithContext(url, options, async () => {
+        attempts++;
+        throw new TypeError("fetch failed", { cause: { code: "UND_ERR_SOCKET" } });
+      }, async () => assert.fail("This request must not be retried")), /UND_ERR_SOCKET/);
+      assert.equal(attempts, 1);
+    }
+    await assert.rejects(requestWithContext(url, {}, async () => {
+      throw new TypeError("fetch failed", { cause: { code: "ENOTFOUND" } });
+    }, async () => assert.fail("Unknown transport failures must not be retried")), /ENOTFOUND/);
+    for (const status of [401, 403, 404]) {
+      const response = { ok: false, status };
+      assert.equal(await requestWithContext(url, {}, async () => response,
+        async () => assert.fail("HTTP denials must not be retried")), response);
+    }
+  });
+});
+
+describe("isGenerationPipelineMissing", () => {
+  const pipelineUrl = "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123";
+
+  it("accepts only an explicit missing-build response, not an existing build or failed request", async () => {
+    for (const status of [200, 404, 401, 403, 500]) {
+      const lookup = isGenerationPipelineMissing(pipelineUrl, {
+        runCommand: () => ({ accessToken: "test-token" }),
+        request: async (url, options) => {
+          assert.equal(url, "https://dev.azure.com/azure-sdk/internal/_apis/build/builds/123?api-version=7.1");
+          assert.equal(options.headers.Authorization, "Bearer test-token");
+          return { ok: status === 200, status, json: async () => ({ typeKey: "BuildNotFoundException" }) };
+        },
+      });
+      if (status === 200 || status === 404) {
+        assert.equal(await lookup, status === 404);
+      } else {
+        await assert.rejects(lookup, new RegExp(`expiration check failed: ${status}`));
+      }
+    }
+  });
+
+  it("rejects project-level, unrecognized, and malformed 404 responses", async () => {
+    for (const json of [
+      async () => ({ typeKey: "ProjectDoesNotExistException" }),
+      async () => ({}),
+      async () => null,
+      async () => { throw new SyntaxError("Not JSON"); },
+    ]) {
+      await assert.rejects(isGenerationPipelineMissing(pipelineUrl, {
+        runCommand: () => ({ accessToken: "test-token" }),
+        request: async () => ({ ok: false, status: 404, json }),
+      }), /404 did not identify a missing build/);
+    }
+  });
+
+  it("reports the failing endpoint and transport cause without request credentials", async () => {
+    const failure = new TypeError("fetch failed", { cause: { code: "UND_ERR_CONNECT_TIMEOUT" } });
+    await assert.rejects(isGenerationPipelineMissing(pipelineUrl, {
+      runCommand: () => ({ accessToken: "test-token" }),
+      request: async () => { throw failure; },
+    }), (error) => {
+      assert.match(error.message, /GET https:\/\/dev.azure.com\/azure-sdk\/internal\/_apis\/build\/builds\/123/);
+      assert.match(error.message, /UND_ERR_CONNECT_TIMEOUT/);
+      assert.equal(error.message.includes("test-token"), false);
+      assert.equal(error.cause, failure);
+      return true;
+    });
+  });
+
+  it("rejects unrecognized pipeline URLs before obtaining credentials", async () => {
+    for (const url of [
+      "https://example.com/azure-sdk/internal/_build/results?buildId=123",
+      "https://dev.azure.com/other-org/internal/_build/results?buildId=123",
+      "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=invalid",
+    ]) {
+      await assert.rejects(isGenerationPipelineMissing(url, {
+        runCommand: () => assert.fail("Unrecognized URLs must not obtain credentials"),
+      }), /unrecognized generation pipeline URL/);
+    }
+  });
 });
 
 describe("discoverLiveCleanupCandidates", () => {
@@ -334,6 +451,208 @@ describe("cleanupLiveEval", () => {
         getPullRequest: async () => ({ state: "closed" }),
       });
     }
+  });
+
+  it("skips an already abandoned plan with only closed, merged PRs without mutation", async () => {
+    let generationChecks = 0;
+    const pipelineUrl = "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123";
+    await cleanupLiveEval({
+      azsdk: "azsdk.dll",
+      typeSpecProject: project,
+      queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+      runCli: (_, args) => {
+        if (args[0] === "ci") {
+          assert.deepEqual(args, ["ci", "status", pipelineUrl]);
+          generationChecks++;
+          return { result: [{ status: "completed" }] };
+        }
+        assert.equal(args[1], "get");
+        return {
+          release_plan_details: fixture({
+            status: "Abandoned",
+            sdkInfo: [{ sdkPullRequestUrl: prUrl, generationPipelineUrl: pipelineUrl }],
+          }),
+        };
+      },
+      getPullRequest: async () => ({ state: "closed", merged_at: "2026-01-02T00:00:00Z" }),
+    });
+    assert.equal(generationChecks, 1);
+  });
+
+  it("does not skip an abandoned plan while any SDK generation is pending or unverified", async () => {
+    for (const merged_at of [null, "2026-01-02T00:00:00Z"]) {
+      for (const generation of [
+        { generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123" },
+        { generationStatus: "Pending" },
+      ]) {
+        for (const builds of [[{ status: "in_progress" }], [{ status: "Not available" }], []]) {
+          await assert.rejects(cleanupLiveEval({
+            azsdk: "azsdk.dll",
+            typeSpecProject: project,
+            queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+            runCli: (_, args) => {
+              if (args[0] === "ci") return { result: builds };
+              assert.equal(args[1], "get");
+              return {
+                release_plan_details: fixture({
+                  status: "Abandoned",
+                  sdkInfo: [{ sdkPullRequestUrl: prUrl }, generation],
+                }),
+              };
+            },
+            getPullRequest: async () => ({ state: "closed", merged_at }),
+            isPipelineMissing: async () => false,
+          }), /Generation is (not confirmed complete|still pending)/);
+        }
+      }
+    }
+  });
+
+  it("still refuses mutation involving merged PRs when a plan or another PR needs cleanup", async () => {
+    for (const status of ["In Progress", "Abandoned"]) {
+      await assert.rejects(cleanupLiveEval({
+        azsdk: "azsdk.dll",
+        typeSpecProject: project,
+        queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+        runCli: (_, args) => {
+          assert.equal(args[1], "get");
+          return {
+            release_plan_details: fixture({
+              status,
+              sdkInfo: [
+                { sdkPullRequestUrl: prUrl },
+                { sdkPullRequestUrl: "https://github.com/Azure/azure-sdk-for-java/pull/50171" },
+              ],
+            }),
+          };
+        },
+        getPullRequest: async apiPath => apiPath.endsWith("/50170")
+          ? { state: "closed", merged_at: "2026-01-02T00:00:00Z" }
+          : { state: "open" },
+      }), /Refusing to clean a plan with a merged SDK pull request/);
+    }
+  });
+
+  it("rejects Pending before consulting a stored completed pipeline", async () => {
+    for (const status of ["Abandoned", "In Progress"]) {
+      await assert.rejects(cleanupLiveEval({
+        azsdk: "azsdk.dll",
+        typeSpecProject: project,
+        queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+        runCli: (_, args) => {
+          assert.equal(args[1], "get");
+          return {
+            release_plan_details: fixture({
+              status,
+              sdkInfo: [{
+                generationStatus: "Pending",
+                generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123",
+              }],
+            }),
+          };
+        },
+      }), /Generation is still pending/);
+    }
+  });
+
+  it("skips already-clean plans only after confirming an unavailable pipeline has expired", async () => {
+    for (const generationStatus of ["Not applicable", "Completed", "In progress"]) {
+      for (const lookupThrows of [false, true]) {
+        let confirmedMissing = false;
+        await cleanupLiveEval({
+          azsdk: "azsdk.dll",
+          typeSpecProject: project,
+          queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+          runCli: (_, args) => {
+            if (args[0] === "ci") {
+              if (lookupThrows) throw new Error("Historical build unavailable");
+              return { result: [{ status: "Not available" }] };
+            }
+            assert.equal(args[1], "get");
+            return {
+              release_plan_details: fixture({
+                status: "Abandoned",
+                sdkInfo: [{
+                  generationStatus,
+                  generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123",
+                  sdkPullRequestUrl: prUrl,
+                }],
+              }),
+            };
+          },
+          getPullRequest: async () => ({ state: "closed" }),
+          isPipelineMissing: async () => { confirmedMissing = true; return true; },
+        });
+        assert.equal(confirmedMissing, true);
+      }
+    }
+  });
+
+  it("does not trust recorded completion while its pipeline is active", async () => {
+    await assert.rejects(cleanupLiveEval({
+      azsdk: "azsdk.dll",
+      typeSpecProject: project,
+      queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+      runCli: (_, args) => args[0] === "ci" ? { result: [{ status: "in_progress" }] } : {
+        release_plan_details: fixture({
+          status: "Abandoned",
+          sdkInfo: [{
+            generationStatus: "Completed",
+            generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123",
+            sdkPullRequestUrl: prUrl,
+          }],
+        }),
+      },
+      getPullRequest: async () => ({ state: "closed" }),
+      isPipelineMissing: async () => assert.fail("An existing active build cannot use expiration fallback"),
+    }), /Generation is not confirmed complete/);
+  });
+
+  it("does not use recorded completion when a failed lookup is not confirmed missing", async () => {
+    await assert.rejects(cleanupLiveEval({
+      azsdk: "azsdk.dll",
+      typeSpecProject: project,
+      queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+      runCli: (_, args) => {
+        if (args[0] === "ci") throw new Error("Pipeline lookup failed");
+        assert.equal(args[1], "get");
+        return {
+          release_plan_details: fixture({
+            status: "Abandoned",
+            sdkInfo: [{
+              generationStatus: "Completed",
+              generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123",
+              sdkPullRequestUrl: prUrl,
+            }],
+          }),
+        };
+      },
+      getPullRequest: async () => ({ state: "closed" }),
+      isPipelineMissing: async () => false,
+    }), /Pipeline lookup failed/);
+  });
+
+  it("does not rely on recorded completion when PR cleanup is still required", async () => {
+    await assert.rejects(cleanupLiveEval({
+      azsdk: "azsdk.dll",
+      typeSpecProject: project,
+      queryPlans: () => [{ kind: "workItemId", id: 36111, pullRequestUrls: [] }],
+      runCli: (_, args) => {
+        if (args[0] === "ci") return { result: [{ status: "Not available" }] };
+        assert.equal(args[1], "get");
+        return {
+          release_plan_details: fixture({
+            status: "Abandoned",
+            sdkInfo: [{
+              generationStatus: "Completed",
+              generationPipelineUrl: "https://dev.azure.com/azure-sdk/internal/_build/results?buildId=123",
+              sdkPullRequestUrl: prUrl,
+            }],
+          }),
+        };
+      },
+      getPullRequest: async () => ({ state: "open" }),
+    }), /Generation is not confirmed complete/);
   });
 
   it("reports a trajectory-only PR left open after abandonment", async () => {

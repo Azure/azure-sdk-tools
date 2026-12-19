@@ -5,7 +5,7 @@
 ### Bugs Fixed
 
 - `package get-approval-status` now falls back to APIView for C++ packages, so C++ packages approved in APIView but not yet in API Review Hub can pass the release gate.
-- `package get-approval-status` APIView fallback now accepts package-name approval alone for prerelease versions, matching the legacy APIView release policy. GA versions still require API approval.
+- `package get-approval-status` now accepts APIView package-name approval alone for C++ prereleases, matching the legacy APIView release policy. C++ GA releases and packages in other languages are unaffected by this exception.
 - Disabled configuration reload-on-change so `azsdk mcp` no longer recursively watches its working directory for `appsettings*.json` changes. In large repositories, such as those with pnpm `node_modules` junctions, the watcher could consume gigabytes of memory and millions of handles. ([#17325](https://github.com/Azure/azure-sdk-tools/issues/17325))
 
 ## 0.6.61 (2026-12-09)

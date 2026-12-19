@@ -79,6 +79,45 @@ public class PackageReleaseStatusServiceTests
         Assert.That(result.ApiView?.PackageNameApproved, Is.True);
     }
 
+    [TestCase("cpp", "1.0.0-beta.1", true)]
+    [TestCase("c++", "1.0.0-beta.1", true)]
+    [TestCase("cpp", "1.0.0", false)]
+    [TestCase("python", "1.0.0b1", false)]
+    [TestCase("python", "1.0.0", false)]
+    public async Task GetApprovalStatusAsync_AppliesPrereleasePackageNameApprovalOnlyForCpp(string language, string version, bool expectedApproved)
+    {
+        reviewHubServiceMock
+            .Setup(x => x.GetReleaseGateStatusAsync("https://endpoint", language, "pkg", version, "hash", "", It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiReviewHubReleaseGateResult
+            {
+                IsReleaseApproved = false,
+                Reason = "unknownPackage"
+            });
+        apiViewServiceMock
+            .Setup(x => x.GetApprovalStatusAsync(language, "pkg", version, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(new ApiViewReleaseStatusResult
+            {
+                IsApproved = false,
+                PackageNameApproved = true,
+                StatusCode = 201,
+                Reason = "packageNameApproved"
+            });
+
+        var result = await service.GetApprovalStatusAsync("https://endpoint", language, "pkg", version, "hash", "", CancellationToken.None);
+
+        Assert.That(result.IsApproved, Is.EqualTo(expectedApproved));
+        if (expectedApproved)
+        {
+            Assert.That(result.FinalSource, Is.EqualTo("APIView"));
+            Assert.That(result.Reason, Is.EqualTo("prereleasePackageNameApproved"));
+        }
+        else
+        {
+            Assert.That(result.FinalSource, Is.EqualTo("ApiReviewHub"));
+            Assert.That(result.Reason, Is.EqualTo("unknownPackage"));
+        }
+    }
+
     [Test]
     public async Task GetApprovalStatusAsync_FallsBackToApiView_WhenReviewHubQueryFails()
     {

@@ -1,3 +1,4 @@
+using Azure.Sdk.Tools.Cli.Helpers;
 using Azure.Sdk.Tools.Cli.Models.ApiReviewHub;
 using Azure.Sdk.Tools.Cli.Services.APIView;
 using System.Net;
@@ -80,11 +81,17 @@ public class PackageReleaseStatusService(
             var apiViewResult = await apiViewReleaseStatusService.GetApprovalStatusAsync(language, packageName, packageVersion, ct);
             result.ApiView = apiViewResult;
 
-            if (apiViewResult.IsApproved || !IsSuccessfulStatusCode(result.ReviewHub.StatusCode) || IsReviewHubNotApplicable(result.ReviewHub))
+            // Matches the legacy APIView release policy: a prerelease needs only package-name approval.
+            var isPrereleaseNameApproved = !apiViewResult.IsApproved
+                && apiViewResult.PackageNameApproved
+                && IsCppLanguage(language)
+                && PackageVersionHelper.IsPreviewVersion(packageVersion, language);
+            var isApiViewApproved = apiViewResult.IsApproved || isPrereleaseNameApproved;
+            if (isApiViewApproved || !IsSuccessfulStatusCode(result.ReviewHub.StatusCode) || IsReviewHubNotApplicable(result.ReviewHub))
             {
-                result.IsApproved = apiViewResult.IsApproved;
+                result.IsApproved = isApiViewApproved;
                 result.FinalSource = "APIView";
-                result.Reason = apiViewResult.Reason;
+                result.Reason = isPrereleaseNameApproved ? "prereleasePackageNameApproved" : apiViewResult.Reason;
             }
 
             return result;
@@ -145,6 +152,10 @@ public class PackageReleaseStatusService(
         || language.Equals("go", StringComparison.OrdinalIgnoreCase)
         || language.Equals("rust", StringComparison.OrdinalIgnoreCase)
         || language.Equals("cpp", StringComparison.OrdinalIgnoreCase)
+        || language.Equals("c++", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsCppLanguage(string language) =>
+        language.Equals("cpp", StringComparison.OrdinalIgnoreCase)
         || language.Equals("c++", StringComparison.OrdinalIgnoreCase);
 
     private static bool IsReviewHubNotApplicable(ApiReviewHubReleaseGateResult reviewHubResult) =>

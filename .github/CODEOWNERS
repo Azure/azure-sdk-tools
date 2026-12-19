@@ -47,7 +47,7 @@
 /tools/pipeline-witness/                @chidozieononiwu @raych1 
 /tools/sdk-testgen/                     @lirenhe @tadelesh
 /tools/spec-gen-sdk/                    @raych1 @chidozieononiwu
-/tools/test-proxy/                      @antkmsft
+/tools/test-proxy/                      @lmazuel
 /tools/tsp-client/                      @catalinaperalta
 /tools/typespec-bump-deps/              @weidongxu-microsoft
 /tools/content-validation/              @zedy-wj

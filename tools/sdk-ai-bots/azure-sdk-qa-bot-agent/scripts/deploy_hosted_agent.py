@@ -48,7 +48,6 @@ from utils.azure_ai_foundry import get_web_search_allowed_domains
 from utils.azure_credential import close_credential
 from utils.foundry_toolbox import create_toolbox
 
-_TOOLBOX_AGENTS = frozenset({"chat_agent", "azure_mcp_server_agent"})
 _TOOLBOX_NAME = "azure-sdk-qa-bot-tools"
 
 
@@ -279,25 +278,24 @@ def main() -> None:
         metadata = {"enableVnextExperience": "true"}
         if branch is not None:
             metadata["branchname"] = branch
-        if args.agent_name in _TOOLBOX_AGENTS:
-            version = create_toolbox(
-                project,
-                project_endpoint,
-                _TOOLBOX_NAME,
-                [
-                    {
-                        "type": "web_search",
-                        "name": "web_search",
-                        "search_context_size": "medium",
-                        "filters": {
-                            "allowed_domains": get_web_search_allowed_domains()
-                        },
-                    }
-                ],
-                rai_policy_id,
-            )
-            env_vars["AI_FOUNDRY_TOOLBOX"] = f"{_TOOLBOX_NAME}:{version}"
-            print(f"  Foundry Toolbox: {_TOOLBOX_NAME} v{version}")
+        version = create_toolbox(
+            project,
+            project_endpoint,
+            _TOOLBOX_NAME,
+            [
+                {
+                    "type": "web_search",
+                    "name": "web_search",
+                    "search_context_size": "medium",
+                    "filters": {
+                        "allowed_domains": get_web_search_allowed_domains()
+                    },
+                }
+            ],
+            rai_policy_id,
+        )
+        env_vars["AI_FOUNDRY_TOOLBOX"] = f"{_TOOLBOX_NAME}:{version}"
+        print(f"  Foundry Toolbox: {_TOOLBOX_NAME} v{version}")
 
         agent = project.agents.create_version(
             agent_name=image_name,

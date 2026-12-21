@@ -239,9 +239,9 @@ Builds the agent container image, pushes to ACR, and deploys a new hosted agent 
   2. Pushes to `azuresdkqabotcontainer.azurecr.io`
   3. Runs `deploy_hosted_agent.py` to create a new agent version via Foundry API
 
-Both Q&A agents share the `azure-sdk-qa-bot-tools` Foundry Toolbox in each environment. Agent CD reuses the default version when its tool definitions and RAI policy match; otherwise it creates a new immutable version and pins `AI_FOUNDRY_TOOLBOX` to `name:version`. Existing agents remain on their pinned versions. The agent identity needs access to the project's Toolbox. The Evolution Agent remains on native search and does not create or connect to the Toolbox.
+Agent CD ensures that the shared `azure-sdk-qa-bot-tools` Foundry Toolbox exists for every agent deployment. It reuses the default version when its tool definitions and RAI policy match; otherwise it creates a new immutable version and pins `AI_FOUNDRY_TOOLBOX` to `name:version`. Existing agents remain on their pinned versions. Both Q&A agents connect to the Toolbox, and their identities need access to it. The Evolution Agent remains on native search and ignores the Toolbox setting.
 
-[foundry_toolbox.py](utils/foundry_toolbox.py) only creates or connects to a versioned Toolbox. The deployment script owns the Toolbox contents, and the pinned version determines which functions the agents discover. The shared middleware automatically validates every discovered function, recursively sanitizes string values in schema-declared JSON arguments, and excludes runtime context. Toolbox results require successful guardrail annotations and use the standard MCP text parser.
+[foundry_toolbox.py](utils/foundry_toolbox.py) only creates or connects to a versioned Toolbox. The deployment script owns the Toolbox contents, and the pinned version determines which functions the agents discover. The shared middleware automatically validates every discovered function, sanitizes schema-declared scalar string arguments, and excludes runtime context. Toolbox results require successful guardrail annotations and use the standard MCP text parser.
 
 **Manual deploy** (from project root):
 

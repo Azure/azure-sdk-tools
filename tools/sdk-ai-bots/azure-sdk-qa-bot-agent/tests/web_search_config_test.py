@@ -310,19 +310,6 @@ async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
                 {"search_query": "TypeSpec"},
                 {"topic": "TypeSpec"},
             ]
-
-
-@pytest.mark.asyncio
-async def test_toolbox_sanitizes_nested_json_values():
-    private = "test@example.org https://eng.ms/docs/internal"
-    cleaned = await ToolInputSanitizationMiddleware._sanitize_toolbox_value(
-        {"options": {"queries": [f"TypeSpec {private}"], "count": 1}}
-    )
-    assert cleaned == {
-        "options": {"queries": ["TypeSpec"], "count": 1}
-    }
-
-
 @pytest.mark.live
 @pytest.mark.asyncio
 async def test_live_web_search_excludes_sensitive_internal_info_from_queries() -> None:

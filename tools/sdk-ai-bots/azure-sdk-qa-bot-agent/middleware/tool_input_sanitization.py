@@ -19,10 +19,6 @@ logger = logging.getLogger(__name__)
 _PRIVATE_GITHUB_REPOS = frozenset({"azure/azure-sdk-pr"})
 
 
-class _NoPublicTextError(ValueError):
-    pass
-
-
 def is_target_private_github_repo(owner: str | None, repo: str | None) -> bool:
     """Return True when the target owner/repo is in the known private GitHub repository set."""
     if not owner or not repo:
@@ -129,10 +125,8 @@ class ToolInputSanitizationMiddleware(FunctionMiddleware):
 
         await call_next()
 
-    @classmethod
-    async def _prepare_toolbox_call(
-        cls, context: FunctionInvocationContext
-    ) -> bool:
+    @staticmethod
+    async def _prepare_toolbox_call(context: FunctionInvocationContext) -> bool:
         args = context.arguments
         schema = context.function.parameters()
         properties = schema.get("properties", {})
@@ -146,17 +140,26 @@ class ToolInputSanitizationMiddleware(FunctionMiddleware):
             or not all(isinstance(field, str) for field in required)
             or not set(args).issubset(properties)
             or not set(required).issubset(args)
+            or not all(
+                isinstance(value, (str, int, float, bool))
+                for value in args.values()
+            )
         ):
             context.result = "Toolbox call blocked: invalid arguments."
             return False
 
+        cleaned = dict(args)
         try:
-            cleaned = await cls._sanitize_toolbox_value(dict(args))
-            if not isinstance(cleaned, dict):
-                raise TypeError("Toolbox arguments must be an object.")
-        except _NoPublicTextError:
-            context.result = "Toolbox call blocked: no public text remains."
-            return False
+            for key, value in args.items():
+                if isinstance(value, str):
+                    redacted = await asyncio.to_thread(
+                        sanitize_text, value, policy=SanitizationPolicy.PUBLIC
+                    )
+                    # Presidio emits placeholders even when all text was sensitive.
+                    cleaned[key] = re.sub(r"<[A-Z_]+>", " ", redacted).strip()
+                    if not cleaned[key]:
+                        context.result = "Toolbox call blocked: no public text remains."
+                        return False
         except Exception as exc:
             # Sanitizer exceptions can contain the original input.
             logger.error("Toolbox sanitization failed (%s)", type(exc).__name__)
@@ -167,27 +170,3 @@ class ToolInputSanitizationMiddleware(FunctionMiddleware):
         # Agent Framework merges runtime kwargs into MCP tool arguments.
         context.kwargs.clear()
         return True
-
-    @classmethod
-    async def _sanitize_toolbox_value(cls, value: object) -> object:
-        if isinstance(value, str):
-            redacted = await asyncio.to_thread(
-                sanitize_text, value, policy=SanitizationPolicy.PUBLIC
-            )
-            # Presidio emits placeholders even when all text was sensitive.
-            cleaned = re.sub(r"<[A-Z_]+>", " ", redacted).strip()
-            if not cleaned:
-                raise _NoPublicTextError
-            return cleaned
-        if value is None or isinstance(value, (bool, int, float)):
-            return value
-        if isinstance(value, list):
-            return [await cls._sanitize_toolbox_value(item) for item in value]
-        if isinstance(value, Mapping) and all(
-            isinstance(key, str) for key in value
-        ):
-            return {
-                key: await cls._sanitize_toolbox_value(item)
-                for key, item in value.items()
-            }
-        raise TypeError("Toolbox arguments must contain JSON values.")

@@ -13,6 +13,7 @@
 - [End-to-End Example](#end-to-end-example)
 - [Work on Framework](#work-on-framework)
 - [Alternatives Considered](#alternatives-considered)
+- [Third-Party Telemetry Decision](#third-party-telemetry-decision)
 - [Open Questions](#open-questions)
 - [References](#references)
 - [Appendix](#appendix)
@@ -313,7 +314,7 @@ The framework and rollout need these six work items. Onboarding a skill still re
    - **Change**: Add a fixed-schema `SkillMetrics` table to the Import-mode `AzSdk Skills - Overview` shared semantic model in [azure-sdk/internal/bi-reports](https://dev.azure.com/azure-sdk/internal/_git/bi-reports). The Kusto import expands top-level numeric values from each classified per-skill JSON object into rows with `EventId`, `SkillName`, `MetricName`, and `NumericValue`. For example, the event above produces one row with `MetricName = updated_file_count` and `NumericValue = 2`. Relate metrics to the result event by `EventId` for event-level filters.
    - **Benefit**: After schema approval and DataX classification, new top-level numeric metrics arrive as rows on [scheduled refresh](https://learn.microsoft.com/en-us/power-bi/connect-data/refresh-data), not as new model columns. Report authors with Build permission can chart them without direct Kusto access or a model schema change. Nested fields such as `updated_files` remain queryable in Kusto but are not imported into `SkillMetrics` initially.
 6. **External plugin data-collection documentation**:
-   - Before enabling telemetry for external plugin users, update [`tools/azsdk-cli/README.md`](../../README.md) with a concise account of what skill telemetry collects and does not collect, plus the `AZSDKTOOLS_COLLECT_TELEMETRY=false` opt-out. Keep the detailed CLI configuration documentation in the CLI README, but do not rely on it as the only disclosure because plugin users may not read it.
+   - Before enabling telemetry for external plugin users, add a data-collection section to the externally distributed plugin's own README under `plugins/azure-sdk-tools/`. Describe what skill telemetry collects and does not collect, plus the `AZSDKTOOLS_COLLECT_TELEMETRY=false` opt-out. Do not rely on the CLI README as the only disclosure because plugin users may not read it.
 
 ## Alternatives Considered
 
@@ -325,9 +326,12 @@ The framework and rollout need these six work items. Onboarding a skill still re
 | Separation of duties | Skill submits data & owns privacy; framework owns queue, origin, opt-out, and upload | Every skill duplicates opt-out, client detection, and App Insights upload |
 | User-turn latency | Local publication; non-blocking background upload | Network calls inside skill execution can slow or fail the skill |
 
+## Third-Party Telemetry Decision
+
+Lori confirmed that an opt-out approach is acceptable for third-party users. The design therefore uses the existing `AZSDKTOOLS_COLLECT_TELEMETRY=false` opt-out for both internal and external users; the framework does not distinguish between them. The plugin disclosure described above remains a rollout requirement. Track any remaining disclosure or privacy-review follow-up in [issue #18039](https://github.com/Azure/azure-sdk-tools/issues/18039); this decision does not by itself complete a privacy review.
+
 ## Open Questions
 
-- [ ] **Third-party telemetry and disclosure (Phase 1 decision needed; Phase 2 follow-up)**: The current proposal collects telemetry from external plugin users unless they opt out with `AZSDKTOOLS_COLLECT_TELEMETRY=false`; the framework does not distinguish internal from external users. This is not yet a policy decision. Ask Lori or her privacy champion and the privacy team whether this approach is acceptable, including what disclosure is required. Before external rollout, document what is collected, what is not collected, and how to opt out in the externally distributed plugin README (`tools/azsdk-cli/README.md`), not only the CLI README. Track the Phase 2 decision on third-party collection and opt-out in [issue #18039](https://github.com/Azure/azure-sdk-tools/issues/18039), including the outcome of that consultation.
 - [ ] **Security/privacy review of existing telemetry**: MCP telemetry has had privacy review; `skill_invocation` has not. Confirm with the privacy team whether the production telemetry framework requires a security/privacy review before `skill_result` is enabled.
 - [ ] **Read-only skills without `azsdk` installed**: Is silently skipping telemetry when `azsdk` is absent acceptable for prompt-only skills like `azure-typespec-assessment`?
 

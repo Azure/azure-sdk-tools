@@ -28,6 +28,7 @@ COMPACTION_TARGET_TOKENS = 80000
 _agent_client: FoundryChatClient | None = None
 _project_client: AIProjectClient | None = None
 _openai_clients: dict[str, AsyncOpenAI] = {}
+_default_openai_client: AsyncOpenAI | None = None
 _embedding_client: AsyncAzureOpenAI | None = None
 
 
@@ -151,6 +152,14 @@ def get_openai_client(agent_name: str | None = None) -> AsyncOpenAI:
     return _openai_clients[resolved_name]
 
 
+def get_default_openai_client() -> AsyncOpenAI:
+    """Return the shared non-agent OpenAI client, closed by ``close_clients``."""
+    global _default_openai_client
+    if _default_openai_client is None:
+        _default_openai_client = get_project_client().get_openai_client()
+    return _default_openai_client
+
+
 async def get_branch_agent_version(
     project_client: AIProjectClient, agent_name: str, branch: str
 ) -> str | None:
@@ -243,7 +252,10 @@ def _get_token_provider():
 
 async def close_clients() -> None:
     """Close all clients.  Safe to call even if never created."""
-    global _agent_client, _project_client, _embedding_client
+    global _agent_client, _project_client, _embedding_client, _default_openai_client
+    if _default_openai_client is not None:
+        await _default_openai_client.close()
+        _default_openai_client = None
     if _embedding_client is not None:
         await _embedding_client.close()
         _embedding_client = None

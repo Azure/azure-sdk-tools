@@ -19,7 +19,7 @@ from models.intention import IntentionRequest, IntentionResponse
 from openai.types.chat import ChatCompletionMessageParam
 from openai.types.shared_params.reasoning_effort import ReasoningEffort
 from services.conversation_service import ConversationService
-from utils.azure_ai_foundry import get_project_client
+from utils.azure_ai_foundry import get_default_openai_client
 
 logger = logging.getLogger(__name__)
 
@@ -150,8 +150,7 @@ class IntentionService:
         so the model can make a better decision.
         """
         try:
-            project_client = get_project_client()
-            openai_client = project_client.get_openai_client()
+            openai_client = get_default_openai_client()
 
             model = cfg("AI_FOUNDRY_AGENT_COMPLETION_MODEL", "gpt-4o-mini")
             reasoning_effort = cast(

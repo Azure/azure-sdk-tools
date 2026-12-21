@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import cast
 
 from azure.ai.projects.aio import AIProjectClient
+from openai import AsyncOpenAI
 from openai.types.responses.response_input_item_param import ResponseInputItemParam
 
 from config.app_config import get as cfg
@@ -30,7 +31,7 @@ from models.feedback import (
 )
 from models.qa_record import FeedbackState, FeedbackStatus, QARecord, QAStatus
 from services.qa_record_service import QARecordService
-from utils.azure_ai_foundry import get_project_client
+from utils.azure_ai_foundry import get_openai_client, get_project_client
 from utils.azure_ai_foundry_agent import HostedAgentClient
 from utils.azure_cosmosdb import (
     query_qa_records_by_feedback_status,
@@ -85,6 +86,7 @@ class ChatbotEvolutionAgentService:
         project_client: AIProjectClient | None = None,
     ) -> None:
         self._project_client = project_client
+        self._openai_clients: dict[str, AsyncOpenAI] = {}
 
     # -- Configuration helpers --------------------------------------------
 
@@ -95,9 +97,23 @@ class ChatbotEvolutionAgentService:
         return cfg(self._AGENT_VERSION_KEY, "") or None
 
     def _get_project_client(self) -> AIProjectClient:
+        return self._project_client or get_project_client()
+
+    def _get_openai_client(self) -> AsyncOpenAI:
+        agent_name = self._agent_name()
         if self._project_client is None:
-            self._project_client = get_project_client()
-        return self._project_client
+            return get_openai_client(agent_name)
+        if agent_name not in self._openai_clients:
+            self._openai_clients[agent_name] = self._project_client.get_openai_client(
+                agent_name=agent_name
+            )
+        return self._openai_clients[agent_name]
+
+    async def close(self) -> None:
+        """Close service-created clients, leaving the supplied project client open."""
+        for client in self._openai_clients.values():
+            await client.close()
+        self._openai_clients.clear()
 
     # -- Public job lifecycle ----------------------------------------------
 
@@ -482,8 +498,7 @@ class ChatbotEvolutionAgentService:
 
     async def _invoke_agent(self, payload: ChatbotEvolutionAgentInput) -> str:
         """Call the hosted Chatbot Evolution Agent and return its JSON text."""
-        project_client = self._get_project_client()
-        openai_client = project_client.get_openai_client(agent_name=self._agent_name())
+        openai_client = self._get_openai_client()
         agent_ref = await self._resolve_agent_reference()
 
         # The Responses SDK accepts an untyped mapping at this boundary; the

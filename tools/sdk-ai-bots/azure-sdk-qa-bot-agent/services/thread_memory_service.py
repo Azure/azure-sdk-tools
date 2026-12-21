@@ -183,7 +183,7 @@ class ThreadMemoryService:
             return None
 
         raw = (response.choices[0].message.content or "").strip()
-        logger.debug("Episode extraction raw response: %s", raw[:500])
+        logger.debug("Episode extraction response: response_len=%d", len(raw))
         return self._parse_episode(raw)
 
     async def _generate_embedding(self, text: str) -> list[float]:
@@ -317,7 +317,9 @@ class ThreadMemoryService:
         try:
             data = json.loads(raw)
         except json.JSONDecodeError:
-            logger.warning("Episode extraction returned invalid JSON: %s", raw[:200])
+            logger.warning(
+                "Episode extraction returned invalid JSON: response_len=%d", len(raw)
+            )
             return None
 
         if data is None:
@@ -331,6 +333,10 @@ class ThreadMemoryService:
 
         try:
             return Episode.model_validate(data)
-        except Exception:
-            logger.warning("Episode validation failed: %s", raw[:200], exc_info=True)
+        except Exception as exc:
+            logger.warning(
+                "Episode validation failed: response_len=%d, error_type=%s",
+                len(raw),
+                type(exc).__name__,
+            )
             return None

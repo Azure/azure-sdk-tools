@@ -266,7 +266,9 @@ class MemoryContextProvider(ContextProvider):
         # Extract the latest user message for embedding
         user_text = self._get_latest_user_text(context.input_messages)
         logger.info(
-            "Episode search: tenant_id=%s, latest_user_text=%s", tenant_id, user_text
+            "Episode search: tenant_id=%s, user_text_len=%d",
+            tenant_id,
+            len(user_text or ""),
         )
         if not user_text:
             return []

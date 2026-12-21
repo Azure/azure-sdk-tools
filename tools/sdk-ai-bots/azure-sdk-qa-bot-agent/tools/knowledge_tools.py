@@ -272,9 +272,9 @@ class KnowledgeTools:
         )
 
         logger.info(
-            "Search completed: mode=%s, queries=%s, raw_chunks=%d",
+            "Search completed: mode=%s, query_count=%d, raw_chunks=%d",
             search_mode,
-            capped_queries,
+            len(capped_queries),
             len(raw_chunks),
         )
 
@@ -709,7 +709,9 @@ def _resolve_source_filters(
         # names are kept rather than dropped: an escaped unknown name matches
         # nothing, whereas dropping every name would leave the search unfiltered.
         if not get_knowledge_source(source_name):
-            logger.warning("Unknown knowledge source %r requested", source_name)
+            logger.warning(
+                "Unknown knowledge source requested: source_name_len=%d", len(source_name)
+            )
         filter_clauses = [f"context_id eq '{_escape_odata(source_name)}'"]
         if source_filter_overrides.get(source_name):
             filter_clauses.append(f"({source_filter_overrides[source_name]})")

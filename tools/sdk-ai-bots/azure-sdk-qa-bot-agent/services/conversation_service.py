@@ -53,12 +53,12 @@ class ConversationService:
         )
         return f"{conversation_type_value}:{message.conversation_id}"
 
-    async def get_agent_conversation_id(
+    async def get_agent_conversation_mapping(
         self,
         customer_conversation_id: str | None,
         conversation_type: ConversationType | None = None,
-    ) -> str | None:
-        """Get an AI Foundry agent conversation ID from the local store.
+    ) -> ConversationMappingItem | None:
+        """Get a hosted conversation mapping, including its rebuild state.
 
         Args:
             customer_conversation_id: The source conversation identifier
@@ -67,7 +67,7 @@ class ConversationService:
                 (e.g. teams_channel).
 
         Returns:
-            The AI Foundry conversation ID if found, otherwise ``None``.
+            The stored mapping if found, otherwise ``None``.
         """
         if not customer_conversation_id:
             return None
@@ -88,13 +88,15 @@ class ConversationService:
                 return None
             raise
 
-        return ConversationMappingItem.model_validate(raw).agent_conversation_id
+        return ConversationMappingItem.model_validate(raw)
 
     async def save_agent_conversation_mapping(
         self,
         customer_conversation_id: str | None,
         conversation_type: ConversationType | None,
         agent_conversation_id: str,
+        *,
+        requires_rebuild: bool = False,
     ) -> str | None:
         """Save the mapping relationship in the local store.
 
@@ -104,6 +106,7 @@ class ConversationService:
             conversation_type: The source conversation type
                 (e.g. teams_channel).
             agent_conversation_id: The AI Foundry conversation ID to persist.
+            requires_rebuild: Whether visible history must be replayed before reuse.
 
         Returns:
             The saved AI Foundry conversation ID, or ``None`` if input is invalid.
@@ -124,6 +127,7 @@ class ConversationService:
             conversation_type=conversation_type,
             mapping_key=mapping_key,
             agent_conversation_id=agent_conversation_id,
+            requires_rebuild=requires_rebuild,
         )
 
         await container.upsert_item(mapping_item.model_dump(mode="json"))

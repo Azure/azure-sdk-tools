@@ -31,6 +31,7 @@ from models.chat import (
     ChatResponse,
     ConversationItem,
     EvidenceAssessment,
+    ProvisionalBand,
     Role,
 )
 from models.conversation import ConversationMessage, ConversationType
@@ -325,9 +326,23 @@ class ChatService:
         )
         if chat_response.suppress_reply:
             if agent_conversation_id:
-                await self._reset_hosted_conversation_to_visible_messages(
-                    req, openai_client, tenant_system_item
+                await self._conversation_service.save_agent_conversation_mapping(
+                    req.conversation_id,
+                    req.conversation_type,
+                    agent_conversation_id=agent_conversation_id,
+                    requires_rebuild=True,
                 )
+                try:
+                    await self._reset_hosted_conversation_to_visible_messages(
+                        req, openai_client, tenant_system_item
+                    )
+                except Exception:
+                    logger.warning(
+                        "Hosted history reset failed for conversation=%s; "
+                        "rebuild required before the next turn",
+                        req.conversation_id,
+                        exc_info=True,
+                    )
         else:
             BackgroundTaskTracker.instance().track(
                 asyncio.create_task(
@@ -343,52 +358,44 @@ class ChatService:
         req: ChatRequest,
         openai_client: AsyncOpenAI,
         tenant_system_item: ResponseInputItemParam,
-    ) -> None:
+        *,
+        exclude_message_id: str | None = None,
+    ) -> str:
         """Replace active hosted history with visible Cosmos messages after suppressing a reply."""
         if not req.conversation_id or not req.conversation_type:
-            return
-        try:
-            replay_items = await self._list_message_items(
-                req.conversation_id,
-                req.conversation_type,
-            )
-            replacement = await openai_client.conversations.create()
-            await openai_client.conversations.items.create(
-                conversation_id=replacement.id,
-                items=[tenant_system_item, *replay_items],
-            )
-            await self._conversation_service.save_agent_conversation_mapping(
-                req.conversation_id,
-                req.conversation_type,
-                agent_conversation_id=replacement.id,
-            )
-            logger.info(
-                "Reset hosted conversation after suppressed reply: conversation=%s -> %s (replay_messages=%d)",
-                req.conversation_id,
-                replacement.id,
-                len(replay_items),
-            )
-        except Exception:
-            logger.warning(
-                "Failed to reset hosted conversation after suppressed reply for conversation=%s",
-                req.conversation_id,
-                exc_info=True,
-            )
+            raise ValueError("Conversation metadata is required to rebuild hosted history")
+        replay_items = await self._list_message_items(
+            req.conversation_id,
+            req.conversation_type,
+            exclude_message_id=exclude_message_id,
+        )
+        replacement = await openai_client.conversations.create()
+        await openai_client.conversations.items.create(
+            conversation_id=replacement.id,
+            items=[tenant_system_item, *replay_items],
+        )
+        await self._conversation_service.save_agent_conversation_mapping(
+            req.conversation_id,
+            req.conversation_type,
+            agent_conversation_id=replacement.id,
+        )
+        logger.info(
+            "Reset hosted conversation after suppressed reply: conversation=%s -> %s (replay_messages=%d)",
+            req.conversation_id,
+            replacement.id,
+            len(replay_items),
+        )
+        return replacement.id
 
     async def _should_suppress_reply(
         self,
         req: ChatRequest,
         chat_response: ChatResponse,
     ) -> bool:
-        """Suppress Low-band automatic replies once another human has joined the thread."""
-        if (
-            req.is_direct_mention
-            or chat_response.assessment is None
-            or chat_response.assessment.provisional_band != "Low"
-            or not req.conversation_id
-            or not req.conversation_type
-            or not req.message.user_id
-        ):
+        """Suppress Low-band or unassessed automatic replies in multi-human threads."""
+        if req.is_direct_mention:
+            return False
+        if not req.conversation_id or not req.conversation_type or not req.message.user_id:
             return False
 
         root_match = re.search(r"messageid=([^;]+)", req.conversation_id)
@@ -396,7 +403,7 @@ class ChatService:
             return False
 
         try:
-            return await self._conversation_service.has_other_user_reply(
+            has_other_user = await self._conversation_service.has_other_user_reply(
                 req.conversation_id,
                 req.conversation_type,
                 req.message.user_id,
@@ -408,6 +415,12 @@ class ChatService:
                 exc_info=True,
             )
             return False
+        if not has_other_user:
+            return False
+        return (
+            chat_response.assessment is None
+            or chat_response.assessment.provisional_band == ProvisionalBand.Low
+        )
 
     async def _save_bot_answer_to_conversation(
         self,
@@ -524,13 +537,30 @@ class ChatService:
         self, openai_client: AsyncOpenAI, req: ChatRequest
     ) -> tuple[str, bool]:
         """Get an existing conversation id or create a new conversation."""
-        stored_conversation_id = (
-            await self._conversation_service.get_agent_conversation_id(
+        mapping = (
+            await self._conversation_service.get_agent_conversation_mapping(
                 req.conversation_id,
                 req.conversation_type,
             )
         )
 
+        if mapping is not None and mapping.requires_rebuild:
+            tenant_system_item = cast(
+                ResponseInputItemParam,
+                ConversationItem(
+                    role=Role.System,
+                    content=self._build_tenant_system_message(req.tenant_id, req.channel_name),
+                ).model_dump(mode="json", exclude_none=True),
+            )
+            replacement_id = await self._reset_hosted_conversation_to_visible_messages(
+                req,
+                openai_client,
+                tenant_system_item,
+                exclude_message_id=req.message.id,
+            )
+            return replacement_id, False
+
+        stored_conversation_id = mapping.agent_conversation_id if mapping is not None else None
         if stored_conversation_id:
             try:
                 await openai_client.conversations.retrieve(stored_conversation_id)
@@ -579,6 +609,8 @@ class ChatService:
         self,
         conversation_id: str | None,
         conversation_type: ConversationType | None,
+        *,
+        exclude_message_id: str | None = None,
     ) -> list[ResponseInputItemParam]:
         """Read replayable conversation messages from Cosmos in chronological order."""
         replay: list[ResponseInputItemParam] = []
@@ -590,6 +622,8 @@ class ChatService:
                 conversation_type,
             )
             for message in messages:
+                if exclude_message_id and message.id == exclude_message_id:
+                    continue
                 if message.sender_role == Role.User:
                     role = Role.User
                 elif message.sender_role in (Role.System, Role.Assistant):
@@ -613,10 +647,11 @@ class ChatService:
         except Exception:
             logger.warning(
                 "Failed to read messages from Cosmos conversation %s; "
-                "continuing with fresh history",
+                "refusing to rebuild from incomplete history",
                 conversation_id,
                 exc_info=True,
             )
+            raise
         return replay
 
     async def _build_additional_info_items(

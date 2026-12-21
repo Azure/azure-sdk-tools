@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -22,7 +23,9 @@ from models.chat import (
     ChatResponse,
     EvidenceAssessment,
     EvidenceAspects,
+    ProvisionalBand,
 )
+from models.conversation import ConversationMappingItem, ConversationMessageItem, ConversationType, Role
 from models.knowledge import DocumentContext, Reference, SearchKnowledgeBaseResult
 from services.chat_service import ChatService
 from services.evidence_assessment_service import provisional_band
@@ -30,6 +33,31 @@ from services.evidence_assessment_service import provisional_band
 ASPECTS = tuple(EvidenceAspects.model_fields)
 AGENT_ROOT = Path(__file__).resolve().parents[1]
 ASSESSMENT_PROMPT = AGENT_ROOT / "prompts" / "evidence_assessment.md"
+
+
+def _mapping(conversation_id: str, *, requires_rebuild: bool = False) -> ConversationMappingItem:
+    return ConversationMappingItem(
+        id=conversation_id,
+        customer_conversation_id=conversation_id,
+        mapping_key=f"teams_channel:{conversation_id}",
+        agent_conversation_id="hosted-conversation",
+        conversation_type=ConversationType.teams_channel,
+        requires_rebuild=requires_rebuild,
+    )
+
+
+def _saved_message(conversation_id: str, message_id: str, content: str) -> ConversationMessageItem:
+    return ConversationMessageItem(
+        id=message_id,
+        sender_role=Role.User,
+        sender_id="author-1",
+        sender_name="Author",
+        content=content,
+        created_at=datetime.now(timezone.utc),
+        conversation_id=conversation_id,
+        conversation_type=ConversationType.teams_channel,
+        conversation_partition=f"teams_channel:{conversation_id}",
+    )
 
 
 def _criteria(instructions: str) -> dict[str, dict[str, str]]:
@@ -187,9 +215,9 @@ def test_generated_answer_roundtrips_and_forbids_extra_fields():
 
 
 def test_bands_are_deterministic_and_use_values_not_explanation_text():
-    assert provisional_band(_aspects()) == "High"
-    assert provisional_band(_aspects("limited")) == "Medium"
-    assert provisional_band(_aspects("fail")) == "Low"
+    assert provisional_band(_aspects()) is ProvisionalBand.High
+    assert provisional_band(_aspects("limited")) is ProvisionalBand.Medium
+    assert provisional_band(_aspects("fail")) is ProvisionalBand.Low
     changed_reasons = EvidenceAspects.model_validate({
         aspect: {"value": "fail", "reason": "Explanation text cannot change the aspect value."}
         for aspect in ASPECTS
@@ -372,7 +400,7 @@ async def test_chat_keeps_normal_conversation_and_persists_only_the_answer(monke
     service._resolve_agent_configuration = MagicMock(return_value=("chat-agent", "1"))
     service._get_agent = AsyncMock(return_value=SimpleNamespace(name="chat-agent", version="1"))
     service._build_tenant_system_message = MagicMock(return_value="Tenant instructions.")
-    service._conversation_service.get_agent_conversation_id = AsyncMock(return_value="hosted-conversation")
+    service._conversation_service.get_agent_conversation_mapping = AsyncMock(return_value=_mapping("thread-1"))
     service._conversation_service.has_other_user_reply = AsyncMock(return_value=False)
     service._conversation_service.save_conversation = AsyncMock()
     request = ChatRequest(
@@ -396,18 +424,27 @@ async def test_chat_keeps_normal_conversation_and_persists_only_the_answer(monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "value, has_other_human, is_direct_mention, message_id, expected_suppressed, expect_query",
+    "value, has_other_human, is_direct_mention, message_id, expected_suppressed, expect_query, reset_failure",
     [
-        ("fail", True, False, "reply-2", True, True),
-        ("fail", True, False, "root-1", False, False),
-        ("fail", False, False, "reply-2", False, True),
-        ("fail", True, True, "reply-2", False, False),
-        ("limited", True, False, "reply-2", False, False),
-        ("pass", True, False, "reply-2", False, False),
+        ("fail", True, False, "reply-2", True, True, None),
+        ("fail", True, False, "root-1", False, False, None),
+        ("fail", False, False, "reply-2", False, True, None),
+        ("fail", True, True, "reply-2", False, False, None),
+        ("limited", True, False, "reply-2", False, True, None),
+        ("pass", True, False, "reply-2", False, True, None),
+        (None, True, False, "reply-2", True, True, None),
+        (None, True, False, "root-1", False, False, None),
+        (None, False, False, "reply-2", False, True, None),
+        (None, True, True, "reply-2", False, False, None),
+        ("fail", True, False, "reply-2", True, True, "read"),
+        ("fail", True, False, "reply-2", True, True, "create"),
+        ("fail", True, False, "reply-2", True, True, "seed"),
+        ("fail", True, False, "reply-2", True, True, "mapping"),
     ],
 )
 async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_joined(
-    monkeypatch, value, has_other_human, is_direct_mention, message_id, expected_suppressed, expect_query
+    monkeypatch, value, has_other_human, is_direct_mention, message_id, expected_suppressed, expect_query,
+    reset_failure,
 ):
     import services.chat_service as chat_module
 
@@ -434,12 +471,35 @@ async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_
     service._resolve_agent_configuration = MagicMock(return_value=("chat-agent", "1"))
     service._get_agent = AsyncMock(return_value=SimpleNamespace(name="chat-agent", version="1"))
     service._build_tenant_system_message = MagicMock(return_value="Tenant instructions.")
-    service._conversation_service.get_agent_conversation_id = AsyncMock(return_value="hosted-conversation")
     service._conversation_service.has_other_user_reply = AsyncMock(return_value=has_other_human)
     service._conversation_service.save_conversation = AsyncMock()
-    service._conversation_service.save_agent_conversation_mapping = AsyncMock()
-    service._conversation_service.get_messages_by_conversation_id = AsyncMock(return_value=[])
     conversation_id = "19:chan@thread.tacv2;messageid=root-1"
+    stored_mapping = _mapping(conversation_id)
+
+    async def get_mapping(*_args):
+        return stored_mapping
+
+    async def save_mapping(customer_id, conversation_type, agent_conversation_id, *, requires_rebuild=False):
+        nonlocal stored_mapping
+        if reset_failure == "mapping" and not requires_rebuild:
+            raise RuntimeError("Mapping write failed")
+        stored_mapping = stored_mapping.model_copy(update={
+            "agent_conversation_id": agent_conversation_id,
+            "requires_rebuild": requires_rebuild,
+        })
+
+    service._conversation_service.get_agent_conversation_mapping = AsyncMock(side_effect=get_mapping)
+    service._conversation_service.save_agent_conversation_mapping = AsyncMock(side_effect=save_mapping)
+    service._conversation_service.get_messages_by_conversation_id = AsyncMock(return_value=[
+        _saved_message(conversation_id, "root-1", "Visible question"),
+        _saved_message(conversation_id, message_id, "Follow-up"),
+    ])
+    if reset_failure == "read":
+        service._conversation_service.get_messages_by_conversation_id.side_effect = RuntimeError("Cosmos read failed")
+    elif reset_failure == "create":
+        openai.conversations.create.side_effect = RuntimeError("Create failed")
+    elif reset_failure == "seed":
+        openai.conversations.items.create.side_effect = RuntimeError("Seed failed")
     request = ChatRequest(
         tenant_id="api_spec_review_bot",
         conversation_id=conversation_id,
@@ -460,15 +520,83 @@ async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_
         service._conversation_service.has_other_user_reply.assert_not_awaited()
     if expected_suppressed:
         service._conversation_service.save_conversation.assert_not_awaited()
-        openai.conversations.create.assert_awaited_once_with()
-        openai.conversations.items.create.assert_awaited_once()
-        assert openai.conversations.items.create.await_args.kwargs["conversation_id"] == "replacement-conversation"
-        service._conversation_service.save_agent_conversation_mapping.assert_awaited_once_with(
-            conversation_id, request.conversation_type, agent_conversation_id="replacement-conversation"
+        assert service._conversation_service.save_agent_conversation_mapping.await_args_list[0].kwargs == {
+            "agent_conversation_id": "hosted-conversation", "requires_rebuild": True,
+        }
+        assert stored_mapping.requires_rebuild is bool(reset_failure)
+        if reset_failure == "read":
+            openai.conversations.create.assert_not_awaited()
+        if reset_failure:
+            openai.conversations.retrieve.reset_mock()
+            with pytest.raises(RuntimeError):
+                await service._resolve_conversation(openai, request)
+            openai.conversations.retrieve.assert_not_awaited()
+            assert stored_mapping.requires_rebuild is True
+            service._conversation_service.get_messages_by_conversation_id.side_effect = None
+            openai.conversations.create.side_effect = None
+            openai.conversations.items.create.side_effect = None
+            reset_failure = None
+            # A new service instance must also honor the persisted rebuild marker.
+            retry_service = ChatService(settings=lambda key, default=None: default)
+            retry_service._conversation_service = service._conversation_service
+            retry_service._build_tenant_system_message = service._build_tenant_system_message
+            next_request = request.model_copy(update={
+                "message": request.message.model_copy(update={"id": "reply-3", "content": "Next question"}),
+            })
+            service._conversation_service.get_messages_by_conversation_id.return_value.append(
+                _saved_message(conversation_id, "reply-3", "Next question"),
+            )
+            assert await retry_service._resolve_conversation(openai, next_request) == (
+                "replacement-conversation", False,
+            )
+            openai.conversations.retrieve.assert_not_awaited()
+            assert stored_mapping.requires_rebuild is False
+            replay = openai.conversations.items.create.await_args.kwargs["items"]
+            assert [item["content"] for item in replay] == [
+                "Tenant instructions.", "Visible question", "Follow-up",
+            ]
+        else:
+            openai.conversations.create.assert_awaited_once_with()
+            replay = openai.conversations.items.create.await_args.kwargs["items"]
+            assert [item["content"] for item in replay] == [
+                "Tenant instructions.", "Visible question", "Follow-up",
+            ]
+        assert all(
+            generated.answer != item["content"]
+            for item in openai.conversations.items.create.await_args.kwargs["items"]
         )
     else:
         service._conversation_service.save_conversation.assert_awaited_once()
         openai.conversations.create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_empty_visible_history_is_a_successful_reset():
+    service = ChatService(settings=lambda key, default=None: default)
+    service._conversation_service.get_messages_by_conversation_id = AsyncMock(return_value=[])
+    service._conversation_service.save_agent_conversation_mapping = AsyncMock()
+    openai = MagicMock()
+    openai.conversations.create = AsyncMock(return_value=SimpleNamespace(id="empty-replacement"))
+    openai.conversations.items.create = AsyncMock()
+    request = ChatRequest(
+        tenant_id="api_spec_review_bot",
+        conversation_id="thread",
+        conversation_type="teams_channel",
+        message={"role": "user", "content": "Question"},
+    )
+    tenant_item = {"type": "message", "role": "system", "content": "Tenant instructions."}
+
+    replacement_id = await service._reset_hosted_conversation_to_visible_messages(
+        request, openai, tenant_item,
+    )
+
+    assert replacement_id == "empty-replacement"
+    openai.conversations.items.create.assert_awaited_once_with(
+        conversation_id="empty-replacement", items=[tenant_item],
+    )
+    service._conversation_service.save_agent_conversation_mapping.assert_awaited_once_with(
+        "thread", request.conversation_type, agent_conversation_id="empty-replacement",
+    )
 
 
 @pytest.mark.parametrize("change", ["missing_reason", "missing_aspect", "extra_field"])

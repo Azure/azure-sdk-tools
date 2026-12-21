@@ -59,6 +59,34 @@ class _NotFound(Exception):
 
 
 @pytest.mark.asyncio
+async def test_conversation_mapping_persists_rebuild_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Persist rebuild requirements across reads and clear only with a replacement mapping."""
+    container = _ContainerStub(None)
+
+    async def fake_container():
+        return container
+
+    monkeypatch.setattr(conversation_service_module, "get_conversation_mapping_container", fake_container)
+    service = ConversationService()
+    assert await service.get_agent_conversation_mapping("thread", ConversationType.teams_channel) is None
+    for conversation_id, requires_rebuild in (("old", True), ("replacement", False)):
+        await service.save_agent_conversation_mapping(
+            "thread", ConversationType.teams_channel, conversation_id, requires_rebuild=requires_rebuild,
+        )
+        container._item = container.upserted
+        mapping = await ConversationService().get_agent_conversation_mapping(
+            "thread", ConversationType.teams_channel,
+        )
+        assert mapping is not None
+        assert mapping.agent_conversation_id == conversation_id
+        assert mapping.requires_rebuild is requires_rebuild
+    assert container._item is not None
+    del container._item["requires_rebuild"]
+    legacy = await service.get_agent_conversation_mapping("thread", ConversationType.teams_channel)
+    assert legacy is not None and legacy.requires_rebuild is False
+
+
+@pytest.mark.asyncio
 async def test_record_should_reply_updates_existing_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

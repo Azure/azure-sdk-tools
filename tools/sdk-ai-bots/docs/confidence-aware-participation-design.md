@@ -7,7 +7,7 @@ In Teams engineering channels, the QA bot previously stopped auto-replying to a 
 This design pairs two capabilities:
 
 1. **Single-pass evidence assessment:** The hosted answering agent rates the evidence supporting its answer across five aspects alongside the answer in the same structured response, and application code deterministically derives a provisional confidence band (`High`, `Medium`, or `Low`).
-2. **Confidence-aware thread participation:** `IntentionService` continues classifying follow-ups after other humans join (with sender labels and noise-control rules), and `ChatService` + `ReplyHandler` suppress automatic `Low`-band replies once a third person has joined the thread.
+2. **Confidence-aware thread participation:** `IntentionService` continues classifying follow-ups after other humans join (with sender labels and noise-control rules), and `ChatService` + `ReplyHandler` suppress automatic `Low`-band or unassessed replies once another human has joined the thread.
 
 ## Architecture
 
@@ -21,11 +21,13 @@ flowchart LR
     bot -->|/completion<br/>is_direct_mention| chat[ChatService]
     chat --> agent[Hosted Agent<br/>answer + references + 5 aspects]
     agent --> band[provisional_band<br/>High / Medium / Low]
-    band --> low{Low band AND<br/>not direct @mention?}
-    low -->|No| save[Save to Cosmos<br/>suppress_reply=false]
-    low -->|Yes| third{Another human<br/>in thread?}
+    band --> exempt{Root post OR<br/>direct @mention?}
+    exempt -->|Yes| save[Save to Cosmos<br/>suppress_reply=false]
+    exempt -->|No| third{Another human<br/>in thread?}
     third -->|No| save
-    third -->|Yes| skip[Skip Cosmos save<br/>suppress_reply=true]
+    third -->|Yes| low{Low band OR<br/>unassessed?}
+    low -->|No| save
+    low -->|Yes| skip[Skip Cosmos save<br/>rebuild hosted history<br/>suppress_reply=true]
     save --> reply[ReplyHandler<br/>post to Teams]
     skip --> drop[ReplyHandler<br/>suppress Teams post]
 ```
@@ -83,11 +85,11 @@ Because `coverage` is included, `Low` can mean the request could not be resolved
 - **Respond:** New or unanswered technical questions, or substantive follow-ups to the bot's reply.
 - **Stay silent:** Human helpers answering or asking diagnostic questions, active human-to-human exchanges, requests requiring human approval/authority, and mid-thread replies with no saved root history (`no_history_and_not_root_message`).
 
-### Low-band suppression policy
+### Suppression policy
 
-When `ChatService` finishes postprocessing a turn, `_should_suppress_reply` checks whether `assessment.provisional_band == "Low"` and `not req.is_direct_mention`. Only in that case does it query `ConversationService.has_other_user_reply(conversation_id, conversation_type, user_id)` to see whether a third person (another human) has joined the thread.
+`ChatService._should_suppress_reply` first exempts direct `@mention`s and root posts (identified by `message.id` matching the thread's root ID), then queries `ConversationService.has_other_user_reply` for automatic follow-ups with conversation and user metadata. If another human has joined, a `Low` band or missing assessment suppresses the reply; `High` and `Medium` replies remain visible.
 
-| Turn type | `High` / `Medium` / unassessed | `Low` band |
+| Turn type | `High` / `Medium` | `Low` band / unassessed |
 | --- | --- | --- |
 | Root post | Save to Cosmos, post to Teams | Save to Cosmos, post to Teams |
 | Author-only follow-up (no 3rd human) | Save to Cosmos, post to Teams | Save to Cosmos, post to Teams |
@@ -95,6 +97,7 @@ When `ChatService` finishes postprocessing a turn, `_should_suppress_reply` chec
 | Direct `@mention` of the bot | Save to Cosmos, post to Teams | Save to Cosmos, post to Teams |
 
 Skipping Cosmos DB persistence when `suppress_reply` is `true` keeps unsent bot drafts out of `IntentionService` history on subsequent turns.
+Before rebuilding the hosted conversation, the backend persists `requires_rebuild=true` on its mapping. It reads visible Cosmos messages, seeds a replacement hosted conversation, and clears the marker only when saving the completed replacement mapping. Read failures do not count as empty history. If reading, creating, seeding, or mapping fails, the marker remains; the next turn must successfully rebuild before invoking the agent, excluding that turn's message from replay because it is appended separately. The original hosted response remains available for inspection.
 
 ## API & Component Summary
 
@@ -109,4 +112,4 @@ Skipping Cosmos DB persistence when `suppress_reply` is `true` keeps unsent bot 
 ## Known Limitations
 
 - **Self-assessment is not independent verification:** Model ratings can still over-rate (for example, marking `coverage: pass` on a refusal or partial answer). Treat aspect values as an operational signal rather than a calibrated correctness grade.
-- **No user-facing confidence labels:** Assessment metadata is used only for third-person `Low`-band suppression and log inspection, not rendered as badges in Teams.
+- **No user-facing confidence labels:** Assessment metadata is used for participation policy and log inspection, not rendered as badges in Teams.

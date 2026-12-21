@@ -73,6 +73,14 @@ class AdditionalInfo(BaseModel):
 AspectValue = Literal["pass", "limited", "fail"]
 
 
+class ProvisionalBand(str, Enum):
+    """Evidence band derived from five aspect ratings, not a calibrated probability."""
+
+    High = "High"
+    Medium = "Medium"
+    Low = "Low"
+
+
 class AspectResult(BaseModel):
     """Single evidence aspect rating paired with a one-line explanation."""
 
@@ -112,7 +120,7 @@ class EvidenceAssessment(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     aspects: EvidenceAspects
-    provisional_band: Literal["High", "Medium", "Low"]
+    provisional_band: ProvisionalBand
 
 
 # ===== Request/Response Models =====

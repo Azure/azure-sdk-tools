@@ -60,6 +60,7 @@ class ConversationMappingItem(BaseModel):
     customer_conversation_id: str
     mapping_key: str
     agent_conversation_id: str
+    requires_rebuild: bool = False
     conversation_type: ConversationType | None = None
     document_type: ConversationDocumentType = Field(
         default=ConversationDocumentType.mapping

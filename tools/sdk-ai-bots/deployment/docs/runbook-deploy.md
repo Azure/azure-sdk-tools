@@ -92,14 +92,30 @@ Refresh the provisioned environment's local azd outputs, then run:
 cd tools/sdk-ai-bots
 azd env refresh --environment <env> --no-prompt
 cd deployment
-npm run assign-roles -- --environment <env> --deployment-principal-id <pipeline-object-id>
+npm run assign-roles -- --environment <env>
 ```
 
 Select the environment's Azure subscription before running the command.
 It rejects mismatched saved state and reuses existing assignments. For a
 targeted resource layer, add `--layer shared-resources|agent|frontend`.
-For a non-service deployment principal, specify `--deployment-principal-type
-User|Group`. The command never deletes assignments.
+By default, every recipient is a provisioned runtime identity read from the
+environment outputs. The operator's identity and saved deployment/developer
+principal settings do not affect these bindings. The command never deletes
+assignments.
+
+Pipeline and developer access are separate, optional bootstrap operations. Run
+them only when that access is needed and has not already been assigned:
+
+```bash
+npm run assign-roles -- --environment <env> --layer deployment --deployment-principal-id <pipeline-object-id>
+npm run assign-roles -- --environment <env> --layer developer
+```
+
+Deployment grants require an explicit recipient object ID, even if a
+`DEPLOYMENT_PRINCIPAL_ID` was saved by provisioning. The recipient type defaults
+to `ServicePrincipal`; use `--deployment-principal-type User|Group` when needed.
+Developer grants use only the configured `DEVELOPER_PRINCIPAL_ID` and
+`DEVELOPER_PRINCIPAL_TYPE`. Neither operation falls back to the signed-in user.
 
 Hosted-agent principals exist only after version registration. Read the
 **final** version's `instance_identity.principal_id` through Foundry or the

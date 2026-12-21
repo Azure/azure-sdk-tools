@@ -93,11 +93,10 @@ function fixture() {
   };
 }
 
-test("shared layer grants caller configuration access and all runtime data roles", () => {
+test("shared layer assigns roles only to provisioned runtime identities", () => {
   const plan = buildResourceRolePlan("shared-resources", env);
-  assert.ok(plan.some(grant =>
-    grant.principalId === env.DEPLOYMENT_PRINCIPAL_ID &&
-    grant.roleDefinitionId === ROLE_IDS.configOwner));
+  assert.ok(plan.every(grant =>
+    [env.MANAGED_IDENTITY_PRINCIPAL_ID, env.SEARCH_SERVICE_PRINCIPAL_ID].includes(grant.principalId)));
   for (const role of [
     ROLE_IDS.blobOwner, ROLE_IDS.tableContributor, ROLE_IDS.queueContributor,
     ROLE_IDS.configReader, ROLE_IDS.searchIndexReader, ROLE_IDS.acrPull,
@@ -132,13 +131,16 @@ test("manual reconciliation creates missing roles; repeating it skips every assi
     reconcileResourceRoles(layer, env, azure.run, () => {});
   }
   const created = azure.azureCreates().length;
-  assert.ok(created > 20);
-  assert.equal(azure.cosmosCreates().length, 3);
+  assert.deepEqual(new Set(azure.azureCreates().map(args => args[args.indexOf("--assignee-object-id") + 1])), new Set([
+    env.MANAGED_IDENTITY_PRINCIPAL_ID, env.SEARCH_SERVICE_PRINCIPAL_ID,
+    env.FOUNDRY_PROJECT_PRINCIPAL_ID, env.FRONTEND_IDENTITY_PRINCIPAL_ID,
+  ]));
+  assert.deepEqual(azure.cosmos.map(grant => Reflect.get(grant, "principalId")), [env.MANAGED_IDENTITY_PRINCIPAL_ID]);
   for (const layer of ["shared-resources", "agent", "frontend"] as const) {
     reconcileResourceRoles(layer, env, azure.run, () => {});
   }
   assert.equal(azure.azureCreates().length, created);
-  assert.equal(azure.cosmosCreates().length, 3);
+  assert.equal(azure.cosmosCreates().length, 1);
 });
 
 test("existing differently named and inherited assignments are reused without writes", () => {
@@ -162,7 +164,7 @@ test("known broader role grants satisfy narrower requirements without redundant 
     roleDefinitionId: ROLE_IDS.contributor,
     scope: "/subscriptions/test-sub/resourceGroups/test-rg",
   }]);
-  const grant = buildResourceRolePlan("shared-resources", env)
+  const grant = buildResourceRolePlan("deployment", env)
     .find(item => item.principalId === env.DEPLOYMENT_PRINCIPAL_ID && item.scope === scope);
   assert.ok(grant);
   assert.equal(ensureRoleAssignment(grant, azure.run), true);
@@ -193,10 +195,6 @@ test("shared runtime Search grants are query-only and preserve existing document
   }]);
   assert.equal(ensureRoleAssignment(runtimeGrants[0], azure.run), true);
   assert.deepEqual(azure.azureCreates(), []);
-  assert.ok(plan.some(grant =>
-    grant.principalId === env.DEPLOYMENT_PRINCIPAL_ID &&
-    grant.roleDefinitionId === ROLE_IDS.searchServiceContributor &&
-    grant.scope === scope));
 });
 
 test("missing privilege and unreadable assignment lists fail explicitly", () => {
@@ -226,11 +224,12 @@ test("role creation handles a concurrent existing-assignment response", () => {
   assert.equal(azure.azureCreates().length, 1);
 });
 
-test("agent layer grants Foundry access to the caller and runtime and image pull to the project identity", () => {
+test("agent layer grants access only to runtime, Search, and project identities", () => {
   const plan = buildResourceRolePlan("agent", env);
-  for (const principal of [env.DEPLOYMENT_PRINCIPAL_ID, env.MANAGED_IDENTITY_PRINCIPAL_ID]) {
-    assert.ok(plan.some(grant => grant.principalId === principal && grant.roleDefinitionId === ROLE_IDS.foundryUser));
-  }
+  assert.ok(plan.some(grant =>
+    grant.principalId === env.MANAGED_IDENTITY_PRINCIPAL_ID && grant.roleDefinitionId === ROLE_IDS.foundryUser));
+  assert.ok(plan.every(grant =>
+    grant.principalId !== env.DEPLOYMENT_PRINCIPAL_ID && grant.principalId !== env.DEVELOPER_PRINCIPAL_ID));
   assert.ok(plan.some(grant =>
     grant.principalId === env.FOUNDRY_PROJECT_PRINCIPAL_ID &&
     grant.roleDefinitionId === ROLE_IDS.acrPull));
@@ -257,14 +256,19 @@ test("externally managed registries still get required image-pull grants", () =>
   assert.ok(registryGrants.every(grant => grant.roleDefinitionId !== ROLE_IDS.contributor));
 });
 
-test("optional developer roles do not change deployment identity selection", () => {
+test("runtime role bindings are independent of deployment and developer identity settings", () => {
   const values: NodeJS.ProcessEnv = { ...env };
+  delete values.DEPLOYMENT_PRINCIPAL_ID;
+  delete values.DEPLOYMENT_PRINCIPAL_TYPE;
   delete values.DEVELOPER_PRINCIPAL_ID;
   delete values.DEVELOPER_PRINCIPAL_TYPE;
-  const plan = buildResourceRolePlan("shared-resources", values);
-  assert.ok(plan.every(grant => grant.principalId !== "developer-group"));
-  assert.equal(plan[0].principalId, "deployment-principal");
-  assert.equal(plan[0].roleDefinitionId, ROLE_IDS.configOwner);
+  for (const layer of ["shared-resources", "agent", "frontend"] as const) {
+    assert.deepEqual(buildResourceRolePlan(layer, values), buildResourceRolePlan(layer, env));
+    assert.deepEqual(buildResourceRolePlan(layer, {
+      ...values, DEPLOYMENT_PRINCIPAL_ID: "another-operator",
+      DEPLOYMENT_PRINCIPAL_TYPE: "invalid-unused-type", DEVELOPER_PRINCIPAL_ID: "another-group",
+    }), buildResourceRolePlan(layer, env));
+  }
 });
 
 test("missing required outputs and malformed principal types fail before any role writes", () => {
@@ -275,28 +279,40 @@ test("missing required outputs and malformed principal types fail before any rol
   assert.throws(() => reconcileResourceRoles("shared-resources", {
     ...env, COSMOS_DB_ACCOUNT_NAME: undefined,
   }, azure.run, () => {}), /COSMOS_DB_ACCOUNT_NAME is required/);
-  assert.throws(() => reconcileResourceRoles("frontend", {
+  assert.throws(() => reconcileResourceRoles("deployment", {
     ...env, DEPLOYMENT_PRINCIPAL_TYPE: "unexpected",
   }, azure.run, () => {}), /Invalid principal type/);
   assert.deepEqual(azure.azureCreates(), []);
 });
 
-test("current-principal fallback uses the actual CLI identity when no cached caller is supplied", () => {
+test("inspecting the CLI identity never supplies a missing role recipient", () => {
   const azure = fixture();
   assert.deepEqual(getCurrentPrincipal(azure.run), {
     principalId: "deployment-principal", principalType: "ServicePrincipal",
   });
-  reconcileResourceRoles("deployment", {
+  const inspected = azure.calls.length;
+  assert.throws(() => reconcileResourceRoles("deployment", {
     ...env, DEPLOYMENT_PRINCIPAL_ID: undefined, DEPLOYMENT_PRINCIPAL_TYPE: undefined,
-  }, azure.run, () => {});
-  assert.ok(azure.azureCreates().every(args =>
-    args[args.indexOf("--assignee-object-id") + 1] === env.DEPLOYMENT_PRINCIPAL_ID));
+  }, azure.run, () => {}), /DEPLOYMENT_PRINCIPAL_ID is required/);
+  assert.equal(azure.calls.length, inspected);
+  assert.deepEqual(azure.azureCreates(), []);
 });
 
-test("standalone hosted deployments only ensure their two prerequisite data roles", () => {
-  const plan = buildResourceRolePlan("deployment", env);
-  assert.deepEqual(plan.map(grant => grant.roleDefinitionId), [ROLE_IDS.configOwner, ROLE_IDS.foundryUser]);
-  assert.ok(plan.every(grant => grant.principalId === env.DEPLOYMENT_PRINCIPAL_ID));
+test("explicit deployment and developer operations assign only their selected recipients", () => {
+  for (const layer of ["deployment", "developer"] as const) {
+    const principal = layer === "deployment" ? env.DEPLOYMENT_PRINCIPAL_ID : env.DEVELOPER_PRINCIPAL_ID;
+    const plan = buildResourceRolePlan(layer, env);
+    assert.ok(plan.every(grant => grant.principalId === principal));
+    assert.deepEqual(plan.map(grant => grant.roleDefinitionId), [
+      layer === "deployment" ? ROLE_IDS.configOwner : ROLE_IDS.configReader,
+      ROLE_IDS.blobContributor, ROLE_IDS.searchServiceContributor, ROLE_IDS.contributor,
+      layer === "deployment" ? ROLE_IDS.foundryUser : ROLE_IDS.foundryManager, ROLE_IDS.openAiUser,
+    ]);
+    const azure = fixture();
+    reconcileResourceRoles(layer, env, azure.run, () => {});
+    assert.ok(azure.azureCreates().every(args => args[args.indexOf("--assignee-object-id") + 1] === principal));
+    assert.deepEqual(azure.cosmos.map(grant => Reflect.get(grant, "principalId")), [principal]);
+  }
 });
 
 test("Cosmos reuses account-root data grants and adds missing grants without duplicate GUIDs", () => {
@@ -358,7 +374,11 @@ test("provisioning and deployment never invoke role-assignment commands", () => 
 
 test("manual role command loads the selected environment and assigns resource or hosted-agent roles", () => {
   const defaults = buildAzdEnvironmentValues(loadEnvironmentSuite(), "dev");
-  const stored = { ...env, AZURE_SUBSCRIPTION_ID: defaults.AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP: defaults.AZURE_RESOURCE_GROUP };
+  const stored: NodeJS.ProcessEnv = { ...env, AZURE_SUBSCRIPTION_ID: defaults.AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP: defaults.AZURE_RESOURCE_GROUP };
+  delete stored.DEPLOYMENT_PRINCIPAL_ID;
+  delete stored.DEPLOYMENT_PRINCIPAL_TYPE;
+  delete stored.DEVELOPER_PRINCIPAL_ID;
+  delete stored.DEVELOPER_PRINCIPAL_TYPE;
   for (const hosted of [false, true]) {
     const azure = fixture();
     const run: CommandRunner = (command, args, options) => {
@@ -367,7 +387,10 @@ test("manual role command loads the selected environment and assigns resource or
         assert.ok(!args.includes("--output"));
         return Object.entries(stored).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join("\n");
       }
-      if (args[0] === "account" && args[1] === "show") return stored.AZURE_SUBSCRIPTION_ID;
+      if (args[0] === "account") {
+        assert.deepEqual(args, ["account", "show", "--query", "id", "--output", "tsv"]);
+        return defaults.AZURE_SUBSCRIPTION_ID;
+      }
       return azure.run(command, args, options);
     };
     assignRoles(["--environment", "dev", ...(hosted ? ["--agent-principal-id", "hosted-principal"] : [])], run);
@@ -378,7 +401,8 @@ test("manual role command loads the selected environment and assigns resource or
     } else {
       assert.ok(azure.azureCreates().some(args => args.includes(env.MANAGED_IDENTITY_PRINCIPAL_ID)));
       assert.ok(azure.azureCreates().some(args => args.includes(env.FRONTEND_IDENTITY_PRINCIPAL_ID)));
-      assert.equal(azure.cosmosCreates().length, 3);
+      assert.deepEqual(azure.cosmos.map(grant => Reflect.get(grant, "principalId")), [env.MANAGED_IDENTITY_PRINCIPAL_ID]);
+      assert.ok(azure.azureCreates().every(args => !args.includes(env.DEPLOYMENT_PRINCIPAL_ID) && !args.includes(env.DEVELOPER_PRINCIPAL_ID)));
     }
   }
 });
@@ -393,12 +417,29 @@ test("manual role command refuses cross-environment state before writing assignm
   assert.throws(() => assignRoles(["--environment", "dev"], run), /does not match/);
   assert.deepEqual(calls, ["azd"]);
   const defaults = buildAzdEnvironmentValues(loadEnvironmentSuite(), "dev");
-  assert.throws(() => assignRoles(["--environment", "dev", "--deployment-principal-id", "pipeline-principal"], (command) => {
+  assert.throws(() => assignRoles(["--environment", "dev"], (command) => {
     if (command === "azd") {
       return Object.entries(defaults).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join("\n");
     }
     return "another-subscription";
   }), /Select Azure subscription/);
+});
+
+test("deployment CLI grants require an explicit operation and recipient rather than cached operator state", () => {
+  const defaults = buildAzdEnvironmentValues(loadEnvironmentSuite(), "dev");
+  const azure = fixture();
+  const stored = { ...env, AZURE_SUBSCRIPTION_ID: defaults.AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP: defaults.AZURE_RESOURCE_GROUP };
+  const run: CommandRunner = (command, args, options) => {
+    if (command === "azd") return Object.entries(stored).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join("\n");
+    if (args[0] === "account") return defaults.AZURE_SUBSCRIPTION_ID;
+    return azure.run(command, args, options);
+  };
+  assert.throws(() => assignRoles(["--environment", "dev", "--deployment-principal-id", "explicit-pipeline"], run), /require --layer deployment/);
+  assert.throws(() => assignRoles(["--environment", "dev", "--layer", "deployment"], run), /requires --deployment-principal-id/);
+  assert.deepEqual(azure.calls, []);
+  assignRoles(["--environment", "dev", "--layer", "deployment", "--deployment-principal-id", "explicit-pipeline"], run);
+  assert.ok(azure.azureCreates().every(args => args[args.indexOf("--assignee-object-id") + 1] === "explicit-pipeline"));
+  assert.deepEqual(azure.cosmos.map(grant => Reflect.get(grant, "principalId")), ["explicit-pipeline"]);
 });
 
 test("manual hosted-agent profiles receive only the selected environment and principal", () => {

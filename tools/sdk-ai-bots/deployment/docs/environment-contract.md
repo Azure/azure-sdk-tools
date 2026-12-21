@@ -116,15 +116,19 @@ application is created separately with `scripts/create-entra-app.ts`; azd and
 the pipelines never manage it through Microsoft Graph.
 
 The preprovision hook detects the active login as
-`DEPLOYMENT_PRINCIPAL_ID` independently of `DEVELOPER_PRINCIPAL_ID`. This keeps
-pipeline WIF grants separate from developer access. The developer principal is
-configuration-owned and must be set explicitly in `bicepOverrides`; the hook
-never substitutes the deployment identity when it is absent.
+`DEPLOYMENT_PRINCIPAL_ID` independently of `DEVELOPER_PRINCIPAL_ID`.
+This records the provisioning caller, not a default recipient of role grants.
+The developer principal is configuration-owned and must be set explicitly in
+`bicepOverrides`; it is never inferred from the current login.
 
 Bicep manages resource shape and locks without creating role assignments.
 After provisioning, an independently authorized operator runs `npm run
-assign-roles` with the selected environment and deployment principal. Existing
-direct or inherited grants are reused; none are revoked.
+assign-roles -- --environment <env>` to bind provisioned runtime identities to
+roles. Existing direct or inherited grants are reused; none are revoked.
+Saved deployment/developer principal settings are ignored by this default
+operation. Pipeline and developer permissions require separate `--layer
+deployment` or `--layer developer` operations; the former also requires an
+explicit `--deployment-principal-id`.
 
 The deployment identity needs resource-management and lock-write permissions,
 not role-assignment write permissions. Before application deployment, its

@@ -3,7 +3,6 @@ import { getSearchIndexerIdentityResourceId } from "./search-identity.js";
 import {
   ensureCosmosRoleAssignment,
   ensureRoleAssignment,
-  getCurrentPrincipal,
   type EnsureRoleAssignmentOptions,
 } from "./ensure-role-assignment.js";
 
@@ -28,7 +27,7 @@ export const ROLE_IDS = {
   metricsPublisher: "3913510d-42f4-4e42-8a64-420c390055eb",
 };
 
-export type ResourceRoleLayer = "shared-resources" | "agent" | "frontend" | "deployment";
+export type ResourceRoleLayer = "shared-resources" | "agent" | "frontend" | "deployment" | "developer";
 
 function required(env: NodeJS.ProcessEnv, key: string): string {
   const value = env[key]?.trim();
@@ -74,16 +73,24 @@ export function buildResourceRolePlan(
       equivalentRoleDefinitionIds: EQUIVALENT_ROLES[roleDefinitionId],
     });
   };
-  const deployment = required(env, "DEPLOYMENT_PRINCIPAL_ID");
-  const deploymentType = principalType(env.DEPLOYMENT_PRINCIPAL_TYPE);
-  const developer = env.DEVELOPER_PRINCIPAL_ID?.trim();
-  const developerType = developer ? principalType(env.DEVELOPER_PRINCIPAL_TYPE) : undefined;
   const registry = resourceScope(env, "Microsoft.ContainerRegistry/registries", "CONTAINER_REGISTRY_NAME");
   const externallyManagedRegistry = env.CONTAINER_REGISTRY_IS_EXISTING === "true";
 
-  if (layer === "shared-resources" || layer === "deployment") {
+  if (layer === "deployment" || layer === "developer") {
+    const deployment = layer === "deployment";
+    const prefix = deployment ? "DEPLOYMENT" : "DEVELOPER";
+    const principal = required(env, `${prefix}_PRINCIPAL_ID`);
+    const type = principalType(required(env, `${prefix}_PRINCIPAL_TYPE`));
     const configuration = resourceScope(env, "Microsoft.AppConfiguration/configurationStores", "APP_CONFIG_NAME");
-    add(deployment, ROLE_IDS.configOwner, configuration, deploymentType);
+    const storage = resourceScope(env, "Microsoft.Storage/storageAccounts", "STORAGE_ACCOUNT_NAME");
+    const search = resourceScope(env, "Microsoft.Search/searchServices", "SEARCH_SERVICE_NAME");
+    const account = resourceScope(env, "Microsoft.CognitiveServices/accounts", "AI_RESOURCE_NAME");
+    add(principal, deployment ? ROLE_IDS.configOwner : ROLE_IDS.configReader, configuration, type);
+    add(principal, ROLE_IDS.blobContributor, storage, type);
+    add(principal, ROLE_IDS.searchServiceContributor, search, type);
+    if (!externallyManagedRegistry) add(principal, ROLE_IDS.contributor, registry, type);
+    add(principal, deployment ? ROLE_IDS.foundryUser : ROLE_IDS.foundryManager, account, type);
+    add(principal, ROLE_IDS.openAiUser, account, type);
   }
   if (layer === "shared-resources") {
     const identity = required(env, "MANAGED_IDENTITY_PRINCIPAL_ID");
@@ -99,35 +106,18 @@ export function buildResourceRolePlan(
     if (!getSearchIndexerIdentityResourceId(env)) {
       add(required(env, "SEARCH_SERVICE_PRINCIPAL_ID"), ROLE_IDS.blobReader, storage);
     }
-    add(deployment, ROLE_IDS.blobContributor, storage, deploymentType);
-    add(deployment, ROLE_IDS.searchServiceContributor, search, deploymentType);
     if (!externallyManagedRegistry) {
       add(identity, ROLE_IDS.contributor, registry);
-      add(deployment, ROLE_IDS.contributor, registry, deploymentType);
-    }
-    if (developer && developerType) {
-      add(developer, ROLE_IDS.blobContributor, storage, developerType);
-      add(developer, ROLE_IDS.configReader, configuration, developerType);
-      add(developer, ROLE_IDS.searchServiceContributor, search, developerType);
-      if (!externallyManagedRegistry) add(developer, ROLE_IDS.contributor, registry, developerType);
     }
   }
-  if (layer === "agent" || layer === "deployment") {
+  if (layer === "agent") {
     const account = resourceScope(env, "Microsoft.CognitiveServices/accounts", "AI_RESOURCE_NAME");
-    add(deployment, ROLE_IDS.foundryUser, account, deploymentType);
-    if (layer === "agent") {
-      const identity = required(env, "MANAGED_IDENTITY_PRINCIPAL_ID");
-      add(identity, ROLE_IDS.foundryUser, account);
-      add(identity, ROLE_IDS.openAiUser, account);
-      add(deployment, ROLE_IDS.openAiUser, account, deploymentType);
-      const searchIdentity = required(env, "SEARCH_SERVICE_PRINCIPAL_ID");
-      add(searchIdentity, ROLE_IDS.openAiUser, account);
-      add(required(env, "FOUNDRY_PROJECT_PRINCIPAL_ID"), ROLE_IDS.acrPull, registry);
-      if (developer && developerType) {
-        add(developer, ROLE_IDS.foundryManager, account, developerType);
-        add(developer, ROLE_IDS.openAiUser, account, developerType);
-      }
-    }
+    const identity = required(env, "MANAGED_IDENTITY_PRINCIPAL_ID");
+    add(identity, ROLE_IDS.foundryUser, account);
+    add(identity, ROLE_IDS.openAiUser, account);
+    const searchIdentity = required(env, "SEARCH_SERVICE_PRINCIPAL_ID");
+    add(searchIdentity, ROLE_IDS.openAiUser, account);
+    add(required(env, "FOUNDRY_PROJECT_PRINCIPAL_ID"), ROLE_IDS.acrPull, registry);
   }
   if (layer === "frontend") {
     const identity = required(env, "FRONTEND_IDENTITY_PRINCIPAL_ID");
@@ -146,15 +136,12 @@ export function reconcileResourceRoles(
   run: CommandRunner = runCommand,
   log: (message: string) => void = console.log,
 ): void {
-  const principal = env.DEPLOYMENT_PRINCIPAL_ID
-    ? { principalId: env.DEPLOYMENT_PRINCIPAL_ID, principalType: env.DEPLOYMENT_PRINCIPAL_TYPE }
-    : getCurrentPrincipal(run);
-  const values: NodeJS.ProcessEnv = {
-    ...env, DEPLOYMENT_PRINCIPAL_ID: principal.principalId,
-    DEPLOYMENT_PRINCIPAL_TYPE: principal.principalType,
-  };
-  const plan = buildResourceRolePlan(layer, values);
-  if (layer === "shared-resources") required(values, "COSMOS_DB_ACCOUNT_NAME");
+  const plan = buildResourceRolePlan(layer, env);
+  const cosmosPrincipalKey = layer === "shared-resources" ? "MANAGED_IDENTITY_PRINCIPAL_ID"
+    : layer === "deployment" ? "DEPLOYMENT_PRINCIPAL_ID"
+    : layer === "developer" ? "DEVELOPER_PRINCIPAL_ID" : undefined;
+  const cosmosPrincipal = cosmosPrincipalKey ? required(env, cosmosPrincipalKey) : undefined;
+  const cosmosAccount = cosmosPrincipal ? required(env, "COSMOS_DB_ACCOUNT_NAME") : undefined;
   for (const grant of plan) {
     if (!ensureRoleAssignment({ ...grant, log }, run)) {
       throw new Error(
@@ -163,21 +150,13 @@ export function reconcileResourceRoles(
       );
     }
   }
-  if (layer === "shared-resources") {
-    const principals = new Set([
-      required(values, "MANAGED_IDENTITY_PRINCIPAL_ID"),
-      required(values, "DEPLOYMENT_PRINCIPAL_ID"),
-      values.DEVELOPER_PRINCIPAL_ID?.trim(),
-    ]);
-    for (const principalId of principals) {
-      if (!principalId) continue;
-      ensureCosmosRoleAssignment({
-        subscriptionId: required(values, "AZURE_SUBSCRIPTION_ID"),
-        resourceGroup: required(values, "AZURE_RESOURCE_GROUP"),
-        accountName: required(values, "COSMOS_DB_ACCOUNT_NAME"),
-        principalId,
-      }, run, log);
-    }
+  if (cosmosPrincipal && cosmosAccount) {
+    ensureCosmosRoleAssignment({
+      subscriptionId: required(env, "AZURE_SUBSCRIPTION_ID"),
+      resourceGroup: required(env, "AZURE_RESOURCE_GROUP"),
+      accountName: cosmosAccount,
+      principalId: cosmosPrincipal,
+    }, run, log);
   }
 }
 

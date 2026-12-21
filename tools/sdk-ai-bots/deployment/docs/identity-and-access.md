@@ -233,7 +233,8 @@ Storage role.
 
 ### Developer roles
 
-When `DEVELOPER_PRINCIPAL_ID` is non-empty, the layer hooks reconcile:
+Only the explicit `assign-roles --layer developer` operation grants the
+configured `DEVELOPER_PRINCIPAL_ID` these roles:
 
 - Storage Blob Data Contributor;
 - App Configuration Data Reader;
@@ -250,7 +251,8 @@ Search administration, and hosted-agent management.
 
 ### Deployment roles
 
-The operator command assigns the deployment principal's required access:
+Only `assign-roles --layer deployment --deployment-principal-id <id>` assigns
+the explicitly selected deployment principal these permissions:
 
 - Storage Blob Data Contributor for bot configuration upload;
 - App Configuration Data Owner for configuration access and seeding;
@@ -260,12 +262,14 @@ The operator command assigns the deployment principal's required access:
 - Cognitive Services OpenAI User;
 - Foundry User for hosted-agent version creation and management.
 
-Role reconciliation uses `DEPLOYMENT_PRINCIPAL_ID`, or resolves the active
-Azure CLI caller when it is absent. It never substitutes
-`DEVELOPER_PRINCIPAL_ID`. It skips matching direct or inherited roles and known
-broader grants, and creates only missing assignments. Cosmos data grants are
-checked separately through Cosmos SQL RBAC. Reconciliation never revokes
-pre-existing roles.
+The default `assign-roles --environment <env>` operation assigns runtime roles
+only. Its recipients come from provisioned identity outputs, not the current
+Azure CLI caller or deployment/developer principal settings. Deployment grants
+require an explicit recipient argument; developer grants require an explicit
+operation and configured recipient. Neither falls back to the operator.
+All operations reuse matching direct or inherited roles and known broader
+grants, creating only missing assignments. Cosmos data grants are checked
+separately through Cosmos SQL RBAC. Existing grants are never revoked.
 
 Standalone hosted-agent deployment requires pre-existing App Configuration and
 Foundry access. It never grants access to its caller.

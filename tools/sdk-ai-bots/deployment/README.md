@@ -11,8 +11,10 @@ or manage the resource group itself.
 Resource provisioning/deployment and role assignment are independent tasks.
 The deployment pipeline never creates Azure or Cosmos role assignments.
 For initial setup, use `component=all, provisionOnly=true`, then have an
-authorized operator run `npm run assign-roles -- --environment <env>
---deployment-principal-id <pipeline-object-id>`. Rerun application deployment
+authorized operator run `npm run assign-roles -- --environment <env>`.
+This binds only provisioned runtime identities to their required roles.
+Pipeline and developer grants are separate, explicit operations described in
+the deploy runbook. Rerun application deployment
 after access has propagated. Configuration seeding runs before application
 deployment, not during resource provisioning.
 

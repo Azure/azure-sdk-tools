@@ -14,12 +14,12 @@ export function assignRoles(args: string[], run: CommandRunner = runCommand): vo
       "agent-principal-id": { type: "string" },
       profile: { type: "string", default: "chat" },
       "deployment-principal-id": { type: "string" },
-      "deployment-principal-type": { type: "string", default: "ServicePrincipal" },
+      "deployment-principal-type": { type: "string" },
     },
   });
   if (!values.environment) throw new Error("--environment is required.");
   const environment = parseEnvironmentName(values.environment);
-  const layers = ["shared-resources", "agent", "frontend", "deployment"] as const;
+  const layers = ["shared-resources", "agent", "frontend", "deployment", "developer"] as const;
   const layer = layers.find(layer => layer === values.layer);
   if (values.layer !== "all" && !layer) throw new Error(`Unknown role layer '${values.layer}'.`);
   if (!["chat", "primary", "candidate"].includes(values.profile)) throw new Error("Unknown hosted-agent access profile.");
@@ -28,6 +28,12 @@ export function assignRoles(args: string[], run: CommandRunner = runCommand): vo
   }
   if (values["agent-principal-id"] && values.layer !== "all") {
     throw new Error("Choose a resource layer or a hosted-agent principal, not both.");
+  }
+  if (values.layer === "deployment" && !values["deployment-principal-id"]?.trim()) {
+    throw new Error("--layer deployment requires --deployment-principal-id.");
+  }
+  if (values.layer !== "deployment" && (values["deployment-principal-id"] !== undefined || values["deployment-principal-type"] !== undefined)) {
+    throw new Error("Deployment principal options require --layer deployment; runtime assignments use provisioned identities.");
   }
   const directory = dirname(fileURLToPath(import.meta.url));
   const defaults = buildAzdEnvironmentValues(loadEnvironmentSuite(), environment);
@@ -40,13 +46,10 @@ export function assignRoles(args: string[], run: CommandRunner = runCommand): vo
   const env: NodeJS.ProcessEnv = { ...process.env, ...defaults, ...stored, AZURE_ENV_NAME: environment };
   if (values["deployment-principal-id"]) {
     env.DEPLOYMENT_PRINCIPAL_ID = values["deployment-principal-id"];
-    env.DEPLOYMENT_PRINCIPAL_TYPE = values["deployment-principal-type"];
+    env.DEPLOYMENT_PRINCIPAL_TYPE = values["deployment-principal-type"] ?? "ServicePrincipal";
   }
   for (const key of ["AZURE_SUBSCRIPTION_ID", "AZURE_RESOURCE_GROUP"]) {
     if (env[key] !== defaults[key]) throw new Error(`Saved ${key} does not match the selected environment.`);
-  }
-  if (!values["agent-principal-id"] && (!env.DEPLOYMENT_PRINCIPAL_ID || !env.DEPLOYMENT_PRINCIPAL_TYPE)) {
-    throw new Error("Specify --deployment-principal-id for the deployment identity receiving access.");
   }
   const subscription = run("az", ["account", "show", "--query", "id", "--output", "tsv"], { capture: true });
   if (subscription !== env.AZURE_SUBSCRIPTION_ID) {

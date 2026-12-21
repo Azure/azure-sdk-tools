@@ -258,7 +258,9 @@ use a build-based tag when no override is supplied.
 - Never hard-code an environment-specific subscription, resource name, endpoint,
   or image tag in `azure.yaml`, Bicep, hooks, or pipeline templates.
 - Keep `DEVELOPER_PRINCIPAL_ID` configuration-owned. Never default it to the
-  deployment principal; omitted developer identity means skip developer roles.
+  deployment principal or operator. Developer grants require an explicit
+  `--layer developer` operation; pipeline grants require `--layer deployment`
+  and an explicit recipient. Default role assignment targets runtime identities only.
 - Preview and apply must use the same Bicep entry point and parameter adapter.
 - Re-provisioning can restore placeholder container images. The matching
   application deploy must run afterward.

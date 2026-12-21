@@ -26,6 +26,7 @@ parameters:
       - knowledge-sync
       - wiki-index
       - feedback-jobs
+      - evaluation-jobs
 
 variables:
   - template: /eng/pipelines/templates/variables/globals.yml
@@ -55,7 +56,7 @@ extends:
       - stage: DeployPipeline
         displayName: 'Deploy ${{ parameters.deploymentTarget }} (${{ parameters.environment }})'
         jobs:
-          - ${{ if and(in(parameters.deploymentTarget, 'knowledge-sync', 'wiki-index'), eq(parameters.environment, 'preview')) }}:
+          - ${{ if and(in(parameters.deploymentTarget, 'knowledge-sync', 'wiki-index', 'evaluation-jobs'), eq(parameters.environment, 'preview')) }}:
             - job: ValidateDeployment
               displayName: 'Reject WebJob Preview Deployment'
               pool:
@@ -411,3 +412,41 @@ extends:
                     APP_NAME: $(APP_NAME)
                     RESOURCE_GROUP: $(RESOURCE_GROUP)
                     WEBJOB_NAME: 'feedback-jobs'
+
+          - ${{ if and(eq(parameters.deploymentTarget, 'evaluation-jobs'), ne(parameters.environment, 'preview')) }}:
+            - job: DeployEvaluationJobs
+              displayName: 'Deploy Scheduled Evaluation Jobs'
+              pool:
+                name: $(LINUXPOOL)
+                image: $(LINUXVMIMAGE)
+                os: linux
+              templateContext:
+                outputs:
+                  - output: pipelineArtifact
+                    path: $(Build.ArtifactStagingDirectory)/evaluation-jobs
+                    artifact: evaluation-jobs
+                    displayName: 'Publish Scheduled Evaluation Jobs ZIP'
+              steps:
+                - checkout: self
+                - task: NodeTool@0
+                  inputs:
+                    versionSpec: '24.x'
+                - task: PipAuthenticate@1
+                  inputs:
+                    artifactFeeds: 'public/azure-sdk-for-python'
+                - bash: bash scripts/build-webjob.sh "$(Build.ArtifactStagingDirectory)/evaluation-jobs/evaluation-jobs.zip" evaluation-jobs
+                  displayName: 'Build and Package Scheduled Evaluation Jobs'
+                  workingDirectory: $(workingDirectory)
+                - task: AzureCLI@2
+                  displayName: 'Deploy Scheduled Evaluation Jobs WebJob'
+                  inputs:
+                    azureSubscription: $(SERVICE_CONNECTION)
+                    scriptType: bash
+                    scriptLocation: inlineScript
+                    inlineScript: node "$(syncWorkingDirectory)/scripts/deploy-webjob.mjs"
+                  env:
+                    WEBJOB_ZIP: $(Build.ArtifactStagingDirectory)/evaluation-jobs/evaluation-jobs.zip
+                    WEBJOB_SETTINGS: $(workingDirectory)/webjob/evaluation/settings.job
+                    APP_NAME: $(APP_NAME)
+                    RESOURCE_GROUP: $(RESOURCE_GROUP)
+                    WEBJOB_NAME: 'evaluation-jobs'

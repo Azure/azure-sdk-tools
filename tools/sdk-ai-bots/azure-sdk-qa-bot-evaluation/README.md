@@ -103,6 +103,42 @@ Results appear on the Evaluation tab of the Azure AI Foundry portal (each run pr
 
 Each cached case preserves the hosted-agent response ID and ordered tool calls under `execution`. Tool calls contain the tool name, original arguments, and complete output; JSON results from `search_knowledge_base` and `wiki_search` are stored as objects. Tool calls are not sent to Foundry evaluators. The raw `actual.context` used by the groundedness evaluator is retained separately. A normal response ID can retrieve the original stored response on demand; synthetic IDs such as `content-filter` have no stored response.
 
+### Adjudicate pipeline failures
+
+The [Chatbot Evaluation Agent and WebJob](../azure-sdk-qa-bot-agent/README.md#chatbot-evaluation-agent)
+provide read-only follow-up, separate from the Chatbot Evolution Agent. The WebJob
+finds `*-failed-cases-*.json` in completed pipeline runs' `evaluation-results-*`
+artifacts, calls the hosted agent once per failed row, and saves each result to Blob
+Storage. New rows include the tenant used for the evaluation. Older rows require a
+configured scenario-to-tenant mapping.
+
+The agent calls the same tenant-scoped service as the bot's `/knowledge/retrieve`
+endpoint. It sends the same question and passages to two independent AI judge
+requests, one per answer. No passages means `unresolved`; retrieval errors fail
+the case rather than silently switching to model knowledge.
+Each answer gets an accuracy label and ordinal score (`1`, `0.5`, `0`, or `null`
+when unverified), a separate completeness rating, and source quotations. The scores
+are compared only when both answers could be scored.
+
+The report includes the retrieved document links. For GitHub file links on `main`,
+`master`, or `vNext`, it looks up the latest publicly accessible file commit and
+compares its UTC date with the UTC date of the evaluation build's start. Same-day
+changes, other links, missing access, or failed lookups are `unknown`. A deficient reference whose
+cited evidence changed after the evaluation is flagged `reference_may_be_outdated`;
+this is a lead for investigation, **not proof** that the reference relied on that
+document or that the change affected the answer. The retrieval service returns
+current indexed passages, not historical snapshots: verdicts reflect current
+knowledge and do not establish which answer was correct on the evaluation date.
+
+- `true_failure`: the reference is correct and complete and the bot answer has a material error or omission.
+- `false_failure_bad_reference`: the bot answer is correct and complete and the reference has a material error or omission.
+- `both_deficient` or `no_answer_defect`: both answers fall short or both satisfy the question, respectively.
+- `routing_only` or `unresolved`: the recorded failure is routing-only, or the evidence is insufficient to settle the comparison.
+
+The report does not change original grader results, update the dataset, or file
+issues. A verdict describes the answers, not the hidden rationale for the original
+grader score.
+
 ### Evaluators
 
 All evaluators are builtin LLM evaluators that read the collected bot answer via
@@ -146,6 +182,7 @@ Local runs without `EVAL_AGENT_BRANCH` retain environment defaults.
 
 ```bash
 python unit_tests/test_pure_logic.py     # offline: schema validation + output-items adapter
+python -m unittest discover -s unit_tests -p test_chatbot_evaluation_agent.py
 ```
 
 ## Pre-commit

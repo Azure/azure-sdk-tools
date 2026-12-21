@@ -16,6 +16,7 @@ import os
 import re
 import sys
 from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import yaml
 
@@ -48,6 +49,29 @@ from _evals_runner import (  # noqa: E402
     resolve_records,
 )
 from eval.criteria import build_testing_criteria, BUILTIN_EVALUATORS  # noqa: E402
+
+
+def test_failed_case_export_records_tenant_and_unsuppressed_evaluators():
+    from _evals_result import EvalsResult
+    from evals_run import _cache_results
+
+    metrics = {"route_channel": [], "similarity": [], "groundedness": []}
+    row = {
+        "testcase": "routing-case", "query": "Where can I ask?",
+        "expected": {"answer": "Reference"}, "actual": {"answer": "Actual"},
+        "route_channel_result": "fail", "similarity_result": "fail",
+        "groundedness_result": "not_applicable",
+    }
+    with TemporaryDirectory() as directory:
+        _cache_results(
+            "full", Path(directory), {"typespec": [row, {"total_evals": 1}]}, metrics,
+            {"evaluators": ["similarity"]}, EvalsResult(metrics, None),
+            tenant_id="typespec_channel_qa_bot",
+        )
+        [report] = (Path(directory) / "cache").glob("*-failed-cases-*.json")
+        assert json.loads(report.read_text(encoding="utf-8")) == [{
+            **row, "tenant_id": "typespec_channel_qa_bot", "failed_evaluators": ["route_channel"],
+        }]
 
 
 def test_validate_case_ok():

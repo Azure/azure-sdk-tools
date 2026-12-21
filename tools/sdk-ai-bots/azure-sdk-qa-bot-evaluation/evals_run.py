@@ -178,7 +178,10 @@ def main(argv: list[str] | None = None) -> int:
                 project_client=project_client,
             )
 
-        _cache_results(args.cache_result, script_dir, all_results, metrics, suppression, evals_result)
+        _cache_results(
+            args.cache_result, script_dir, all_results, metrics, suppression, evals_result,
+            tenant_id=tenant_id or "general_qa_bot",
+        )
 
         evals_result.show_results(all_results, baseline_check)
         if baseline_check:
@@ -206,6 +209,8 @@ def _cache_results(
     metrics: dict[str, Any],
     suppression: dict[str, list[str]],
     evals_result: EvalsResult,
+    *,
+    tenant_id: str,
 ) -> None:
     mode = mode.lower()
     if mode == "score":
@@ -230,17 +235,19 @@ def _cache_results(
     for name, results in all_results.items():
         failed = []
         for ret in results[:-1]:
-            is_failed = False
+            failed_evaluators = []
             for metric in metrics.keys():
                 if metric in suppression["evaluators"]:
                     continue
-                if metric == "groundedness":
-                    if ret.get("groundedness_result") == "fail":
-                        is_failed = True
-                elif ret.get(f"{metric}_result") not in (None, "pass"):
-                    is_failed = True
-            if is_failed:
-                failed.append(ret)
+                result = ret.get(f"{metric}_result")
+                if (metric == "groundedness" and result == "fail") or (
+                    metric != "groundedness" and result not in (None, "pass")
+                ):
+                    failed_evaluators.append(metric)
+            if failed_evaluators:
+                failed.append({
+                    **ret, "tenant_id": tenant_id, "failed_evaluators": failed_evaluators,
+                })
                 logging.info("test case: %s - Failed", ret.get("testcase"))
         if failed:
             out = cache_dir / f"{name.split('_')[0]}-failed-cases-{now.strftime('%Y-%m-%d-%H-%S')}.json"

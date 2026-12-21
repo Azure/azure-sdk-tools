@@ -25,6 +25,7 @@ The project has three independently runnable components:
 |-----------|-------------|------------|------|
 | **Chat Agent** | AI chat agent (Microsoft Agent Framework, Responses protocol) | `agents/chat_agent/init.py` | 8088 |
 | **Chatbot Evolution Agent** | KB-quality analyst that diagnoses negative-feedback turns and files KB-gap GitHub issues | `agents/chatbot_evolution_agent/init.py` | 8088 |
+| **Chatbot Evaluation Agent** | Read-only adjudication of one failed pipeline case | `agents/chatbot_evaluation_agent/init.py` | 8088 |
 | **Server** | Backend API that the Teams App communicates with (FastAPI) | `server.py` | 8089 |
 
 > Both hosted agents bind port `8088`. Run **one at a time** locally.
@@ -233,7 +234,7 @@ Builds the agent container image, pushes to ACR, and deploys a new hosted agent 
 
 - **Pipeline**: [agent-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/agent-cd.yml) | [Run in ADO](https://dev.azure.com/azure-sdk/internal/_build?definitionId=8159)
 - **Deploy script**: [scripts/deploy_hosted_agent.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/scripts/deploy_hosted_agent.py)
-- **Parameters**: `environment` (dev/prod), `agentName` (`chat_agent` or `chatbot_evolution_agent`)
+- **Parameters**: `environment` (dev/prod), `agentName` (`chat_agent`, `azure_mcp_server_agent`, `chatbot_evolution_agent`, or `chatbot_evaluation_agent`)
 - **What it does**:
   1. Builds the Docker image from `agents/<agentName>/Dockerfile`
   2. Pushes to `azuresdkqabotcontainer.azurecr.io`
@@ -251,13 +252,14 @@ python scripts/deploy_hosted_agent.py chatbot_evolution_agent --tag <image-tag>
 Builds the backend API (FastAPI) container image and deploys to Azure App Service.
 
 - **Pipeline**: [server-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/server-cd.yml) | [Run in ADO](https://dev.azure.com/azure-sdk/internal/_build?definitionId=8128)
-- **Parameters**: `environment` (dev/preview/prod), `deploymentTarget` (all/server/knowledge-sync/wiki-index/feedback-jobs; default: `all`)
+- **Parameters**: `environment` (dev/preview/prod), `deploymentTarget` (all/server/knowledge-sync/wiki-index/feedback-jobs/evaluation-jobs; default: `all`)
 - **Deployment targets**:
    - `all`: deploy the server, knowledge sync, and Wiki Index in that order, followed by feedback jobs in prod only. Each job must succeed before the next starts. Preview deploys only the server.
    - `server`: deploy only the backend container.
    - `knowledge-sync`: build, test, and deploy only the knowledge sync WebJob in dev/prod.
    - `wiki-index`: package and deploy only the Wiki Index WebJob in dev/prod.
    - `feedback-jobs`: build and deploy only the feedback jobs WebJob in prod. Direct dev and preview deployments are rejected.
+   - `evaluation-jobs`: build and deploy only the evaluation jobs WebJob in dev or prod. Not included in `all`.
 - **What it does**:
    1. `DeployServer` resolves the image tag from `_version.py` (preview/prod) or git short SHA (dev), builds and pushes to ACR (except prod, which reuses the image), validates the image, updates App Service, and checks server health.
    2. `DeployKnowledgeSync` builds, tests, packages and publishes the knowledge sync ZIP, and deploys the scheduled WebJob. With `all`, it runs after server success; with `knowledge-sync`, it runs independently using existing settings. Preview omits this job.
@@ -266,6 +268,48 @@ Builds the backend API (FastAPI) container image and deploys to Azure App Servic
 
 WebJob deployment may restart the backend when applying App Service prerequisites,
 even when its container image is unchanged. See the [knowledge sync deployment guide](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/README.md).
+
+### Chatbot Evaluation Agent
+
+See the [Chatbot Evaluation Agent design](../docs/chatbot-evaluation-agent-design.md)
+for the adjudication workflow, report contract, and limitations.
+
+Deploy `agentName: chatbot_evaluation_agent` via `pipelines/agent-cd.yml`, then
+deploy `deploymentTarget: evaluation-jobs` via `pipelines/server-cd.yml`. Use the
+environment whose knowledge index and Foundry project are approved for the
+pipeline's case data. The agent uses `AI_FOUNDRY_PROJECT_ENDPOINT` and the
+`AZURE_EVALUATION_MODEL_NAME` judge deployment from App Configuration (defaults to
+`AI_FOUNDRY_AGENT_COMPLETION_MODEL`).
+
+The hosted agent (`azure-sdk-chatbot-evaluation-agent`) accepts a single JSON user
+message through the Foundry Responses API. Send `testcase`, `tenant_id`,
+`evaluation_date` (`YYYY-MM-DD`), `question`, `expected`, `actual`, and
+`failed_evaluators`. Do not send an array or conversation history. It returns one
+JSON verdict with independent accuracy and completeness judgments and verified
+source quotes. It does not update knowledge, datasets, or issues. See the
+[verdict and document-history limits](../azure-sdk-qa-bot-evaluation/README.md#adjudicate-pipeline-failures).
+
+The singleton `evaluation-jobs` WebJob runs daily at 04:00 UTC (App Service's
+default time zone). Its App Configuration settings are:
+
+| Key | Purpose |
+|---|---|
+| `EVALUATION_PIPELINE_DEFINITION_IDS` | Required comma-separated Azure DevOps evaluation pipeline definition IDs, not build run IDs. |
+| `EVALUATION_PIPELINE_ORG`, `EVALUATION_PIPELINE_PROJECT` | Default `azure-sdk` and `internal`. |
+| `EVALUATION_PIPELINE_BRANCH`, `EVALUATION_PIPELINE_LOOKBACK_DAYS` | Default `refs/heads/main` and `7`. The job reads completed runs, including runs where grader failures only produced warnings. |
+| `EVALUATION_PIPELINE_TENANTS` | Optional JSON mapping for artifacts predating the exported `tenant_id`, e.g. `{"typespec":"typespec_channel_qa_bot"}`. Legacy rows without a mapping fail rather than using another tenant. |
+| `EVALUATION_REPORT_STORAGE_URL`, `EVALUATION_REPORT_CONTAINER` | Required Blob Storage account URL and an existing private container (defaults to `chatbot-evaluation-reports`). |
+| `EVALUATION_AGENT_VERSION` | Optional pinned version; defaults to the latest deployed version. |
+
+Grant the WebJob identity App Configuration read access, build/artifact read access in Azure DevOps, permission to
+invoke the Foundry agent, and blob data contributor access to the report container.
+Grant the hosted agent identity read access to App Configuration and the knowledge
+index, and model inference access. The WebJob writes one JSON blob per row under
+`<build-id>/<artifact>/<row-key>.json`. A saved row is skipped on reruns; a failed
+row is retried on the next scan while its build remains in the lookback window.
+From the bot agent directory, `python -m scripts.run_evaluation_jobs --build-id
+7149103` processes one completed build from a configured definition regardless of
+branch or age, using the same settings and identity permissions.
 
 ### Logic App Deploy
 

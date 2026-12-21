@@ -239,9 +239,7 @@ Builds the agent container image, pushes to ACR, and deploys a new hosted agent 
   2. Pushes to `azuresdkqabotcontainer.azurecr.io`
   3. Runs `deploy_hosted_agent.py` to create a new agent version via Foundry API
 
-Agent CD ensures that the shared `azure-sdk-qa-bot-tools` Foundry Toolbox exists for every agent deployment. It reuses the default version when its tool definitions and RAI policy match; otherwise it creates a new immutable version and pins `AI_FOUNDRY_TOOLBOX` to `name:version`. Existing agents remain on their pinned versions. Both Q&A agents connect to the Toolbox, and their identities need access to it. The Evolution Agent remains on native search and ignores the Toolbox setting.
-
-[foundry_toolbox.py](utils/foundry_toolbox.py) only creates or connects to a versioned Toolbox. The deployment script owns the Toolbox contents, and the pinned version determines which functions the agents discover. The shared middleware automatically validates every discovered function, sanitizes schema-declared scalar string arguments, and excludes runtime context. Toolbox results require successful guardrail annotations and use the standard MCP text parser.
+Agent CD creates or reuses the shared `azure-sdk-qa-bot-tools` Foundry Toolbox and injects its pinned version into each deployment. The Q&A agents use the Toolbox for web search. The Evolution Agent continues to use native Foundry search.
 
 **Manual deploy** (from project root):
 

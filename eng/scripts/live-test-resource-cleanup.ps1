@@ -361,20 +361,52 @@ function DeleteArmDeployments([object]$ResourceGroup) {
 }
 
 function DeleteSubscriptionDeployments() {
+  param(
+    [System.Collections.Generic.List[string]]$DeleteErrors,
+    [int]$BatchSize = 50,
+    [int]$BatchTimeoutSeconds = 900
+  )
+
   $subDeployments = @(Get-AzSubscriptionDeployment)
   if (!$subDeployments) {
     return
   }
-  Write-Host "Removing $($subDeployments.Count) subscription scoped deployments async"
-  $subDeployments | Remove-AzSubscriptionDeployment -AsJob | Out-Null
-  for ($i = 0; $i -lt 20; $i++) {
-      $notStarted = Get-Job | Where-Object { $_.State -eq 'NotStarted' }
-      if (!$notStarted) {
-          break
-      }
-      Write-Host "Waiting for async jobs to start..."
-      Start-Sleep 5
+  Write-Host "Removing $($subDeployments.Count) subscription scoped deployments async in batches of $BatchSize"
+
+  # Starting hundreds of deletes at once exhausts agent connections, so delete in batches and
+  # wait for each batch to finish (jobs still running when the script exits are discarded).
+  $failedJobs = @()
+  for ($i = 0; $i -lt $subDeployments.Count; $i += $BatchSize) {
+    $batch = @($subDeployments[$i..([Math]::Min($i + $BatchSize, $subDeployments.Count) - 1)])
+    $jobs = @($batch | Remove-AzSubscriptionDeployment -AsJob)
+    if (!$jobs) {
+      continue
+    }
+    $null = Wait-Job -Job $jobs -Timeout $BatchTimeoutSeconds
+    # Stop jobs that outlived the timeout so the next batch never overlaps with this one.
+    $unfinished = @($jobs | Where-Object { $_.State -notin @('Completed', 'Failed', 'Stopped') })
+    if ($unfinished) {
+      $unfinished | Stop-Job
+      $null = Wait-Job -Job $unfinished
+    }
+    $failedJobs += @($jobs | Where-Object { $_.State -ne 'Completed' })
+    $jobs | Where-Object { $_.State -eq 'Completed' } | Remove-Job -Force -ErrorAction SilentlyContinue
   }
+  Write-Host "Removed $($subDeployments.Count - $failedJobs.Count) of $($subDeployments.Count) subscription scoped deployments"
+
+  if ($failedJobs) {
+    $reasons = @($failedJobs | Select-Object -First 5 | ForEach-Object {
+      $jobErrors = @()
+      $null = Receive-Job -Job $_ -Keep -ErrorVariable +jobErrors -ErrorAction SilentlyContinue
+      $messages = @(@($_.ChildJobs | ForEach-Object { $_.JobStateInfo.Reason.Message }) + @($jobErrors | ForEach-Object { $_.ToString() })) | Where-Object { $_ } | Select-Object -Unique
+      if (!$messages -and $_.State -eq 'Stopped') {
+        $messages = @("did not finish within $BatchTimeoutSeconds seconds")
+      }
+      "$($_.Name) [$($_.State)]: $($messages -join ' | ')"
+    })
+    $DeleteErrors.Add("Failed to remove $($failedJobs.Count) subscription scoped deployment(s). First failures:`n    $($reasons -join "`n    ")")
+  }
+  $failedJobs | Remove-Job -Force -ErrorAction SilentlyContinue
 }
 
 function Wait-DeleteJob() {
@@ -1027,7 +1059,9 @@ function WriteCleanupMetrics() {
 
 function DeleteOrUpdateResourceGroups() {
   [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
-  param()
+  param(
+    [System.Collections.Generic.List[string]]$DeleteErrors
+  )
 
   if ($IsProvisionerApp) {
     AddGithubUsersToAliasCache
@@ -1100,7 +1134,7 @@ function DeleteOrUpdateResourceGroups() {
     }
   }
 
-  $errors = @(DeleteAndPurgeGroups $toDelete)
+  DeleteAndPurgeGroups -ToDelete $toDelete -DeleteErrors $DeleteErrors
 
   foreach ($rg in $toClean) {
     try {
@@ -1110,21 +1144,15 @@ function DeleteOrUpdateResourceGroups() {
       Write-Warning $_
     }
   }
-
-  if ($errors.Count -ne 0) {
-    Write-Host "Encountered errors removing some resource groups:"
-    $errors | ForEach-Object { Write-Host "  $_" }
-    exit 1
-  }
 }
 
 function DeleteAndPurgeGroups {
   [CmdletBinding(SupportsShouldProcess = $true, ConfirmImpact = 'Medium')]
   param(
-    [array]$toDelete
+    [array]$toDelete,
+    [System.Collections.Generic.List[string]]$DeleteErrors
   )
 
-  $errors = @()
   # Get purgeable resources already in a deleted state.
   $purgeableResources = @(Get-PurgeableResources)
 
@@ -1137,7 +1165,9 @@ function DeleteAndPurgeGroups {
       if ($Force -or $PSCmdlet.ShouldProcess("$($rg.ResourceGroupName) [DeleteAfter (UTC): $deleteAfter]", "Delete Group")) {
         $preDeleteErrors = @(Invoke-PreDeleteResourceCleanup -ResourceGroup $rg)
         if ($preDeleteErrors.Count -ne 0) {
-          $errors += $preDeleteErrors
+          foreach ($preDeleteError in $preDeleteErrors) {
+            $DeleteErrors.Add($preDeleteError)
+          }
           continue
         }
 
@@ -1172,23 +1202,23 @@ function DeleteAndPurgeGroups {
         $verifyDeleted = {
           $null -eq (Get-AzResourceGroup -Name $rg.ResourceGroupName -ErrorAction SilentlyContinue)
         }.GetNewClosure()
-        $job = $rg | Remove-AzResourceGroup -Force -AsJob
+        $job = $rg | Remove-AzResourceGroup -Force -AsJob -ErrorAction Stop
         Write-Host $job.Name
 
         $deleteError = Wait-DeleteJob -Job $job -DisplayName "Resource group '$($rg.ResourceGroupName)'" -VerifyDeleted $verifyDeleted
         if ($deleteError) {
-          $errors += $deleteError
+          $DeleteErrors.Add($deleteError)
         }
       }
     } catch {
       $errorMsg = "ERROR: Failure deleting/purging group $($rg.ResourceGroupName): `n $($_.ToString())"
       Write-Warning $errorMsg
-      $errors += $errorMsg
+      $DeleteErrors.Add($errorMsg)
     }
   }
 
   if (!$purgeableResources.Count) {
-    return $errors
+    return
   }
   if ($Force -or $PSCmdlet.ShouldProcess("Purgable Resources", "Delete Purgeable Resources")) {
     # Purge all the purgeable resources and get a list of resources (as a collection) we need to follow-up on.
@@ -1199,8 +1229,6 @@ function DeleteAndPurgeGroups {
       $failedResources | Sort-Object AzsdkResourceType, AzsdkName | Format-Table -Property @{l='Type'; e={$_.AzsdkResourceType}}, @{l='Name'; e={$_.AzsdkName}}
     }
   }
-
-  return $errors
 }
 
 function Login() {
@@ -1242,11 +1270,20 @@ if ($SubscriptionId -and ($originalSubscription -ne $SubscriptionId)) {
   Select-AzSubscription -Subscription $SubscriptionId -Confirm:$false -WhatIf:$false
 }
 
+$deleteErrors = [System.Collections.Generic.List[string]]::new()
 try {
-  DeleteOrUpdateResourceGroups
-  DeleteSubscriptionDeployments
+  DeleteOrUpdateResourceGroups -DeleteErrors $deleteErrors
+  DeleteSubscriptionDeployments -DeleteErrors $deleteErrors
 } finally {
+  if ($deleteErrors.Count -ne 0) {
+    Write-Host "Encountered errors during cleanup:"
+    $deleteErrors | ForEach-Object { Write-Host "  $_" }
+  }
   if ($SubscriptionId -and ($originalSubscription -ne $SubscriptionId)) {
     Select-AzSubscription -Subscription $originalSubscription -Confirm:$false -WhatIf:$false
   }
+}
+
+if ($deleteErrors.Count -ne 0) {
+  throw "Cleanup failed with $($deleteErrors.Count) error(s)."
 }

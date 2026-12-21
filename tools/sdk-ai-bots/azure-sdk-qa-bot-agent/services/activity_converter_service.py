@@ -2,13 +2,16 @@
 
 from __future__ import annotations
 
+import base64
+import binascii
 from datetime import datetime, timezone
 from html.parser import HTMLParser
+import json
 import logging
 from typing import Any
 from urllib.parse import parse_qs, quote, unquote, urljoin, urlparse
 
-from utils.teams_image import validate_teams_image_url
+from utils.teams_image import MAX_IMAGE_BYTES, _image_data_uri, validate_teams_image_url
 
 logger = logging.getLogger(__name__)
 
@@ -30,8 +33,109 @@ class _InlineImageParser(HTMLParser):
 class ActivityConverterService:
     """Convert a Graph chatMessage payload to a Bot Framework Activity payload."""
 
+    def resolve_message_details(self, chat_message: dict[str, Any]) -> dict[str, Any]:
+        """Inline forwarded message content and prepend any non-empty subject title."""
+        resolved = self._inline_forwarded_messages(chat_message)
+        body = resolved.get("body")
+        if not isinstance(body, dict):
+            return resolved
+        subject = resolved.get("subject")
+        if isinstance(subject, str) and subject.strip():
+            resolved = dict(resolved)
+            resolved["body"] = {
+                **body,
+                "content": f"title: {subject.strip()}\n\n{body.get('content') or ''}",
+            }
+        return resolved
+
+    def _inline_forwarded_messages(self, chat_message: dict[str, Any]) -> dict[str, Any]:
+        """Inline forwardedMessageReference attachment content into body.content."""
+        body = chat_message.get("body")
+        if not isinstance(body, dict):
+            return chat_message
+        attachments = chat_message.get("attachments") or []
+        if not any(
+            isinstance(a, dict) and a.get("contentType") == "forwardedMessageReference"
+            for a in attachments
+        ):
+            return chat_message
+
+        content = body.get("content") or ""
+        for attachment in attachments:
+            if (
+                not isinstance(attachment, dict)
+                or attachment.get("contentType") != "forwardedMessageReference"
+                or not attachment.get("content")
+            ):
+                continue
+            forwarded: Any = attachment["content"]
+            try:
+                parsed = json.loads(forwarded) if isinstance(forwarded, str) else forwarded
+                if isinstance(parsed, dict):
+                    forwarded = (
+                        (parsed.get("body") or {}).get("content")
+                        or ((parsed.get("message") or {}).get("body") or {}).get("content")
+                        or ((parsed.get("originalMessage") or {}).get("body") or {}).get("content")
+                        or parsed.get("content")
+                        or forwarded
+                    )
+            except (json.JSONDecodeError, TypeError, AttributeError):
+                pass
+            placeholder = f'<attachment id="{attachment.get("id", "")}"></attachment>'
+            content = content.replace(placeholder, str(forwarded))
+
+        resolved = dict(chat_message)
+        resolved["body"] = {**body, "content": content}
+        return resolved
+
+    def prepare_activity_images(
+        self,
+        activity: dict[str, Any],
+        image_results: list[dict[str, Any]],
+    ) -> dict[str, Any]:
+        """Validate and embed downloaded Teams image bytes as data URIs."""
+        images: dict[str, str] = {}
+        max_b64_len = 4 * ((MAX_IMAGE_BYTES + 2) // 3)
+        for image in image_results:
+            if not image or image.get("body") is None:
+                continue
+            body = image["body"]
+            url = image.get("url")
+            raw_content = body.get("$content") if isinstance(body, dict) else None
+            content_type = body.get("$content-type") if isinstance(body, dict) else None
+            if (
+                not isinstance(url, str)
+                or not url
+                or not isinstance(raw_content, str)
+                or not isinstance(content_type, str)
+            ):
+                logger.warning("Skipping invalid Teams image payload")
+                continue
+            try:
+                validate_teams_image_url(url)
+                if len(raw_content) > max_b64_len:
+                    raise ValueError("Teams image exceeds the 5 MiB limit")
+                try:
+                    decoded = base64.b64decode(raw_content, validate=True)
+                except binascii.Error as exc:
+                    raise ValueError("Teams image contains invalid base64") from exc
+                mime = content_type.split(";", 1)[0].strip().lower()
+                images[url] = _image_data_uri(decoded, mime)
+            except ValueError as exc:
+                logger.warning("Skipping rejected Teams image (%s): %s", url, exc)
+
+        updated = dict(activity)
+        updated["attachments"] = [
+            {**attachment, "contentUrl": images[attachment["contentUrl"]]}
+            if isinstance(attachment, dict) and attachment.get("contentUrl") in images
+            else attachment
+            for attachment in (activity.get("attachments") or [])
+        ]
+        return updated
+
     def convert_to_activity(self, chat_message: dict[str, Any]) -> dict[str, Any]:
         """Return a Bot Framework activity dictionary from a Graph chatMessage."""
+        chat_message = self._inline_forwarded_messages(chat_message)
         web_url = chat_message.get("webUrl") or ""
         tenant_id = self._extract_tenant_id(web_url)
         body = chat_message.get("body") or {}

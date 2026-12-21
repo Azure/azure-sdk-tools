@@ -97,7 +97,7 @@ Operational requirements:
 
 ## Scheduling
 
-`azure-sdk-qa-bot-wiki-index/build_wiki.yml` runs the build daily at 04:00 UTC, two hours after the knowledge sync that writes its input. Configuration comes from Azure App Configuration, so the pipeline itself only carries an endpoint and a service connection.
+The `wiki-index` App Service WebJob runs the build daily at 04:00 UTC, two hours after the knowledge sync that writes its input. Server CD deploys it to dev and prod with `deploymentTarget: wiki-index` or `all`. At runtime, the WebJob uses the App Service managed identity to read Azure App Configuration.
 
 ## Evaluation
 

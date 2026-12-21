@@ -1,4 +1,5 @@
-import { TurnContext } from 'botbuilder';
+import { IMessageActivity, stripMentionsText } from '@microsoft/teams.api';
+import { IActivityContext } from '@microsoft/teams.apps';
 import { ConversationMessage, Prompt } from './ConversationHandler.js';
 import { RemoteContent } from './RemoteContent.js';
 import { logger } from '../logging/logger.js';
@@ -39,21 +40,27 @@ export class PromptGenerator {
     };
   }
 
-  public generateCurrentPrompt(context: TurnContext, meta: object): Prompt {
-    const removedMentionText = TurnContext.removeRecipientMention(context.activity);
+  public generateCurrentPrompt(context: Pick<IActivityContext<IMessageActivity>, 'activity'>, meta: object): Prompt {
+    const removedMentionText =
+      stripMentionsText(context.activity, { accountId: context.activity.recipient?.id }) ?? '';
 
     const inlineImageUrls =
       context.activity.attachments
         ?.filter((attachment) => {
           return attachment.contentType && attachment.contentType.startsWith('image/');
         })
-        .map((attachment) => attachment.contentUrl) ?? [];
+        .map((attachment) => attachment.contentUrl)
+        .filter((url): url is string => Boolean(url)) ?? [];
+    const parsedTimestamp = context.activity.timestamp ? new Date(context.activity.timestamp) : undefined;
+    const timestamp =
+      parsedTimestamp && !Number.isNaN(parsedTimestamp.getTime()) ? parsedTimestamp : new Date();
+
     const rawPrompt: Prompt = {
       textWithoutMention: removedMentionText,
       images: inlineImageUrls,
       userName: context.activity.from.name,
       userID: context.activity.from.id,
-      timestamp: context.activity.timestamp ?? new Date(),
+      timestamp,
       conversationID: context.activity.conversation.id,
     };
     logger.info('Raw prompt generated', {

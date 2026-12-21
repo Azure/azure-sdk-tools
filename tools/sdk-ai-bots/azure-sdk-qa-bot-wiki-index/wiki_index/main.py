@@ -42,6 +42,7 @@ async def _read_corpus(credential) -> list[tuple[str, str]]:
 async def _run(args: argparse.Namespace) -> int:
     async with AsyncDefaultAzureCredential() as credential:
         await load_config(credential)
+        min_docs = args.min_docs if args.min_docs is not None else int(cfg("WIKI_MIN_DOCS", "2"))
         corpus = await _read_corpus(credential)
         if not corpus:
             logger.warning("no markdown found in knowledge container")
@@ -57,7 +58,7 @@ async def _run(args: argparse.Namespace) -> int:
             cc = blob_service.get_container_client(wiki_container)
             with suppress(ResourceExistsError):
                 await cc.create_container()
-            stats = await reconcile(cc, corpus, llm, min_docs=args.min_docs)
+            stats = await reconcile(cc, corpus, llm, min_docs=min_docs)
         logger.info(
             "done: %d pages written, %d soft-deleted (container %r)",
             stats.pages_written, stats.pages_deleted, wiki_container,
@@ -70,7 +71,7 @@ def main() -> None:
     parser.add_argument(
         "--min-docs",
         type=int,
-        default=2,
+        default=None,
         help="min source docs for an entity/concept page",
     )
     parser.add_argument("--log-level", default="INFO")

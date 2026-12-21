@@ -12,8 +12,7 @@ vi.mock('../src/common/shared.js', () => ({
 
 vi.mock('../src/config/config.js', () => ({
   default: {
-    MicrosoftAppId: 'test-bot-id',
-    userManagedIdentityClientID: 'test-managed-identity-id',
+    clientId: 'test-bot-id',
     azureBlobStorageUrl: 'https://test.blob.core.windows.net',
     blobContainerName: 'bot-configs',
   },
@@ -97,7 +96,6 @@ describe('BlobClientManager', () => {
       const manager = BlobClientManager.getInstance();
       await manager.initialize();
 
-      expect(getAzureCredential).toHaveBeenCalledWith('test-managed-identity-id');
       expect(BlobServiceClient).toHaveBeenCalledWith(
         'https://test.blob.core.windows.net',
         expect.anything()

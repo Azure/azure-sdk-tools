@@ -16,7 +16,7 @@ public static class ApiReleaseTypeExtensions
     private const string AdoPrivatePreview = "APEX Private Preview";
     private const string AdoPublicPreview = "APEX Public Preview";
     private const string AdoGA = "GA";
-    private const string LegacyAdoGA = "APEX GA";
+    internal const string LegacyAdoGA = "APEX GA";
 
     /// <summary>
     /// Converts a user-supplied string to an ApiReleaseType enum value (case-insensitive).

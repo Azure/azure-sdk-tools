@@ -7,7 +7,6 @@ import {
   ContactCard,
 } from '../src/input/ConversationHandler.js';
 import { Reference } from '../src/backend/rag.js';
-import { ManagedIdentityCredential } from '@azure/identity';
 
 const testTimestamp = new Date('2023-10-01T12:00:00Z');
 
@@ -123,12 +122,8 @@ vi.mock('@azure/data-tables', () => {
 // Mock Azure Identity
 vi.mock('@azure/identity', () => {
   return {
-    DefaultAzureCredential: vi.fn().mockImplementation(function () {
-      return {};
-    }),
-    ManagedIdentityCredential: vi.fn().mockImplementation(function () {
-      return {};
-    }),
+    DefaultAzureCredential: vi.fn().mockImplementation(function () { return {}; }),
+    ManagedIdentityCredential: vi.fn().mockImplementation(function () { return {}; }),
   };
 });
 
@@ -136,8 +131,7 @@ vi.mock('@azure/identity', () => {
 vi.mock('../src/config/config.js', () => {
   return {
     default: {
-      MicrosoftAppId: 'test-bot-id',
-      userManagedIdentityClientID: 'test-managed-identity-id',
+      clientId: 'test-bot-id',
       azureStorageUrl: 'https://test-storage.table.core.windows.net/',
       azureTableNameForConversation: 'conversations',
     },
@@ -165,7 +159,6 @@ describe('ConversationHandler', () => {
   it('should initialize correctly', async () => {
     await handler.initialize();
     expect(handler).toBeDefined();
-    expect(ManagedIdentityCredential).toHaveBeenCalledWith('test-managed-identity-id');
   });
 
   it('should save a message', async () => {
@@ -256,6 +249,24 @@ describe('ConversationHandler', () => {
     );
     expect(savedEntity.reply).toEqual(JSON.stringify(testReply));
     expect(savedEntity.contactCard).toEqual(JSON.stringify(testContactCard));
+  });
+
+  it('should save a message when timestamps are ISO strings at runtime', async () => {
+    await handler.initialize();
+    const iso = '2026-12-08T13:38:21.977Z';
+    const messageWithStringTimestamps = {
+      ...testMessage,
+      timestamp: iso as unknown as Date,
+      prompt: {
+        ...testPrompt,
+        timestamp: iso as unknown as Date,
+      },
+    };
+
+    const result = await handler.saveMessage(messageWithStringTimestamps, {});
+    expect(result).toBeDefined();
+    expect(result!.timestamp).toBe(iso);
+    expect(JSON.parse(result!.prompt!).timestamp).toBe(iso);
   });
 
   it('should handle empty/undefined contact card correctly', async () => {

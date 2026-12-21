@@ -6,7 +6,7 @@
 >
 > To run the template in your local dev machine, you will need:
 >
-> - [Node.js](https://nodejs.org/), supported versions: 18, 20, 22.
+> - [Node.js](https://nodejs.org/), supported versions: 22 (>=22.12.0), 24.
 > - [Teams Toolkit Visual Studio Code Extension](https://aka.ms/teams-toolkit) latest version or [Teams Toolkit CLI](https://aka.ms/teamsfx-toolkit-cli).
 
 1. Press F5 to start debugging which launches your app in Teams App Test Tool using a web browser. Select `Debug in Test Tool`.
@@ -95,10 +95,7 @@ This section describes how to update bot service logic in Azure web app
 
 > **Prerequisites**
 >
-> - Install [Teams Toolkit VS Code Extension](https://marketplace.visualstudio.com/items?itemName=TeamsDevApp.ms-teams-vscode-extension)
->   - Make sure accounts are logged in in `ACCOUNTS` tab
->
-> - When running locally, add a `.npmrc` file that configures npm to use the Microsoft feed.
+> - Install either the [Teams Toolkit CLI](https://aka.ms/teamsfx-toolkit-cli) (`npm install -g @microsoft/teamsapp-cli`) and sign in with `teamsapp auth login azure` and `teamsapp auth login m365`, or optionally the [Teams Toolkit VS Code Extension](https://marketplace.visualstudio.com/items?itemName=TeamsDevApp.ms-teams-vscode-extension) (make sure accounts are signed in under the `ACCOUNTS` tab).
 > - acr-name-for-env: use the name of the ACR in the same resource group
 > - make sure the required azure resources are deployed:
 >   - resource group
@@ -107,7 +104,6 @@ This section describes how to update bot service logic in Azure web app
 
 1. Run `az login`
 2. Run `azd deploy frontend` to build and push the image (cloud-side via `az acr build`) and deploy it. Local Docker is not required.
-3. Click `Provision` button in the extension to update the docker tag.
 
 ## Troubleshooting
 

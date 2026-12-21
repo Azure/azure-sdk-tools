@@ -7,7 +7,7 @@ using System.ClientModel;
 using Microsoft.Extensions.Azure;
 using ModelContextProtocol.Server;
 using OpenAI;
-using GitHub.Copilot;
+using Microsoft.Copilot;
 using Azure.Sdk.Tools.Cli.Commands;
 using Azure.Sdk.Tools.Cli.CopilotAgents;
 using Azure.Sdk.Tools.Cli.Helpers;
@@ -43,6 +43,9 @@ namespace Azure.Sdk.Tools.Cli.Services
             services.AddSingleton<IDevOpsConnection, DevOpsConnection>();
             services.AddSingleton<IDevOpsService, DevOpsService>();
             services.AddSingleton<IGitHubService, GitHubService>();
+            services.AddSingleton<IPackageApiMetadataService, PackageApiMetadataService>();
+            services.AddSingleton<IServiceApiReadinessService, ServiceApiReadinessService>();
+            services.AddSingleton<ReleasePlanReadinessService>();
             services.AddSingleton<IAzureSdkKnowledgeBaseService, AzureSdkKnowledgeBaseService>();
             services.AddSingleton<IUpgradeService, UpgradeService>();
             services.AddSingleton<INotificationService, NotificationService>();
@@ -149,6 +152,8 @@ namespace Azure.Sdk.Tools.Cli.Services
 
 
             services.AddHttpClient();
+            services.AddHttpClient(ServiceApiReadinessService.HttpClientName)
+                .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false });
             services.AddAzureClients(clientBuilder =>
             {
                 // For more information about this pattern: https://learn.microsoft.com/en-us/dotnet/azure/sdk/dependency-injection
@@ -221,10 +226,11 @@ namespace Azure.Sdk.Tools.Cli.Services
             var githubToken = ResolveGitHubToken(logger);
             return new CopilotClientOptions
             {
-                Connection = RuntimeConnection.ForStdio(
+                Mode = CopilotClientMode.CodingAgent,
+                Runtime = RuntimeConnection.ForSpawnedStdio(
                     string.IsNullOrWhiteSpace(cliPath) ? null : cliPath.Trim()),
-                GitHubToken = githubToken,
-                Logger = logger
+                GitHub = new ClientGitHubOptions { Token = githubToken },
+                Observability = new ClientObservabilityOptions { Logger = logger }
             };
         }
 

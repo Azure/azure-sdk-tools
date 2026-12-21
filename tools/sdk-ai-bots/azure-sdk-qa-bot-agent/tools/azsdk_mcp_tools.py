@@ -7,16 +7,32 @@ via stdio (``azsdk mcp``).
 from __future__ import annotations
 
 import logging
-import os
 
 from agent_framework import MCPStdioTool
 
 from config.app_config import get as cfg
 from tools import truncating_mcp_parser
+from utils.runtime_env import build_mcp_subprocess_env
 
 logger = logging.getLogger(__name__)
 
 _DEFAULT_AZSDK_ORG = "azure-sdk"
+
+# Additional .NET / azsdk CLI runtime variables forwarded alongside the shared
+# base MCP subprocess allowlist in ``utils.runtime_env``.
+_AZSDK_MCP_EXTRA_ENV_VARS: frozenset[str] = frozenset({
+    "DOTNET_ROOT",
+    "DOTNET_SYSTEM_GLOBALIZATION_INVARIANT",
+    "DOTNET_CLI_TELEMETRY_OPTOUT",
+    "DOTNET_EnableWriteXorExecute",
+    "AZSDKTOOLS_COLLECT_TELEMETRY",
+    "NO_COLOR",
+})
+
+
+def _build_azsdk_mcp_env(source: dict[str, str] | None = None) -> dict[str, str]:
+    """Return a minimal environment dict containing only allowlisted keys."""
+    return build_mcp_subprocess_env(_AZSDK_MCP_EXTRA_ENV_VARS, source)
 
 
 async def create_azsdk_mcp_tool() -> MCPStdioTool:
@@ -26,7 +42,7 @@ async def create_azsdk_mcp_tool() -> MCPStdioTool:
     Only exposes read-only pipeline analysis and release plan tools.
     """
     org = _DEFAULT_AZSDK_ORG
-    env = {**os.environ}
+    env = _build_azsdk_mcp_env()
 
     logger.info("Azure SDK MCP tool configured (org=%s)", org)
 

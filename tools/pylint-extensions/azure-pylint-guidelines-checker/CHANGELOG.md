@@ -1,5 +1,8 @@
 # Release History
 
+## 0.5.10 (2026-12-01)
+- Update `pylint` dev dependency to 4.0.9
+
 ## 0.5.9 (2026-07-21)
 - Fix `no-cross-package-private-import` (C4776) to correctly handle relative imports
 - Fix `no-cross-package-private-import` (C4776) to skip modules whose first segment is already private

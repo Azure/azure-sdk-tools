@@ -19,7 +19,6 @@ This section applies to resource groups located in any of the dev/test subscript
 Engineering System team, such as:
 
 - Azure SDK Test Resources TME
-- Azure SDK Developer Playground
 
 Currently, the automation will inspect resource groups and role assignments only.
 
@@ -41,7 +40,7 @@ If you need the group for a little more time, add/update a tag named `DeleteAfte
 
 *To create long-lived resources:*
 
-NOTE: Resource groups in the TME and playground subscription, if compliant and marked with valid aliases (see below), **will still
+NOTE: Resource groups in the TME subscription, if compliant and marked with valid aliases (see below), **will still
 be marked for deletion after 10 days.** See the below examples for how to extend this deletion deadline if necessary.
 
 Create a resource group to contain all testing resources. The resource group name should start with your Microsoft alias.
@@ -89,8 +88,11 @@ The automation will delete all resource groups in managed subscriptions multiple
 - The resource group contains a tag with the name `DoNotDelete` and any value (even empty).
     - Even if this tag is set, the `Owners` tag should still be set for tracking.
     - This should only be used for resources that must never be deleted, in case all owners leave the company.
+- The resource group matches an entry in the [cleanup allowlist](../eng/scripts/cleanup-allowlist.txt).
 
 Resource groups which do not satisfy at least one of the above criteria will have a `DeleteAfter` tag added for a 24 hour duration to mark them for deletion and give any test pipelines that are actively using the resources time to complete.
+
+If resource group deletions fail, the cleanup script still deletes subscription scoped deployments, then reports all resource group and deployment errors and exits with an error. The pipeline step uses `continueOnError`, so the job shows as partially succeeded and other subscription jobs keep running.
 
 **NOTE:** For long-lived resources, please also add a resource group tag named `Purpose` describing the purpose of the group.
 

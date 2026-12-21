@@ -245,8 +245,6 @@ Both Q&A agents share the `azure-sdk-qa-bot-tools` Foundry Toolbox in each envir
 
 **Manual deploy** (from project root):
 
-Set `AI_FOUNDRY_TOOLBOX_NAME=azure-sdk-qa-bot-tools` before manually deploying either Q&A agent. The Evolution Agent does not use this setting.
-
 ```bash
 python scripts/deploy_hosted_agent.py chat_agent --tag <image-tag>
 python scripts/deploy_hosted_agent.py chatbot_evolution_agent --tag <image-tag>

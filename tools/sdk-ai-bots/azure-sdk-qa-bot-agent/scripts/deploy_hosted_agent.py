@@ -49,6 +49,7 @@ from utils.azure_credential import close_credential
 from utils.foundry_toolbox import create_toolbox
 
 _TOOLBOX_AGENTS = frozenset({"chat_agent", "azure_mcp_server_agent"})
+_TOOLBOX_NAME = "azure-sdk-qa-bot-tools"
 
 
 def _run(cmd: list[str], **kwargs) -> None:
@@ -279,15 +280,10 @@ def main() -> None:
         if branch is not None:
             metadata["branchname"] = branch
         if args.agent_name in _TOOLBOX_AGENTS:
-            toolbox_name = os.environ.get("AI_FOUNDRY_TOOLBOX_NAME")
-            if not toolbox_name:
-                raise RuntimeError(
-                    "AI_FOUNDRY_TOOLBOX_NAME is required for Q&A agents."
-                )
             version = create_toolbox(
                 project,
                 project_endpoint,
-                toolbox_name,
+                _TOOLBOX_NAME,
                 [
                     {
                         "type": "web_search",
@@ -300,8 +296,8 @@ def main() -> None:
                 ],
                 rai_policy_id,
             )
-            env_vars["AI_FOUNDRY_TOOLBOX"] = f"{toolbox_name}:{version}"
-            print(f"  Foundry Toolbox: {toolbox_name} v{version}")
+            env_vars["AI_FOUNDRY_TOOLBOX"] = f"{_TOOLBOX_NAME}:{version}"
+            print(f"  Foundry Toolbox: {_TOOLBOX_NAME} v{version}")
 
         agent = project.agents.create_version(
             agent_name=image_name,

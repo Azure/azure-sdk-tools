@@ -11,7 +11,7 @@ or manage the resource group itself.
 Knowledge-sync deployment is outside this directory. Its package owns
 [builds, tests, and runtime behavior](../azure-sdk-qa-bot-knowledge-sync/README.md),
 and the existing [backend CD pipeline](../azure-sdk-qa-bot-agent/pipelines/server-cd.yml)
-owns WebJob packaging, SSH configuration, and deployment. The chatbot deployment
+owns knowledge-sync, wiki-index, and feedback-jobs WebJob packaging and deployment. The chatbot deployment
 does not duplicate those steps or grant shared-runtime Search write access for
 that job. Existing external jobs and grants are not revoked by this change.
 
@@ -20,6 +20,11 @@ the knowledge-sync package consumes those resources but does not create them.
 Adopted Search datasources retain their explicit identity on updates. When the
 shared user-assigned identity is attached to Search, new datasources use it and
 reuse its Blob access instead of requiring an unused system-identity grant.
+
+The Logic App uses authenticated backend calls for message resolution and image
+conversion; it no longer requires an Integration Account. Teams and Office 365
+Groups connections require separate delegated consent. Verified membership in
+`TRUSTED_TEAM_GROUP_ID` controls trusted shared-memory input.
 
 ## Layout
 

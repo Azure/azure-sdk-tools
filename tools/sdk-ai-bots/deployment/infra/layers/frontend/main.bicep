@@ -45,6 +45,9 @@ param azureTableNameForConversation string
 @description('OAuth2 scope the frontend requests for calls to the agent server. Format `<server-application-id-uri>/.default`. Read at startup by config.js validation — MUST be non-empty.')
 param ragServiceScope string
 
+@description('HTTPS backend host names to which the frontend may send managed-identity tokens.')
+param allowedBackendHosts array = []
+
 @description('User-visible display name for the Teams bot (surfaced by the Bot Framework SDK). Per-env value; defaults to the prod name.')
 param teamsBotFullDisplayName string = 'Azure SDK Q&A Bot'
 
@@ -175,6 +178,7 @@ resource site 'Microsoft.Web/sites@2025-05-01' = {
       ftpsState: 'FtpsOnly'
       httpLoggingEnabled: true
       minTlsVersion: '1.2'
+      detailedErrorLoggingEnabled: false
       healthCheckPath: '/health'
       appSettings: [
         {
@@ -208,6 +212,10 @@ resource site 'Microsoft.Web/sites@2025-05-01' = {
         {
           name: 'RAG_SERVICE_SCOPE'
           value: ragServiceScope
+        }
+        {
+          name: 'ALLOWED_BACKEND_HOSTS'
+          value: join(allowedBackendHosts, ',')
         }
         {
           name: 'STORAGE_ACCOUNT_NAME'

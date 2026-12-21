@@ -42,10 +42,13 @@ exception with an owner and due date.
 
 - [ ] Postprovision completed App Configuration, Search reconciliation,
       and bot-config upload without skipped required values.
-- [ ] `WEB_FETCH_ALLOWED_DOMAINS` contains the approved production domains.
+- [ ] Hosted web search uses the approved domains in `config/web-search-domains.yaml`.
+- [ ] Backend service-caller and frontend backend-host allowlists match the
+      selected environment.
 - [ ] The configured GitHub App signing key exists and the frontend identity
       can sign with it.
-- [ ] The Teams managed-API connection reports `Connected`.
+- [ ] Teams and Office 365 Groups connections report `Connected`, and the
+      configured trusted-member group is correct.
 - [ ] The Azure Bot `MsTeamsChannel` exists.
 - [ ] The approved Teams app version is published in the tenant catalog.
 
@@ -53,7 +56,7 @@ exception with an owner and due date.
 
 - [ ] External knowledge and wiki ingestion are healthy and the Search index
       contains the expected source data.
-- [ ] The production daily feedback pipeline has completed with the evolution
+- [ ] The production daily feedback WebJob has completed with the evolution
       gate enabled and the required primary/candidate access.
 - [ ] Cosmos DB continuous backup is enabled and its restore procedure is known.
 - [ ] The selected Blob recovery method is enabled, tested, and documented in

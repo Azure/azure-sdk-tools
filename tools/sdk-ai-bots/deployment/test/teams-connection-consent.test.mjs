@@ -49,7 +49,8 @@ const type = option("--resource-type");
 if (args[1] === "list") {
   console.log(Object.keys(data.connections).join("\n"));
 } else if (type === "Microsoft.Logic/workflows") {
-  if (query !== 'properties.parameters."$connections".value.teams') fail("Unexpected workflow query");
+  if (!['properties.parameters."$connections".value.teams',
+         'properties.parameters."$connections".value.office365groups'].includes(query)) fail("Unexpected workflow query");
   if (!Object.hasOwn(data.workflows, name)) fail("ResourceNotFound: " + name);
   console.log(JSON.stringify(data.workflows[name]));
 } else if (type === "Microsoft.Web/connections") {
@@ -242,6 +243,30 @@ test("verification fails instead of accepting a different connected connection",
   assert.ok(result.calls.every(call => !call.includes("teams-1")));
 });
 
+test("checks and verifies the Office 365 Groups workflow binding independently of Teams", () => {
+  const data = fixture();
+  const groupsApiId = apiId.replace("/teams", "/office365groups");
+  data.connections.office365groups = { api: groupsApiId, statuses: ["Error", "Connected"] };
+  for (const binding of Object.values(data.workflows)) {
+    binding.connectionId = `${prefix}office365groups`;
+    binding.id = groupsApiId;
+  }
+  const pending = runConsent({ args: ["check", "office365groups", "office365groups"], data });
+  assert.equal(pending.status, 0, pending.stderr);
+  assert.equal(JSON.parse(pending.stdout).consentRequired, true);
+  assert.ok(pending.calls.some(call =>
+    call.includes('properties.parameters."$connections".value.office365groups')));
+
+  const verified = runConsent({ args: ["verify", "office365groups", "office365groups"], data });
+  assert.equal(verified.status, 0, verified.stderr);
+  assert.match(verified.stdout, /Office 365 Groups API connection 'office365groups' is Connected/);
+
+  data.connections.office365groups.api = apiId;
+  const wrongApi = runConsent({ args: ["check", "office365groups", "office365groups"], data });
+  assert.notEqual(wrongApi.status, 0);
+  assert.match(wrongApi.stderr, /not a Office 365 Groups managed API connection/);
+});
+
 test("missing or unreadable workflow bindings fail explicitly", () => {
   const data = fixture();
   data.workflows["qa-workflow"] = null;
@@ -322,4 +347,7 @@ test("pipeline check and verify preserve the selected connection name", () => {
   assert.match(prepare.inputs.inlineScript, /variable=connectionName;isOutput=true/);
   assert.equal(verify.env.TEAMS_CONNECTION_NAME, "$(teamsConnectionName)");
   assert.match(verify.inputs.inlineScript, /verify "\$TEAMS_CONNECTION_NAME"/);
+  assert.match(prepare.inputs.inlineScript, /check "\$\{OFFICE365_GROUPS_CONNECTION_NAME:-\}" office365groups/);
+  assert.equal(verify.env.OFFICE365_GROUPS_CONNECTION_NAME, "$(groupsConnectionName)");
+  assert.match(verify.inputs.inlineScript, /verify "\$OFFICE365_GROUPS_CONNECTION_NAME" office365groups/);
 });

@@ -91,12 +91,12 @@ the producer-consumer contract changes.
 
 The pipeline always publishes a Bicep/configuration preview before apply and
 uses a manual approval stage. The approval task expires after 24 hours and the
-stage after three days. Logic App provisioning verifies the Teams managed
-connection and requests delegated consent before the deployment can complete.
+stage after three days. Logic App provisioning verifies Teams and Office 365
+Groups connections and requests delegated consent before deployment can complete.
 
 Knowledge sync, wiki generation, and feedback/evolution are package-owned data
-jobs outside the azd deployment graph. WebJob packaging, SSH configuration, and
-knowledge-sync deployment remain in the existing backend CD pipeline.
+jobs outside the azd deployment graph. Packaging and deployment for knowledge
+sync, wiki indexing, and feedback WebJobs remain in the backend CD pipeline.
 
 ## azd Hook Workflow
 

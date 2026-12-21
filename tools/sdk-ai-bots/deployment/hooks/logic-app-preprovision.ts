@@ -26,12 +26,12 @@ function setEnvironmentValue(name: string, value: boolean): void {
   process.env[name] = text;
 }
 
-function preserveTeamsConnection(): void {
-  let connectionName = process.env.TEAMS_CONNECTION_NAME?.trim();
+function preserveConnection(apiName: string, nameKey: string, createKey: string): boolean {
+  let connectionName = process.env[nameKey]?.trim();
   if (!resourceGroup || !subscriptionId) {
-    setEnvironmentValue("LOGIC_APP_WORKFLOW_ENABLED", false);
-    log("Teams connection is not known yet; the first provision will create it.");
-    return;
+    setEnvironmentValue(createKey, true);
+    log(`${apiName} connection is not known yet; the first provision will create it.`);
+    return false;
   }
 
   if (!connectionName) {
@@ -51,32 +51,32 @@ function preserveTeamsConnection(): void {
               `-n "${candidateName}" --query "properties.api.id" -o tsv`,
             { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] },
           ).trim();
-          return isManagedApiConnection(apiId, "teams");
+          return isManagedApiConnection(apiId, apiName);
         } catch (error) {
           if (!isMissingResource(error)) throw error;
           return false;
         }
       });
       if (names.length > 1) {
-        throw new Error(`Multiple Teams API connections found: ${names.join(", ")}`);
+        throw new Error(`Multiple ${apiName} API connections found: ${names.join(", ")}`);
       }
       connectionName = names[0];
       if (connectionName) {
-        execSync(`azd env set TEAMS_CONNECTION_NAME "${connectionName}"`, { stdio: "inherit" });
-        process.env.TEAMS_CONNECTION_NAME = connectionName;
-        log(`Discovered existing Teams API connection '${connectionName}'.`);
+        execSync(`azd env set ${nameKey} "${connectionName}"`, { stdio: "inherit" });
+        execSync(`azd env set ${nameKey}_OVERRIDE "${connectionName}"`, { stdio: "inherit" });
+        process.env[nameKey] = connectionName;
+        process.env[`${nameKey}_OVERRIDE`] = connectionName;
+        log(`Discovered existing ${apiName} API connection '${connectionName}'.`);
       }
     } catch (error) {
-      if (error instanceof Error && error.message.startsWith("Multiple Teams")) throw error;
       if (!isMissingResource(error)) throw error;
     }
   }
 
   if (!connectionName) {
-    setEnvironmentValue("CREATE_TEAMS_CONNECTION", true);
-    setEnvironmentValue("LOGIC_APP_WORKFLOW_ENABLED", false);
-    log("No Teams API connection exists; the first provision will create it.");
-    return;
+    setEnvironmentValue(createKey, true);
+    log(`No ${apiName} API connection exists; the first provision will create it.`);
+    return false;
   }
 
   let status = "";
@@ -92,18 +92,22 @@ function preserveTeamsConnection(): void {
   }
 
   const createConnection = status !== "Connected";
-  setEnvironmentValue("CREATE_TEAMS_CONNECTION", createConnection);
-  setEnvironmentValue("LOGIC_APP_WORKFLOW_ENABLED", !createConnection);
+  setEnvironmentValue(createKey, createConnection);
   log(
     status === "Connected"
-      ? `Preserving connected Teams OAuth connection '${connectionName}'.`
-      : `Teams connection status is '${status || "not-found"}'; Bicep will create or repair it.`,
+      ? `Preserving connected ${apiName} OAuth connection '${connectionName}'.`
+      : `${apiName} connection status is '${status || "not-found"}'; Bicep will create or repair it.`,
   );
+  return !createConnection;
 }
 
 try {
   enforceProvisionGuard();
-  preserveTeamsConnection();
+  const teamsConnected = preserveConnection("teams", "TEAMS_CONNECTION_NAME", "CREATE_TEAMS_CONNECTION");
+  const groupsConnected = preserveConnection(
+    "office365groups", "OFFICE365_GROUPS_CONNECTION_NAME", "CREATE_OFFICE365_GROUPS_CONNECTION",
+  );
+  setEnvironmentValue("LOGIC_APP_WORKFLOW_ENABLED", teamsConnected && groupsConnected);
 } catch (error) {
   console.error(`[logic-app:preprovision] FAILED: ${error instanceof Error ? error.message : error}`);
   process.exit(1);

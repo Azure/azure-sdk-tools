@@ -19,18 +19,19 @@ or infrastructure change. Agent-server deployments update only the server.
 | Logic App | `deployment/pipelines/orchestrators/qa-bot-deploy.yml` | `logic-app` |
 
 Production evolution-agent deployment is included in the full-stack path. Wiki
-generation and feedback processing use their specialized scheduled pipelines.
+generation and feedback processing run as scheduled App Service WebJobs.
 
 | Related job | YAML definition |
 | --- | --- |
 | External knowledge-sync WebJob (dev/prod) | `azure-sdk-qa-bot-agent/pipelines/server-cd.yml`, `deploymentTarget=knowledge-sync` |
-| Generated wiki | `azure-sdk-qa-bot-wiki-index/build_wiki.yml` |
+| Generated wiki WebJob (dev/prod) | `azure-sdk-qa-bot-agent/pipelines/server-cd.yml`, `deploymentTarget=wiki-index` |
 | Hosted-agent deployment | `azure-sdk-qa-bot-agent/pipelines/agent-cd.yml` |
-| Feedback/evolution jobs | `azure-sdk-qa-bot-agent/pipelines/feedback-job.yml` |
+| Feedback/evolution WebJob (prod only) | `azure-sdk-qa-bot-agent/pipelines/server-cd.yml`, `deploymentTarget=feedback-jobs` |
+| Channel mirroring | `azure-sdk-qa-bot-agent/pipelines/logicapp-mirror-cd.yml` |
 
 Knowledge-sync deployment is owned by that external backend CD definition, not
 `qa-bot-deploy.yml`. Its variable groups, service connection, App Service
-settings, SSH credential, schedule, and writer permissions must be configured
+settings, schedule, and writer permissions must be configured
 through the package-owned workflow. Package CI builds and tests only; Search
 schema and indexer provisioning remain in this deployment. Existing external
 jobs and Azure role assignments are not removed.
@@ -65,7 +66,7 @@ automatic tagging. The pipeline performs these stages:
 4. Publish the preview summary.
 5. Pause for manual approval.
 6. Apply with `azd provision` after approval.
-7. Pause for Teams connection consent when the Logic App layer requires it.
+7. Pause for Teams and Office 365 Groups consent when the Logic App layer requires it.
 
 Reject the run if the preview targets an unexpected subscription, resource
 group, region, identity, or resource name, or if a Delete/Modify operation is
@@ -134,11 +135,11 @@ one-hour cache. Retain work-item permissions under the configured area.
    Application ID URI.
 4. Confirm the Search index contains the expected externally ingested knowledge
    and wiki data.
-5. Confirm the primary Logic App is enabled and its Teams connection is
+5. Confirm the primary Logic App is enabled and both managed connections are
    `Connected`. Dev uses one listener including MCP and API Stewardship Board;
    preview and production each use a separate MCP listener. Production also
    has a dedicated API Stewardship Board listener that is enabled only when the
-   shared connection is authorized. If provisioning created the connection while
+   shared connections are authorized. If provisioning created a connection while
    disconnected, rerun Logic App provisioning after consent to enable the
    workflows. Verify activities from every configured group reach the
    agent-server `/activity/convert` endpoint.
@@ -148,7 +149,7 @@ one-hour cache. Retain work-item permissions under the configured area.
    primary/candidate RBAC.
 8. Inspect Application Insights for new 4xx/5xx, authentication, dependency, or
    startup errors.
-9. In production, confirm the daily feedback pipeline runs with
+9. In production, confirm the daily feedback WebJob runs with
    `CHATBOT_EVOLUTION_AGENT_ENABLED=true` and its latest scan completed.
 10. Record the source revision and resulting App Service or Foundry versions.
 

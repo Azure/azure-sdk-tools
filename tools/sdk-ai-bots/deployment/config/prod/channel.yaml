@@ -58,6 +58,11 @@ channels:
     endpoint: ${SERVER_BASE_URL}
     tenant: general_qa_bot
 
+  - name: Language - DotNet
+    id: 19:7b87fb348f224b37b6206fa9d89a105b@thread.skype
+    endpoint: ${SERVER_BASE_URL}
+    tenant: dotnet_channel_qa_bot
+
   - name: Azure MCP Server General
     id: 19:Jwo_T5Rls-7KVRFup69ij9R4CoBCqtVuV3_TC7JwfRM1@thread.tacv2
     endpoint: ${SERVER_BASE_URL}

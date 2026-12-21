@@ -45,10 +45,16 @@ param workflowEnabled bool = false
 @description('When false, skip PUT on the Teams `Microsoft.Web/connections` resource. Once the Teams connection has been authorized interactively (OAuth consent — status "Connected"), re-issuing the PUT can invalidate or reset the bound access token. hooks/logic-app-preprovision.ts probes the connection status and, if already Connected, sets this to false via `azd env set CREATE_TEAMS_CONNECTION false` so provision leaves the authorized connection untouched. Default true so the first provision creates the connection shell.')
 param createTeamsConnection bool = true
 
-// Resource-name overrides — see the shared-resources layer.
-@description('Name of the Logic Apps integration account.')
-param integrationAccountNameOverride string = ''
+@description('Create the Office 365 Groups connection only when it is not already authorized.')
+param createOffice365GroupsConnection bool = true
 
+@description('Entra group whose verified members may contribute trusted shared memories.')
+param trustedTeamGroupId string
+
+@description('Name of the Office 365 Groups managed API connection.')
+param office365GroupsConnectionNameOverride string = ''
+
+// Resource-name overrides — see the shared-resources layer.
 @description('Name of the Teams managed API connection.')
 param teamsConnectionNameOverride string = ''
 
@@ -71,8 +77,8 @@ param azureMcpLogicAppAlertNameOverride string = ''
 param actionGroupName string = 'qabot-alert-${substring(uniqueString(resourceGroup().id), 0, 6)}'
 
 var suffix = substring(uniqueString(resourceGroup().id), 0, 6)
-var integrationAccountName = !empty(integrationAccountNameOverride) ? integrationAccountNameOverride : 'azuresdkqabot-ia-${suffix}'
 var teamsConnectionName = !empty(teamsConnectionNameOverride) ? teamsConnectionNameOverride : 'teams-${suffix}'
+var office365GroupsConnectionName = !empty(office365GroupsConnectionNameOverride) ? office365GroupsConnectionNameOverride : 'office365groups-${suffix}'
 var logicAppWorkflowName = !empty(logicAppWorkflowNameOverride) ? logicAppWorkflowNameOverride : 'azuresdkqabot-logicapp-${suffix}'
 var azureMcpLogicAppWorkflowName = !empty(azureMcpLogicAppWorkflowNameOverride) ? azureMcpLogicAppWorkflowNameOverride : 'azuremcpserver-qabot-logicapp-${suffix}'
 var logicAppAlertName = !empty(logicAppAlertNameOverride) ? logicAppAlertNameOverride : 'azuresdkqabot-logicapp-alert-${suffix}'
@@ -92,6 +98,7 @@ var botIdentityResourceId = resourceId('Microsoft.ManagedIdentity/userAssignedId
 // is a conditional resource (see createTeamsConnection); referencing a
 // conditional resource symbolically fails when the condition is false.
 var teamsConnectionResourceId = resourceId('Microsoft.Web/connections', teamsConnectionName)
+var office365GroupsConnectionResourceId = resourceId('Microsoft.Web/connections', office365GroupsConnectionName)
 
 var workflowDefinition = json(loadTextContent('./workflowDefinition.json'))
 
@@ -104,6 +111,12 @@ var workflowParameters = {
         connectionProperties: {}
         id: '/subscriptions/${subscription().subscriptionId}/providers/Microsoft.Web/locations/${location}/managedApis/teams'
       }
+      office365groups: {
+        connectionId: office365GroupsConnectionResourceId
+        connectionName: office365GroupsConnectionName
+        connectionProperties: {}
+        id: '/subscriptions/${subscription().subscriptionId}/providers/Microsoft.Web/locations/${location}/managedApis/office365groups'
+      }
     }
   }
   teamsGroupId: {
@@ -111,6 +124,9 @@ var workflowParameters = {
   }
   teamsChannelIds: {
     value: teamsChannelIds
+  }
+  trustedTeamGroupId: {
+    value: trustedTeamGroupId
   }
   serverBaseUrl: {
     value: serverBaseUrl
@@ -141,6 +157,12 @@ var azureMcpWorkflowParameters = {
         connectionProperties: {}
         id: '/subscriptions/${subscription().subscriptionId}/providers/Microsoft.Web/locations/${location}/managedApis/teams'
       }
+      office365groups: {
+        connectionId: office365GroupsConnectionResourceId
+        connectionName: office365GroupsConnectionName
+        connectionProperties: {}
+        id: '/subscriptions/${subscription().subscriptionId}/providers/Microsoft.Web/locations/${location}/managedApis/office365groups'
+      }
     }
   }
   teamsGroupId: {
@@ -148,6 +170,9 @@ var azureMcpWorkflowParameters = {
   }
   teamsChannelIds: {
     value: azureMcpTeamsChannelIds
+  }
+  trustedTeamGroupId: {
+    value: trustedTeamGroupId
   }
   serverBaseUrl: {
     value: serverBaseUrl
@@ -167,15 +192,6 @@ var azureMcpWorkflowParameters = {
   botIdentityResourceId: {
     value: botIdentityResourceId
   }
-}
-
-resource integrationAccount 'Microsoft.Logic/integrationAccounts@2019-05-01' = {
-  name: integrationAccountName
-  location: location
-  sku: {
-    name: 'Basic'
-  }
-  properties: {}
 }
 
 // Teams managed API connection. Uses OAuth (delegated user consent) — once
@@ -198,9 +214,25 @@ resource teamsConnection 'Microsoft.Web/connections@2016-06-01' = if (createTeam
   }
 }
 
+resource office365GroupsConnection 'Microsoft.Web/connections@2016-06-01' = if (createOffice365GroupsConnection) {
+  name: office365GroupsConnectionName
+  location: location
+  properties: {
+    displayName: 'office365groups'
+    api: {
+      id: '/subscriptions/${subscription().subscriptionId}/providers/Microsoft.Web/locations/${location}/managedApis/office365groups'
+    }
+    parameterValues: {}
+  }
+}
+
 resource workflow 'Microsoft.Logic/workflows@2019-05-01' = {
   name: logicAppWorkflowName
   location: location
+  dependsOn: [
+    teamsConnection
+    office365GroupsConnection
+  ]
   identity: {
     type: 'UserAssigned'
     userAssignedIdentities: {
@@ -210,9 +242,6 @@ resource workflow 'Microsoft.Logic/workflows@2019-05-01' = {
   }
   properties: {
     state: workflowEnabled ? 'Enabled' : 'Disabled'
-    integrationAccount: {
-      id: integrationAccount.id
-    }
     definition: workflowDefinition
     parameters: workflowParameters
   }
@@ -221,6 +250,10 @@ resource workflow 'Microsoft.Logic/workflows@2019-05-01' = {
 resource azureMcpWorkflow 'Microsoft.Logic/workflows@2019-05-01' = if (deployAzureMcpWorkflow) {
   name: azureMcpLogicAppWorkflowName
   location: location
+  dependsOn: [
+    teamsConnection
+    office365GroupsConnection
+  ]
   identity: {
     type: 'UserAssigned'
     userAssignedIdentities: {
@@ -230,9 +263,6 @@ resource azureMcpWorkflow 'Microsoft.Logic/workflows@2019-05-01' = if (deployAzu
   }
   properties: {
     state: workflowEnabled ? 'Enabled' : 'Disabled'
-    integrationAccount: {
-      id: integrationAccount.id
-    }
     definition: workflowDefinition
     parameters: azureMcpWorkflowParameters
   }
@@ -241,6 +271,10 @@ resource azureMcpWorkflow 'Microsoft.Logic/workflows@2019-05-01' = if (deployAzu
 resource apiStewardshipWorkflow 'Microsoft.Logic/workflows@2019-05-01' = if (deployApiStewardshipWorkflow) {
   name: apiStewardshipWorkflowName
   location: location
+  dependsOn: [
+    teamsConnection
+    office365GroupsConnection
+  ]
   identity: {
     type: 'UserAssigned'
     userAssignedIdentities: {
@@ -250,9 +284,6 @@ resource apiStewardshipWorkflow 'Microsoft.Logic/workflows@2019-05-01' = if (dep
   }
   properties: {
     state: workflowEnabled ? 'Enabled' : 'Disabled'
-    integrationAccount: {
-      id: integrationAccount.id
-    }
     definition: workflowDefinition
     parameters: union(workflowParameters, {
       teamsGroupId: { value: apiStewardshipTeamsGroupId }

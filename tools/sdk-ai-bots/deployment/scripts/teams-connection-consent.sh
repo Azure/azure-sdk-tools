@@ -4,11 +4,17 @@ set -euo pipefail
 
 mode="${1:-}"
 connection_name="${2:-${TEAMS_CONNECTION_NAME:-}}"
+api_name="${3:-teams}"
+case "$api_name" in
+    teams) api_label="Teams" ;;
+    office365groups) api_label="Office 365 Groups" ;;
+    *) echo "Unsupported managed API: $api_name" >&2; exit 2 ;;
+esac
 
 case "$mode" in
     check|verify) ;;
     *)
-        echo "Usage: teams-connection-consent.sh <check|verify> [connection-name]" >&2
+        echo "Usage: teams-connection-consent.sh <check|verify> [connection-name] [teams|office365groups]" >&2
         exit 2
         ;;
 esac
@@ -47,15 +53,15 @@ for workflow_name in "${workflow_names[@]}"; do
         --resource-type Microsoft.Logic/workflows \
         --name "$workflow_name" \
         --api-version 2019-05-01 \
-        --query 'properties.parameters."$connections".value.teams' \
+        --query "properties.parameters.\"\$connections\".value.$api_name" \
         --output json)
     if ! workflow_connection_id=$(jq -er '.connectionId | select(type == "string" and length > 0)' <<< "$binding") ||
        ! workflow_api_id=$(jq -er '.id | select(type == "string" and length > 0)' <<< "$binding"); then
-        echo "Logic App '$workflow_name' has no valid Teams connection binding." >&2
+        echo "Logic App '$workflow_name' has no valid $api_label connection binding." >&2
         exit 1
     fi
     if [[ "${workflow_connection_id,,}" != "${connection_prefix,,}"* ]]; then
-        echo "Logic App '$workflow_name' references a Teams connection outside the target subscription/resource group: $workflow_connection_id" >&2
+        echo "Logic App '$workflow_name' references a $api_label connection outside the target subscription/resource group: $workflow_connection_id" >&2
         exit 1
     fi
     referenced_name="${workflow_connection_id##*/}"
@@ -63,7 +69,7 @@ for workflow_name in "${workflow_names[@]}"; do
         connection_name="$referenced_name"
     fi
     if [[ "${workflow_connection_id,,}" != "${connection_prefix,,}${connection_name,,}" ]]; then
-        echo "Logic App '$workflow_name' references '$workflow_connection_id', not the selected Teams connection '$connection_name'." >&2
+        echo "Logic App '$workflow_name' references '$workflow_connection_id', not the selected $api_label connection '$connection_name'." >&2
         exit 1
     fi
     workflow_api_ids+=("$workflow_api_id")
@@ -81,13 +87,13 @@ api_id=$(az resource show \
     --name "$connection_name" \
     --query properties.api.id \
     --output tsv)
-if [[ "${api_id,,}" != */managedapis/teams ]]; then
-    echo "Connection '$connection_name' is not a Teams managed API connection: $api_id" >&2
+if [[ "${api_id,,}" != */managedapis/"$api_name" ]]; then
+    echo "Connection '$connection_name' is not a $api_label managed API connection: $api_id" >&2
     exit 1
 fi
 for workflow_api_id in "${workflow_api_ids[@]}"; do
     if [[ "${workflow_api_id,,}" != "${api_id,,}" ]]; then
-        echo "The Logic App's Teams managed API '$workflow_api_id' does not match connection '$connection_name': $api_id" >&2
+        echo "The Logic App's $api_label managed API '$workflow_api_id' does not match connection '$connection_name': $api_id" >&2
         exit 1
     fi
 done
@@ -101,11 +107,11 @@ connection_status() {
         --name "$1" \
         --query 'properties.statuses[0].status' \
         --output tsv); then
-        echo "Unable to read the status of Teams API connection '$1'." >&2
+        echo "Unable to read the status of $api_label API connection '$1'." >&2
         return 1
     fi
     if [[ -z "$value" || "$value" == "null" ]]; then
-        echo "Teams API connection '$1' has no status." >&2
+        echo "$api_label API connection '$1' has no status." >&2
         return 1
     fi
     printf '%s' "$value"
@@ -132,15 +138,15 @@ case "$mode" in
         for ((attempt = 1; attempt <= attempts; attempt++)); do
             status=$(connection_status "$connection_name")
             if [[ "$status" == "Connected" ]]; then
-                echo "Teams API connection '$connection_name' is Connected."
+                echo "$api_label API connection '$connection_name' is Connected."
                 exit 0
             fi
             if (( attempt < attempts )); then
-                echo "Teams API connection '$connection_name' is '$status'; waiting for consent propagation."
+                echo "$api_label API connection '$connection_name' is '$status'; waiting for consent propagation."
                 sleep "$interval_seconds"
             fi
         done
-        echo "Teams API connection '$connection_name' is '$status', not Connected." >&2
+        echo "$api_label API connection '$connection_name' is '$status', not Connected." >&2
         exit 1
         ;;
 esac

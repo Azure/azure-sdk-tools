@@ -97,8 +97,7 @@ The shared-resources layer creates the `qabot-identity` user-assigned managed
 identity and exports its client, object, and resource IDs. It is used by:
 
 - the agent-server App Service through `AZURE_CLIENT_ID`;
-- the Logic App's authenticated agent-server calls and Cosmos DB managed API
-  connection.
+- the Logic App's authenticated agent-server calls.
 
 It is attached to the agent-server together with the frontend identity, but the
 agent-server explicitly selects the shared identity for Azure SDK credentials.
@@ -160,7 +159,7 @@ unavailable. The deployment does not invent or grant portal permissions.
 
 ### Teams consent identity
 
-The Teams Logic Apps connector uses delegated OAuth from the person or service
+The Teams and Office 365 Groups connectors use delegated OAuth from the person or service
 account that completes consent. Its token is stored in the managed connection's
 ARM state. It is not one of the managed identities above.
 
@@ -209,7 +208,7 @@ Reconciled by the frontend layer postprovision hook:
 - **Monitoring Metrics Publisher**
   (`3913510d-42f4-4e42-8a64-420c390055eb`) on frontend Application Insights;
 - **AcrPull** on the shared registry;
-- **Storage Blob Data Contributor** on Storage;
+- **Storage Blob Data Reader** on Storage;
 - **Storage Table Data Contributor** on Storage.
 
 The frontend uses managed identity and resource endpoints directly. It does not
@@ -370,13 +369,19 @@ scope and calls the server with that token.
 The agent-server explicitly selects the shared runtime identity through
 `AZURE_CLIENT_ID`. The agent-server uses it to read
 channel configuration from Blob Storage. The Logic App uses it for
-authenticated agent-server calls and the Cosmos managed API connection, and
+authenticated agent-server calls, and
 attaches the frontend identity for bot calls.
 
-The Teams managed connector is different: it uses delegated OAuth. The
+The Teams and Office 365 Groups connectors are different: they use delegated OAuth. The
 repository creates the connection shell and preserves a connected token, but
 the connector and consenting account determine the exact delegated permission
 set.
+
+Easy Auth authentication is followed by route-level authorization:
+`ALLOWED_SERVICE_CALLER_APP_IDS` includes the shared runtime and frontend
+identities plus explicit `AGENT_SERVER_ALLOWED_CLIENT_IDS`. Interactive Azure
+CLI users are not thereby granted service-route access. The frontend permits
+backend tokens only for `ALLOWED_BACKEND_HOSTS`.
 
 ## Grant Lifecycle
 

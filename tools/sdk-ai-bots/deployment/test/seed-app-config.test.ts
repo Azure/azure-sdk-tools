@@ -53,23 +53,13 @@ test("seeds the generated wiki defaults", () => {
   assert.equal(values.STORAGE_WIKI_OUTPUT_CONTAINER, "wiki");
 });
 
-test("seeds the web fetch domain allow-list and honors an override", () => {
-  assert.equal(
-    fixedAppConfigValues({}).WEB_FETCH_ALLOWED_DOMAINS,
-    "typespec.io,github.io,github.com,microsoft.com,nuget.org,repo.maven.apache.org,registry.npmjs.org,pypi.org,proxy.golang.org",
-  );
-  assert.equal(
-    fixedAppConfigValues({
-      WEB_FETCH_ALLOWED_DOMAINS: " learn.microsoft.com,aka.ms ",
-    }).WEB_FETCH_ALLOWED_DOMAINS,
-    "learn.microsoft.com,aka.ms",
-  );
-});
-
-test("injects the chat agent Application Insights resource ID", () => {
+test("injects runtime endpoints and all authorized service identities", () => {
   const resourceId =
     "/subscriptions/sub/resourceGroups/rg/providers/microsoft.insights/components/agent-insights";
-  const values = derivedAppConfigValues({
+  const env = {
+    MANAGED_IDENTITY_CLIENT_ID: "shared-client-id",
+    BOT_ID: "bot-client-id",
+    AGENT_SERVER_ALLOWED_CLIENT_IDS: '["evaluation-client-id","bot-client-id"]',
     AGENT_APPLICATIONINSIGHTS_RESOURCE_ID: resourceId,
     AI_RESOURCE_NAME: "ai-resource",
     APP_CONFIG_NAME: "app-config",
@@ -80,8 +70,17 @@ test("injects the chat agent Application Insights resource ID", () => {
     FOUNDRY_PROJECT_ENDPOINT: "https://example.services.ai.azure.com/api/projects/project/",
     SEARCH_SERVICE_NAME: "search",
     STORAGE_ACCOUNT_NAME: "storage",
-  });
+  };
+  const values = derivedAppConfigValues(env);
 
+  assert.equal(values.ALLOWED_SERVICE_CALLER_APP_IDS, "shared-client-id,bot-client-id,evaluation-client-id");
+  assert.throws(() => derivedAppConfigValues({ ...env, BOT_ID: "" }), /BOT_ID is not set/);
+  for (const invalid of ['{"caller":"id"}', '[""]', '[42]']) {
+    assert.throws(
+      () => derivedAppConfigValues({ ...env, AGENT_SERVER_ALLOWED_CLIENT_IDS: invalid }),
+      /must be a JSON array/,
+    );
+  }
   assert.equal(values.AGENT_APPLICATIONINSIGHTS_RESOURCE_ID, resourceId);
   assert.equal(values.AZURE_OPENAI_ENDPOINT, "https://ai-resource.openai.azure.com");
   assert.equal(values.KEYVAULT_ENDPOINT, undefined);

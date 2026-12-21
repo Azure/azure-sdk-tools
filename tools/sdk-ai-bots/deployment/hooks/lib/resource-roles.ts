@@ -134,7 +134,7 @@ export function buildResourceRolePlan(
     add(identity, ROLE_IDS.metricsPublisher, required(env, "FRONTEND_APPLICATIONINSIGHTS_RESOURCE_ID"));
     add(identity, ROLE_IDS.acrPull, registry);
     const storage = resourceScope(env, "Microsoft.Storage/storageAccounts", "STORAGE_ACCOUNT_NAME");
-    add(identity, ROLE_IDS.blobContributor, storage);
+    add(identity, ROLE_IDS.blobReader, storage);
     add(identity, ROLE_IDS.tableContributor, storage);
   }
   return plan;

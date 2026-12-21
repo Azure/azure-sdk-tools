@@ -3,7 +3,6 @@ import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
-import { runInNewContext } from "node:vm";
 import { parse } from "yaml";
 
 const deploymentRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
@@ -455,11 +454,11 @@ test("builds frontend TypeScript inside the native container context", () => {
 
   const stages = dockerfile.split(/^FROM /m).slice(1);
   assert.equal(stages.length, 2);
-  assert.match(stages[0], /nodejs:20 AS build/);
+  assert.match(stages[0], /nodejs:24 AS build/);
   assert.match(stages[0], /RUN npm ci\s/);
   assert.match(stages[0], /RUN npm run build/);
-  assert.match(stages[1], /nodejs:20/);
-  assert.match(stages[1], /COPY --from=build \/app\/lib \.\/lib/);
+  assert.match(stages[1], /nodejs:24/);
+  assert.match(stages[1], /COPY --from=build --chown=appuser:appuser \/app\/lib \.\/lib/);
   assert.match(stages[1], /RUN npm ci --omit=dev/);
   assert.doesNotMatch(stages[1], /COPY --from=build .*node_modules/);
   assert.doesNotMatch(dockerignore, /^src$/m);
@@ -560,7 +559,7 @@ test("uses BOT_ID as the single frontend identity client ID", () => {
   assert.doesNotMatch(frontend, /BOT_MANAGED_IDENTITY_CLIENT_ID/);
   assert.match(agentServerParameters, /frontendIdentityClientId = readEnvironmentVariable\('BOT_ID'/);
   assert.doesNotMatch(agentServerParameters, /BOT_MANAGED_IDENTITY_CLIENT_ID/);
-  assert.match(frontendConfig, /userManagedIdentityClientID: process\.env\.BOT_ID/);
+  assert.match(frontendConfig, /const clientId = process\.env\.CLIENT_ID \|\| process\.env\.BOT_ID/);
 });
 
 test("uses suite-owned frontend identity name and tenant values", () => {
@@ -592,12 +591,6 @@ test("aligns runtime app settings with application consumers", () => {
   assert.doesNotMatch(agentServer, /KEY_VAULT_URL|ADO_RESOURCE_SCOPE/);
 });
 
-test("runs the Search indexer after the independent wiki producer", () => {
-  const wiki = read("../azure-sdk-qa-bot-wiki-index/build_wiki.yml");
-
-  assert.match(wiki, /run-search-indexer\.sh" AI_SEARCH_WIKI_INDEXER/);
-});
-
 test("loads Logic App channel configuration through the authenticated backend", () => {
   const workflowText = read("infra/layers/logic-app/workflowDefinition.json");
   const workflow = JSON.parse(workflowText);
@@ -627,7 +620,7 @@ test("loads Logic App channel configuration through the authenticated backend", 
     parameters,
     /AZURE_BLOB_CONNECTION_NAME|blobStorageAccountName|DOCUMENT_DB_CONNECTION_NAME/,
   );
-  assert.match(server, /@app\.get\("\/config\/channel"/);
+  assert.match(server, /@app\.get\(\s*["']\/config\/channel["']/);
   assert.match(server, /_bot_config_service\.get_channel_config\(channel_id\)/);
   assert.equal(convertActivity.type, "Http");
   assert.equal(convertActivity.inputs.method, "POST");
@@ -680,7 +673,7 @@ test("subscribes the additional dev .NET channel", () => {
   );
 });
 
-test("resolves forwarded Teams messages before processing them", () => {
+test("resolves forwarded Teams messages through the authenticated backend", () => {
   const workflow = JSON.parse(
     read("infra/layers/logic-app/workflowDefinition.json"),
   );
@@ -703,17 +696,15 @@ test("resolves forwarded Teams messages before processing them", () => {
   );
 
   assert.equal(resolution.type, "Scope");
-  assert.match(
-    resolution.actions.Resolve_forwarded_message_content.inputs.code,
-    /forwardedMessageReference/,
-  );
-  assert.match(
-    resolution.actions.Include_post_title_in_message_content.inputs.code,
-    /message\.subject/,
-  );
+  const resolveMessage = resolution.actions.Resolve_message_details;
+  assert.equal(resolveMessage.type, "Http");
+  assert.equal(resolveMessage.inputs.method, "POST");
+  assert.equal(resolveMessage.inputs.uri, "@{parameters('serverBaseUrl')}/message/resolve");
+  assert.equal(resolveMessage.inputs.authentication.type, "ManagedServiceIdentity");
+  assert.equal(resolveMessage.inputs.authentication.audience, "@parameters('serverApplicationIdUri')");
   assert.equal(
     resolution.actions.Resolved_message_details.inputs,
-    "@body('Include_post_title_in_message_content')",
+    "@body('Resolve_message_details')",
   );
   assert.equal(
     actions.Filter_messages_mentioned_bot.inputs.from,
@@ -746,6 +737,12 @@ test("keeps Teams image downloads aligned with the upstream workflow", () => {
     .replaceAll(
       "[concat(parameters('botBaseUrl'), '/api/messages')]",
       "@{parameters('botBaseUrl')}/api/messages",
+    )
+    .replaceAll("[parameters('serverAudience')]", "@parameters('serverApplicationIdUri')")
+    .replaceAll("[parameters('serverIdentityResourceId')]", "@parameters('serverIdentityResourceId')")
+    .replaceAll(
+      "[concat(parameters('serverBaseUrl'), '/activity/convert')]",
+      "@{parameters('serverBaseUrl')}/activity/convert",
     ));
 
   assert.deepEqual(workflow.parameters.maxImageBytes, upstream.parameters.maxImageBytes);
@@ -767,38 +764,25 @@ test("keeps Teams image downloads aligned with the upstream workflow", () => {
   assert.match(read("../azure-sdk-qa-bot/src/index.ts"), /express\.json\(\{ limit: '30mb' \}\)/);
 });
 
-test("prepares downloaded images without losing attachments when one download is rejected", () => {
+test("removes inline JavaScript and verifies trusted membership before saving conversations", () => {
   const workflow = JSON.parse(read("infra/layers/logic-app/workflowDefinition.json"));
   const prepare = workflow.actions.For_each.actions.Thread_Message_From_User
     .actions.Need_Reply.actions.Should_Reply.actions.Has_image_attachments
     .actions.Resolve_image_bytes.actions.Prepare_activity_images;
-  const activity = {
-    type: "message",
-    attachments: [
-      { contentType: "image/png", contentUrl: "https://graph.microsoft.com/image-1" },
-      { contentType: "image/png", contentUrl: "https://graph.microsoft.com/image-2" },
-      { contentType: "text/plain", contentUrl: "https://example.com/document" },
-    ],
-  };
-  const downloaded = [
-    {
-      url: activity.attachments[0].contentUrl,
-      body: { "$content-type": "IMAGE/PNG; charset=binary", "$content": "aW1hZ2U=" },
-    },
-    { url: activity.attachments[1].contentUrl, body: null },
-  ];
-  const context = {
-    workflowContext: {
-      actions: {
-        convertActivity: { outputs: { body: activity } },
-        Image_download_results: { outputs: downloaded },
-      },
-    },
-  };
-  const prepared = runInNewContext(`(function () { ${prepare.inputs.code} })()`, context);
-
-  assert.equal(prepared.attachments[0].contentUrl, "data:image/png;base64,aW1hZ2U=");
-  assert.equal(prepared.attachments[1].contentUrl, "https://graph.microsoft.com/image-2");
-  assert.equal(prepared.attachments[2].contentUrl, "https://example.com/document");
-  assert.equal(prepared.type, "message");
+  assert.equal(prepare.type, "Http");
+  assert.equal(prepare.inputs.uri, "@{parameters('serverBaseUrl')}/activity/convert");
+  assert.equal(prepare.inputs.authentication.audience, "@parameters('serverApplicationIdUri')");
+  assert.deepEqual(prepare.inputs.body, {
+    activity: "@body('convertActivity')",
+    images: "@outputs('Image_download_results')",
+  });
+  const threadActions = workflow.actions.For_each.actions.Thread_Message_From_User.actions;
+  assert.ok(threadActions.Check_Trusted_Team_Member);
+  assert.match(
+    threadActions.Build_Conversation_Save_Request_Body.inputs.is_trusted_team_member,
+    /Filter_Trusted_Team_Member/,
+  );
+  assert.doesNotMatch(JSON.stringify(workflow), /JavaScriptCode/);
+  assert.doesNotMatch(read("infra/layers/logic-app/main.bicep"), /integrationAccount/);
+  assert.match(read("infra/layers/logic-app/main.bicep"), /office365groups/);
 });

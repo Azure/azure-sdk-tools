@@ -155,7 +155,7 @@ test("reuses the existing test resource group for preview without cross-environm
     SEARCH_SERVICE_NAME: "azuresdkqabot-test-search",
     COSMOS_DB_ACCOUNT_NAME: "azuresdkqabot-test-db",
     AI_RESOURCE_NAME: "azuresdkqabot-test-ai-resource",
-    INTEGRATION_ACCOUNT_NAME: "azuresdkqabot-test-ia",
+    OFFICE365_GROUPS_CONNECTION_NAME: "office365groups-preview",
     TEAMS_CONNECTION_NAME: "teams-preview",
     LOGIC_APP_WORKFLOW_NAME: "azuresdkqabot-test-logicapp",
   })) {

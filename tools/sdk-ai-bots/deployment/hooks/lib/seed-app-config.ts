@@ -144,12 +144,6 @@ export function fixedAppConfigValues(env: NodeJS.ProcessEnv): Record<string, str
     MEMORY_STORE_EMBEDDING_MODEL: "text-embedding-3-small",
     MEMORY_USER_STORE_NAME: "azure-sdk-qa-bot-user-memory-store",
 
-    // ── Web fetch security ────────────────────────────────────────────────
-    WEB_FETCH_ALLOWED_DOMAINS: or(
-      "WEB_FETCH_ALLOWED_DOMAINS",
-      "typespec.io,github.io,github.com,microsoft.com,nuget.org,repo.maven.apache.org,registry.npmjs.org,pypi.org,proxy.golang.org",
-    ),
-
     // ── GitHub App (external; not created by azd — override per env if the
     //    app registration / shared vault differ) ───────────────────────────
     GITHUB_APP_ID: or("GITHUB_APP_ID", "1086291"),
@@ -189,8 +183,17 @@ export function derivedAppConfigValues(env: NodeJS.ProcessEnv): Record<string, s
   const storageAccountName = required("STORAGE_ACCOUNT_NAME");
   const aiResourceName = required("AI_RESOURCE_NAME");
   const cosmosAccountName = required("COSMOS_DB_ACCOUNT_NAME");
+  const additionalCallers: unknown = JSON.parse(env.AGENT_SERVER_ALLOWED_CLIENT_IDS || "[]");
+  if (!Array.isArray(additionalCallers) || additionalCallers.some((id) => typeof id !== "string" || !id.trim())) {
+    throw new Error("AGENT_SERVER_ALLOWED_CLIENT_IDS must be a JSON array of non-empty application IDs.");
+  }
 
   return {
+    ALLOWED_SERVICE_CALLER_APP_IDS: [...new Set([
+      required("MANAGED_IDENTITY_CLIENT_ID"),
+      required("BOT_ID"),
+      ...additionalCallers,
+    ])].join(","),
     ACR_LOGIN_SERVER:
       env.AZURE_CONTAINER_REGISTRY_ENDPOINT?.trim() ||
       `${required("CONTAINER_REGISTRY_NAME")}.azurecr.io`,

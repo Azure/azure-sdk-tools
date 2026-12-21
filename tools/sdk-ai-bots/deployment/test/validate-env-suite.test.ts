@@ -93,6 +93,16 @@ test("reports undefined tenants and Teams group mismatches", () => {
     configRoot: root,
   });
 
+  test("rejects missing trusted-member group and connector configuration", () => {
+    const suite = structuredClone(loadEnvironmentSuite());
+    delete suite.environments.dev.bicepOverrides!.TRUSTED_TEAM_GROUP_ID;
+    delete suite.environments.dev.bicepOverrides!.OFFICE365_GROUPS_CONNECTION_NAME;
+    const errors = collectEnvironmentSuiteErrors({ suite, environments: ["dev"], configRoot });
+
+    assert.ok(errors.some(error => error.includes("TRUSTED_TEAM_GROUP_ID")));
+    assert.ok(errors.some(error => error.includes("OFFICE365_GROUPS_CONNECTION_NAME")));
+  });
+
   assert.ok(errors.some((error) => error.includes("route tenant 'missing'")));
   assert.ok(errors.some((error) => error.includes("different Teams group")));
 });

@@ -244,7 +244,7 @@ test("frontend grants use the provisioned principal, not the client ID", () => {
   assert.equal(plan.length, 4);
   assert.ok(plan.every(grant => grant.principalId === env.FRONTEND_IDENTITY_PRINCIPAL_ID));
   assert.deepEqual(plan.map(grant => grant.roleDefinitionId), [
-    ROLE_IDS.metricsPublisher, ROLE_IDS.acrPull, ROLE_IDS.blobContributor, ROLE_IDS.tableContributor,
+    ROLE_IDS.metricsPublisher, ROLE_IDS.acrPull, ROLE_IDS.blobReader, ROLE_IDS.tableContributor,
   ]);
 });
 

@@ -93,6 +93,12 @@ export function collectEnvironmentSuiteErrors(
         `[${environmentName}] serverApplicationIdUri '${environment.serverApplicationIdUri}' must be an api:// or https:// URI without a trailing slash`,
       );
     }
+    if (!GUID_PATTERN.test(environment.bicepOverrides?.TRUSTED_TEAM_GROUP_ID ?? "")) {
+      errors.push(`[${environmentName}] TRUSTED_TEAM_GROUP_ID must be GUID-shaped`);
+    }
+    if (!environment.bicepOverrides?.OFFICE365_GROUPS_CONNECTION_NAME?.trim()) {
+      errors.push(`[${environmentName}] OFFICE365_GROUPS_CONNECTION_NAME is required`);
+    }
     if (typeof environment.chatbotEvolutionAgentEnabled !== "boolean") {
       errors.push(
         `[${environmentName}] chatbotEvolutionAgentEnabled must be true or false`,

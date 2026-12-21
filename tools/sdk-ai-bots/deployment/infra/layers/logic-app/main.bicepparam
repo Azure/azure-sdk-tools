@@ -16,7 +16,8 @@ param botBaseUrl = 'https://${readEnvironmentVariable('BOT_DOMAIN', '')}'
 param botAudience = 'https://api.botframework.com'
 param managedIdentityName = readEnvironmentVariable('MANAGED_IDENTITY_NAME', '')
 param botIdentityName = readEnvironmentVariable('FRONTEND_SITE_NAME', '')
-param integrationAccountNameOverride = readEnvironmentVariable('INTEGRATION_ACCOUNT_NAME_OVERRIDE', '')
+param office365GroupsConnectionNameOverride = readEnvironmentVariable('OFFICE365_GROUPS_CONNECTION_NAME_OVERRIDE', '')
+param trustedTeamGroupId = readEnvironmentVariable('TRUSTED_TEAM_GROUP_ID', '')
 param teamsConnectionNameOverride = readEnvironmentVariable('TEAMS_CONNECTION_NAME_OVERRIDE', '')
 param logicAppWorkflowNameOverride = readEnvironmentVariable('LOGIC_APP_WORKFLOW_NAME_OVERRIDE', '')
 param azureMcpLogicAppWorkflowNameOverride = readEnvironmentVariable('AZURE_MCP_SERVER_LOGIC_APP_WORKFLOW_NAME_OVERRIDE', '')
@@ -26,3 +27,4 @@ param azureMcpLogicAppAlertNameOverride = readEnvironmentVariable('AZURE_MCP_SER
 param actionGroupName = readEnvironmentVariable('ACTION_GROUP_NAME', '')
 param workflowEnabled = readEnvironmentVariable('LOGIC_APP_WORKFLOW_ENABLED', 'false') == 'true'
 param createTeamsConnection = readEnvironmentVariable('CREATE_TEAMS_CONNECTION', 'true') == 'true'
+param createOffice365GroupsConnection = readEnvironmentVariable('CREATE_OFFICE365_GROUPS_CONNECTION', 'true') == 'true'

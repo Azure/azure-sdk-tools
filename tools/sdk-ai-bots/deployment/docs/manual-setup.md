@@ -138,16 +138,16 @@ infrastructure provisioning, before backend readiness checks.
 
 ## 6. Register the Pipeline Definitions
 
-Create these 5 definitions from their existing YAML paths and use the exact
-names shown.
+Register or reuse these five definitions from their YAML paths. Names below
+follow the deployment naming convention for new registrations.
 
 | Purpose | Pipeline name | YAML |
 | --- | --- | --- |
 | Application provision/deploy | `tools - sdk-ai-bots - deploy` | `deployment/pipelines/orchestrators/qa-bot-deploy.yml` |
 | Wiki CI | `tools - sdk-ai-bots-wiki-index - ci` | `azure-sdk-qa-bot-wiki-index/ci.yml` |
-| Wiki build | `tools - sdk-ai-bots-wiki-index - build` | `azure-sdk-qa-bot-wiki-index/build_wiki.yml` |
+| Backend and WebJobs | `tools - sdk-ai-bots-agent-server - deploy` | `azure-sdk-qa-bot-agent/pipelines/server-cd.yml` |
 | Hosted-agent deploy | `tools - sdk-ai-bots-hosted-agent - deploy` | `azure-sdk-qa-bot-agent/pipelines/agent-cd.yml` |
-| Feedback jobs | `tools - sdk-ai-bots-feedback-jobs` | `azure-sdk-qa-bot-agent/pipelines/feedback-job.yml` |
+| Channel mirroring | `tools - sdk-ai-bots-logicapp-mirror - deploy` | `azure-sdk-qa-bot-agent/pipelines/logicapp-mirror-cd.yml` |
 
 Component CI remains in existing package-owned workflows and is not registered
 from `deployment/pipelines/orchestrators`.
@@ -191,21 +191,23 @@ hook also:
 - uploads source-controlled bot routing;
 - creates or updates Search indexes, data sources, skillsets, indexers,
   knowledge source, and knowledge base;
-- seeds runtime App Configuration values, including the web-fetch allow-list.
+- seeds runtime App Configuration values, including service-caller allowlists.
 
 It does not deploy application images. Continue with the deploy runbook after
 the first provision.
 
 ## 8. Complete Interactive and External Setup
 
-### Teams managed-API consent
+### Teams and Office 365 Groups managed-API consent
 
 When the Logic App layer is provisioned through a pipeline, the run pauses if
-the Teams connection is not authorized. Open the supplied Azure portal URL,
+either managed connection is not authorized. Open each supplied Azure portal URL,
 authorize as the Teams service account, save, and resume. The next job verifies
-that the connection is `Connected`.
+that both connections are `Connected`. The Groups connection verifies
+`TRUSTED_TEAM_GROUP_ID` membership before marking a conversation as trusted.
+Provisioning preserves each authorized connection without issuing another PUT.
 
-For local dev, authorize in the portal and reapply the workflow after
+For local dev, authorize both connections in the portal and reapply the workflow after
 provisioning if consent was completed separately:
 
 ```bash
@@ -230,13 +232,13 @@ or upgrade an approved package.
   needs key `Sign` permission through a legacy access policy, or Key Vault
   Crypto User on an RBAC-enabled vault, for the remote signing API used by the
   frontend.
-- Do not create a Cosmos DB connection-string secret for the Logic App; its
-  connection uses managed identity.
+- Do not create a Cosmos DB connection-string secret for a Logic App; channel
+  mirroring accesses Cosmos DB through authenticated backend routes.
 
 Knowledge-sync credentials, schedule, deployment, and writer permissions are
 external prerequisites managed through the
 [package-owned workflow](../../azure-sdk-qa-bot-knowledge-sync/README.md).
-The chatbot deployment does not require its SSH secure file. Search schema and
+The chatbot deployment does not require an SSH secure file. Search schema and
 indexer setup remain deployment-owned because package CI only builds and tests.
 
 Storage soft delete and seven-day continuous Cosmos backup are provisioned. If
@@ -249,6 +251,9 @@ Keep a legacy Function App until all configured Logic Apps have successfully cal
 agent-server `/activity/convert`. After verification, remove obsolete Function
 App resources and the `ado-token` secret through an approved cleanup change.
 They are not runtime dependencies of this deployment.
+The same applies to Integration Accounts after all workflows use backend
+`/message/resolve` and `/activity/convert`; do not delete adopted resources
+without a separately approved cleanup.
 
 ## 9. Validate Readiness and Deploy
 

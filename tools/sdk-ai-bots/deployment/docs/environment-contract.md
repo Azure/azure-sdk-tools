@@ -186,14 +186,22 @@ retain their existing names. Backend Application Insights reuses the
 
 The deployment contract plans preview-owned Storage, Search, Cosmos DB,
 Foundry, a shared runtime identity, backend App Service plan, Teams connection,
-and integration account. These are not existing resources in the test group.
+and Office 365 Groups connection. These are not existing resources in the test group.
 Preview intentionally monitors the same production Teams channels as
-production: 11 channels in the SDK team
+production: 12 channels in the SDK team
 (`3e17dcb0-4257-4a30-b843-77f47f1d4121`) and one channel in the MCP team
 (`256e3336-e328-4683-a24a-7a36c8a123fc`). Channel routes and tenant links match
 production, but `${SERVER_BASE_URL}` resolves to preview's backend.
 The MCP listener is preview-owned, as are its connector and identities.
 Sharing Teams channels does not adopt production Azure resources.
+
+`OFFICE365_GROUPS_CONNECTION_NAME` selects the local Groups connector and
+`TRUSTED_TEAM_GROUP_ID` selects the Entra group used to verify trusted memory
+contributors. Both connectors must be authorized before workflows are enabled.
+The frontend allowlist is derived from `SERVER_BASE_URL`; an explicit
+`ALLOWED_BACKEND_HOSTS` overrides it. Backend service authorization is seeded
+from the shared identity, frontend identity, and `AGENT_SERVER_ALLOWED_CLIENT_IDS`.
+Azure CLI remains an Easy Auth caller, not an authorized app-only service caller.
 
 The existing backend and Logic App currently reference dev/prod hosting,
 identities, and connector resources. A future approved deployment of this

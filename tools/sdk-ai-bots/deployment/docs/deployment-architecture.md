@@ -17,12 +17,13 @@ is `tools/sdk-ai-bots/azure.yaml`, the Bicep entry points under
 - **Azure MCP Server agent:** Separate Foundry hosted agent for the Azure MCP
   Server tenant.
 - **`logic-app`:** SDK and optional MCP Teams-group workflows share the
-  agent-server, Teams connection, and integration account. Bicep owns the complete workflow
+  agent-server, Teams connection, and Office 365 Groups connection. Bicep owns the complete workflow
   definitions.
 - **Evolution agent:** Production-only Foundry hosted agent with scoped access
   to production and candidate-dev resources.
 - **External data jobs:** Package-owned workflows manage knowledge sync,
-  generated wiki, and feedback/evolution independently of this deployment.
+  generated wiki, feedback/evolution WebJobs, and channel mirroring independently
+  of this deployment. The backend CD pipeline deploys all three WebJobs.
 
 Shared infrastructure includes ACR, Storage, Cosmos DB, App
 Configuration, Azure AI Search, AI Services, Log Analytics, Application

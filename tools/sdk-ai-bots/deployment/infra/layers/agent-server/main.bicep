@@ -67,6 +67,10 @@ var agentServerAppInsightsName = !empty(agentServerAppInsightsNameOverride) ? ag
 var agentServerAlertName = !empty(agentServerAlertNameOverride) ? agentServerAlertNameOverride : 'azuresdkqabot-alert-${suffix}'
 var azureCliClientId = '04b07795-8ddb-461a-bbee-02f9e1bf7b46'
 var createAgentServerLogWorkspace = empty(agentServerLogWorkspaceResourceId)
+var serviceCallerApplicationIds = union([
+  managedIdentityClientId
+  frontendIdentityClientId
+], allowedCallerApplicationIds)
 
 // User-assigned identities attached to the agent-server site.
 var siteUserAssignedIdentities = {
@@ -154,6 +158,10 @@ resource site 'Microsoft.Web/sites@2025-05-01' = {
         {
           name: 'BOT_CLIENT_ID'
           value: frontendIdentityClientId
+        }
+        {
+          name: 'ALLOWED_SERVICE_CALLER_APP_IDS'
+          value: join(serviceCallerApplicationIds, ',')
         }
         {
           name: 'AZURE_TENANT_ID'

@@ -8,6 +8,8 @@ var displayNameOverride = readEnvironmentVariable('TEAMS_BOT_FULL_DISPLAY_NAME',
 var registryEndpoint = readEnvironmentVariable('AZURE_CONTAINER_REGISTRY_ENDPOINT', '${readEnvironmentVariable('CONTAINER_REGISTRY_NAME', '')}.azurecr.io')
 var deployedImage = readEnvironmentVariable('SERVICE_FRONTEND_IMAGE_NAME', '')
 var deployedImagePrefix = '${registryEndpoint}/'
+var serverBaseUrl = readEnvironmentVariable('SERVER_BASE_URL', '')
+var backendHosts = readEnvironmentVariable('ALLOWED_BACKEND_HOSTS', '')
 
 param storageAccountName = readEnvironmentVariable('STORAGE_ACCOUNT_NAME', '')
 param containerRegistryName = readEnvironmentVariable('CONTAINER_REGISTRY_NAME', '')
@@ -23,4 +25,5 @@ param frontendHealthCheckAlertNameOverride = readEnvironmentVariable('FRONTEND_H
 param frontendDeleteLockNameOverride = readEnvironmentVariable('FRONTEND_DELETE_LOCK_NAME', '')
 param azureTableNameForConversation = !empty(tableNameOverride) ? tableNameOverride : 'TeamsChannelConversations${envSuffixTitleCase}'
 param ragServiceScope = '${serverApplicationIdUri}/.default'
+param allowedBackendHosts = !empty(backendHosts) ? split(backendHosts, ',') : (!empty(serverBaseUrl) ? [split(serverBaseUrl, '/')[2]] : [])
 param teamsBotFullDisplayName = !empty(displayNameOverride) ? displayNameOverride : (env == 'prod' ? 'Azure SDK Q&A Bot' : 'Azure SDK Q&A Bot ${env}')

@@ -17,15 +17,6 @@ from utils.content_sanitization import SanitizationPolicy, sanitize_text
 
 logger = logging.getLogger(__name__)
 _PRIVATE_GITHUB_REPOS = frozenset({"azure/azure-sdk-pr"})
-type _JsonValue = (
-    str
-    | int
-    | float
-    | bool
-    | None
-    | list["_JsonValue"]
-    | dict[str, "_JsonValue"]
-)
 
 
 class _NoPublicTextError(ValueError):
@@ -178,7 +169,7 @@ class ToolInputSanitizationMiddleware(FunctionMiddleware):
         return True
 
     @classmethod
-    async def _sanitize_toolbox_value(cls, value: object) -> _JsonValue:
+    async def _sanitize_toolbox_value(cls, value: object) -> object:
         if isinstance(value, str):
             redacted = await asyncio.to_thread(
                 sanitize_text, value, policy=SanitizationPolicy.PUBLIC

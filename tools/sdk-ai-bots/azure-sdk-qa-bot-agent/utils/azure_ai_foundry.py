@@ -110,16 +110,6 @@ def get_web_search_allowed_domains() -> list[str]:
     return normalized
 
 
-def create_web_search_tool(agent_client: FoundryChatClient):
-    """Create the Foundry hosted web_search tool with configured domain filters."""
-    allowed_domains = get_web_search_allowed_domains()
-    logger.info("Configuring web_search with %d allowed domains", len(allowed_domains))
-    return agent_client.get_web_search_tool(
-        search_context_size="medium",
-        allowed_domains=allowed_domains,
-    )
-
-
 def get_agent_client() -> AgentClient:
     """Return the shared FoundryChatClient (created once on first call)."""
     global _agent_client

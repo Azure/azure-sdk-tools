@@ -92,11 +92,11 @@ Sources: [evolution registration and candidate clients](https://github.com/Azure
 
 The three agents reuse the controls below where the corresponding tools are registered. Foundry content-safety guardrail attachment (C5) is included in the deployment process for all three agents.
 
-### C2 — Hosted web search (no direct outbound web fetch)
+### C2 — Hosted web search
 
-The Q&A agents use the shared, versioned `azure-sdk-qa-bot-tools` Foundry Toolbox for `web_search`; the Evolution Agent continues to use native Foundry search. The existing domain allowlist remains defined in [web-search-domains.yaml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/config/web-search-domains.yaml).
+All three agents use the shared, versioned `azure-sdk-qa-bot-tools` Foundry Toolbox for `web_search`. The domain allowlist is defined in [web-search-domains.yaml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/config/web-search-domains.yaml).
 
-- `ToolInputSanitizationMiddleware` sanitizes schema-declared scalar string arguments, removes runtime-only arguments, and blocks invalid or sensitive-only calls. There is no native-search fallback.
+- `ToolInputSanitizationMiddleware` sanitizes schema-declared scalar string arguments, removes runtime-only arguments, and blocks invalid or sensitive-only calls.
 - Toolbox responses must contain successful guardrail annotations. The standard bounded MCP parser processes accepted results, and C4 labels them as untrusted data.
 - [Web IQ queries can leave the Azure compliance boundary](https://learn.microsoft.com/en-us/azure/foundry/openai/how-to/web-search), and Presidio does not recognize all private text. Workflows that cannot allow disclosure must not use web search.
 
@@ -128,7 +128,7 @@ Our [deployment script](https://github.com/Azure/azure-sdk-tools/blob/main/tools
 
 The attached policy defines the enabled risk checks, the input/output and supported tool-traffic stages to scan, and the response actions. This document describes the policy attachment; deployed policy settings and runtime validation results are outside its scope.
 
-**Enforcement boundaries:** Model, hosted-agent, and [Toolbox guardrails](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/toolbox#configure-guardrails) evaluate different boundaries. Toolbox checks do not cover native search or guarantee screening of every raw page. [Purview auditing is distinct from application DLP enforcement](https://learn.microsoft.com/en-us/purview/developer/secure-ai-with-purview). [Policy and service failures can fail open](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/hosted-agent-guardrails#policy-and-service-failures); the Q&A query gate does not rely on Purview.
+**Enforcement boundaries:** Model, hosted-agent, and [Toolbox guardrails](https://learn.microsoft.com/en-us/azure/foundry/agents/how-to/tools/toolbox#configure-guardrails) evaluate different boundaries. Toolbox checks do not guarantee screening of every raw page. [Purview auditing is distinct from application DLP enforcement](https://learn.microsoft.com/en-us/purview/developer/secure-ai-with-purview). [Policy and service failures can fail open](https://learn.microsoft.com/en-us/azure/foundry/agents/concepts/hosted-agent-guardrails#policy-and-service-failures); the Q&A query gate does not rely on Purview.
 
 ### C8 — Authentication and secrets
 

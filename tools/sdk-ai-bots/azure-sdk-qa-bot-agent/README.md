@@ -239,7 +239,7 @@ Builds the agent container image, pushes to ACR, and deploys a new hosted agent 
   2. Pushes to `azuresdkqabotcontainer.azurecr.io`
   3. Runs `deploy_hosted_agent.py` to create a new agent version via Foundry API
 
-Agent CD creates or reuses the shared `azure-sdk-qa-bot-tools` Foundry Toolbox and injects its pinned version into each deployment. The Q&A agents use the Toolbox for web search. The Evolution Agent continues to use native Foundry search.
+Agent CD creates or reuses the shared `azure-sdk-qa-bot-tools` Foundry Toolbox and injects its pinned version into each deployment. All three agents use the Toolbox for web search.
 
 **Manual deploy** (from project root):
 

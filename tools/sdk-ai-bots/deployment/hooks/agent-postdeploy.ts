@@ -1,16 +1,15 @@
 /**
- * Reconcile hosted-agent roles and runtime configuration after native azd deploy.
+ * Reconcile hosted-agent runtime configuration after native azd deploy.
  * The pinned extension does not embed AZURE_APPCONFIG_ENDPOINT in the version
  * definition, so create a follow-up version when its image, environment, or
- * source-branch metadata needs updating, then reconcile that version's identity.
+ * source-branch metadata needs updating. Roles are an independent operator task.
  */
 
 import { execFileSync, execSync } from "child_process";
 
-import { ensureRoleAssignment } from "./lib/ensure-role-assignment.js";
 import { resolveAgentTargetImage } from "./lib/resolve-agent-image.js";
-import { ROLE_IDS } from "./lib/resource-roles.js";
 import { agentVersionMetadata } from "./lib/agent-version-metadata.js";
+import { parseAzdEnvironmentValues } from "./lib/env-suite.js";
 
 // Foundry data-plane api-version that returns/accepts environment_variables in
 // the hosted agent version definition.
@@ -30,128 +29,9 @@ function log(msg: string): void {
 /** Load azd env values into process.env if not already present. */
 function loadAzdEnv(): void {
   const raw = execSync("azd env get-values", { encoding: "utf8" });
-  for (const line of raw.split(/\r?\n/)) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith("#")) continue;
-    const eq = trimmed.indexOf("=");
-    if (eq === -1) continue;
-    const key = trimmed.slice(0, eq).trim();
-    let val = trimmed.slice(eq + 1).trim();
-    if (val.startsWith('"') && val.endsWith('"')) {
-      val = val.slice(1, -1).replace(/\\"/g, '"').replace(/\\\\/g, "\\").replace(/\\n/g, "\n");
-    }
+  for (const [key, val] of Object.entries(parseAzdEnvironmentValues(raw))) {
     if (!process.env[key]) process.env[key] = val;
   }
-}
-
-/**
- * Resolve the hosted agent's runtime managed-identity principal (object) ID by
- * reading the deployed agent version from the Foundry data-plane API. The
- * container runs as `instance_identity` (the auto-created "…-AgentIdentity"
- * ServiceIdentity), which is what needs the data-plane role grants.
- */
-async function getAgentIdentityPrincipalId(): Promise<string> {
-  let endpoint = process.env.AGENT_AGENT_ENDPOINT?.trim();
-  if (!endpoint) {
-    const projectEndpoint = process.env.FOUNDRY_PROJECT_ENDPOINT?.trim();
-    const agentName = process.env.AGENT_AGENT_NAME?.trim();
-    const agentVersion = process.env.AGENT_AGENT_VERSION?.trim();
-    if (projectEndpoint && agentName && agentVersion) {
-      endpoint = `${projectEndpoint}/agents/${agentName}/versions/${agentVersion}`;
-    }
-  }
-  if (!endpoint) {
-    throw new Error("The deployed agent endpoint is required to reconcile its runtime roles.");
-  }
-
-  const token = execSync(
-    "az account get-access-token --resource https://ai.azure.com --query accessToken -o tsv",
-    { encoding: "utf8" }
-  ).trim();
-
-  const url = `${endpoint}${endpoint.includes("?") ? "&" : "?"}api-version=2025-05-15-preview`;
-  const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
-  if (!res.ok) {
-    throw new Error(`Cannot read the deployed agent identity (HTTP ${res.status}).`);
-  }
-  const body = (await res.json()) as {
-    instance_identity?: { principal_id?: string };
-  };
-  const principalId = body.instance_identity?.principal_id?.trim();
-  if (!principalId) {
-    throw new Error("Deployed agent version has no instance_identity.principal_id.");
-  }
-  return principalId;
-}
-
-/**
- * Idempotently grant a built-in role to a service principal at a scope.
- * Returns true on success (including when the assignment already exists).
- */
-function grantRole(principalId: string, role: string, scope: string): boolean {
-  const equivalentRoles: Record<string, readonly string[]> = {
-    "App Configuration Data Reader": [ROLE_IDS.configOwner],
-    "Cognitive Services OpenAI User": [ROLE_IDS.foundryUser, ROLE_IDS.foundryManager],
-    "Foundry User": [ROLE_IDS.foundryManager],
-  };
-  return ensureRoleAssignment({
-    principalId,
-    roleDefinitionId: role,
-    scope,
-    principalType: "ServicePrincipal",
-    equivalentRoleDefinitionIds: equivalentRoles[role],
-    log,
-  });
-}
-
-/**
- * Grant the hosted agent's runtime identity every data-plane role it needs.
- * Mirrors the role set held by the shared qabot-identity, since the hosted
- * container authenticates as the agent's own identity (AZURE_CLIENT_ID is unset
- * in Foundry hosted containers, so ManagedIdentityCredential() resolves to the
- * agent identity rather than the shared one).
- *
- * "App Configuration Data Reader" is the critical, boot-blocking grant: without
- * it the container crashes in app_config.init() before it can serve /readiness.
- */
-async function ensureAgentIdentityRbac(): Promise<void> {
-  const sub = process.env.AZURE_SUBSCRIPTION_ID?.trim();
-  const rg = process.env.AZURE_RESOURCE_GROUP?.trim();
-  if (!sub || !rg) {
-    throw new Error("Subscription and resource group are required to reconcile the hosted agent's roles.");
-  }
-
-  const principalId = await getAgentIdentityPrincipalId();
-
-  const providers = `/subscriptions/${sub}/resourceGroups/${rg}/providers`;
-  const scopeFor = (type: string, name: string | undefined) =>
-    name ? `${providers}/${type}/${name}` : undefined;
-
-  const appConfigScope = scopeFor("Microsoft.AppConfiguration/configurationStores", process.env.APP_CONFIG_NAME?.trim());
-  const aiScope = scopeFor("Microsoft.CognitiveServices/accounts", process.env.AI_RESOURCE_NAME?.trim());
-  const storageScope = scopeFor("Microsoft.Storage/storageAccounts", process.env.STORAGE_ACCOUNT_NAME?.trim());
-  const searchScope = scopeFor("Microsoft.Search/searchServices", process.env.SEARCH_SERVICE_NAME?.trim());
-
-  const grants: Array<[string, string | undefined]> = [
-    ["App Configuration Data Reader", appConfigScope],
-    ["Foundry User", aiScope],
-    ["Cognitive Services OpenAI User", aiScope],
-    ["Storage Blob Data Owner", storageScope],
-    ["Storage Table Data Contributor", storageScope],
-    ["Storage Queue Data Contributor", storageScope],
-    ["Search Index Data Contributor", searchScope],
-  ];
-
-  log(`Granting data-plane roles to hosted agent identity ${principalId}`);
-  for (const [role, scope] of grants) {
-    if (!scope) {
-      throw new Error(`Cannot reconcile "${role}": target resource name is missing.`);
-    }
-    if (!grantRole(principalId, role, scope)) {
-      throw new Error(`Failed to reconcile required hosted-agent role "${role}" at ${scope}.`);
-    }
-  }
-  log("Agent identity RBAC complete.");
 }
 
 /**
@@ -313,11 +193,8 @@ async function ensureAgentAppConfigEnv(): Promise<boolean> {
 
 (async () => {
   loadAzdEnv();
-  await ensureAgentIdentityRbac();
-
-  if (await ensureAgentAppConfigEnv()) {
-    await ensureAgentIdentityRbac();
-  }
+  await ensureAgentAppConfigEnv();
+  log("Role assignments are a separate operator follow-up for this hosted-agent version.");
 
 })().catch((err) => {
   console.error(`[agent:postdeploy] FAILED: ${err.message}`);

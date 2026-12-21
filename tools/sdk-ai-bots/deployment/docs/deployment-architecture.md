@@ -73,7 +73,9 @@ flowchart LR
     VALIDATE --> PREVIEW[azd provision preview]
     PREVIEW --> APPROVE[Manual approval]
     APPROVE --> APPLY[azd provision apply]
-    APPLY --> SCOPE{Deployable service?}
+    APPLY --> SCOPE{Application deployment enabled?}
+    APPLY -. separate operator task .-> ROLES[Manual role assignments]
+    ROLES -. access prerequisite .-> DEPLOY
     SCOPE -->|Yes| DEPLOY[Remote build and deploy]
     SCOPE -->|No| VERIFY
     DEPLOY --> VERIFY[Operator verification]
@@ -124,10 +126,10 @@ lifecycle hooks:
 
 - preprovision validates the environment contract, checks quota, detects local
   drift, and records the deployment principal;
-- postprovision uploads per-environment bot routing, reconciles Search objects,
+- predeploy uploads per-environment bot routing, reconciles Search objects,
   and seeds App Configuration;
-- agent hooks reconcile Foundry settings, hosted identity, RBAC, and Entra
-  authorization, and tag dev hosted-agent versions with their source branch;
+- agent hooks reconcile Foundry settings and tag dev hosted-agent versions
+  with their source branch; role assignment is a separate operator follow-up;
 - frontend postdeploy probes `/health` and, when interactive Teams provisioning
   is enabled, installs or updates the approved Teams app in each configured
   group.

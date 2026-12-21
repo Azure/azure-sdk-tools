@@ -89,7 +89,7 @@ adopted resource names and set `candidateEnvironment` when chatbot evolution is
 enabled.
 
 Update `deployment/config/<env>/channel.yaml` and `tenant.yaml` for the same
-Teams routes. The postprovision hook substitutes resource placeholders and
+Teams routes. The predeploy configuration step substitutes resource placeholders and
 uploads these files to the `bot-configs` container. Do not hard-code a different
 environment's backend endpoint.
 
@@ -106,14 +106,15 @@ for each environment. Define its name in
 `pipelines/templates/service-connection.yml` and ensure it targets the
 environment suite's `subscriptionId`.
 
-Bootstrap only the provisioning identity's authority to manage resources and
-assign access. The pipeline reconciles required resource data roles for itself
-and runtime identities automatically, reusing existing grants.
+Give the provisioning identity authority to manage resources, not to assign
+roles. An independently authorized operator assigns resource and data access
+after provisioning through the standalone command in the deploy runbook.
 
 | Bootstrap requirement | Scope | Typical grant |
 | --- | --- | --- |
 | Create/update infrastructure | Target resource group | Contributor |
-| Read/create role assignments and manage locks | Target resource group and any external grant scopes | User Access Administrator, or RBAC Administrator plus required lock-write permission |
+| Manage deployment locks | Target resource group | Explicit lock-write permission |
+| Assign roles (separate operator only) | Resource and external grant scopes | User Access Administrator or RBAC Administrator; Cosmos SQL role-assignment write permission |
 | Read usage and discover shared resources | Subscription | Reader or equivalent existing read access |
 
 No subscription-wide Owner grant is required. Contributor alone cannot create
@@ -130,8 +131,9 @@ Authorize only the intended pipeline definitions. Add service-connection
 approval and branch-control checks for preview and production. The pipelines
 also include their own preview-to-apply manual gate.
 
-The production evolution and feedback workflows also need the configured
-candidate service connection.
+The operator assigning evolution-agent candidate access must have the required
+permissions in the candidate environment; deployment does not use a candidate
+role-assignment service connection.
 
 Backend authentication is configured during the pipeline's `agent-server`
 infrastructure provisioning, before backend readiness checks.
@@ -184,17 +186,13 @@ npm run validate-env-suite -- --environment dev
 azd provision --environment dev --no-prompt
 ```
 
-Provisioning creates the five-layer resource graph inside the existing group.
-The final postprovision
-hook also:
+Provisioning creates the five-layer resource graph inside the existing group
+without assigning roles or accessing the new data planes. In a pipeline, select
+`component=all, provisionOnly=true` for this first pass. Refresh local azd layer
+outputs, then follow the deploy runbook's manual role-assignment step.
 
-- uploads source-controlled bot routing;
-- creates or updates Search indexes, data sources, skillsets, indexers,
-  knowledge source, and knowledge base;
-- seeds runtime App Configuration values, including service-caller allowlists.
-
-It does not deploy application images. Continue with the deploy runbook after
-the first provision.
+Application deployment subsequently uploads bot routing, reconciles Search
+objects, and seeds App Configuration with the previously granted access.
 
 ## 8. Complete Interactive and External Setup
 

@@ -165,14 +165,7 @@ The registered provision hooks are:
    `layer-preprovision.ts`.** Enforces the local-operation policy and checks the
    existing resource group before a targeted layer apply. The pipeline also
    runs this guard before initializing its local azd environment.
-- **Shared postprovision: `shared-postprovision.ts`.** Reconciles the shared
-   runtime, Search, deployment, and optional developer resource roles, including
-   Cosmos data access. Existing grants are reused; missing roles are created.
-- **Agent postprovision: `agent-postprovision.ts`.** Reconciles AI Services
-   access for runtime, Search, deployment, and optional developer principals,
-   plus registry pull permission for the Foundry project identity.
-- **Frontend postprovision: `frontend-postprovision.ts`.** Reconciles frontend
-   image-pull, Storage, and telemetry permissions, then generates the Teams
+- **Frontend postprovision: `frontend-postprovision.ts`.** Generates the Teams
    Toolkit `env/.env.azd` file from committed Teams settings and the newly
    captured Bicep outputs. Teams Toolkit configuration is not an ARM resource,
    and the required values do not all exist until this layer completes.
@@ -181,12 +174,10 @@ The registered provision hooks are:
    status. It writes flags that tell Bicep to create or repair a connection,
    preserve a connected one, and enable the workflow only after consent. This
    probe is required to avoid replacing delegated OAuth state.
-- **Logic App postprovision: `postprovision.ts`.** Uploads per-environment bot
-   routing, seeds App Configuration, and reconciles Azure AI
-   Search data-plane objects after the final layer outputs exist. These are
-   data-plane and content operations rather than ARM resource declarations.
-   Despite its generic filename, this is a Logic App layer hook, not a root
-   project hook; it does not run when another layer is provisioned by itself.
+
+No provisioning hook assigns roles or seeds newly created data planes.
+Run the standalone `assign-roles` command after resources exist. These
+assignments are not a pipeline stage or an azd lifecycle hook.
 
 ### `azd deploy <service>`
 
@@ -211,8 +202,10 @@ match that pipeline sequence.
 The registered deploy hooks are:
 
 - **Project predeploy: `predeploy.ts`.** Runs for every service and rejects a
-   local deploy when the selected environment disables it. Native azd knows how
-   to deploy a service but does not own this release policy.
+   local deploy when the selected environment disables it. It then uploads bot
+   routing, reconciles Search objects, and seeds App Configuration using
+   pre-existing access. Authorization failures are surfaced, never repaired
+   by granting roles.
 - **Frontend postdeploy: `frontend-postdeploy.ts`.** Runs Teams Toolkit
    provisioning, publishes when requested or when installation drift exists,
    installs or upgrades the app in the configured team through Microsoft Graph,
@@ -220,12 +213,9 @@ The registered deploy hooks are:
    native azd. The pipeline normally sets `AZD_SKIP_TEAMS_PROVISION=1`; local
    interactive runs can perform the Teams work. Teams failures and health
    timeout are warnings unless strict Teams mode is enabled.
-- **Agent postdeploy: `agent-postdeploy.ts`.** Grants the newly created hosted
-   agent identity its data-plane roles, ensures the latest Foundry agent version
-   contains `AZURE_APPCONFIG_ENDPOINT` and source-branch metadata, and reconciles
-   the final version's identity. The hosted identity
-   and version are created during deployment, so their principal ID and version
-   definition are unavailable to Bicep beforehand.
+- **Agent postdeploy: `agent-postdeploy.ts`.** Ensures the selected Foundry
+   version contains `AZURE_APPCONFIG_ENDPOINT` and source-branch metadata.
+   Its final runtime identity needs an explicit role-assignment follow-up.
 
 Frontend and `agent-server` have no custom predeploy hook. They use azd's native
 package, remote publish, and container deployment lifecycle; the frontend

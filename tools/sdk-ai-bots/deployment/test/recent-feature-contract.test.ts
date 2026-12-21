@@ -90,7 +90,7 @@ test("deploys the Azure MCP Server agent and its Teams-group workflow", () => {
 
   assert.match(hostedAgent, /values: \[chat_agent, azure_mcp_server_agent, chatbot_evolution_agent\]/);
   assert.match(hostedAgent, /AZURE_MCP_SERVER_AGENT_VERSION/);
-  assert.match(hostedAgent, /grant-agent-data-access\.sh" primary/);
+  assert.doesNotMatch(hostedAgent, /grant-agent-data-access\.sh|reconcile-resource-roles\.ts/);
   assert.doesNotThrow(() => parse(azureMcpStage));
   assert.match(fullStack, /azure-mcp-agent-deploy-stage\.yml/);
   assert.ok(
@@ -424,7 +424,7 @@ test("runs hooks with the package-local TypeScript runtime", () => {
   assert.doesNotMatch(project, /npx(?: --yes)? tsx/);
   assert.equal(
     (project.match(/\.\/node_modules\/\.bin\/tsx/g) ?? []).length,
-    13,
+    10,
   );
 });
 
@@ -469,7 +469,7 @@ test("builds frontend TypeScript inside the native container context", () => {
 test("does not provision or access an application secret vault", () => {
   const shared = read("infra/layers/shared-resources/main.bicep");
   const project = read("../azure.yaml");
-  const postprovision = read("hooks/postprovision.ts");
+  const postprovision = read("hooks/lib/configure-environment.ts");
   const hostedAccess = read("scripts/grant-agent-data-access.sh");
   const agentPostdeploy = read("hooks/agent-postdeploy.ts");
   const stage = read("pipelines/templates/component-deploy-stage.yml");
@@ -512,7 +512,7 @@ test("keeps rollout configuration limited to active behavior", () => {
   assert.match(smokeTest, /healthPath/);
 });
 
-test("reconciles frontend roles before generating Teams environment values", () => {
+test("generates Teams environment values without assigning frontend roles", () => {
   const bicep = read("infra/layers/frontend/main.bicep");
   const hook = read("hooks/frontend-postprovision.ts");
 
@@ -521,7 +521,8 @@ test("reconciles frontend roles before generating Teams environment values", () 
   assert.match(bicep, /output FRONTEND_APPLICATIONINSIGHTS_RESOURCE_ID string = component\.id/);
   assert.doesNotMatch(bicep, /17d1049b-9a84-46fb-8f53-869881c3d3ab/);
   assert.match(bicep, /enabled: true\s+emailReceivers:/);
-  assert.ok(hook.indexOf('reconcileResourceRoles("frontend"') < hook.indexOf("syncTeamsEnv({"));
+  assert.doesNotMatch(hook, /reconcileResourceRoles/);
+  assert.match(hook, /syncTeamsEnv\(\{/);
 });
 
 test("exposes the Foundry project identity for image-pull role reconciliation", () => {
@@ -533,22 +534,22 @@ test("exposes the Foundry project identity for image-pull role reconciliation", 
   );
 });
 
-test("always reconciles resource roles and configuration without an authorization flag", () => {
+test("keeps provisioning independent of data-plane configuration and role assignments", () => {
   const suite = read("infra/environments/environment-suite.yaml");
-  const postprovision = read("hooks/postprovision.ts");
+  const configure = read("hooks/lib/configure-environment.ts");
 
   assert.doesNotMatch(suite, /manageAuthorizationResources/);
   for (const layer of ["shared-resources", "agent", "frontend"]) {
     const bicep = read(`infra/layers/${layer}/main.bicep`);
     assert.doesNotMatch(bicep, /manageAuthorizationResources|Microsoft\.Authorization\/roleAssignments/);
   }
-  assert.doesNotMatch(postprovision, /MANAGE_AUTHORIZATION_RESOURCES|skipping privileged/);
-  assert.match(postprovision, /uploadPerEnvBotConfigs\(\);[\s\S]*await setupSearchResources\(\);[\s\S]*updateAppConfiguration\(\);/);
+  assert.match(configure, /uploadBotConfigs\([\s\S]*await reconcileSearchResources\([\s\S]*seedAppConfiguration\(/);
+  assert.match(read("hooks/predeploy.ts"), /await configureEnvironment\(process\.env\)/);
   const project = parse(read("../azure.yaml"));
-  assert.match(
-    project.infra.layers.find((layer: { name: string }) => layer.name === "shared-resources").hooks.postprovision.run,
-    /shared-postprovision\.ts/,
-  );
+  for (const name of ["shared-resources", "agent", "logic-app"]) {
+    assert.equal(project.infra.layers.find((layer: { name: string }) => layer.name === name).hooks.postprovision, undefined);
+  }
+  assert.doesNotMatch(read("hooks/lib/seed-app-config.ts"), /ensureRoleAssignment|ensureDataOwnerRole/);
 });
 
 test("uses BOT_ID as the single frontend identity client ID", () => {

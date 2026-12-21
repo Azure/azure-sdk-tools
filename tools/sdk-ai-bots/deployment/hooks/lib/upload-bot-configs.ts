@@ -1,7 +1,7 @@
 /**
  * Upload per-env bot-configs blobs (channel.yaml, tenant.yaml, etc.).
  *
- * Called from hooks/postprovision.ts. Reads YAML/JSON files from
+ * Called from the predeploy configuration step. Reads YAML/JSON files from
  *   deployment/config/<AZURE_ENV_NAME>/
  * and uploads each to the shared storage account's `bot-configs` container
  * (created by the shared-resources layer).

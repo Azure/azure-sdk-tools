@@ -3,6 +3,9 @@
 # orchestrators, including the dev service-connection authentication order.
 
 parameters:
+    - name: provisionOnly
+      type: boolean
+      default: false
     - name: component
       type: string
       values: [agent-server, agent, frontend]
@@ -24,16 +27,16 @@ stages:
           dependencyLayers: ${{ parameters.dependencyLayers }}
           scope: '${{ parameters.component }} layer'
 
-    - template: /tools/sdk-ai-bots/deployment/pipelines/templates/component-deploy-stage.yml
-      parameters:
-          component: ${{ parameters.component }}
-          environment: ${{ parameters.environment }}
-          imageTag: ${{ parameters.imageTag }}
-          dependsOn: Provision
-
-    - ${{ if eq(parameters.component, 'agent') }}:
-      - template: /tools/sdk-ai-bots/deployment/pipelines/templates/azure-mcp-agent-deploy-stage.yml
-        parameters:
-          environment: ${{ parameters.environment }}
-          imageTag: ${{ parameters.imageTag }}
-          dependsOn: DeployComponent
+    - ${{ if not(parameters.provisionOnly) }}:
+        - template: /tools/sdk-ai-bots/deployment/pipelines/templates/component-deploy-stage.yml
+          parameters:
+              component: ${{ parameters.component }}
+              environment: ${{ parameters.environment }}
+              imageTag: ${{ parameters.imageTag }}
+              dependsOn: Provision
+        - ${{ if eq(parameters.component, 'agent') }}:
+            - template: /tools/sdk-ai-bots/deployment/pipelines/templates/azure-mcp-agent-deploy-stage.yml
+              parameters:
+                  environment: ${{ parameters.environment }}
+                  imageTag: ${{ parameters.imageTag }}
+                  dependsOn: DeployComponent

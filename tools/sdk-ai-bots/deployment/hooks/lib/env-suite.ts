@@ -16,6 +16,19 @@ export const DEFAULT_PROJECT_PATH = resolve(
 );
 
 export const ENVIRONMENT_NAMES = ["dev", "preview", "prod"] as const;
+
+export function parseAzdEnvironmentValues(raw: string): Record<string, string> {
+  const values: Record<string, string> = {};
+  for (const line of raw.split(/\r?\n/)) {
+    if (!line.trim() || line.trimStart().startsWith("#")) continue;
+    const match = /^([A-Za-z_][A-Za-z0-9_]*)=(.*)$/.exec(line);
+    if (!match) throw new Error("azd returned an invalid environment assignment.");
+    const value: unknown = match[2].startsWith('"') ? JSON.parse(match[2]) : match[2];
+    if (typeof value !== "string") throw new Error(`azd environment value '${match[1]}' must be a string.`);
+    values[match[1]] = value;
+  }
+  return values;
+}
 export type EnvironmentName = (typeof ENVIRONMENT_NAMES)[number];
 
 export interface EnvironmentConfig {

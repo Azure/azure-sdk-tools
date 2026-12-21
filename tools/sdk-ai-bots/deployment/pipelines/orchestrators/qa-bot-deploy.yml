@@ -6,6 +6,10 @@ trigger: none
 pr: none
 
 parameters:
+    - name: provisionOnly
+      displayName: Provision resources without deploying applications
+      type: boolean
+      default: false
     - name: component
       type: string
       default: all
@@ -37,11 +41,12 @@ extends:
                   - template: /tools/sdk-ai-bots/deployment/pipelines/templates/provision-with-approval.yml
                     parameters:
                         environment: ${{ parameters.environment }}
-                  - template: /tools/sdk-ai-bots/deployment/pipelines/templates/deploy-stage.yml
-                    parameters:
-                        environment: ${{ parameters.environment }}
-                        imageTag: ${{ parameters.imageTag }}
-                        dependsOn: Provision
+                  - ${{ if not(parameters.provisionOnly) }}:
+                        - template: /tools/sdk-ai-bots/deployment/pipelines/templates/deploy-stage.yml
+                          parameters:
+                              environment: ${{ parameters.environment }}
+                              imageTag: ${{ parameters.imageTag }}
+                              dependsOn: Provision
 
             - ${{ if eq(parameters.component, 'shared-resources') }}:
                   - template: /tools/sdk-ai-bots/deployment/pipelines/templates/provision-with-approval.yml
@@ -54,6 +59,7 @@ extends:
                   - template: /tools/sdk-ai-bots/deployment/pipelines/templates/provision-and-deploy-component.yml
                     parameters:
                         component: agent-server
+                        provisionOnly: ${{ parameters.provisionOnly }}
                         dependencyLayers: shared-resources,agent,frontend
                         environment: ${{ parameters.environment }}
                         imageTag: ${{ parameters.imageTag }}
@@ -62,6 +68,7 @@ extends:
                   - template: /tools/sdk-ai-bots/deployment/pipelines/templates/provision-and-deploy-component.yml
                     parameters:
                         component: agent
+                        provisionOnly: ${{ parameters.provisionOnly }}
                         dependencyLayers: shared-resources
                         environment: ${{ parameters.environment }}
                         imageTag: ${{ parameters.imageTag }}
@@ -70,6 +77,7 @@ extends:
                   - template: /tools/sdk-ai-bots/deployment/pipelines/templates/provision-and-deploy-component.yml
                     parameters:
                         component: frontend
+                        provisionOnly: ${{ parameters.provisionOnly }}
                         dependencyLayers: shared-resources
                         environment: ${{ parameters.environment }}
                         imageTag: ${{ parameters.imageTag }}

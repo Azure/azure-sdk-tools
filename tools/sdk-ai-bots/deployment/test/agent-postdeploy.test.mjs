@@ -98,7 +98,7 @@ function runHook(mode) {
   }
 }
 
-test("native postdeploy tags the selected version and reconciles its final runtime identity", () => {
+test("native postdeploy tags the selected version without assigning runtime roles", () => {
   const result = runHook("changed");
   assert.equal(result.status, 0, result.stderr);
   assert.equal(result.payload.metadata.branchname, "feature/new");
@@ -106,11 +106,7 @@ test("native postdeploy tags the selected version and reconciles its final runti
   assert.equal(result.calls.filter(call => call[0] === "azd" && call[2] === "get-values").length, 1);
   assert.ok(result.calls.some(call => call[0] === "azd" && call[2] === "set" &&
     call[3] === "AGENT_AGENT_VERSION" && call[4] === "2"));
-  for (const principal of ["old-principal", "new-principal"]) {
-    const grants = result.calls.filter(call => call[0] === "az" && call[3] === "create" &&
-      call[call.indexOf("--assignee-object-id") + 1] === principal);
-    assert.equal(grants.length, 7, principal);
-  }
+  assert.ok(result.calls.every(call => !(call[0] === "az" && call[1] === "role")));
 });
 
 test("native postdeploy reuses an image with matching configuration and branch metadata", () => {

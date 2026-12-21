@@ -57,7 +57,8 @@ environment through `pipelines/templates/service-connection.yml`.
 
 Connection selection occurs at template expansion time. Authorize each pipeline
 to use the selected connections in Azure DevOps, and verify their backing Azure
-identities have the provisioning and runtime-role assignment permissions below.
+identities have resource provisioning and preassigned data access. Role writes
+belong to a separate authorized operator.
 
 The `agent-server` Bicep layer owns Easy Auth configuration, including runtime,
 frontend, and Azure CLI callers. The dev service connection uses the shared
@@ -74,12 +75,10 @@ token and exports:
 - `DEPLOYMENT_PRINCIPAL_TYPE=ServicePrincipal`.
 
 The deployment principal creates resources, publishes images, deploys services,
-runs hooks, seeds configuration, and creates role assignments. Its base
-permission to manage resources and role assignments is configured on the Azure
-DevOps service connection outside this repository. `Contributor` alone cannot
-create role assignments; bootstrap normally also requires User Access
-Administrator, Role Based Access Control Administrator, or Owner at an
-appropriate parent scope.
+runs hooks, and seeds configuration. Its resource-management, lock-write, and
+data-plane access are assigned separately. It does not need
+`Microsoft.Authorization/roleAssignments/write`; only the role-assignment
+operator needs authorization-management permissions at the target scopes.
 
 The pipeline identity must never be copied into `DEVELOPER_PRINCIPAL_ID`.
 
@@ -146,7 +145,7 @@ shared registry so the Foundry platform can pull hosted-agent images.
 
 Foundry creates an `instance_identity` for a hosted-agent version. This identity
 is not known during Bicep provisioning. Postdeployment code resolves its object
-ID from the deployed version and grants the runtime roles described below.
+ID from the deployed version. An operator grants the runtime roles described below.
 
 A new hosted-agent version can have a different identity. Dynamic role grants
 must therefore run after each hosted-agent deployment.
@@ -172,7 +171,7 @@ All listed scopes are resource scope unless noted otherwise.
 
 ### Shared runtime identity roles
 
-Reconciled after the shared-resources layer by
+Assigned manually after provisioning through `npm run assign-roles`, using
 [`resource-roles.ts`](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/hooks/lib/resource-roles.ts):
 
 - **Storage Blob Data Owner**
@@ -197,13 +196,13 @@ Reconciled after the shared-resources layer by
   (`00000000-0000-0000-0000-000000000002`) at the Cosmos account root. This is
   Cosmos SQL data-plane RBAC, not Azure RBAC.
 
-The agent postprovision hook reconciles **Cognitive Services OpenAI User**
+The standalone command also assigns **Cognitive Services OpenAI User**
 (`5e0bd9bd-7b93-4f28-af87-19fc36ad61bd`) and **Foundry User**
 (`53ca6127-db72-4b80-b1b0-d745d6d5456d`) for the shared identity.
 
 ### Frontend identity roles
 
-Reconciled by the frontend layer postprovision hook:
+Assigned by the standalone operator command, not the frontend hook:
 
 - **Monitoring Metrics Publisher**
   (`3913510d-42f4-4e42-8a64-420c390055eb`) on frontend Application Insights;
@@ -251,7 +250,7 @@ Search administration, and hosted-agent management.
 
 ### Deployment roles
 
-The layer hooks reconcile the deployment principal's required access:
+The operator command assigns the deployment principal's required access:
 
 - Storage Blob Data Contributor for bot configuration upload;
 - App Configuration Data Owner for configuration access and seeding;
@@ -268,8 +267,8 @@ broader grants, and creates only missing assignments. Cosmos data grants are
 checked separately through Cosmos SQL RBAC. Reconciliation never revokes
 pre-existing roles.
 
-Standalone hosted-agent deployment also reconciles the caller's App
-Configuration and Foundry access before creating an agent version.
+Standalone hosted-agent deployment requires pre-existing App Configuration and
+Foundry access. It never grants access to its caller.
 
 App Configuration seeding, bot configuration upload, and Search reconciliation are
 explained in the [deployment process reference](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/maintainer-guide.md#azd-hook-workflow).
@@ -278,8 +277,8 @@ explained in the [deployment process reference](https://github.com/Azure/azure-s
 
 ### Chat agent
 
-[`agent-postdeploy.ts`](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/hooks/agent-postdeploy.ts) grants the deployed chat
-agent identity:
+The manual `assign-roles --agent-principal-id <id>` command grants the final
+deployed chat-agent identity:
 
 - App Configuration Data Reader, which is startup-critical;
 - Cognitive Services OpenAI User;
@@ -289,14 +288,14 @@ agent identity:
 - Storage Queue Data Contributor;
 - Search Index Data Contributor.
 
-Missing required resource names, identities, or failed runtime grants fail the
-hook rather than reporting a successful deployment with incomplete access.
+Missing required resource names, identities, or failed grants fail the manual
+command. Repeat it after deployment when a new runtime identity is created.
 
 ### Azure MCP Server agent
 
 The shared hosted-agent deployment template writes the deployed
 `AZURE_MCP_SERVER_AGENT_NAME` and `AZURE_MCP_SERVER_AGENT_VERSION` to App
-Configuration, then grants the agent identity the primary access profile
+Configuration. An operator separately grants the primary access profile
 defined by [`grant-agent-data-access.sh`](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/scripts/grant-agent-data-access.sh).
 This includes the application data roles plus GitHub signing-vault and Cosmos
 DB access required by its tools and memory provider.
@@ -387,11 +386,11 @@ backend tokens only for `ALLOWED_BACKEND_HOSTS`.
 
 | Grant class | Created by | Lifetime |
 | --- | --- | --- |
-| Runtime managed-identity roles | Layer postprovision hooks | Persistent |
-| Developer roles | Layer postprovision hooks | Persistent |
-| Deployment roles | Layer and seeding hooks | Persistent |
-| Chat-agent runtime roles | Agent postdeploy hook | Agent identity lifetime |
-| Evolution-agent roles | Agent deployment pipeline | Agent identity lifetime |
+| Runtime managed-identity roles | Standalone operator command | Persistent |
+| Developer roles | Standalone operator command | Persistent |
+| Deployment roles | Standalone operator command | Persistent |
+| Chat-agent runtime roles | Standalone operator follow-up | Agent identity lifetime |
+| Evolution-agent roles | Standalone operator follow-up | Agent identity lifetime |
 | Teams connector consent | Interactive operator | Until revoked or reset |
 | Backend app roles | Entra setup script | Until explicitly removed |
 

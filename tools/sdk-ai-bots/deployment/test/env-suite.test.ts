@@ -7,7 +7,16 @@ import {
   getEnvironmentConfig,
   loadEnvironmentSuite,
   loadServiceImageRepositories,
+  parseAzdEnvironmentValues,
 } from "../hooks/lib/env-suite.js";
+
+test("reads quoted azd values without truncating escaped JSON or silently accepting malformed state", () => {
+  const json = '{"identity":{"clientId":"test"}}';
+  assert.deepEqual(parseAzdEnvironmentValues(`JSON=${JSON.stringify(json)}\nNAME="dev"\n# comment\n`), {
+    JSON: json, NAME: "dev",
+  });
+  assert.throws(() => parseAzdEnvironmentValues("not-an-assignment"), /invalid environment assignment/);
+});
 
 test("loads typed environment and hyphenated component names", () => {
   const suite = loadEnvironmentSuite();

@@ -25,7 +25,7 @@ exception with an owner and due date.
 
 ## Identity and Access
 
-- [ ] The deployment principal can provision resources and role assignments at
+- [ ] The deployment principal can provision resources at
       the intended scope; no human developer identity is used by automation.
 - [ ] Frontend Azure Bot authentication uses the declared user-assigned managed
       identity and the same Entra tenant as Teams.
@@ -40,7 +40,9 @@ exception with an owner and due date.
 
 ## Runtime Configuration and Integrations
 
-- [ ] Postprovision completed App Configuration, Search reconciliation,
+- [ ] Manual role assignment was completed by an authorized operator, including
+      the final hosted-agent runtime identities.
+- [ ] Predeploy completed App Configuration, Search reconciliation,
       and bot-config upload without skipped required values.
 - [ ] Hosted web search uses the approved domains in `config/web-search-domains.yaml`.
 - [ ] Backend service-caller and frontend backend-host allowlists match the

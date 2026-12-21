@@ -72,8 +72,53 @@ Reject the run if the preview targets an unexpected subscription, resource
 group, region, identity, or resource name, or if a Delete/Modify operation is
 not understood.
 
+For a new environment, select `component=all, provisionOnly=true`. This applies
+resources without deploying applications or seeding data planes. Complete the
+manual role follow-up below, then rerun with `provisionOnly=false`. Existing
+environments can continue normal deployment when their required grants exist.
+
+### Manual role-assignment follow-up
+
+This is an operator task, not a pipeline stage. Use an identity authorized to
+create Azure and Cosmos SQL role assignments. The deployment identity itself
+does not need those permissions.
+Hosted-agent `primary` and `candidate` profiles also require the operator to
+read the selected App Configuration store; external vault inspection requires
+read access to that vault.
+
+Refresh the provisioned environment's local azd outputs, then run:
+
+```bash
+cd tools/sdk-ai-bots
+azd env refresh --environment <env> --no-prompt
+cd deployment
+npm run assign-roles -- --environment <env> --deployment-principal-id <pipeline-object-id>
+```
+
+Select the environment's Azure subscription before running the command.
+It rejects mismatched saved state and reuses existing assignments. For a
+targeted resource layer, add `--layer shared-resources|agent|frontend`.
+For a non-service deployment principal, specify `--deployment-principal-type
+User|Group`. The command never deletes assignments.
+
+Hosted-agent principals exist only after version registration. Read the
+**final** version's `instance_identity.principal_id` through Foundry or the
+deployment output, then run the appropriate follow-up:
+
+```bash
+npm run assign-roles -- --environment <env> --agent-principal-id <chat-agent-object-id>
+npm run assign-roles -- --environment <env> --agent-principal-id <mcp-agent-object-id> --profile primary
+npm run assign-roles -- --environment prod --agent-principal-id <evolution-object-id> --profile primary
+npm run assign-roles -- --environment dev --agent-principal-id <evolution-object-id> --profile candidate
+```
+
+Repeat for each new runtime identity. Allow propagation and rerun readiness
+checks or the application deployment as needed; a newly registered hosted agent
+may not become healthy before its manual follow-up. Never treat a registered
+version as verified healthy solely because its resource exists.
+
 The preview covers infrastructure changes and preprovision checks. It does not
-preview postprovision writes to App Configuration, Search, or bot
+preview predeploy writes to App Configuration, Search, or bot
 routing, or postdeploy changes to Foundry and Teams. Review the selected
 environment's reconciliation steps before approving apply.
 

@@ -8,6 +8,18 @@ and lifecycle hooks for state that cannot be expressed safely in Bicep.
 The selected resource group must already exist; this deployment does not create
 or manage the resource group itself.
 
+Resource provisioning/deployment and role assignment are independent tasks.
+The deployment pipeline never creates Azure or Cosmos role assignments.
+For initial setup, use `component=all, provisionOnly=true`, then have an
+authorized operator run `npm run assign-roles -- --environment <env>
+--deployment-principal-id <pipeline-object-id>`. Rerun application deployment
+after access has propagated. Configuration seeding runs before application
+deployment, not during resource provisioning.
+
+New hosted-agent identities need a separate role follow-up after registration.
+See the [deploy runbook](docs/runbook-deploy.md#manual-role-assignment-follow-up)
+for resource and hosted-agent commands. No role-assignment pipeline is added.
+
 Knowledge-sync deployment is outside this directory. Its package owns
 [builds, tests, and runtime behavior](../azure-sdk-qa-bot-knowledge-sync/README.md),
 and the existing [backend CD pipeline](../azure-sdk-qa-bot-agent/pipelines/server-cd.yml)

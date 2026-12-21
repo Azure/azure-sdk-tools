@@ -20,15 +20,6 @@ steps:
     parameters:
       environment: ${{ parameters.environment }}
 
-  - template: /eng/common/pipelines/templates/steps/create-authenticated-npmrc.yml
-    parameters:
-      npmrcPath: $(Agent.TempDirectory)/sdk-ai-bots-hosted-agent.npmrc
-      registryUrl: https://pkgs.dev.azure.com/azure-sdk/public/_packaging/azure-sdk-tools/npm/registry/
-
-  - script: npm ci --omit=dev --userconfig "$(resolvedNpmrcPath)"
-    displayName: 'Install deployment role-reconciliation dependencies'
-    workingDirectory: $(System.DefaultWorkingDirectory)/tools/sdk-ai-bots/deployment
-
   - task: PipAuthenticate@1
     displayName: 'Authenticate pip to Azure Artifacts'
     inputs:
@@ -69,9 +60,6 @@ steps:
         az version >/dev/null 2>&1 || true
         az config set core.welcome_message=false 2>/dev/null || true
 
-        "$(System.DefaultWorkingDirectory)/tools/sdk-ai-bots/deployment/node_modules/.bin/tsx" \
-          "$(System.DefaultWorkingDirectory)/tools/sdk-ai-bots/deployment/scripts/reconcile-resource-roles.ts" deployment
-
         python -m pip install --upgrade pip
         python -m pip install keyring artifacts-keyring --retries 5 --timeout 60
         python -m pip config set global.index-url "$PIP_INDEX_URL"
@@ -89,7 +77,7 @@ steps:
 
   - ${{ if eq(parameters.agentName, 'azure_mcp_server_agent') }}:
     - task: AzureCLI@2
-      displayName: 'Configure Azure MCP Server agent access'
+      displayName: 'Configure Azure MCP Server agent version'
       inputs:
         azureSubscription: $(AZURE_SERVICE_CONNECTION)
         scriptType: bash
@@ -110,9 +98,7 @@ steps:
             --value "$HOSTED_AGENT_VERSION" \
             --yes \
             --output none
-          bash "$(System.DefaultWorkingDirectory)/tools/sdk-ai-bots/deployment/scripts/grant-agent-data-access.sh" primary
       env:
-        AGENT_PRINCIPAL_ID: $(HOSTED_AGENT_PRINCIPAL_ID)
         APP_CONFIG_NAME: $(APP_CONFIG_NAME)
         AZURE_RESOURCE_GROUP: $(AZURE_RESOURCE_GROUP)
         AZURE_SUBSCRIPTION_ID: $(AZURE_SUBSCRIPTION_ID)
@@ -120,7 +106,7 @@ steps:
 
   - ${{ if and(eq(parameters.agentName, 'chatbot_evolution_agent'), eq(parameters.environment, 'prod')) }}:
     - task: AzureCLI@2
-      displayName: 'Grant evolution agent primary access'
+      displayName: 'Configure evolution agent version'
       inputs:
         azureSubscription: $(AZURE_SERVICE_CONNECTION)
         scriptType: bash
@@ -134,25 +120,8 @@ steps:
             --value "$HOSTED_AGENT_VERSION" \
             --yes \
             --output none
-          bash "$(System.DefaultWorkingDirectory)/tools/sdk-ai-bots/deployment/scripts/grant-agent-data-access.sh" primary
       env:
-        AGENT_PRINCIPAL_ID: $(HOSTED_AGENT_PRINCIPAL_ID)
         APP_CONFIG_NAME: $(APP_CONFIG_NAME)
         AZURE_RESOURCE_GROUP: $(AZURE_RESOURCE_GROUP)
         AZURE_SUBSCRIPTION_ID: $(AZURE_SUBSCRIPTION_ID)
         HOSTED_AGENT_VERSION: $(HOSTED_AGENT_VERSION)
-
-    - task: AzureCLI@2
-      displayName: 'Grant evolution agent candidate access'
-      inputs:
-        azureSubscription: $(CANDIDATE_AZURE_SERVICE_CONNECTION)
-        scriptType: bash
-        scriptLocation: inlineScript
-        inlineScript: |
-          set -euo pipefail
-          bash "$(System.DefaultWorkingDirectory)/tools/sdk-ai-bots/deployment/scripts/grant-agent-data-access.sh" candidate
-      env:
-        AGENT_PRINCIPAL_ID: $(HOSTED_AGENT_PRINCIPAL_ID)
-        APP_CONFIG_NAME: $(CANDIDATE_APP_CONFIG_NAME)
-        AZURE_RESOURCE_GROUP: $(CANDIDATE_AZURE_RESOURCE_GROUP)
-        AZURE_SUBSCRIPTION_ID: $(CANDIDATE_AZURE_SUBSCRIPTION_ID)

@@ -1,6 +1,5 @@
 import { getEnvironmentConfig, loadEnvironmentSuite } from "./lib/env-suite.js";
 import { syncTeamsEnv } from "./lib/sync-teams-env.js";
-import { reconcileResourceRoles } from "./lib/resource-roles.js";
 
 const environmentName = process.env.AZURE_ENV_NAME ?? "";
 
@@ -10,7 +9,6 @@ function log(message: string): void {
 
 try {
   const environment = getEnvironmentConfig(loadEnvironmentSuite(), environmentName);
-  reconcileResourceRoles("frontend", process.env, undefined, log);
   syncTeamsEnv({
     azdEnvName: environmentName,
     env: process.env,

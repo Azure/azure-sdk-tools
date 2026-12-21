@@ -159,7 +159,7 @@ export function reconcileResourceRoles(
     if (!ensureRoleAssignment({ ...grant, log }, run)) {
       throw new Error(
         `Cannot ensure role ${grant.roleDefinitionId} for ${grant.principalId} at ${grant.scope}. ` +
-        "The provisioning identity needs permission to read and create role assignments at this scope.",
+        "The role-assignment operator needs permission to read and create role assignments at this scope.",
       );
     }
   }
@@ -177,6 +177,32 @@ export function reconcileResourceRoles(
         accountName: required(values, "COSMOS_DB_ACCOUNT_NAME"),
         principalId,
       }, run, log);
+    }
+  }
+}
+
+export function reconcileHostedAgentRoles(
+  env: NodeJS.ProcessEnv,
+  run: CommandRunner = runCommand,
+): void {
+  const principalId = required(env, "AGENT_PRINCIPAL_ID");
+  for (const [roleDefinitionId, type, nameKey] of [
+    [ROLE_IDS.configReader, "Microsoft.AppConfiguration/configurationStores", "APP_CONFIG_NAME"],
+    [ROLE_IDS.foundryUser, "Microsoft.CognitiveServices/accounts", "AI_RESOURCE_NAME"],
+    [ROLE_IDS.openAiUser, "Microsoft.CognitiveServices/accounts", "AI_RESOURCE_NAME"],
+    [ROLE_IDS.blobOwner, "Microsoft.Storage/storageAccounts", "STORAGE_ACCOUNT_NAME"],
+    [ROLE_IDS.tableContributor, "Microsoft.Storage/storageAccounts", "STORAGE_ACCOUNT_NAME"],
+    [ROLE_IDS.queueContributor, "Microsoft.Storage/storageAccounts", "STORAGE_ACCOUNT_NAME"],
+    [ROLE_IDS.searchIndexContributor, "Microsoft.Search/searchServices", "SEARCH_SERVICE_NAME"],
+  ] as const) {
+    if (!ensureRoleAssignment({
+      principalId,
+      roleDefinitionId,
+      scope: resourceScope(env, type, nameKey),
+      principalType: "ServicePrincipal",
+      equivalentRoleDefinitionIds: EQUIVALENT_ROLES[roleDefinitionId],
+    }, run)) {
+      throw new Error(`Cannot assign hosted-agent role ${roleDefinitionId} to ${principalId}.`);
     }
   }
 }

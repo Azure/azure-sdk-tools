@@ -21,7 +21,6 @@
  */
 
 import { execSync } from "child_process";
-import { ensureRoleAssignment, getCurrentPrincipal } from "./ensure-role-assignment.js";
 
 export interface SeedAppConfigurationOptions {
   /** App Configuration store name (APP_CONFIG_NAME output). */
@@ -43,50 +42,6 @@ function run(cmd: string): string {
 export function isRetryableAppConfigWriteError(error: unknown): boolean {
   const message = error instanceof Error ? error.message : String(error);
   return /Forbidden|AuthorizationfailedException|not authorized|403|Expecting value:\s*line 1 column 1/i.test(message);
-}
-
-/** App Configuration Data Owner built-in role definition ID. */
-const APP_CONFIG_DATA_OWNER_ROLE_ID = "5ae67dd6-50cb-40e7-96ff-dc2bfa4b606b";
-
-/**
- * Ensure the deploying principal has the `App Configuration Data Owner` role on
- * the store. The store has local auth disabled, so data-plane writes require an
- * AAD RBAC assignment; a fresh store (or a fresh deployer) has none, which
- * surfaces as `Forbidden` on the first `az appconfig kv set`. This grants it
- * idempotently so seeding is self-healing.
- */
-function ensureDataOwnerRole(
-  appConfigName: string,
-  env: NodeJS.ProcessEnv,
-  log: (msg: string) => void,
-): void {
-  const subscriptionId = env.AZURE_SUBSCRIPTION_ID?.trim();
-  const resourceGroup = env.AZURE_RESOURCE_GROUP?.trim();
-  if (!subscriptionId || !resourceGroup) {
-    throw new Error("AZURE_SUBSCRIPTION_ID and AZURE_RESOURCE_GROUP are required to reconcile App Configuration access.");
-  }
-
-  const principal = env.DEPLOYMENT_PRINCIPAL_ID
-    ? { principalId: env.DEPLOYMENT_PRINCIPAL_ID.trim(), principalType: env.DEPLOYMENT_PRINCIPAL_TYPE }
-    : getCurrentPrincipal();
-  const { principalId, principalType } = principal;
-
-  const scope =
-    `/subscriptions/${subscriptionId}/resourceGroups/${resourceGroup}` +
-    `/providers/Microsoft.AppConfiguration/configurationStores/${appConfigName}`;
-
-  if (principalType !== "User" && principalType !== "Group" && principalType !== "ServicePrincipal") {
-    throw new Error(`Invalid deployment principal type '${principalType}'.`);
-  }
-  if (!ensureRoleAssignment({
-    principalId,
-    principalType,
-    roleDefinitionId: APP_CONFIG_DATA_OWNER_ROLE_ID,
-    scope,
-    log,
-  })) {
-    throw new Error("Cannot reconcile App Configuration Data Owner for the deployment identity.");
-  }
 }
 
 /**
@@ -225,13 +180,7 @@ export function seedAppConfiguration(opts: SeedAppConfigurationOptions): void {
     return;
   }
 
-  // The store has local auth disabled, so writes use the deployer's AAD
-  // identity. Ensure it holds the `App Configuration Data Owner` role before
-  // writing (self-heals a fresh store / fresh deployer).
-  ensureDataOwnerRole(appConfigName, env, log);
-
-  // The role assignment can take a short while to propagate, so the first
-  // write is retried on a Forbidden/authorization error.
+  // Operator-assigned roles can take time to propagate.
   const setKvOnce = (key: string, value: string): void => {
     run(
       `az appconfig kv set --name "${appConfigName}" --auth-mode login ` +

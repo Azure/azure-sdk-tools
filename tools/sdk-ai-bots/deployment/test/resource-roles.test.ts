@@ -16,6 +16,8 @@ import {
   ROLE_IDS,
 } from "../hooks/lib/resource-roles.js";
 import type { CommandRunner } from "../scripts/lib/cli.js";
+import { assignRoles } from "../scripts/reconcile-resource-roles.js";
+import { buildAzdEnvironmentValues, loadEnvironmentSuite } from "../hooks/lib/env-suite.js";
 
 const env = {
   AZURE_SUBSCRIPTION_ID: "test-sub",
@@ -124,7 +126,7 @@ test("adopted Search reuses the shared identity's existing Blob access", () => {
     grant.roleDefinitionId !== ROLE_IDS.blobReader));
 });
 
-test("fresh provisioning creates missing roles; repeating it skips every assignment", () => {
+test("manual reconciliation creates missing roles; repeating it skips every assignment", () => {
   const azure = fixture();
   for (const layer of ["shared-resources", "agent", "frontend"] as const) {
     reconcileResourceRoles(layer, env, azure.run, () => {});
@@ -338,19 +340,97 @@ test("Cosmos query failures and malformed records fail rather than returning suc
   assert.deepEqual(azure.cosmosCreates(), []);
 });
 
-test("deployment hooks own roles while Bicep owns resource shape and the lock", () => {
+test("provisioning and deployment never invoke role-assignment commands", () => {
   const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
   const project = parse(readFileSync(resolve(root, "../azure.yaml"), "utf8"));
-  for (const [layer, hook] of [
-    ["shared-resources", "shared-postprovision.ts"],
-    ["agent", "agent-postprovision.ts"],
-    ["frontend", "frontend-postprovision.ts"],
-  ]) {
-    assert.match(project.infra.layers.find((item: { name: string }) => item.name === layer).hooks.postprovision.run, new RegExp(hook));
+  for (const layer of ["shared-resources", "agent", "frontend"]) {
     const bicep = readFileSync(resolve(root, `infra/layers/${layer}/main.bicep`), "utf8");
     assert.doesNotMatch(bicep, /manageAuthorizationResources|Microsoft\.Authorization\/roleAssignments|Microsoft\.DocumentDB\/databaseAccounts\/sqlRoleAssignments/);
   }
   const hosted = readFileSync(resolve(root, "pipelines/templates/hosted-agent-deploy-steps.yml"), "utf8");
-  assert.ok(hosted.indexOf("reconcile-resource-roles.ts") < hosted.indexOf("python scripts/deploy_hosted_agent.py"));
+  assert.doesNotMatch(hosted, /reconcile-resource-roles|grant-agent-data-access/);
+  assert.doesNotMatch(JSON.stringify(project), /assign-roles|shared-postprovision|agent-postprovision|hooks\/postprovision\.ts/);
+  for (const file of ["frontend-postprovision.ts", "agent-postdeploy.ts", "lib/seed-app-config.ts", "lib/configure-environment.ts"]) {
+    assert.doesNotMatch(readFileSync(resolve(root, "hooks", file), "utf8"), /reconcileResourceRoles|ensureRoleAssignment|ensureCosmosRoleAssignment/);
+  }
   assert.match(readFileSync(resolve(root, "infra/layers/frontend/main.bicep"), "utf8"), /resource lock 'Microsoft\.Authorization\/locks@2020-05-01' = \{/);
+});
+
+test("manual role command loads the selected environment and assigns resource or hosted-agent roles", () => {
+  const defaults = buildAzdEnvironmentValues(loadEnvironmentSuite(), "dev");
+  const stored = { ...env, AZURE_SUBSCRIPTION_ID: defaults.AZURE_SUBSCRIPTION_ID, AZURE_RESOURCE_GROUP: defaults.AZURE_RESOURCE_GROUP };
+  for (const hosted of [false, true]) {
+    const azure = fixture();
+    const run: CommandRunner = (command, args, options) => {
+      if (command === "azd") {
+        assert.ok(args.includes("dev"));
+        assert.ok(!args.includes("--output"));
+        return Object.entries(stored).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join("\n");
+      }
+      if (args[0] === "account" && args[1] === "show") return stored.AZURE_SUBSCRIPTION_ID;
+      return azure.run(command, args, options);
+    };
+    assignRoles(["--environment", "dev", ...(hosted ? ["--agent-principal-id", "hosted-principal"] : [])], run);
+    if (hosted) {
+      assert.equal(azure.azureCreates().length, 6);
+      assert.equal(azure.calls.filter(args => args[0] === "role" && args[2] === "list").length, 7);
+      assert.ok(azure.azureCreates().every(args => args.includes("hosted-principal")));
+    } else {
+      assert.ok(azure.azureCreates().some(args => args.includes(env.MANAGED_IDENTITY_PRINCIPAL_ID)));
+      assert.ok(azure.azureCreates().some(args => args.includes(env.FRONTEND_IDENTITY_PRINCIPAL_ID)));
+      assert.equal(azure.cosmosCreates().length, 3);
+    }
+  }
+});
+
+test("manual role command refuses cross-environment state before writing assignments", () => {
+  const calls: string[] = [];
+  const run: CommandRunner = (command) => {
+    calls.push(command);
+    if (command === "azd") return 'AZURE_SUBSCRIPTION_ID="another-subscription"\nAZURE_RESOURCE_GROUP="another-group"';
+    throw new Error("No Azure calls expected");
+  };
+  assert.throws(() => assignRoles(["--environment", "dev"], run), /does not match/);
+  assert.deepEqual(calls, ["azd"]);
+  const defaults = buildAzdEnvironmentValues(loadEnvironmentSuite(), "dev");
+  assert.throws(() => assignRoles(["--environment", "dev", "--deployment-principal-id", "pipeline-principal"], (command) => {
+    if (command === "azd") {
+      return Object.entries(defaults).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join("\n");
+    }
+    return "another-subscription";
+  }), /Select Azure subscription/);
+});
+
+test("manual hosted-agent profiles receive only the selected environment and principal", () => {
+  const defaults = buildAzdEnvironmentValues(loadEnvironmentSuite(), "dev");
+  for (const profile of ["primary", "candidate"]) {
+    let dispatched = false;
+    assignRoles(["--environment", "dev", "--agent-principal-id", "hosted-principal", "--profile", profile], (command, args, options) => {
+      if (command === "azd") return Object.entries(defaults).map(([key, value]) => `${key}=${JSON.stringify(value)}`).join("\n");
+      if (command === "az") {
+        assert.deepEqual(args, ["account", "show", "--query", "id", "--output", "tsv"]);
+        return defaults.AZURE_SUBSCRIPTION_ID;
+      }
+      assert.equal(command, "bash");
+      assert.ok(args[0].endsWith("/grant-agent-data-access.sh"));
+      assert.equal(args[1], profile);
+      assert.equal(options?.env?.AGENT_PRINCIPAL_ID, "hosted-principal");
+      assert.equal(options?.env?.APP_CONFIG_NAME, defaults.APP_CONFIG_NAME);
+      assert.equal(options?.env?.AZURE_RESOURCE_GROUP, defaults.AZURE_RESOURCE_GROUP);
+      dispatched = true;
+      return "";
+    });
+    assert.ok(dispatched);
+  }
+});
+
+test("provision-only mode omits application stages for full-stack and component runs", () => {
+  const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
+  const orchestrator = parse(readFileSync(resolve(root, "pipelines/orchestrators/qa-bot-deploy.yml"), "utf8"));
+  const full = orchestrator.extends.parameters.stages[0]["${{ if eq(parameters.component, 'all') }}"];
+  assert.ok(full[0].template.endsWith("/provision-with-approval.yml"));
+  assert.ok(full[1]["${{ if not(parameters.provisionOnly) }}"][0].template.endsWith("/deploy-stage.yml"));
+  const targeted = parse(readFileSync(resolve(root, "pipelines/templates/provision-and-deploy-component.yml"), "utf8"));
+  assert.ok(targeted.stages[0].template.endsWith("/provision-with-approval.yml"));
+  assert.ok(targeted.stages[1]["${{ if not(parameters.provisionOnly) }}"]);
 });

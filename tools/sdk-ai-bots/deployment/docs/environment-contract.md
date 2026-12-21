@@ -121,15 +121,15 @@ pipeline WIF grants separate from developer access. The developer principal is
 configuration-owned and must be set explicitly in `bicepOverrides`; the hook
 never substitutes the deployment identity when it is absent.
 
-Every provision reconciles the required resource roles through layer
-postprovision hooks. Existing direct or inherited grants are reused; missing
-grants are created before application deployment. Bicep manages resource shape
-and locks, while the final postprovision hook always uploads bot routing,
-reconciles Search, and seeds App Configuration.
+Bicep manages resource shape and locks without creating role assignments.
+After provisioning, an independently authorized operator runs `npm run
+assign-roles` with the selected environment and deployment principal. Existing
+direct or inherited grants are reused; none are revoked.
 
-Operators bootstrap the deployment identity's resource-management and
-authorization-write permissions. They do not need to manually preassign each
-Storage, Search, App Configuration, Cosmos, or Foundry data role.
+The deployment identity needs resource-management and lock-write permissions,
+not role-assignment write permissions. Before application deployment, its
+required data-plane grants must exist. The predeploy hook then uploads bot
+routing, reconciles Search, and seeds App Configuration without granting access.
 
 Existing environments can also carry adopted live-state values in
 `bicepOverrides`. These include stable resource IDs and principal IDs, JSON

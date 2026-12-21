@@ -111,6 +111,6 @@ async def upload_blob(
 async def close_storage_client() -> None:
     """Close the shared BlobServiceClient on shutdown."""
     global _blob_service_client
-    if _blob_service_client is not None:
-        await _blob_service_client.close()
-        _blob_service_client = None
+    client, _blob_service_client = _blob_service_client, None
+    if client is not None:
+        await client.close()

@@ -54,6 +54,14 @@ def _get_bot_credential() -> AsyncTokenCredential:
     return _bot_credential
 
 
+async def close_bot_credential() -> None:
+    """Close and clear the Bot Framework credential if it was created."""
+    global _bot_credential
+    credential, _bot_credential = _bot_credential, None
+    if credential is not None:
+        await credential.close()
+
+
 def _validate_https_url(url: str) -> None:
     parsed = urlparse(url)
     if parsed.scheme != "https":

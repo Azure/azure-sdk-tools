@@ -57,6 +57,7 @@ from middleware.evolution_write_policy import EvolutionWritePolicyMiddleware
 from middleware.tool_input_sanitization import ToolInputSanitizationMiddleware
 from utils.azure_storage import create_blob_service_client
 from utils.content_sanitization import install_log_sanitization
+from utils.client_lifecycle import AsyncCloser, shutdown_clients
 from utils.tool_security import ToolOutputSecurityMiddleware
 
 logger = logging.getLogger(__name__)
@@ -84,6 +85,14 @@ def _load_instructions(file_path: Path) -> str:
 
 async def main() -> None:
     """Start the hosted Chatbot Evolution Agent as an HTTP server."""
+    closers: list[AsyncCloser] = []
+    try:
+        await _run(closers)
+    finally:
+        await shutdown_clients(*reversed(closers))
+
+
+async def _run(closers: list[AsyncCloser]) -> None:
     await app_config.init()
     candidate_endpoint = os.environ.get("CANDIDATE_APPCONFIG_ENDPOINT")
     if not candidate_endpoint:
@@ -110,6 +119,7 @@ async def main() -> None:
     monitor_tools = MonitorTools()
     conversation_tools = ConversationTools()
     candidate_project_client = create_project_client(candidate_config.get)
+    closers.append(candidate_project_client.close)
     candidate_chat_service = ChatService(
         settings=candidate_config.get,
         project_client=candidate_project_client,
@@ -122,10 +132,14 @@ async def main() -> None:
         candidate_chat_service=candidate_chat_service,
         prod_chat_service=prod_chat_service,
     )
+    candidate_search_client = SearchClient(candidate_config.get)
+    closers.append(candidate_search_client.close)
+    candidate_blob_client = create_blob_service_client(candidate_config.get)
+    closers.append(candidate_blob_client.close)
     knowledge_tools = KnowledgeTools(
         settings=candidate_config.get,
-        search_client=SearchClient(candidate_config.get),
-        blob_client=create_blob_service_client(candidate_config.get),
+        search_client=candidate_search_client,
+        blob_client=candidate_blob_client,
     )
     identity_tools = IdentityTools()
     web_search_tool = create_web_search_tool(agent_client)
@@ -151,6 +165,7 @@ async def main() -> None:
             readonly=False,
             extra_allowed_tools=("add_issue_comment", "issue_write"),
         )
+        closers.append(github_mcp_tool.close)
         tools.append(github_mcp_tool)
     except Exception:
         logger.exception("create_github_mcp_tool failed to initialize, skipped")
@@ -158,6 +173,7 @@ async def main() -> None:
     # ADO work-item tools.
     try:
         ado_mcp_tool = await create_evolution_ado_mcp_tool()
+        closers.append(ado_mcp_tool.close)
         tools.append(ado_mcp_tool)
     except Exception:
         logger.exception(

@@ -30,6 +30,14 @@ def _get_client() -> SecretClient:
     return _client
 
 
+async def close_keyvault_client() -> None:
+    """Close and clear the shared Key Vault client if it was created."""
+    global _client
+    client, _client = _client, None
+    if client is not None:
+        await client.close()
+
+
 async def get_secret(name: str) -> str | None:
     """Fetch a secret value by name. Returns None on failure."""
     try:

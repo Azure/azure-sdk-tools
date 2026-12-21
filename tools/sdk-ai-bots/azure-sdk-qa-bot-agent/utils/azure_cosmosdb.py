@@ -251,9 +251,9 @@ async def close_cosmos_client() -> None:
     _episode_container = None
     _qa_records_container = None
     _feedback_container = None
-    if _client is not None:
-        await _client.__aexit__(None, None, None)
-        _client = None
+    client, _client = _client, None
+    if client is not None:
+        await client.__aexit__(None, None, None)
 
 
 # ---------------------------------------------------------------------------

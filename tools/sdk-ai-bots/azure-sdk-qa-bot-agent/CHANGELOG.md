@@ -1,5 +1,11 @@
 # Release History
 
+## 0.2.12 (2026-12-17)
+
+### Bugs Fixed
+
+- Close async Azure SDK clients, GitHub MCP HTTP clients, and credentials on server and hosted-agent shutdown, cancelling background tasks first and isolating individual cleanup failures.
+
 ## 0.2.11 (2026-12-15)
 
 ### Features Added

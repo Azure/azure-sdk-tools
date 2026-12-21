@@ -18,6 +18,7 @@ from openai import AsyncAzureOpenAI, AsyncOpenAI
 
 from config.app_config import Settings, get as cfg
 from utils.azure_credential import get_credential
+from utils.client_lifecycle import close_resources
 
 logger = logging.getLogger(__name__)
 
@@ -244,18 +245,23 @@ def _get_token_provider():
 async def close_clients() -> None:
     """Close all clients.  Safe to call even if never created."""
     global _agent_client, _project_client, _embedding_client
+    closers = []
     if _embedding_client is not None:
-        await _embedding_client.close()
+        closers.append(_embedding_client.close)
         _embedding_client = None
     for client in _openai_clients.values():
-        await client.close()
+        closers.append(client.close)
     _openai_clients.clear()
     _stateless_session_ids.clear()
     if _agent_client is not None:
+        closers.extend(
+            (_agent_client.client.close, _agent_client.project_client.close)
+        )
         _agent_client = None
     if _project_client is not None:
-        await _project_client.close()
+        closers.append(_project_client.close)
         _project_client = None
+    await close_resources(*closers)
 
 
 # -- Stateless warm-session cache ------------------------------------------

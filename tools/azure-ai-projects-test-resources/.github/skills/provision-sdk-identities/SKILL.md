@@ -82,8 +82,9 @@ not assume the preview name was deployed.
    invocation can generate another permanent group. Do not delete the group or
    subscription role assignments without explicit cleanup approval.
 4. Report subscription, region, actual group name, identity names, verification
-   result, and portal link. Supply the actual group name as
-   `identityResourceGroup` when using the separate
+   result, and portal link. Supply the actual group as `identityResourceGroupId`
+   (`/subscriptions/<subscription-guid>/resourceGroups/<name>`) for Python, or as
+   the name `identityResourceGroup` for .NET, when using the separate
    [live-test trigger skill](../trigger-sdk-live-tests/SKILL.md).
 5. Do not overwrite the trigger skill's per-language run history. When called
    from its **Create a new resource group by skill** choice, return the actual

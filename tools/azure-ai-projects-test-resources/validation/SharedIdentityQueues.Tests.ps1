@@ -3,13 +3,15 @@
 #Requires -Version 7.2
 
 . (Join-Path $PSScriptRoot '../ci/shared/SampleCiHelpers.ps1')
+. (Join-Path $PSScriptRoot 'TestResourceGroupScope.ps1')
 
 function Invoke-QueueTestEnvironment {
     param([Parameter(Mandatory)] [scriptblock] $Test)
 
     $testEnvironment = @{
-        AZURE_SUBSCRIPTION_ID = '11111111-1111-1111-1111-111111111111'
-        AZURE_TENANT_ID = '22222222-2222-2222-2222-222222222222'
+        # Decoy Library values: plans must target only the resource group ID's scope.
+        AZURE_SUBSCRIPTION_ID = '99999999-9999-9999-9999-999999999999'
+        AZURE_TENANT_ID = '88888888-8888-8888-8888-888888888888'
         SAMPLE_QUEUE_NAME = 'q1'
         SYSTEM_DEFINITIONID = '8392'
         BUILD_BUILDID = '12345'
@@ -43,9 +45,26 @@ function New-OfflineQueuePlan {
         [string] $NameSuffix = 'westus3-102826_164519', [string] $Location = 'westus3')
 
     $null = New-Item -ItemType Directory -Path $OutputDirectory -Force
-    $planScript = Join-Path $PSScriptRoot '../ci/shared/New-ResourceDeploymentPlan.ps1'
-    & $planScript -OutputDirectory $OutputDirectory -QueueName $QueueName `
-        -DefinitionId $env:SYSTEM_DEFINITIONID -BuildId $env:BUILD_BUILDID -JobAttempt $env:SYSTEM_JOBATTEMPT -IdentityResourceGroup $IdentityResourceGroup
+    $planArguments = @{
+        OutputDirectory = $OutputDirectory; QueueName = $QueueName; DefinitionId = $env:SYSTEM_DEFINITIONID
+        BuildId = $env:BUILD_BUILDID; JobAttempt = $env:SYSTEM_JOBATTEMPT
+        IdentityResourceGroupId = Get-TestIdentityResourceGroupId -Name $IdentityResourceGroup
+    }
+    # A separate runspace keeps the planner's read-only scope lookups out of the mocks and call counts.
+    $runspace = [powershell]::Create()
+    try {
+        $null = $runspace.AddScript({
+            param($Helper, $PlanScript, $Arguments)
+            . $Helper
+            function az { Get-TestScopeAzureJson -Arguments $args }
+            & $PlanScript @Arguments
+        }).AddArgument((Join-Path $PSScriptRoot 'TestResourceGroupScope.ps1')).AddArgument(
+            (Join-Path $PSScriptRoot '../ci/shared/New-ResourceDeploymentPlan.ps1')).AddArgument($planArguments)
+        $null = $runspace.Invoke()
+        if ($runspace.HadErrors) { throw $runspace.Streams.Error[0] }
+    } finally {
+        $runspace.Dispose()
+    }
     $plan = Get-Content -LiteralPath (Join-Path $OutputDirectory 'deployment-plan.json') -Raw | ConvertFrom-Json -AsHashtable
     # Explicit fixture admission only: the live resolver is covered by IdentityResolution.Tests.ps1.
     $plan.identityResolution = 'Resolved'; $plan.location = $Location
@@ -97,8 +116,8 @@ Describe 'Offline queue ownership and deployment plans' {
                 $expectedGroup = 'azsdk-samples-{0}-{1}-{2}-{3}-{4}' -f `
                     $plan.definitionId, $plan.buildId, $plan.queueName, $plan.jobAttempt, $plan.ownerToken.Substring(0, 8)
                 $plan.resourceGroup | Should Be $expectedGroup
-                $plan.subscriptionId | Should Be $env:AZURE_SUBSCRIPTION_ID
-                $plan.tenantId | Should Be $env:AZURE_TENANT_ID
+                $plan.subscriptionId | Should BeExactly '11111111-1111-1111-1111-111111111111'
+                $plan.tenantId | Should BeExactly '22222222-2222-2222-2222-222222222222'
                 $plan.ContainsKey('provisionMcp') | Should Be $false
                 $plan.ContainsKey('selectedTests') | Should Be $false
                 $plan.sharedIdentities.Count | Should Be 4
@@ -540,7 +559,7 @@ Describe 'Aggregate four-queue capacity admission' {
             $plans = @(New-OfflineQueuePlans -OutputDirectory (Join-Path $TestDrive 'leftover-plans'))
             $name = 'azsdk-samples-8392-12344-q1-1-abcdef01'
             $script:batchCapacityFixture.leftovers = @(@{
-                name = $name; id = '/subscriptions/{0}/resourceGroups/{1}' -f $env:AZURE_SUBSCRIPTION_ID, $name
+                name = $name; id = '/subscriptions/{0}/resourceGroups/{1}' -f $plans[0].subscriptionId, $name
             })
             { Assert-SampleBatchCapacity -Plans $plans } | Should Throw 'Temporary sample RGs from another attempt still exist'
             Assert-MockCalled Invoke-SampleAzure -Times 1 -Exactly -Scope It

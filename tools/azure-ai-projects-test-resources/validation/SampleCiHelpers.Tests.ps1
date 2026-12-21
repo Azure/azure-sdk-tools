@@ -101,8 +101,9 @@ Describe 'Explicit subscription targeting' {
         $script:originalSubscription = $env:AZURE_SUBSCRIPTION_ID
         $script:originalTenant = $env:AZURE_TENANT_ID
         $script:originalQueue = $env:SAMPLE_QUEUE_NAME
-        $env:AZURE_SUBSCRIPTION_ID = '11111111-1111-1111-1111-111111111111'
-        $env:AZURE_TENANT_ID = '22222222-2222-2222-2222-222222222222'
+        # Decoy Library values: the target comes only from the plan.
+        $env:AZURE_SUBSCRIPTION_ID = '99999999-9999-9999-9999-999999999999'
+        $env:AZURE_TENANT_ID = '88888888-8888-8888-8888-888888888888'
         $env:SAMPLE_QUEUE_NAME = 'q1'
         $script:targetPlan = @{
             schemaVersion = 1
@@ -111,12 +112,12 @@ Describe 'Explicit subscription targeting' {
             jobAttempt = '1'
             queueName = 'q1'
             ownerToken = '0123456789abcdef0123456789abcdef'
-            subscriptionId = $env:AZURE_SUBSCRIPTION_ID
-            tenantId = $env:AZURE_TENANT_ID
+            subscriptionId = '11111111-1111-1111-1111-111111111111'
+            tenantId = '22222222-2222-2222-2222-222222222222'
         }
         $script:targetPlan.resourceGroup = 'azsdk-samples-{0}-{1}-q1-1-01234567' -f $script:targetPlan.definitionId, $script:targetPlan.buildId
         $script:targetAccount = @{
-            id = $env:AZURE_SUBSCRIPTION_ID
+            id = '11111111-1111-1111-1111-111111111111'
             tenantId = '22222222-2222-2222-2222-222222222222'
             state = 'Enabled'
             user = @{ type = 'servicePrincipal'; name = '33333333-3333-3333-3333-333333333333' }
@@ -149,52 +150,48 @@ Describe 'Explicit subscription targeting' {
         $env:SAMPLE_QUEUE_NAME = $script:originalQueue
     }
 
-    It 'requires an explicit environment subscription rather than the active subscription' {
-        $env:AZURE_SUBSCRIPTION_ID = ''
-        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'AZURE_SUBSCRIPTION_ID'
-        Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It
-    }
-
-    It 'requires an explicit tenant variable before contacting Azure' {
-        $env:AZURE_TENANT_ID = ''
-        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'AZURE_TENANT_ID'
-        Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It
-    }
-
-    It 'rejects a tenant macro or malformed tenant without echoing it' {
-        $env:AZURE_TENANT_ID = '$(AZURE_TENANT_ID)'
-        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'tenant GUID'
-        $env:AZURE_TENANT_ID = 'github_pat_unit_test_placeholder'
-        $message = try { Set-SampleSubscriptionContext -Plan $script:targetPlan } catch { $_.Exception.Message }
+    It 'requires a planned subscription GUID without echoing it: <Label>' -TestCases @(
+        @{ Label = 'missing'; Value = $null }, @{ Label = 'empty'; Value = '' },
+        @{ Label = 'macro'; Value = '$(AZURE_SUBSCRIPTION_ID)' }, @{ Label = 'secret-like'; Value = 'github_pat_unit_test_placeholder' }
+    ) {
+        param($Label, $Value)
+        if ($null -eq $Value) { $script:targetPlan.Remove('subscriptionId') } else { $script:targetPlan.subscriptionId = $Value }
+        $message = try { Set-SampleSubscriptionContext -Plan $script:targetPlan; '' } catch { $_.Exception.Message }
+        $message | Should Not BeNullOrEmpty
         $message.Contains('github_pat_') | Should Be $false
         Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It
     }
 
-    It 'rejects a tenant different from the preview before contacting Azure' {
+    It 'requires a planned tenant GUID without echoing it: <Label>' -TestCases @(
+        @{ Label = 'missing'; Value = $null }, @{ Label = 'empty'; Value = '' },
+        @{ Label = 'macro'; Value = '$(AZURE_TENANT_ID)' }, @{ Label = 'secret-like'; Value = 'github_pat_unit_test_placeholder' }
+    ) {
+        param($Label, $Value)
+        if ($null -eq $Value) { $script:targetPlan.Remove('tenantId') } else { $script:targetPlan.tenantId = $Value }
+        $message = try { Set-SampleSubscriptionContext -Plan $script:targetPlan; '' } catch { $_.Exception.Message }
+        $message | Should Not BeNullOrEmpty
+        $message.Contains('github_pat_') | Should Be $false
+        Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It
+    }
+
+    It 'rejects a planned tenant that differs from the service connection' {
         $script:targetPlan.tenantId = '55555555-5555-5555-5555-555555555555'
-        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'deployment plan'
-        Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It
+        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'same application and planned tenant'
+        Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It -ParameterFilter { $Arguments[1] -eq 'set' }
     }
 
-    It 'rejects unresolved macros and malformed values without echoing them' {
-        $env:AZURE_SUBSCRIPTION_ID = '$(AZURE_SUBSCRIPTION_ID)'
-        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'subscription GUID'
-        $env:AZURE_SUBSCRIPTION_ID = 'github_pat_unit_test_placeholder'
-        $message = try { Set-SampleSubscriptionContext -Plan $script:targetPlan } catch { $_.Exception.Message }
-        $message.Contains('github_pat_') | Should Be $false
-        Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It
-    }
-
-    It 'rejects a plan for a different subscription before contacting Azure' {
-        $script:targetPlan.subscriptionId = '55555555-5555-5555-5555-555555555555'
-        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'deployment plan'
-        Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It
+    It 'ignores Library subscription and tenant variables' {
+        $null = Set-SampleSubscriptionContext -Plan $script:targetPlan
+        Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It -ParameterFilter { $Arguments -contains $env:AZURE_SUBSCRIPTION_ID }
+        Assert-MockCalled Get-SampleRunnerIdentity -Times 1 -Exactly -Scope It -ParameterFilter {
+            $SubscriptionId -eq '11111111-1111-1111-1111-111111111111'
+        }
     }
 
     It 'uses the requested subscription without changing the authorized identity' {
         $identity = Set-SampleSubscriptionContext -Plan $script:targetPlan
         $identity.principalId | Should Be $script:runnerIdentity.principalId
-        Assert-MockCalled Get-SampleRunnerIdentity -Times 1 -Exactly -Scope It -ParameterFilter { $SubscriptionId -eq $env:AZURE_SUBSCRIPTION_ID }
+        Assert-MockCalled Get-SampleRunnerIdentity -Times 1 -Exactly -Scope It -ParameterFilter { $SubscriptionId -eq $script:targetPlan.subscriptionId }
         Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It -ParameterFilter { $Arguments[1] -eq 'set' }
     }
 
@@ -202,24 +199,24 @@ Describe 'Explicit subscription targeting' {
         $script:activeAccount.id = '55555555-5555-5555-5555-555555555555'
         $null = Set-SampleSubscriptionContext -Plan $script:targetPlan
         $script:activeAccount.id | Should Be $script:targetPlan.subscriptionId
-        Assert-MockCalled Invoke-SampleAzure -Times 1 -Exactly -Scope It -ParameterFilter { $Arguments[1] -eq 'set' -and $Arguments[-1] -eq $env:AZURE_SUBSCRIPTION_ID }
+        Assert-MockCalled Invoke-SampleAzure -Times 1 -Exactly -Scope It -ParameterFilter { $Arguments[1] -eq 'set' -and $Arguments[-1] -eq $script:targetPlan.subscriptionId }
     }
 
     It 'fails closed when the service connection cannot access the requested subscription' {
         $script:targetUnavailable = $true
-        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'cannot access AZURE_SUBSCRIPTION_ID'
+        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'cannot access the planned subscription'
         Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It -ParameterFilter { $Arguments[1] -eq 'set' }
     }
 
     It 'rejects a different tenant instead of switching identities' {
         $script:activeAccount.tenantId = '55555555-5555-5555-5555-555555555555'
-        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'same application and tenant'
+        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'same application and planned tenant'
         Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It -ParameterFilter { $Arguments[1] -eq 'set' }
     }
 
     It 'rejects a different application instead of switching identities' {
         $script:targetAccount.user = @{ type = 'servicePrincipal'; name = '55555555-5555-5555-5555-555555555555' }
-        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'same application and tenant'
+        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'same application and planned tenant'
         Assert-MockCalled Invoke-SampleAzure -Times 0 -Exactly -Scope It -ParameterFilter { $Arguments[1] -eq 'set' }
     }
 
@@ -230,7 +227,7 @@ Describe 'Explicit subscription targeting' {
 
     It 'rejects a disabled subscription' {
         $script:targetAccount.state = 'Disabled'
-        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'same application and tenant'
+        { Set-SampleSubscriptionContext -Plan $script:targetPlan } | Should Throw 'same application and planned tenant'
     }
 
     It 'rejects token metadata for a different tenant' {
@@ -301,12 +298,12 @@ Describe 'Run-owned ephemeral resource guard' {
 
     It 'rejects a missing plan subscription' {
         $script:plan.Remove('subscriptionId')
-        { Assert-SampleRunPlan -Plan $script:plan } | Should Throw 'AZURE_SUBSCRIPTION_ID'
+        { Assert-SampleRunPlan -Plan $script:plan } | Should Throw 'subscription must be a GUID'
     }
 
     It 'rejects a missing plan tenant' {
         $script:plan.Remove('tenantId')
-        { Assert-SampleRunPlan -Plan $script:plan } | Should Throw 'AZURE_TENANT_ID'
+        { Assert-SampleRunPlan -Plan $script:plan } | Should Throw 'tenant must be a GUID'
     }
 
     It 'rejects a resource group outside the planned subscription even if the state was changed' {

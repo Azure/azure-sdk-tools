@@ -4,18 +4,20 @@
 
 <#
 .SYNOPSIS
-Creates an offline infrastructure plan usable by any SDK language.
+Creates an infrastructure plan usable by any SDK language.
 .DESCRIPTION
-Requires explicit target subscription and tenant environment variables. Generates fresh
-ownership metadata and discovers non-secret bindings from infra/main.bicep. No test
-manifest, SDK package, Python runtime, Azure login, or service call is required.
-Admission resolves existing shared identities before a worker can deploy this plan.
+Takes the shared identity resource group ID. The subscription and group name are parsed from
+the ID; a read-only lookup with the signed-in service connection confirms the group and the
+subscription's tenant. Generates fresh ownership metadata and discovers non-secret bindings
+from infra/main.bicep. No Azure resources are changed and no test manifest, SDK package or
+Python runtime is required. Admission resolves existing shared identities before a worker can
+deploy this plan.
 #>
 [CmdletBinding()]
 param(
     [Parameter(Mandatory)] [string] $OutputDirectory,
     [Parameter(Mandatory)] [ValidateSet('q1', 'q2', 'q3', 'q4')] [string] $QueueName,
-    [Parameter(Mandatory)] [AllowEmptyString()] [string] $IdentityResourceGroup,
+    [Parameter(Mandatory)] [AllowEmptyString()] [string] $IdentityResourceGroupId,
     [ValidateNotNullOrEmpty()] [string] $EnvironmentTemplatePath,
     [ValidatePattern('^[A-Za-z0-9._-]+$')] [string] $ModelName = 'gpt-5.2',
     [ValidatePattern('^[A-Za-z0-9._-]+$')] [string] $ModelVersion = '2025-12-11',
@@ -28,9 +30,10 @@ param(
 
 $ErrorActionPreference = 'Stop'
 . (Join-Path $PSScriptRoot 'SampleCiHelpers.ps1')
-$subscription = Get-SampleSubscriptionId
-$tenant = Get-SampleTenantId
-$identityGroup = Get-SampleIdentityResourceGroup -Name $IdentityResourceGroup
+$scope = Resolve-SampleResourceGroupScope -ResourceGroupId $IdentityResourceGroupId
+$subscription = $scope.subscriptionId
+$tenant = $scope.tenantId
+$identityGroup = $scope.resourceGroup
 $ownerToken = [guid]::NewGuid().ToString('N')
 $plan = @{
     schemaVersion = 1

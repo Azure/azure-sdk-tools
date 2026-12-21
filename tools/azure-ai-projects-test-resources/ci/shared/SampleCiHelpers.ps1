@@ -101,35 +101,86 @@ function Assert-SampleEnvironment {
 }
 
 function Get-SampleSubscriptionId {
-    param([AllowNull()] [AllowEmptyString()] [string] $SubscriptionId = $env:AZURE_SUBSCRIPTION_ID)
+    param([AllowNull()] [AllowEmptyString()] [string] $SubscriptionId)
 
     if ($SubscriptionId -notmatch '^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$') {
-        throw 'Set AZURE_SUBSCRIPTION_ID to the target Azure subscription GUID; no resources were changed.'
+        throw 'The target Azure subscription must be a GUID; no resources were changed.'
     }
     return ([guid] $SubscriptionId).ToString('D')
 }
 
 function Get-SampleTenantId {
-    param([AllowNull()] [AllowEmptyString()] [string] $TenantId = $env:AZURE_TENANT_ID)
+    param([AllowNull()] [AllowEmptyString()] [string] $TenantId)
 
     if ($TenantId -notmatch '^[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12}$') {
-        throw 'Set AZURE_TENANT_ID to the target Azure tenant GUID; no resources were changed.'
+        throw 'The target Azure tenant must be a GUID; no resources were changed.'
     }
     return ([guid] $TenantId).ToString('D')
+}
+
+function Get-SampleResourceGroupScope {
+    param([AllowNull()] [AllowEmptyString()] [string] $ResourceGroupId)
+
+    $match = [regex]::Match([string] $ResourceGroupId,
+        '\A/subscriptions/(?<sub>[a-fA-F0-9]{8}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{4}-[a-fA-F0-9]{12})/resourceGroups/(?<rg>[^/]+)\z',
+        [Text.RegularExpressions.RegexOptions]::IgnoreCase)
+    if (-not $match.Success) {
+        throw 'Supply the shared identity resource group ID as /subscriptions/<subscription-guid>/resourceGroups/<name>; no resources were changed.'
+    }
+    $subscription = Get-SampleSubscriptionId -SubscriptionId $match.Groups['sub'].Value
+    $group = Get-SampleIdentityResourceGroup -Name $match.Groups['rg'].Value
+    return @{
+        subscriptionId = $subscription
+        resourceGroup = $group
+        resourceGroupId = '/subscriptions/{0}/resourceGroups/{1}' -f $subscription, $group
+    }
+}
+
+function Resolve-SampleResourceGroupScope {
+    param([AllowNull()] [AllowEmptyString()] [string] $ResourceGroupId)
+
+    # The subscription and group come from the ID; the tenant must be confirmed by both the
+    # signed-in service connection and the subscription itself. Read-only; never logs in.
+    $scope = Get-SampleResourceGroupScope -ResourceGroupId $ResourceGroupId
+    $active = Invoke-SampleAzure -Arguments @('account', 'show') -Sensitive
+    if ($active['user']['type'] -ne 'servicePrincipal') {
+        throw 'An authorized Azure service connection application is required, not a personal login.'
+    }
+    $activeTenant = Get-SampleTenantId -TenantId $active['tenantId']
+    try {
+        $subscription = Invoke-SampleAzure -Sensitive -Arguments @('rest', '--method', 'get', '--url',
+            ('https://management.azure.com/subscriptions/{0}?api-version=2022-12-01' -f $scope.subscriptionId))
+    } catch {
+        throw 'The authorized service connection cannot read the identity resource group subscription; no resources were changed.'
+    }
+    if ($subscription['subscriptionId'] -ine $scope.subscriptionId -or $subscription['state'] -ne 'Enabled') {
+        throw 'The identity resource group subscription must be enabled; no resources were changed.'
+    }
+    $subscriptionTenant = Get-SampleTenantId -TenantId $subscription['tenantId']
+    if ($subscriptionTenant -ine $activeTenant) {
+        throw 'The identity resource group subscription belongs to a different tenant than the service connection; no resources were changed.'
+    }
+    try {
+        $group = Invoke-SampleAzure -Sensitive -Arguments @('group', 'show', '--name', $scope.resourceGroup,
+            '--subscription', $scope.subscriptionId)
+    } catch {
+        throw 'The shared identity resource group was not found or is not readable; no resources were changed.'
+    }
+    if ($group['id'] -ine $scope.resourceGroupId) {
+        throw 'The shared identity resource group does not match the requested ID; no resources were changed.'
+    }
+    $scope['tenantId'] = $subscriptionTenant
+    Write-Host ('Resolved identity resource group {0}: subscription {1}, tenant {2}.' -f $scope.resourceGroup, $scope.subscriptionId, $scope.tenantId)
+    return $scope
 }
 
 function Set-SampleSubscriptionContext {
     param([Parameter(Mandatory)] [hashtable] $Plan)
 
-    $subscription = Get-SampleSubscriptionId
-    $tenant = Get-SampleTenantId
     Assert-SampleRunPlan -Plan $Plan
-    if ($subscription -ine $Plan.subscriptionId) {
-        throw 'AZURE_SUBSCRIPTION_ID does not match the deployment plan; no resources were changed.'
-    }
-    if ($tenant -ine $Plan.tenantId) {
-        throw 'AZURE_TENANT_ID does not match the deployment plan; no resources were changed.'
-    }
+    # Targets come only from the validated plan, never from ambient pipeline or Library variables.
+    $subscription = Get-SampleSubscriptionId -SubscriptionId $Plan['subscriptionId']
+    $tenant = Get-SampleTenantId -TenantId $Plan['tenantId']
     $active = Invoke-SampleAzure -Arguments @('account', 'show') -Sensitive
     if ($active['user']['type'] -ne 'servicePrincipal') {
         throw 'An authorized Azure service connection application is required, not a personal login.'
@@ -137,13 +188,13 @@ function Set-SampleSubscriptionContext {
     try {
         $target = Invoke-SampleAzure -Arguments @('account', 'show', '--subscription', $subscription) -Sensitive
     } catch {
-        throw 'The authorized service connection cannot access AZURE_SUBSCRIPTION_ID; no resources were changed. Use an approved connection for the target subscription.'
+        throw 'The authorized service connection cannot access the planned subscription; no resources were changed. Use an approved connection for the target subscription.'
     }
     if ($target['id'] -ine $subscription -or $target['state'] -ne 'Enabled' -or
         $target['tenantId'] -ine $tenant -or $active['tenantId'] -ine $tenant -or
         $target['user']['type'] -ne 'servicePrincipal' -or
         $target['user']['name'] -ine $active['user']['name']) {
-        throw 'The target subscription must be enabled and accessible by the same application and tenant specified by AZURE_TENANT_ID; no resources were changed.'
+        throw 'The target subscription must be enabled and accessible by the same application and planned tenant; no resources were changed.'
     }
     $identity = Get-SampleRunnerIdentity -SubscriptionId $subscription
     if ($identity.tenantId -ine $tenant -or $identity.clientId -ine $target['user']['name']) {
@@ -158,7 +209,7 @@ function Set-SampleSubscriptionContext {
         $confirmed['user']['type'] -ne 'servicePrincipal' -or $confirmed['user']['name'] -ine $identity.clientId) {
         throw 'Could not confirm the requested subscription application identity; no resources were changed.'
     }
-    Write-Host ('Subscription preflight: AZURE_SUBSCRIPTION_ID={0}; AZURE_TENANT_ID={1}.' -f $subscription, $tenant)
+    Write-Host ('Subscription preflight: subscription {0}; tenant {1}.' -f $subscription, $tenant)
     return $identity
 }
 

@@ -41,7 +41,7 @@ steps:
       $shared = "$(Build.SourcesDirectory)/azure-sdk-for-<language>/<sdk-ci-path>/shared"
       Copy-Item "$(Build.SourcesDirectory)/azure-sdk-tools/tools/azure-ai-projects-test-resources/ci/shared" $shared -Recurse -Force
       & "$shared/New-ResourceDeploymentPlan.ps1" -OutputDirectory $(Build.ArtifactStagingDirectory)/plan `
-        -QueueName q1 -IdentityResourceGroup '${{ parameters.identityResourceGroup }}'
+        -QueueName q1 -IdentityResourceGroupId '${{ parameters.identityResourceGroupId }}'
 ```
 
 On Python branches that declare `testResourceBranch` in
@@ -57,16 +57,23 @@ tools branch explicitly.
 
 A typical run has three stages:
 
-1. **Plan:** `New-ResourceDeploymentPlan.ps1` runs once per queue, offline.
+1. **Plan:** `New-ResourceDeploymentPlan.ps1` runs once per queue. It makes only read-only Azure lookups, so it must run under the service connection (for example `AzureCLI@2`).
 2. **Admission:** `Invoke-ResourceProvisioning.ps1 -BatchPlanDirectory ... -ResolvedPlanDirectory ...` runs once, read-only.
 3. **Workers:** each worker runs `Invoke-ResourceProvisioning.ps1 -PlanPath ... -StatePath ... -QueueName ... -ConfirmProvisioning`, then the SDK's own tests, then `Remove-SampleResources.ps1 -StatePath ... -QueueName ... -ConfirmCleanup` in an `always()` step.
 
 The pipeline must supply these values:
 
-- `AZURE_SUBSCRIPTION_ID` and `AZURE_TENANT_ID`. They are always taken from saved variables, never from the active account's default subscription.
+- `identityResourceGroupId`: the full ID of the resource group that holds the shared identities, `/subscriptions/<subscription-guid>/resourceGroups/<name>`.
+  - The plan takes the target subscription from this ID.
+  - The planner reads the subscription's tenant from Azure and requires it to match the service connection's tenant.
+  - The region comes from the shared identities during admission.
+  - The scripts never read `AZURE_SUBSCRIPTION_ID`, `AZURE_TENANT_ID` or a region from Library or pipeline variables, and never use the active account's default subscription.
 - Secrets passed to Bicep: `MCP_GITHUB_PAT` and `PROJ_CONN_OPEN_API_KEY`.
-- An Azure Resource Manager service connection whose principal can create resource groups and deployments in that subscription.
-- `identityResourceGroup`: the resource group that holds the shared identities.
+- An Azure Resource Manager service connection whose principal can read that subscription and create resource groups and deployments in it.
+
+Anyone who can queue the pipeline chooses the target subscription through `identityResourceGroupId`. The reach is limited to subscriptions the service connection can access, so scope the connection to approved test subscriptions.
+
+Steps that run after planning and need the subscription or tenant should read them from the plan (`subscriptionId`, `tenantId`) or from the state's `environment` outputs.
 
 ## Shared identities
 
@@ -74,7 +81,7 @@ The pipeline must supply these values:
 
 - Only an authorized administrator runs this script, never a pipeline job.
 - Without `-Apply` it only previews the changes (`what-if`).
-- Pass the resulting resource group name to the pipeline as `identityResourceGroup`.
+- Pass the resulting resource group ID to the pipeline as `identityResourceGroupId`, for example `/subscriptions/<subscription-guid>/resourceGroups/<name>`.
 
 ```powershell
 .\tools\azure-ai-projects-test-resources\identities\Deploy-Identities.ps1          # preview
@@ -169,7 +176,7 @@ $parameters = @(
     'selectionKind=sample-path'
     'selection=samples/agents/tools/sample_agent_mcp_with_project_connection.py'
     'testQueueCount=1'
-    'identityResourceGroup=<approved-identity-resource-group>'
+    'identityResourceGroupId=/subscriptions/<subscription-guid>/resourceGroups/<approved-identity-resource-group>'
     'modelName=gpt-5.2'
     'modelVersion=2025-12-11'
     'modelSku=GlobalStandard'

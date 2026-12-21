@@ -24,7 +24,7 @@ policies, RBAC, or pipeline defaults.
 1. Complete the mandatory [language and identity prompts](#mandatory-language-and-identity-prompts)
    on **every invocation**, before discovery or queueing. Then establish the
    reviewed SDK branch, intended samples, `selectionKind`, `selection`, existing
-   `identityResourceGroup`, worker count (1 through 4), and explicit model
+   identity resource group, worker count (1 through 4), and explicit model
    name/version/SKU/capacity. Ask for missing values rather than inventing identity
    groups, broadening selectors, or assuming `main` contains development work.
    Default to one worker when no count was requested. Handle only the prompted
@@ -47,6 +47,11 @@ policies, RBAC, or pipeline defaults.
    - If the YAML does not support `testResourceBranch`, use only its configured
      resource source. If the user specifically requested a tools branch, stop
      and explain the mismatch rather than queuing with different resources.
+   - Pass the identity group in the form the YAML declares. If it declares
+     `identityResourceGroupId` (Python), pass the full ID
+     `/subscriptions/<subscription-guid>/resourceGroups/<name>`. The run then
+     takes the subscription from that ID and reads the tenant from Azure. If
+     it declares `identityResourceGroup` (.NET), pass only the group name.
 3. Derive and verify the selector using README instructions and list-only
    discovery. Python uses whole-string wildcard matching of actual collected
    sample paths or pytest IDs. .NET uses its test-filter expressions or exact
@@ -125,10 +130,14 @@ confirmed queued run):
 
 ```json
 {
-  "python": {"identityResourceGroup": "<last-group-used-for-python>"},
+  "python": {"identityResourceGroupId": "/subscriptions/<subscription-guid>/resourceGroups/<last-group-used-for-python>"},
   "dotnet": {"identityResourceGroup": "<last-group-used-for-dotnet>"}
 }
 ```
+
+A Python entry that has only `identityResourceGroup` (a name) predates the ID
+parameter. Offer it as last-used only after the user supplies the subscription
+GUID to form the full ID.
 
 1. If the selected language has a saved group from a confirmed queued run,
    present exactly these choices:
@@ -140,8 +149,10 @@ confirmed queued run):
    recorded for it and offer only the create-new and type-existing choices.
    Never invent prior history from another language or the CLI defaults.
 2. For last-used, use the displayed name only after the user selects it.
-   For type-existing, prompt for the name as required free text and wait for
-   the answer. Reject blank/placeholder names, paths, and subscription IDs.
+   For type-existing, prompt for the required value as free text and wait for
+   the answer. Python requires the full resource group ID; .NET requires a
+   bare name. Reject blank or placeholder values, paths, other resource IDs, and
+   names where the YAML expects an ID (or IDs where it expects a name).
 3. For create-new, invoke the separate
    [provision-sdk-identities skill](../provision-sdk-identities/SKILL.md) and follow
    its subscription/region prompts, preview, approval, and verification.

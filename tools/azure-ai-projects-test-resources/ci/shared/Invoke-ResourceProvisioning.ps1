@@ -74,7 +74,7 @@ if ([string]::IsNullOrWhiteSpace($env:PROJ_CONN_OPEN_API_KEY) -or $env:PROJ_CONN
 }
 
 $runnerIdentity = Set-SampleSubscriptionContext -Plan $plan
-$subscription = Get-SampleSubscriptionId
+$subscription = Get-SampleSubscriptionId -SubscriptionId $plan.subscriptionId
 $exists = Invoke-SampleAzure -Arguments @('group', 'exists', '--name', $plan.resourceGroup, '--subscription', $subscription)
 if ($exists) { throw 'The generated resource group already exists. No existing group will be reused, retagged, or deleted.' }
 

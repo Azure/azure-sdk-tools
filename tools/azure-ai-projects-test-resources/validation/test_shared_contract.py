@@ -37,10 +37,12 @@ def test_subscription_is_not_derived_from_the_service_connection_default():
     assert "Set-SampleSubscriptionContext -Plan $state.plan" in cleanup
 
 
-def test_tenant_is_required_from_environment_and_bound_to_plan_and_cleanup():
+def test_tenant_is_resolved_from_the_identity_group_id_and_bound_to_plan_and_cleanup():
     shared = SHARED
     plan = (shared / "New-ResourceDeploymentPlan.ps1").read_text(encoding="utf-8")
-    assert "$tenant = Get-SampleTenantId" in plan
+    assert "Resolve-SampleResourceGroupScope -ResourceGroupId $IdentityResourceGroupId" in plan
+    assert "$subscription = $scope.subscriptionId" in plan
+    assert "$tenant = $scope.tenantId" in plan
     assert "tenantId = $tenant" in plan
     provisioning = (shared / "Invoke-ResourceProvisioning.ps1").read_text(encoding="utf-8")
     assert "tenantId = $runnerIdentity.tenantId" in provisioning
@@ -145,3 +147,10 @@ def test_validator_model_is_absent_from_provisioning_templates():
     assert "validationDeployment" not in template
     assert "validationModel" not in template
     assert "LLM_VALIDATION_PROJECT_ENDPOINT" not in template
+
+
+def test_shared_scripts_never_read_library_subscription_or_tenant():
+    for path in sorted(SHARED.rglob("*.ps1")):
+        source = path.read_text(encoding="utf-8")
+        for name in ("AZURE_SUBSCRIPTION_ID", "AZURE_TENANT_ID", "AZURE_LOCATION"):
+            assert f"$env:{name}" not in source, f"{path.name} reads {name} from the environment"

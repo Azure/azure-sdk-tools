@@ -18,16 +18,17 @@ flowchart LR
     la -->|No @mention| intent[IntentionService<br/>thread history + sender labels]
     intent -->|should_respond=false| stop([Stay silent])
     intent -->|should_respond=true| bot
-    bot -->|/completion<br/>is_direct_mention| chat[ChatService]
-    chat --> agent[Hosted Agent<br/>answer + references + 5 aspects]
-    agent --> band[provisional_band<br/>High / Medium / Low]
-    band --> exempt{Root post OR<br/>direct @mention?}
-    exempt -->|Yes| save[Save to Cosmos<br/>suppress_reply=false]
-    exempt -->|No| third{Another human<br/>in thread?}
-    third -->|No| save
-    third -->|Yes| low{Low band OR<br/>unassessed?}
-    low -->|No| save
-    low -->|Yes| skip[Skip Cosmos save<br/>rebuild hosted history<br/>suppress_reply=true]
+    bot -->|/completion<br/>is_direct_mention + message.id| chat[ChatService<br/>thread turn lease]
+    chat --> eligible{Automatic follow-up<br/>after another human joined?}
+    eligible -->|No| normal[Normal hosted invocation<br/>conversation=conv_...]
+    normal --> save[Save answer to Cosmos<br/>suppress_reply=false]
+    eligible -->|Yes| draft[Isolated draft<br/>previous_response_id + session ID]
+    draft --> low{Low band OR<br/>unassessed?}
+    low -->|No| append[Append accepted input + output<br/>to original conv_...]
+    append --> save
+    low -->|Yes| skip[Keep original history unchanged<br/>suppress_reply=true]
+    draft -->|Failure| skip
+    append -->|Failure| skip
     save --> reply[ReplyHandler<br/>post to Teams]
     skip --> drop[ReplyHandler<br/>suppress Teams post]
 ```
@@ -87,7 +88,7 @@ Because `coverage` is included, `Low` can mean the request could not be resolved
 
 ### Suppression policy
 
-`ChatService._should_suppress_reply` first exempts direct `@mention`s and root posts (identified by `message.id` matching the thread's root ID), then queries `ConversationService.has_other_user_reply` for automatic follow-ups with conversation and user metadata. If another human has joined, a `Low` band or missing assessment suppresses the reply; `High` and `Medium` replies remain visible.
+`ChatService._is_suppressible_turn` first exempts direct `@mention`s and root posts (identified by `message.id` matching the thread's root ID), then queries `ConversationService.has_other_user_reply` for automatic follow-ups with conversation and user metadata. This check occurs before generation. Eligible turns use isolated response branches; a `Low` band or missing assessment suppresses the draft, while `High` and `Medium` drafts are appended to the original hosted conversation before being returned for posting.
 
 | Turn type | `High` / `Medium` | `Low` band / unassessed |
 | --- | --- | --- |
@@ -96,8 +97,23 @@ Because `coverage` is included, `Low` can mean the request could not be resolved
 | Automatic follow-up after 3rd human joined | Save to Cosmos, post to Teams | **Skip Cosmos save, suppress Teams post (`suppress_reply: true`)** |
 | Direct `@mention` of the bot | Save to Cosmos, post to Teams | Save to Cosmos, post to Teams |
 
-Skipping Cosmos DB persistence when `suppress_reply` is `true` keeps unsent bot drafts out of `IntentionService` history on subsequent turns.
-Before rebuilding the hosted conversation, the backend persists `requires_rebuild=true` on its mapping. It reads visible Cosmos messages, seeds a replacement hosted conversation, and clears the marker only when saving the completed replacement mapping. Read failures do not count as empty history. If reading, creating, seeding, or mapping fails, the marker remains; the next turn must successfully rebuild before invoking the agent, excluding that turn's message from replay because it is appended separately. The original hosted response remains available for inspection.
+Skipping Cosmos DB persistence when `suppress_reply` is `true` keeps suppressed drafts out of `IntentionService` history on subsequent turns.
+
+### Hybrid hosted history
+
+The Teams thread ID and existing `agent_conversation_id` are preserved. Normal turns continue using `conversation=conv_...`. Before a potentially suppressible turn, `HostedHistoryService` resolves the last response and its `agent_session_id`; old mappings are resolved lazily from existing hosted items without migrating or replacing their conversations.
+
+Draft requests pass `previous_response_id` and the same hosted session ID, never `conversation`. Suppressed drafts remain retrievable by response ID but do not enter the named conversation. Accepted drafts append the original request items (including images), assistant answer, and supported function-call/result pairs to that conversation. A mapping records the accepted branch response so later drafts can continue from it; a subsequent native response takes precedence. No suppression-triggered rebuild is needed.
+
+### Hybrid failure policy
+
+- **Branch lookup, generation, or assessment failure:** Log the failure and return `suppress_reply=true` without appending or showing a generic Teams error.
+- **Generation timeout:** Retrieve the existing response if its ID was observed; do not restart draft execution. New draft requests and append calls disable transport-level retries that could repeat writes or tools.
+- **Uncertain append:** Before appending, persist the last confirmed response/session with `response_only=true`. Never retry an uncertain append. Later turns use that confirmed response chain rather than possibly modified named history, retaining the original conversation ID for correlation. This fallback does not require successful cleanup or block later invocation.
+- **Confirmed append:** Save the accepted response anchor and return to normal named-conversation operation. A timeout saving that metadata is read back rather than repeating the append.
+- **Concurrent turns:** An expiring Cosmos turn lease serializes history changes across workers. A competing automatic turn stays silent rather than racing the append; crashed-worker leases expire. The local turn deadline precedes lease expiry.
+
+Normal root-post, direct-mention, and author-only invocation/retry behavior otherwise remains unchanged. Once a thread needs the response-only fallback, even direct mentions continue through that isolated history; its original named conversation is not automatically reused. This avoids indefinitely blocking a thread on rebuild failures. Existing `requires_rebuild` mappings from older deployments retain their legacy recovery path.
 
 ## API & Component Summary
 
@@ -106,10 +122,12 @@ Before rebuilding the hosted conversation, the backend persists `requires_rebuil
 | Rubric prompt | `azure-sdk-qa-bot-agent/prompts/evidence_assessment.md` | Shared assessment instructions loaded by both hosted agents. |
 | Models & TypeSpec | `models/chat.py`, `tsp/models.tsp` | Strict `AspectResult`, `EvidenceAspects`, `EvidenceAssessment`; adds `ChatAgentOutput.aspects`, `ChatRequest.is_direct_mention`, `ChatResponse.assessment`, and `ChatResponse.suppress_reply`. |
 | Band derivation | `services/evidence_assessment_service.py` | Exports `EVIDENCE_ASSESSMENT_PROMPT_PATH` and deterministic `provisional_band()`. |
-| Backend orchestration | `services/chat_service.py`, `services/intention_service.py` | Parses `ChatAgentOutput`, computes `assessment` and `suppress_reply`, skips Cosmos save when suppressed, and classifies multi-human threads. |
+| Backend orchestration | `services/chat_service.py`, `services/hosted_history_service.py`, `services/intention_service.py` | Classifies multi-human threads, generates isolated drafts when needed, accepts or suppresses them, and preserves existing hosted conversation IDs. |
 | Teams frontend | `azure-sdk-qa-bot/src/models/RAGModel.ts`, `src/turn/ReplyHandler.ts`, `src/backend/rag.ts` | Sends `is_direct_mention` on `/completion` requests and suppresses posting when `reply.suppress_reply` is `true`. |
 
 ## Known Limitations
 
 - **Self-assessment is not independent verification:** Model ratings can still over-rate (for example, marking `coverage: pass` on a refusal or partial answer). Treat aspect values as an operational signal rather than a calibrated correctness grade.
 - **No user-facing confidence labels:** Assessment metadata is used for participation policy and log inspection, not rendered as badges in Teams.
+- **Output compatibility:** Empty reasoning placeholders are omitted on append because they were not preserved in the live test. Substantive reasoning and unsupported output types cause a silent failed turn rather than claiming a lossless commit. Tool pairs were verified live; images are covered by payload-preservation tests, not live image-model tests.
+- **Delivery is not transactional:** Accepted history is appended before Teams delivery, preserving the existing ordering rather than adding a delivery acknowledgment protocol. A later Teams failure, process crash, or unreconciled metadata-write outage can still leave accepted-but-undelivered history; the hybrid change does not provide exactly-once delivery.

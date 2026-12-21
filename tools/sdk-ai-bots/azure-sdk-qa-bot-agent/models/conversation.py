@@ -61,6 +61,9 @@ class ConversationMappingItem(BaseModel):
     mapping_key: str
     agent_conversation_id: str
     requires_rebuild: bool = False
+    last_response_id: str | None = None
+    agent_session_id: str | None = None
+    response_only: bool = False
     conversation_type: ConversationType | None = None
     document_type: ConversationDocumentType = Field(
         default=ConversationDocumentType.mapping

@@ -34,11 +34,12 @@ from models.chat import (
     ProvisionalBand,
     Role,
 )
-from models.conversation import ConversationMessage, ConversationType
+from models.conversation import ConversationMappingItem, ConversationMessage, ConversationType
 from models.knowledge import DocumentContext, Reference, SearchKnowledgeBaseResult
 from models.support_channel import get_support_channel
 from services.conversation_service import ConversationService
 from services.evidence_assessment_service import provisional_band
+from services.hosted_history_service import HostedHistoryService
 from services.teams_mention_service import resolve_answer_mentions
 from tools import TOOL_REGISTRY
 from skills.tenant_skills import (
@@ -153,6 +154,74 @@ class ChatService:
 
     async def chat(self, req: ChatRequest) -> ChatResponse:
         """Process one chat turn and return API response shape."""
+        if not req.conversation_id:
+            return await self._chat(req)
+        normal_started = False
+        try:
+            async with self._conversation_service.hold_conversation_turn(
+                req.conversation_id, req.conversation_type,
+            ):
+                suppressible = await self._is_suppressible_turn(req)
+                mapping = await self._conversation_service.get_agent_conversation_mapping(
+                    req.conversation_id, req.conversation_type,
+                )
+                if suppressible or (mapping is not None and mapping.response_only):
+                    try:
+                        if mapping is None:
+                            raise RuntimeError("No existing hosted history for an isolated follow-up")
+                        return await self._chat(
+                            req, isolated_mapping=mapping, suppressible=suppressible,
+                        )
+                    except Exception:
+                        logger.warning(
+                            "Isolated turn failed; no Teams reply: conversation=%s message=%s",
+                            req.conversation_id, req.message.id, exc_info=True,
+                        )
+                        return self._silent_response(req)
+                normal_started = True
+                return await self._chat(req)
+        except Exception:
+            if normal_started or not self._is_automatic_followup(req):
+                raise
+            logger.warning(
+                "Automatic follow-up could not acquire or resolve history; no Teams reply: "
+                "conversation=%s message=%s",
+                req.conversation_id, req.message.id, exc_info=True,
+            )
+            return self._silent_response(req)
+
+    @staticmethod
+    def _silent_response(req: ChatRequest) -> ChatResponse:
+        return ChatResponse(
+            id=req.message.id or "suppressed-turn",
+            answer="", has_result=False, suppress_reply=True,
+        )
+
+    @staticmethod
+    def _is_automatic_followup(req: ChatRequest) -> bool:
+        if req.is_direct_mention or not req.conversation_id:
+            return False
+        root_match = re.search(r"messageid=([^;]+)", req.conversation_id)
+        return not (
+            req.message.id and root_match and req.message.id == root_match.group(1)
+        )
+
+    async def _is_suppressible_turn(self, req: ChatRequest) -> bool:
+        """Check participation before generating anything in named history."""
+        if (
+            not self._is_automatic_followup(req)
+            or not req.conversation_id or not req.conversation_type or not req.message.user_id
+        ):
+            return False
+        return await self._conversation_service.has_other_user_reply(
+            req.conversation_id, req.conversation_type, req.message.user_id,
+        )
+
+    async def _chat(
+        self, req: ChatRequest, *, isolated_mapping: ConversationMappingItem | None = None,
+        suppressible: bool = False,
+    ) -> ChatResponse:
+        """Invoke normally, or generate and accept an isolated draft."""
         project_client = self._get_project_client()
         tenant_config = get_tenant_config(req.tenant_id)
         agent_name, configured_agent_version = self._resolve_agent_configuration(tenant_config)
@@ -172,11 +241,18 @@ class ChatService:
             req.tenant_id,
         )
         openai_client = self._get_openai_client(agent_name)
+        history = HostedHistoryService(self._conversation_service, openai_client)
+        previous_response_id = None
 
         # Stateless calls (no customer conversation_id) skip conversation
         # threading and reuse a warm sandbox; threaded calls resolve history.
         stateless = not req.conversation_id
-        if stateless:
+        if isolated_mapping is not None:
+            isolated_mapping = await history.anchor(isolated_mapping)
+            agent_conversation_id, is_new = isolated_mapping.agent_conversation_id, False
+            agent_session_id = isolated_mapping.agent_session_id
+            previous_response_id = isolated_mapping.last_response_id
+        elif stateless:
             agent_conversation_id, is_new = None, True
             agent_session_id = self._get_stateless_session_id(agent.name, agent.version)
             logger.info("Stateless request: reusing warm session=%s", agent_session_id)
@@ -246,16 +322,24 @@ class ChatService:
             "type": AgentReferenceType.agent_reference.value,
         }
 
-        agent_client = HostedAgentClient(openai_client)
+        # A draft timeout must not re-execute tools or silently start a new sandbox.
+        agent_client = (
+            HostedAgentClient(openai_client.with_options(max_retries=0), max_retries=1)
+            if isolated_mapping is not None else HostedAgentClient(openai_client)
+        )
+        invocation_history = (
+            {"previous_response_id": previous_response_id}
+            if isolated_mapping is not None else {"agent_conversation_id": agent_conversation_id}
+        )
         try:
             trace_id, response = await agent_client.invoke(
                 conversation_items=conversation_items,
-                agent_conversation_id=agent_conversation_id,
                 agent_session_id=agent_session_id,
                 agent_ref=agent_ref,
+                **invocation_history,
             )
         except ConversationBrokenError:
-            if not agent_conversation_id:
+            if isolated_mapping is not None or not agent_conversation_id:
                 raise
             agent_conversation_id, conversation_items = (
                 await self._rebuild_conversation_after_failure(
@@ -321,29 +405,16 @@ class ChatService:
         )
         chat_response.agent_name = agent.name
         chat_response.trace_id = trace_id
-        chat_response.suppress_reply = await self._should_suppress_reply(
-            req, chat_response
+        chat_response.suppress_reply = suppressible and (
+            chat_response.assessment is None
+            or chat_response.assessment.provisional_band == ProvisionalBand.Low
         )
-        if chat_response.suppress_reply:
-            if agent_conversation_id:
-                await self._conversation_service.save_agent_conversation_mapping(
-                    req.conversation_id,
-                    req.conversation_type,
-                    agent_conversation_id=agent_conversation_id,
-                    requires_rebuild=True,
-                )
-                try:
-                    await self._reset_hosted_conversation_to_visible_messages(
-                        req, openai_client, tenant_system_item
-                    )
-                except Exception:
-                    logger.warning(
-                        "Hosted history reset failed for conversation=%s; "
-                        "rebuild required before the next turn",
-                        req.conversation_id,
-                        exc_info=True,
-                    )
-        else:
+        if isolated_mapping is not None:
+            if response.status != "completed":
+                raise RuntimeError("Isolated draft did not complete")
+            if not chat_response.suppress_reply:
+                await history.accept(isolated_mapping, response, conversation_items)
+        if not chat_response.suppress_reply:
             BackgroundTaskTracker.instance().track(
                 asyncio.create_task(
                     self._save_bot_answer_to_conversation(
@@ -361,7 +432,7 @@ class ChatService:
         *,
         exclude_message_id: str | None = None,
     ) -> str:
-        """Replace active hosted history with visible Cosmos messages after suppressing a reply."""
+        """Recover legacy rebuild markers written before isolated drafts were introduced."""
         if not req.conversation_id or not req.conversation_type:
             raise ValueError("Conversation metadata is required to rebuild hosted history")
         replay_items = await self._list_message_items(
@@ -386,41 +457,6 @@ class ChatService:
             len(replay_items),
         )
         return replacement.id
-
-    async def _should_suppress_reply(
-        self,
-        req: ChatRequest,
-        chat_response: ChatResponse,
-    ) -> bool:
-        """Suppress Low-band or unassessed automatic replies in multi-human threads."""
-        if req.is_direct_mention:
-            return False
-        if not req.conversation_id or not req.conversation_type or not req.message.user_id:
-            return False
-
-        root_match = re.search(r"messageid=([^;]+)", req.conversation_id)
-        if req.message.id and root_match and req.message.id == root_match.group(1):
-            return False
-
-        try:
-            has_other_user = await self._conversation_service.has_other_user_reply(
-                req.conversation_id,
-                req.conversation_type,
-                req.message.user_id,
-            )
-        except Exception:
-            logger.warning(
-                "Failed to check third-person participation for conversation=%s",
-                req.conversation_id,
-                exc_info=True,
-            )
-            return False
-        if not has_other_user:
-            return False
-        return (
-            chat_response.assessment is None
-            or chat_response.assessment.provisional_band == ProvisionalBand.Low
-        )
 
     async def _save_bot_answer_to_conversation(
         self,

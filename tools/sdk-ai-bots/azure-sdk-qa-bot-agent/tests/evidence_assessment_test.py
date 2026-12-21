@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import itertools
 import json
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 from pathlib import Path
 from types import SimpleNamespace
@@ -29,10 +30,20 @@ from models.conversation import ConversationMappingItem, ConversationMessageItem
 from models.knowledge import DocumentContext, Reference, SearchKnowledgeBaseResult
 from services.chat_service import ChatService
 from services.evidence_assessment_service import provisional_band
+from services.conversation_service import ConversationService
 
 ASPECTS = tuple(EvidenceAspects.model_fields)
 AGENT_ROOT = Path(__file__).resolve().parents[1]
 ASSESSMENT_PROMPT = AGENT_ROOT / "prompts" / "evidence_assessment.md"
+
+
+@pytest.fixture(autouse=True)
+def isolate_turn_lease(monkeypatch):
+    @asynccontextmanager
+    async def hold_turn(self, *_args):
+        yield
+
+    monkeypatch.setattr(ConversationService, "hold_conversation_turn", hold_turn)
 
 
 def _mapping(conversation_id: str, *, requires_rebuild: bool = False) -> ConversationMappingItem:
@@ -424,36 +435,32 @@ async def test_chat_keeps_normal_conversation_and_persists_only_the_answer(monke
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    "value, has_other_human, is_direct_mention, message_id, expected_suppressed, expect_query, reset_failure",
+    "value, has_other_human, is_direct_mention, message_id, expected_suppressed, expect_query",
     [
-        ("fail", True, False, "reply-2", True, True, None),
-        ("fail", True, False, "root-1", False, False, None),
-        ("fail", False, False, "reply-2", False, True, None),
-        ("fail", True, True, "reply-2", False, False, None),
-        ("limited", True, False, "reply-2", False, True, None),
-        ("pass", True, False, "reply-2", False, True, None),
-        (None, True, False, "reply-2", True, True, None),
-        (None, True, False, "root-1", False, False, None),
-        (None, False, False, "reply-2", False, True, None),
-        (None, True, True, "reply-2", False, False, None),
-        ("fail", True, False, "reply-2", True, True, "read"),
-        ("fail", True, False, "reply-2", True, True, "create"),
-        ("fail", True, False, "reply-2", True, True, "seed"),
-        ("fail", True, False, "reply-2", True, True, "mapping"),
+        ("fail", True, False, "reply-2", True, True),
+        ("fail", True, False, "root-1", False, False),
+        ("fail", False, False, "reply-2", False, True),
+        ("fail", True, True, "reply-2", False, False),
+        ("limited", True, False, "reply-2", False, True),
+        ("pass", True, False, "reply-2", False, True),
+        (None, True, False, "reply-2", True, True),
+        (None, True, False, "root-1", False, False),
+        (None, False, False, "reply-2", False, True),
+        (None, True, True, "reply-2", False, False),
     ],
 )
 async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_joined(
     monkeypatch, value, has_other_human, is_direct_mention, message_id, expected_suppressed, expect_query,
-    reset_failure,
 ):
     import services.chat_service as chat_module
 
     generated = _generated(value)
     response = SimpleNamespace(
         id="response-suppress", status="completed", output=[], output_text=generated.model_dump_json(),
+        model_extra={"agent_session_id": "session-1"},
     )
     client = SimpleNamespace(invoke=AsyncMock(return_value=("trace-1", response)))
-    monkeypatch.setattr(chat_module, "HostedAgentClient", lambda _: client)
+    monkeypatch.setattr(chat_module, "HostedAgentClient", lambda *args, **kwargs: client)
     monkeypatch.setattr(chat_module, "get_tenant_config", lambda _: SimpleNamespace())
     tasks = []
     monkeypatch.setattr(
@@ -461,6 +468,7 @@ async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_
         lambda: SimpleNamespace(track=tasks.append),
     )
     openai = MagicMock()
+    openai.with_options.return_value = openai
     openai.conversations.retrieve = AsyncMock()
     openai.conversations.create = AsyncMock(return_value=SimpleNamespace(id="replacement-conversation"))
     openai.conversations.items.create = AsyncMock()
@@ -474,32 +482,30 @@ async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_
     service._conversation_service.has_other_user_reply = AsyncMock(return_value=has_other_human)
     service._conversation_service.save_conversation = AsyncMock()
     conversation_id = "19:chan@thread.tacv2;messageid=root-1"
-    stored_mapping = _mapping(conversation_id)
+    stored_mapping = _mapping(conversation_id).model_copy(update={
+        "last_response_id": "prior-response", "agent_session_id": "session-1",
+    })
 
     async def get_mapping(*_args):
         return stored_mapping
 
-    async def save_mapping(customer_id, conversation_type, agent_conversation_id, *, requires_rebuild=False):
+    async def save_mapping(customer_id, conversation_type, agent_conversation_id, **updates):
         nonlocal stored_mapping
-        if reset_failure == "mapping" and not requires_rebuild:
-            raise RuntimeError("Mapping write failed")
         stored_mapping = stored_mapping.model_copy(update={
             "agent_conversation_id": agent_conversation_id,
-            "requires_rebuild": requires_rebuild,
+            **updates,
         })
 
     service._conversation_service.get_agent_conversation_mapping = AsyncMock(side_effect=get_mapping)
+    async def appended_history():
+        yield SimpleNamespace(model_dump=lambda **_: {"type": "message", "role": "assistant"})
+
+    openai.conversations.items.list = MagicMock(side_effect=lambda *args, **kwargs: appended_history())
     service._conversation_service.save_agent_conversation_mapping = AsyncMock(side_effect=save_mapping)
     service._conversation_service.get_messages_by_conversation_id = AsyncMock(return_value=[
         _saved_message(conversation_id, "root-1", "Visible question"),
         _saved_message(conversation_id, message_id, "Follow-up"),
     ])
-    if reset_failure == "read":
-        service._conversation_service.get_messages_by_conversation_id.side_effect = RuntimeError("Cosmos read failed")
-    elif reset_failure == "create":
-        openai.conversations.create.side_effect = RuntimeError("Create failed")
-    elif reset_failure == "seed":
-        openai.conversations.items.create.side_effect = RuntimeError("Seed failed")
     request = ChatRequest(
         tenant_id="api_spec_review_bot",
         conversation_id=conversation_id,
@@ -520,54 +526,19 @@ async def test_chat_suppresses_and_skips_saving_low_band_only_when_third_person_
         service._conversation_service.has_other_user_reply.assert_not_awaited()
     if expected_suppressed:
         service._conversation_service.save_conversation.assert_not_awaited()
-        assert service._conversation_service.save_agent_conversation_mapping.await_args_list[0].kwargs == {
-            "agent_conversation_id": "hosted-conversation", "requires_rebuild": True,
-        }
-        assert stored_mapping.requires_rebuild is bool(reset_failure)
-        if reset_failure == "read":
-            openai.conversations.create.assert_not_awaited()
-        if reset_failure:
-            openai.conversations.retrieve.reset_mock()
-            with pytest.raises(RuntimeError):
-                await service._resolve_conversation(openai, request)
-            openai.conversations.retrieve.assert_not_awaited()
-            assert stored_mapping.requires_rebuild is True
-            service._conversation_service.get_messages_by_conversation_id.side_effect = None
-            openai.conversations.create.side_effect = None
-            openai.conversations.items.create.side_effect = None
-            reset_failure = None
-            # A new service instance must also honor the persisted rebuild marker.
-            retry_service = ChatService(settings=lambda key, default=None: default)
-            retry_service._conversation_service = service._conversation_service
-            retry_service._build_tenant_system_message = service._build_tenant_system_message
-            next_request = request.model_copy(update={
-                "message": request.message.model_copy(update={"id": "reply-3", "content": "Next question"}),
-            })
-            service._conversation_service.get_messages_by_conversation_id.return_value.append(
-                _saved_message(conversation_id, "reply-3", "Next question"),
-            )
-            assert await retry_service._resolve_conversation(openai, next_request) == (
-                "replacement-conversation", False,
-            )
-            openai.conversations.retrieve.assert_not_awaited()
-            assert stored_mapping.requires_rebuild is False
-            replay = openai.conversations.items.create.await_args.kwargs["items"]
-            assert [item["content"] for item in replay] == [
-                "Tenant instructions.", "Visible question", "Follow-up",
-            ]
-        else:
-            openai.conversations.create.assert_awaited_once_with()
-            replay = openai.conversations.items.create.await_args.kwargs["items"]
-            assert [item["content"] for item in replay] == [
-                "Tenant instructions.", "Visible question", "Follow-up",
-            ]
-        assert all(
-            generated.answer != item["content"]
-            for item in openai.conversations.items.create.await_args.kwargs["items"]
-        )
+        service._conversation_service.save_agent_conversation_mapping.assert_not_awaited()
+        openai.conversations.items.create.assert_not_awaited()
     else:
         service._conversation_service.save_conversation.assert_awaited_once()
-        openai.conversations.create.assert_not_awaited()
+    openai.conversations.create.assert_not_awaited()
+    if expect_query and has_other_human:
+        assert client.invoke.await_args.kwargs["previous_response_id"] == "prior-response"
+        assert "agent_conversation_id" not in client.invoke.await_args.kwargs
+        if not expected_suppressed:
+            openai.conversations.items.create.assert_awaited_once()
+            assert stored_mapping.last_response_id == "response-suppress"
+    else:
+        assert client.invoke.await_args.kwargs["agent_conversation_id"] == "hosted-conversation"
 
 
 @pytest.mark.asyncio

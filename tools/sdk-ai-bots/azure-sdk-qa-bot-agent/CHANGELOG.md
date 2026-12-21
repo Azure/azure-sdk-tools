@@ -6,7 +6,7 @@
 
 - Add single-pass evidence assessment (`prompts/evidence_assessment.md`, `ChatAgentOutput.aspects`, `ChatResponse.assessment`, and deterministic `provisional_band`) to both `chat_agent` and `azure_mcp_server_agent`.
 - Allow `IntentionService` to continue classifying follow-up messages after other humans join a thread with sender context, current-message deduplication, and multi-human noise-control guidance in `prompts/intention_classify.md`.
-- Suppress automatic `Low`-band or unassessed replies once another human has joined (`ChatRequest.is_direct_mention`, `ChatResponse.suppress_reply`, `ConversationService.has_other_user_reply`), while keeping root posts, author-only follow-ups, and direct `@mention`s visible; skip Cosmos DB persistence and reset the active Foundry hosted conversation to visible messages when a reply is suppressed, with a persistent rebuild marker so failed resets cannot reuse unseen replies.
+- Suppress automatic `Low`-band or unassessed replies once another human has joined (`ChatRequest.is_direct_mention`, `ChatResponse.suppress_reply`, `ConversationService.has_other_user_reply`), while keeping root posts, author-only follow-ups, and direct `@mention`s visible. Generate potentially suppressible turns as isolated response branches, append accepted turns to the existing Foundry conversation, and leave suppressed drafts out of hosted and Cosmos history without rebuilding. Hybrid-path failures stay silent in Teams; uncertain appends fall back to confirmed response-chain history without blind write retries or a permanent rebuild block.
 
 ## 0.2.11 (2026-12-15)
 

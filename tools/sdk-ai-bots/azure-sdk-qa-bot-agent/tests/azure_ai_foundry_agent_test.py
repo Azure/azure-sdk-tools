@@ -107,6 +107,46 @@ async def test_invoke_returns_trace_id_and_closes_stream_on_success() -> None:
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("finished", [True, False])
+async def test_branch_timeout_retrieves_known_response_without_reexecuting(finished):
+    async def stalled():
+        yield _FakeEvent("response.created", _FakeResponse(id="draft"))
+        await asyncio.Event().wait()
+
+    client = _mock_client([stalled()])
+    retrieved = _FakeResponse(
+        id="draft", output_text="Answer" if finished else "",
+        status="completed" if finished else "in_progress",
+    )
+    client.responses.retrieve = AsyncMock(return_value=retrieved)
+    invocation = HostedAgentClient(client, max_retries=3, stream_timeout=0.01, retry_delay=0).invoke(
+        conversation_items=[], agent_ref={}, previous_response_id="parent", agent_session_id="session",
+    )
+    if finished:
+        _, result = await invocation
+        assert result is retrieved
+    else:
+        with pytest.raises(RuntimeError):
+            await invocation
+    client.responses.create.assert_awaited_once()
+    client.responses.retrieve.assert_awaited_once_with("draft")
+    request = client.responses.create.await_args.kwargs
+    assert request["previous_response_id"] == "parent"
+    assert "conversation" not in request
+    assert request["extra_body"]["agent_session_id"] == "session"
+
+
+@pytest.mark.asyncio
+async def test_branch_and_named_conversation_cannot_be_combined():
+    client = _mock_client([])
+    with pytest.raises(ValueError):
+        await HostedAgentClient(client).invoke(
+            conversation_items=[], agent_ref={}, previous_response_id="parent", agent_conversation_id="conv",
+        )
+    client.responses.create.assert_not_awaited()
+
+
+@pytest.mark.asyncio
 async def test_invoke_closes_stream_on_cancellation_without_retry() -> None:
     started = asyncio.Event()
 

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import json
 import sys
+from contextlib import asynccontextmanager
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
@@ -24,6 +25,18 @@ from models.chat import (
 from models.knowledge import Reference
 from services import chat_service
 from services.chat_service import ChatService
+from services.conversation_service import ConversationService
+
+
+@pytest.fixture(autouse=True)
+def isolate_conversation_storage(monkeypatch):
+    @asynccontextmanager
+    async def hold_turn(self, *_args):
+        yield
+
+    monkeypatch.setattr(ConversationService, "hold_conversation_turn", hold_turn)
+    monkeypatch.setattr(ConversationService, "get_agent_conversation_mapping", AsyncMock(return_value=None))
+    monkeypatch.setattr(ConversationService, "has_other_user_reply", AsyncMock(return_value=False))
 
 
 @pytest.mark.asyncio

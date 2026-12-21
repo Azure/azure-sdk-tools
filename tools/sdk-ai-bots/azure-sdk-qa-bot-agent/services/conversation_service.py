@@ -10,7 +10,16 @@ conversation mapping.
 from __future__ import annotations
 
 import logging
+import asyncio
+from contextlib import asynccontextmanager
+from collections.abc import AsyncIterator
 from datetime import datetime, timezone
+from time import time
+from uuid import uuid4
+
+from azure.core import MatchConditions
+from azure.core.exceptions import AzureError
+from azure.cosmos.exceptions import CosmosHttpResponseError
 
 logger = logging.getLogger(__name__)
 
@@ -97,6 +106,9 @@ class ConversationService:
         agent_conversation_id: str,
         *,
         requires_rebuild: bool = False,
+        last_response_id: str | None = None,
+        agent_session_id: str | None = None,
+        response_only: bool = False,
     ) -> str | None:
         """Save the mapping relationship in the local store.
 
@@ -107,6 +119,9 @@ class ConversationService:
                 (e.g. teams_channel).
             agent_conversation_id: The AI Foundry conversation ID to persist.
             requires_rebuild: Whether visible history must be replayed before reuse.
+            last_response_id: Last confirmed history anchor for isolated drafts.
+            agent_session_id: Hosted sandbox associated with the history anchor.
+            response_only: Avoid named history after an uncertain append.
 
         Returns:
             The saved AI Foundry conversation ID, or ``None`` if input is invalid.
@@ -128,6 +143,9 @@ class ConversationService:
             mapping_key=mapping_key,
             agent_conversation_id=agent_conversation_id,
             requires_rebuild=requires_rebuild,
+            last_response_id=last_response_id,
+            agent_session_id=agent_session_id,
+            response_only=response_only,
         )
 
         await container.upsert_item(mapping_item.model_dump(mode="json"))
@@ -138,6 +156,45 @@ class ConversationService:
             agent_conversation_id,
         )
         return agent_conversation_id
+
+    @asynccontextmanager
+    async def hold_conversation_turn(
+        self, conversation_id: str, conversation_type: ConversationType | None,
+    ) -> AsyncIterator[None]:
+        """Serialize history updates across workers with an expiring Cosmos lease.
+
+        The local deadline precedes lease expiry. A crashed worker cannot leave
+        an indefinite lock; contenders fail this turn rather than mutate history.
+        """
+        container = await get_conversation_mapping_container()
+        partition = self._build_mapping_key(conversation_id, conversation_type)
+        lock_id = f"{conversation_id}:turn-lease"
+        lease = {
+            "id": lock_id, "mapping_key": partition, "document_type": "conversation_turn_lease",
+            "owner": uuid4().hex, "expires_at": time() + 660,
+        }
+        try:
+            stored = await container.create_item(lease)
+        except CosmosHttpResponseError as exc:
+            if exc.status_code != 409:
+                raise
+            current = await container.read_item(lock_id, partition_key=partition)
+            if current["expires_at"] > time():
+                raise RuntimeError("Another turn is already processing this thread") from exc
+            stored = await container.replace_item(
+                lock_id, lease, etag=current["_etag"], match_condition=MatchConditions.IfNotModified,
+            )
+        try:
+            async with asyncio.timeout(600):
+                yield
+        finally:
+            try:
+                await container.delete_item(
+                    lock_id, partition_key=partition, etag=stored["_etag"],
+                    match_condition=MatchConditions.IfNotModified,
+                )
+            except AzureError:
+                logger.warning("Failed to release thread turn lease; it will expire", exc_info=True)
 
     async def save_conversation(self, message: ConversationMessage) -> None:
         """Save a conversation message to the backing store."""

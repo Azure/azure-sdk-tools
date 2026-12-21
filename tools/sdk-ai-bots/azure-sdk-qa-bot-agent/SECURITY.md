@@ -73,18 +73,6 @@ The team's operating model is a **scheduled App Service WebJob processing intern
 
 **KB edits affect only the dev environment in this deployment, not the production KB.** The team maintains the dev/production configuration separation. Production-agent calls are used to compare answers, not to apply KB changes; this does not mean the workflow makes no production requests.
 
-### WebJob trigger access
-
-Manual HTTP runs use the App Service Kudu SCM endpoint, `POST /api/triggeredwebjobs/{job}/run`. SCM Basic publishing authentication is disabled (`basicPublishingCredentialsPolicies/scm` has `properties.allow=false`); callers need an Entra token and App Service RBAC permission to publish (`Microsoft.Web/sites/publish/Action`). Knowledge sync, Wiki Index, and feedback jobs share the SCM site's authentication and network controls.
-
-Dev and production SCM use independent allowlists (`scmIpSecurityRestrictionsUseMain=false`) for `CorpNetPublic`, `CorpNetSAW`, and the fixed NAT egress addresses of the Server CD deployment pool and its configured failover pool. Unmatched traffic is denied (`scmIpSecurityRestrictionsDefaultAction=Deny`); SCM does not allow the broad `AzureCloud` service tag. Network access does not grant execution permission or make SCM Portal-only: authorized scripts can use the same Kudu API. Azure Portal manual runs do not require enabling Basic Auth.
-
-The SCM restrictions also cover Kudu deployment, console, file, and log endpoints, not just WebJobs. They do not change the main application's inbound access rules or Azure Resource Manager access. Cron scheduling runs within App Service rather than through an external HTTP trigger; a schedule is not an authorization boundary.
-
-The deployment pool's outbound addresses are exposed by `properties.vmProviderProperties.IPs` on its `Microsoft.CloudTest/hostedpools` resource; `properties.allocationProfile.failoverProfile.backupPools` identifies its failover pools. Keep the SCM allowlist aligned with both pools. Replace `scmIpSecurityRestrictions`, the explicit default deny, and the main-site inheritance setting together; disabling inheritance alone can activate an existing allow-all list.
-
-Verification covers allowed and denied SCM requests, Azure Portal manual runs, `server-cd.yml` deployments, and scheduled job history. Keep Basic Auth disabled during verification; preserved cron settings alone do not prove that scheduled executions succeeded.
-
 ### Risks and Safeguards
 
 | Risk ID/name | How it applies | How we reduce the risk |
@@ -143,6 +131,8 @@ The attached policy defines the enabled risk checks, the input/output and suppor
 ### C8 — Authentication and secrets
 
 In [GitHub App mode](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/github_mcp_tools.py), the signing key stays in Key Vault. A Key Vault signing operation creates the authentication JWT without exporting the key. The app uses short-lived installation tokens to access GitHub and refreshes them as needed. Static `GITHUB_TOKEN` overrides are rejected in production and hosted App Service / Foundry runtimes unless an explicit non-production environment (`dev`, `development`, `local`, or `test`) and `GITHUB_ALLOW_STATIC_TOKEN=true` are both configured.
+
+All backend WebJobs (knowledge sync, Wiki Index, and feedback jobs) share Kudu SCM access controls. Dev and production SCM require Entra publishing RBAC with Basic Auth disabled and use independent default-deny allowlists for CorpNet and deployment-pool/failover NAT addresses; these restrictions also cover Kudu deployments, without changing application ingress or cron scheduling.
 
 Additional runtime secret isolation controls:
 

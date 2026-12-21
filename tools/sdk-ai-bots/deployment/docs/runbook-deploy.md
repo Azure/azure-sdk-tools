@@ -290,7 +290,9 @@ deployment helper. Bicep owns the configured SDK, MCP, and Stewardship workflows
 Pipeline deployments normally set `AZD_SKIP_TEAMS_PROVISION=1`; complete Teams
 catalog publication and group installation separately using the manual setup
 procedure. The frontend postdeploy hook performs that work only when enabled
-in an authenticated Microsoft 365 session.
+in an authenticated Microsoft 365 session. It invokes Microsoft 365 Agents
+Toolkit (`atk`) through `@microsoft/m365agentstoolkit-cli`, using `--env azd`;
+it does not provision Azure resources.
 
 The rollout deploys directly to each service's production target. Frontend
 postdeploy also probes `/health`; release completion requires the full

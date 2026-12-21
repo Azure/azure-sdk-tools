@@ -4,22 +4,22 @@
  * Runs as part of `azd deploy frontend`, after azd has built, pushed, and
  * deployed the container image. It:
  *   1. Health-checks the bot front-end (reads the site URL from azd outputs), and
- *   2. Drives Teams Toolkit with the azd-owned environment: `teamsapp provision
- *      --env azd` (and, when TEAMS_PUBLISH=1, `teamsapp publish --env azd`), and
+ *   2. Drives Microsoft 365 Agents Toolkit with the azd-owned environment:
+ *      `atk provision --env azd` (and, when TEAMS_PUBLISH=1, `atk publish --env azd`), and
  *   3. Installs the Teams app into the configured team through Microsoft Graph.
  *
  * The `.env.azd` file is generated during `azd provision`
  * (deployment/hooks/lib/sync-teams-env.ts) from whichever logical environment
  * azd targeted (dev / preview / prod), so the whole flow is just:
  *   azd provision       →  writes env/.env.azd
- *   azd deploy frontend →  native image deploy + `teamsapp ... --env azd`
+ *   azd deploy frontend →  native image deploy + `atk ... --env azd`
  *
  * Azure resource provisioning is owned by azd (the former teamsapp `arm/deploy`
- * step was removed). Teams Toolkit creates/updates the app registration and
+ * step was removed). Agents Toolkit creates/updates the app registration and
  * manifest; Microsoft Graph establishes its team-scoped installation.
  */
 
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 import { existsSync, readFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { fileURLToPath } from "url";
@@ -68,33 +68,32 @@ async function healthCheck(): Promise<void> {
   }
   // Non-fatal: a freshly repointed container can take a while to come up, and a
   // smoke-check timeout should not fail an otherwise-successful deploy (nor
-  // block the teamsapp step). Warn and continue.
+  // block the atk step). Warn and continue.
   log(
     "WARNING: health check did not return 200 within 2 minutes. The new container " +
       "may still be starting; verify manually at the URL above.",
   );
 }
 
-/** Run `teamsapp <command> --env azd` from the Teams project root. */
-function runTeamsapp(command: string): void {
-  log(`Running \`teamsapp ${command} --env ${TEAMS_ENV}\`...`);
-  // The `teamsapp` binary is provided by the `@microsoft/teamsapp-cli` package
-  // — invoke it by package name so `npx` resolves it even when it is not a
-  // local dependency (a bare `npx teamsapp` looks for a package literally named
-  // `teamsapp`, which does not exist on npm).
-  //
+/** Run `atk <command> --env azd` from the Teams project root. */
+function runAtk(command: "provision" | "publish"): void {
+  log(`Running \`atk ${command} --env ${TEAMS_ENV}\`...`);
   // `--interactive true` forces the CLI to open the Microsoft 365 sign-in in a
-  // browser and wait for it. Without it, teamsapp auto-detects that azd runs the
+  // browser and wait for it. Without it, atk auto-detects that azd runs the
   // hook with a non-TTY stdout and silently switches to non-interactive mode,
   // where it can't sign in and fails instead of prompting. The browser flow uses
   // a localhost redirect (not stdin), so it still works under a piped stdout.
-  execSync(`npx --yes @microsoft/teamsapp-cli ${command} --env ${TEAMS_ENV} --interactive true`, {
-    stdio: "inherit",
-    cwd: TEAMS_PROJECT_ROOT,
-    // Clear CI markers so the CLI doesn't force non-interactive mode and skip
-    // the browser login prompt.
-    env: { ...process.env, CI: "", TF_BUILD: "", TEAMSFX_INTERACTIVE: "true" },
-  });
+  execFileSync(
+    "npx",
+    ["--yes", "--package", "@microsoft/m365agentstoolkit-cli", "atk",
+      command, "--env", TEAMS_ENV, "--interactive", "true"],
+    {
+      stdio: "inherit",
+      cwd: TEAMS_PROJECT_ROOT,
+      // Clear CI markers so the CLI doesn't skip the browser login prompt.
+      env: { ...process.env, CI: "", TF_BUILD: "", TEAMSFX_INTERACTIVE: "true" },
+    },
+  );
 }
 
 function readEnvValue(envFile: string, key: string): string | undefined {
@@ -134,7 +133,7 @@ function readGeneratedManifest(): {
   );
   if (!existsSync(manifestFile)) {
     throw new Error(
-      `Generated Teams manifest '${manifestFile}' not found after teamsapp provision.`,
+      `Generated Teams manifest '${manifestFile}' not found after atk provision.`,
     );
   }
 
@@ -222,7 +221,7 @@ async function reconcileTeamsApp(envFile: string): Promise<void> {
         ? "TEAMS_PUBLISH=1 - publishing the Teams app package."
         : "Publishing the Teams app package because the team installation is absent or stale.",
     );
-    runTeamsapp("publish");
+    runAtk("publish");
   }
 
   for (const { options } of installations) {
@@ -231,25 +230,25 @@ async function reconcileTeamsApp(envFile: string): Promise<void> {
 }
 
 /**
- * Sync the Teams app registration + manifest via Teams Toolkit, then install
+ * Sync the Teams app registration + manifest via Agents Toolkit, then install
  * it into the configured team through Microsoft Graph.
  *
- * `teamsapp provision` requires an interactive Microsoft 365 sign-in. When that
+ * `atk provision` requires an interactive Microsoft 365 sign-in. When that
  * can't complete, or Graph permissions/catalog publication are unavailable,
  * it should NOT fail the whole `azd deploy frontend`: the container image and
  * App Service have already been deployed successfully by the predeploy hook.
  * Set TEAMS_PROVISION_STRICT=1 when incomplete Teams setup must fail deployment.
  *
  * Controls:
- *   AZD_SKIP_TEAMS_PROVISION=1  — skip the teamsapp step entirely.
- *   TEAMS_PROVISION_STRICT=1    — treat teamsapp failures as fatal (e.g. CI that
+ *   AZD_SKIP_TEAMS_PROVISION=1  — skip the atk step entirely.
+ *   TEAMS_PROVISION_STRICT=1    — treat atk failures as fatal (e.g. CI that
  *                                 pre-authenticates M365 and wants a hard fail).
  *   TEAMS_PUBLISH=1             — publish even when the installed definition is
  *                                 already current. Drift publishes automatically.
  */
 async function provisionTeamsApp(): Promise<void> {
   if (process.env.AZD_SKIP_TEAMS_PROVISION === "1") {
-    log("AZD_SKIP_TEAMS_PROVISION=1 — skipping teamsapp provision/publish.");
+    log("AZD_SKIP_TEAMS_PROVISION=1 — skipping atk provision/publish.");
     return;
   }
 
@@ -262,7 +261,7 @@ async function provisionTeamsApp(): Promise<void> {
           `frontend hook generates env/.env.${TEAMS_ENV}.`,
       );
     }
-    runTeamsapp("provision");
+    runAtk("provision");
     await reconcileTeamsApp(envFile);
   } catch (err) {
     if (strict) throw err;
@@ -270,8 +269,8 @@ async function provisionTeamsApp(): Promise<void> {
     log("WARNING: Teams app setup did not complete (the container image + App");
     log("Service were still deployed successfully). This usually means the");
     log("Microsoft 365 sign-in, app-catalog publication, or Graph permissions");
-    log("are incomplete. Retry Teams Toolkit provisioning manually with:");
-    log(`  (cd ${TEAMS_PROJECT_ROOT} && npx @microsoft/teamsapp-cli provision --env ${TEAMS_ENV})`);
+    log("are incomplete. Retry Agents Toolkit provisioning manually with:");
+    log(`  (cd ${TEAMS_PROJECT_ROOT} && npx --yes --package @microsoft/m365agentstoolkit-cli atk provision --env ${TEAMS_ENV} --interactive true)`);
     log("Set TEAMS_PROVISION_STRICT=1 to make this a hard failure instead.");
     log(`  reason: ${(err as Error).message}`);
   }
@@ -279,7 +278,7 @@ async function provisionTeamsApp(): Promise<void> {
 
 (async () => {
   log("Starting frontend postdeploy");
-  // Run the interactive teamsapp step first so its Microsoft 365 browser
+  // Run the interactive atk step first so its Microsoft 365 browser
   // sign-in prompt appears immediately and is never blocked by a slow-starting
   // container in the (non-fatal) health check below.
   await provisionTeamsApp();

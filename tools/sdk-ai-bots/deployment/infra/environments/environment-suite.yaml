@@ -47,10 +47,10 @@ environments:
         frontendSiteName: 'azsdkqabotdev'
         agentServerSiteName: 'azuresdkqabot-dev-server'
         # Teams Toolkit app registration for this environment. Each env owns a
-        # DIFFERENT Teams app (created by `teamsapp provision`); the value is
+        # DIFFERENT Teams app (created by `atk provision`); the value is
         # written into azure-sdk-qa-bot/env/.env.azd by the postprovision hook
         # (deployment/hooks/lib/sync-teams-env.ts). If empty on first-ever
-        # provision, teamsapp will create one and you should copy its GUID here.
+        # provision, atk will create one and you should copy its GUID here.
         teamsAppId: '9d620152-6b1b-44f2-9635-b1f120c93c4a'
         teamsGroupId: '7ccc31f0-b371-450b-a73c-48f5a31a9b96'
         teamsChannelIds:

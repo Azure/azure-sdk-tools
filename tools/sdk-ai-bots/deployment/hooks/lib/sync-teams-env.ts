@@ -1,5 +1,5 @@
 /**
- * syncTeamsEnv — generate the azd-owned Teams Toolkit environment file
+ * syncTeamsEnv — generate the azd-owned Agents Toolkit environment file
  * (azure-sdk-qa-bot/env/.env.azd) from the current azd environment.
  *
  * Called by frontend provisioning and deployment hooks after azd has loaded
@@ -10,7 +10,7 @@
  * the fresh azd / bicep outputs (BOT_* resource identifiers, subscription /
  * resource group), writing the merged result to a single `.env.azd` file.
  *
- * `teamsapp provision/deploy/publish --env azd` then consumes that one file, so
+ * `atk provision/deploy/publish --env azd` then consumes that one file, so
  * the frontend no longer needs its own `arm/deploy` step and the committed
  * per-env files (env/.env.dev|preprod|prod) stay free of provisioning churn.
  */
@@ -19,7 +19,7 @@ import { existsSync, readFileSync, writeFileSync } from "fs";
 import { dirname, resolve } from "path";
 import { fileURLToPath } from "url";
 
-/** Teams Toolkit env name for the generated azd-owned file. */
+/** Agents Toolkit env name for the generated azd-owned file. */
 const AZD_TEAMS_ENV = "azd";
 
 // This file lives in deployment/hooks/lib/, so the Teams project (a sibling of
@@ -45,7 +45,7 @@ export interface SyncTeamsEnvOptions {
    * Each env has its OWN Teams app; these MUST NOT be copied from the
    * committed base file (e.g. .env.dev), which would repoint the azd env to a
    * foreign app on every provision. When empty or set to a `REPLACE_WITH_*`
-   * placeholder, the keys are dropped from the seed so `teamsapp provision
+   * placeholder, the keys are dropped from the seed so `atk provision
    * --env azd` mints a fresh registration on its first run — copy the
    * resulting GUID back into environment-suite.yaml.
    */
@@ -63,7 +63,7 @@ export interface SyncTeamsEnvOptions {
 const defaultLog = (m: string): void => console.log(`[sync-teams-env] ${m}`);
 
 /**
- * Map an azd environment name to the committed Teams Toolkit env used as the
+ * Map an azd environment name to the committed Agents Toolkit env used as the
  * static base. They match for dev / prod; azd calls the middle ring `preview`
  * while Teams calls it `preprod` (env/.env.preprod), so translate that one.
  */
@@ -87,8 +87,8 @@ const AZD_OVERRIDES: { target: string; source: string; required: boolean }[] = [
 ];
 
 /**
- * Keys Teams Toolkit writes back into the per-env file when it registers the
- * Teams app. Each Teams Toolkit environment has its OWN registration (different
+ * Keys Agents Toolkit writes back into the per-env file when it registers the
+ * Teams app. Each Agents Toolkit environment has its OWN registration (different
  * TEAMS_APP_ID per env), so these must never leak from the committed base file
  * (e.g. .env.dev) into the azd-owned .env.azd — doing so would repoint the azd
  * env to a foreign app on every provision. The authoritative value comes from
@@ -131,7 +131,7 @@ export function syncTeamsEnv(options: SyncTeamsEnvOptions): void {
 
   // Seed from the committed per-env file so the generated .env.azd is
   // self-contained (display names, GitHub App, storage, ...). Always strip
-  // teamsapp-owned keys — they come from environment-suite.yaml, not from
+  // toolkit-owned keys — they come from environment-suite.yaml, not from
   // the base file (see TEAMSAPP_OWNED_KEYS).
   let lines: string[];
   if (existsSync(baseFile)) {
@@ -165,12 +165,12 @@ export function syncTeamsEnv(options: SyncTeamsEnvOptions): void {
     );
   }
 
-  // Teams Toolkit resolves the env from the file suffix; this file is `.env.azd`
+  // Agents Toolkit resolves the env from the file suffix; this file is `.env.azd`
   // so its TEAMSFX_ENV (used e.g. for the app-package zip name) must be `azd`.
   lines = upsertEnvLines(lines, "TEAMSFX_ENV", AZD_TEAMS_ENV);
 
   // Apply the per-env Teams app registration from environment-suite.yaml.
-  // Skip when the value is missing / a placeholder so `teamsapp provision
+  // Skip when the value is missing / a placeholder so `atk provision
   // --env azd` mints a fresh registration on its first run; the resulting
   // GUID should then be committed back to environment-suite.yaml.
   const teamsappValues: Record<(typeof TEAMSAPP_OWNED_KEYS)[number], string | undefined> = {
@@ -182,7 +182,7 @@ export function syncTeamsEnv(options: SyncTeamsEnvOptions): void {
     if (isPlaceholder(value)) {
       log(
         `  ${key} not set in environment-suite.yaml for '${options.azdEnvName}' — ` +
-          `omitting; teamsapp will create one on first provision.`,
+          `omitting; atk will create one on first provision.`,
       );
       continue;
     }
@@ -191,5 +191,5 @@ export function syncTeamsEnv(options: SyncTeamsEnvOptions): void {
   }
 
   writeFileSync(azdFile, lines.join("\n"), "utf8");
-  log(`Wrote ${azdFile} — run \`teamsapp <cmd> --env ${AZD_TEAMS_ENV}\`.`);
+  log(`Wrote ${azdFile} — run \`atk <cmd> --env ${AZD_TEAMS_ENV}\`.`);
 }

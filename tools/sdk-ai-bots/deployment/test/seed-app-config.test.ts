@@ -5,7 +5,15 @@ import {
   derivedAppConfigValues,
   fixedAppConfigValues,
   isRetryableAppConfigWriteError,
+  seedAppConfiguration,
 } from "../hooks/lib/seed-app-config.js";
+
+const bootstrapEnv = Object.fromEntries([
+  "MANAGED_IDENTITY_CLIENT_ID", "BOT_ID", "AGENT_APPLICATIONINSIGHTS_RESOURCE_ID",
+  "SEARCH_SERVICE_NAME", "STORAGE_ACCOUNT_NAME", "AI_RESOURCE_NAME", "COSMOS_DB_ACCOUNT_NAME",
+  "AZURE_CONTAINER_REGISTRY_ENDPOINT", "FOUNDRY_PROJECT_ENDPOINT", "AZURE_SUBSCRIPTION_ID",
+  "AZURE_RESOURCE_GROUP",
+].map(key => [key, "resource"]));
 
 test("disables the chatbot evolution agent by default", () => {
   assert.equal(
@@ -106,4 +114,56 @@ test("retries the opaque App Configuration RBAC propagation error", () => {
     true,
   );
   assert.equal(isRetryableAppConfigWriteError(new Error("Invalid key")), false);
+});
+
+test("an established store is preserved without resolving defaults or overwriting runtime choices", () => {
+  const calls: string[][] = [];
+  seedAppConfiguration({
+    appConfigName: "existing", env: {}, log: () => undefined,
+    runCommand: args => {
+      calls.push(args);
+      return '["AOAI_CHAT_COMPLETIONS_MODEL","ENABLE_TENANT_MEMORY_SEARCH"]';
+    },
+  });
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][2], "list");
+  assert.equal(calls[0][calls[0].indexOf("--endpoint") + 1], "https://existing.azconfig.io");
+});
+
+test("an interrupted bootstrap fills missing keys without resetting previously initialized settings", () => {
+  const calls: string[][] = [];
+  seedAppConfiguration({
+    appConfigName: "new-store", env: bootstrapEnv, log: () => undefined,
+    runCommand: args => {
+      calls.push(args);
+      return args[2] === "list"
+        ? '["AZD_BOOTSTRAP_IN_PROGRESS","AOAI_CHAT_COMPLETIONS_MODEL"]' : "";
+    },
+  });
+  const writes = calls.filter(args => args[2] === "set");
+  assert.ok(writes.some(args => args[args.indexOf("--key") + 1] === "ALLOWED_SERVICE_CALLER_APP_IDS"));
+  assert.ok(writes.every(args => args[args.indexOf("--key") + 1] !== "AOAI_CHAT_COMPLETIONS_MODEL"));
+  assert.equal(calls.at(-1)?.[2], "delete");
+});
+
+test("empty-store bootstrap records its resumable initialization before writing runtime settings", () => {
+  const calls: string[][] = [];
+  seedAppConfiguration({
+    appConfigName: "new-store", env: bootstrapEnv, log: () => undefined,
+    runCommand: args => { calls.push(args); return args[2] === "list" ? "[]" : ""; },
+  });
+  const writes = calls.filter(args => args[2] === "set");
+  assert.equal(writes[0][writes[0].indexOf("--key") + 1], "AZD_BOOTSTRAP_IN_PROGRESS");
+  assert.ok(writes.some(args => args[args.indexOf("--key") + 1] === "AOAI_CHAT_COMPLETIONS_MODEL"));
+  assert.equal(calls.at(-1)?.[2], "delete");
+});
+
+test("unreadable configuration is not treated as an empty store", () => {
+  const calls: string[][] = [];
+  assert.throws(() => seedAppConfiguration({
+    appConfigName: "existing", env: {}, log: () => undefined,
+    runCommand: args => { calls.push(args); throw new Error("read forbidden"); },
+  }), /read forbidden/);
+  assert.equal(calls.length, 1);
+  assert.equal(calls[0][2], "list");
 });

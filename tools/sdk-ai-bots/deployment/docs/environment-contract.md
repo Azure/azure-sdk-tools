@@ -202,8 +202,12 @@ Sharing Teams channels does not adopt production Azure resources.
 `OFFICE365_GROUPS_CONNECTION_NAME` selects the local Groups connector and
 `TRUSTED_TEAM_GROUP_ID` selects the Entra group used to verify trusted memory
 contributors. Both connectors must be authorized before workflows are enabled.
-The frontend allowlist is derived from `SERVER_BASE_URL`; an explicit
-`ALLOWED_BACKEND_HOSTS` overrides it. Backend service authorization is seeded
+`ALLOWED_BACKEND_HOSTS` is an explicit comma-separated hostname allowlist in
+each environment's `bicepOverrides`. Keep it aligned with that environment's
+backend URL. The frontend parameter adapter must not read `SERVER_BASE_URL`:
+agent-server produces that output but already depends on the frontend identity,
+so reading it from frontend would create a layer dependency cycle.
+Backend service authorization is seeded
 from the shared identity, frontend identity, and `AGENT_SERVER_ALLOWED_CLIENT_IDS`.
 Azure CLI remains an Easy Auth caller, not an authorized app-only service caller.
 
@@ -239,9 +243,20 @@ they cross different contracts:
 | `APP_CONFIG_NAME` / `AZURE_APPCONFIG_ENDPOINT` | ARM resource name versus runtime data-plane endpoint. CLI operations need the name; hosted services need the endpoint. |
 | `SERVER_APPLICATION_CLIENT_ID` / `SERVER_APPLICATION_ID_URI` | Entra application client ID versus Application ID URI. Easy Auth registration and token audiences use different forms. |
 | `<NAME>_OVERRIDE` / `<NAME>` | Desired resource name versus deployed layer output. The override survives `azd env refresh`; the canonical output feeds downstream layers and hooks. |
+| `REQUIRE_EXISTING_CORE_RESOURCES` | Adopted environments require all configured core dependencies to exist before provisioning. Missing or unreadable dependencies stop the operation rather than introducing a new environment topology. |
 | `*_IMAGE_REPOSITORY` / `AZD_IMAGE_TAG` | Repository names derive from `azure.yaml`; provisioning baselines add an environment tag, while application deployment uses the reviewed immutable tag. |
 | `SERVICE_AGENT_SERVER_IMAGE_NAME` | azd-owned full image actually published for agent-server. Bicep prefers it during reprovisioning so it does not restore a placeholder image. |
-| `BOT_ID` / `AZURE_CLIENT_ID` | The frontend UAMI client ID under two external contracts: Bot Framework application ID and Azure Identity's standard selector. |
+| `BOT_ID` / `AZURE_CLIENT_ID` | The frontend UAMI client ID: `BOT_ID` is the bot application ID and Logic App token audience; `AZURE_CLIENT_ID` is Azure Identity's standard selector. |
+
+The Logic App layer consumes the frontend layer's `BOT_ID` output for
+`botAudience`. This must identify the receiving frontend, not the Bot Framework
+service or the Teams app catalog entry. Dev, preview (the existing test bot),
+and prod each use their own frontend client ID, even when preview monitors
+production Teams channels.
+
+The deployment contract tests compile Bicep parameters locally. Install Bicep
+with `az bicep install` before running `npm test`; Azure sign-in is not required
+for those compilation tests.
 
 Postprovision seeds the routing settings used by the backend and feedback jobs:
 

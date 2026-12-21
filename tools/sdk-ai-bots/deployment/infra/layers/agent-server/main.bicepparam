@@ -5,12 +5,14 @@ var deployedImage = readEnvironmentVariable('SERVICE_AGENT_SERVER_IMAGE_NAME', '
 var registryEndpoint = readEnvironmentVariable('AZURE_CONTAINER_REGISTRY_ENDPOINT', '${readEnvironmentVariable('CONTAINER_REGISTRY_NAME', '')}.azurecr.io')
 
 param location = readEnvironmentVariable('AZURE_LOCATION', 'westus2')
-param containerImage = !empty(deployedImage) && startsWith(deployedImage, '${registryEndpoint}/') ? deployedImage : '${registryEndpoint}/${readEnvironmentVariable('AGENT_SERVER_IMAGE_REPOSITORY', 'azure-sdk-qa-bot-agent-server:${env}')}'
+param containerImage = !empty(deployedImage) ? deployedImage : '${registryEndpoint}/${readEnvironmentVariable('AGENT_SERVER_IMAGE_REPOSITORY', 'azure-sdk-qa-bot-agent-server:${env}')}'
 param managedIdentityClientId = readEnvironmentVariable('MANAGED_IDENTITY_CLIENT_ID', '')
 param frontendIdentityClientId = readEnvironmentVariable('BOT_ID', '')
 param serverApplicationClientId = readEnvironmentVariable('SERVER_APPLICATION_CLIENT_ID', '')
 param allowedCallerApplicationIds = json(readEnvironmentVariable('AGENT_SERVER_ALLOWED_CLIENT_IDS', '[]'))
 param enableAgentRouting = readEnvironmentVariable('ENABLE_AI_FOUNDRY_AGENT_ROUTING', 'false') == 'true'
+param unauthenticatedClientAction = readEnvironmentVariable('AGENT_SERVER_UNAUTHENTICATED_CLIENT_ACTION', 'Return401')
+param webJobAppSettings = json(readEnvironmentVariable('AGENT_SERVER_WEBJOB_APP_SETTINGS', '{}'))
 param sharedIdentityName = readEnvironmentVariable('MANAGED_IDENTITY_NAME', '')
 param frontendIdentityName = readEnvironmentVariable('FRONTEND_SITE_NAME', '')
 param appConfigName = readEnvironmentVariable('APP_CONFIG_NAME', '')

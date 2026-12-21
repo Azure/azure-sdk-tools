@@ -88,6 +88,13 @@ ownership, and the dev App Service target, use the
 [environment contract](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/environment-contract.md). Compare those values with the
 target resource state before approving a preview.
 
+Azd combines explicit `dependsOn` entries with dependencies inferred from
+`readEnvironmentVariable` calls and Bicep output names, even when output values
+are already cached. Keep parameter reads upstream-only. In particular,
+frontend consumes the environment-owned `ALLOWED_BACKEND_HOSTS`, not the
+agent-server output `SERVER_BASE_URL`, because agent-server already depends on
+frontend. Per-layer previews do not prove that the combined graph is acyclic.
+
 Full-stack application deployment is a graph, not a serial list. `agent` starts
 after provisioning. The Azure MCP Server agent follows `agent`; `agent-server`
 waits for both hosted agents; and `frontend` waits for an authenticated
@@ -209,10 +216,12 @@ match that pipeline sequence.
 The registered deploy hooks are:
 
 - **Project predeploy: `predeploy.ts`.** Runs for every service and rejects a
-   local deploy when the selected environment disables it. It then uploads bot
-   routing, reconciles Search objects, and seeds App Configuration using
-   pre-existing access. Authorization failures are surfaced, never repaired
-   by granting roles.
+   local deploy when the selected environment disables it. It bootstraps missing
+   routing blobs and compatible Search objects, and initializes empty App
+   Configuration stores using pre-existing access. Existing routing, schemas,
+   embedding models, and runtime settings are preserved. Search uses Entra
+   authentication. Authorization failures are surfaced, never repaired by
+   granting roles.
 - **Frontend postdeploy: `frontend-postdeploy.ts`.** Runs Teams Toolkit
    provisioning, publishes when requested or when installation drift exists,
    installs or upgrades the app in the configured team through Microsoft Graph,
@@ -230,6 +239,12 @@ Dockerfile compiles TypeScript inside the remote build. `agent` also has no
 predeploy hook; azd and the `azure.ai.agents` extension own its image build and
 initial Foundry deployment before `agent-postdeploy.ts` reconciles runtime
 state. The deployment pipeline does not package or deploy knowledge sync.
+
+Their layer preprovision hooks capture running image references rather than
+repointing infrastructure at an unbuilt environment tag. The backend also
+captures its existing Easy Auth action and non-secret WebJob settings. Adopted
+core dependencies must exist before provisioning; this prevents the incomplete
+preview profile from introducing new Search/AI dependencies without review.
 
 ### Rerunning a Hook
 

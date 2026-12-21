@@ -106,3 +106,13 @@ test("reports undefined tenants and Teams group mismatches", () => {
   assert.ok(errors.some((error) => error.includes("route tenant 'missing'")));
   assert.ok(errors.some((error) => error.includes("different Teams group")));
 });
+
+test("rejects missing or empty frontend backend allowlists before provisioning", () => {
+  for (const value of [undefined, "", " , "]) {
+    const suite = structuredClone(loadEnvironmentSuite());
+    if (value === undefined) delete suite.environments.dev.bicepOverrides!.ALLOWED_BACKEND_HOSTS;
+    else suite.environments.dev.bicepOverrides!.ALLOWED_BACKEND_HOSTS = value;
+    const errors = collectEnvironmentSuiteErrors({ suite, environments: ["dev"], configRoot });
+    assert.ok(errors.some(error => error.includes("ALLOWED_BACKEND_HOSTS")));
+  }
+});

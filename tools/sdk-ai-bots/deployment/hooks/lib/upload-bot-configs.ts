@@ -5,6 +5,7 @@
  *   deployment/config/<AZURE_ENV_NAME>/
  * and uploads each to the shared storage account's `bot-configs` container
  * (created by the shared-resources layer).
+ * Existing blobs are preserved; routing changes require an explicit reviewed update.
  *
  * Files may reference azd env vars via `${VAR}` placeholders (e.g. the
  * frontend's channel.yaml references `${SERVER_BASE_URL}` for the RAG
@@ -22,8 +23,8 @@
  * directly).
  */
 
-import { execSync } from "child_process";
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "fs";
+import { execFileSync } from "child_process";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from "fs";
 import { tmpdir } from "os";
 import { dirname, resolve, join, relative } from "path";
 import { fileURLToPath } from "url";
@@ -48,6 +49,7 @@ type UploadOptions = {
    */
   env?: NodeJS.ProcessEnv;
   log?: (msg: string) => void;
+  runCommand?: (args: string[]) => string;
 };
 
 const defaultLog = (m: string): void => console.log(`[bot-configs] ${m}`);
@@ -103,6 +105,8 @@ export function uploadBotConfigs(opts: UploadOptions): void {
   const log = opts.log ?? defaultLog;
   const { envName, storageAccountName } = opts;
   const env = opts.env ?? process.env;
+  const run = opts.runCommand ?? ((args: string[]) =>
+    execFileSync("az", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim());
 
   if (!storageAccountName) {
     log("STORAGE_ACCOUNT_NAME is empty — skipping bot-configs upload.");
@@ -127,7 +131,7 @@ export function uploadBotConfigs(opts: UploadOptions): void {
   }
 
   log(
-    `Uploading ${files.length} file(s) from '${relative(process.cwd(), envDir)}' → ` +
+    `Checking ${files.length} file(s) from '${relative(process.cwd(), envDir)}' → ` +
       `${storageAccountName}/${CONTAINER}`
   );
 
@@ -136,38 +140,45 @@ export function uploadBotConfigs(opts: UploadOptions): void {
     // Preserve directory structure inside the container by using the relative
     // path as the blob name (forward slashes required by Azure).
     const blobName = relPath.split(/[\\/]/).join("/");
+    const destination = [
+      "--account-name", storageAccountName, "--container-name", CONTAINER,
+      "--name", blobName, "--auth-mode", "login",
+    ];
+    const exists = run(["storage", "blob", "exists", ...destination, "--query", "exists", "--output", "tsv"]);
+    if (exists !== "true" && exists !== "false") {
+      throw new Error(`Storage returned an invalid existence result for '${blobName}'.`);
+    }
+    if (exists === "true") {
+      log(`  preserved ${blobName}`);
+      continue;
+    }
 
     // Expand `${VAR}` placeholders in known text formats. If the file has
     // no placeholders the expanded output equals the source, so we can
     // still upload the original path. If it does, write a temp copy so
     // `az storage blob upload --file` sees the substituted content.
     let uploadPath = absPath;
-    let tempPath: string | undefined;
+    let tempDir: string | undefined;
     if (TEMPLATED_EXTENSIONS.has(extOf(relPath))) {
       const source = readFileSync(absPath, "utf8");
       if (PLACEHOLDER.test(source)) {
         PLACEHOLDER.lastIndex = 0; // reset after `.test`
         const expanded = expandPlaceholders(source, env);
-        tempPath = join(
-          tmpdir(),
-          `bot-configs-${envName}-${blobName.replace(/[\\/]/g, "_")}`
-        );
+        tempDir = mkdtempSync(join(tmpdir(), "bot-configs-"));
+        const tempPath = join(tempDir, "config");
         writeFileSync(tempPath, expanded, "utf8");
         uploadPath = tempPath;
       }
     }
 
-    execSync(
-      `az storage blob upload ` +
-        `--account-name "${storageAccountName}" ` +
-        `--container-name "${CONTAINER}" ` +
-        `--name "${blobName}" ` +
-        `--file "${uploadPath}" ` +
-        `--auth-mode login ` +
-        `--overwrite ` +
-        `--only-show-errors`,
-      { stdio: "inherit" }
-    );
-    log(`  ✓ ${blobName}${tempPath ? " (env-expanded)" : ""}`);
+    try {
+      run([
+        "storage", "blob", "upload", ...destination, "--file", uploadPath,
+        "--overwrite", "false", "--only-show-errors", "--output", "none",
+      ]);
+      log(`  created ${blobName}`);
+    } finally {
+      if (tempDir) rmSync(tempDir, { recursive: true, force: true });
+    }
   }
 }

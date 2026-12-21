@@ -75,6 +75,8 @@ test("preserves scalar configuration in production", () => {
   assert.equal(result.status, 0, result.stderr || result.stdout);
   assert.equal(result.values.MANAGE_AUTHORIZATION_RESOURCES, undefined);
   assert.equal(result.values.GPT_4_1_CAPACITY, "200");
+  assert.equal(result.values.ALLOWED_BACKEND_HOSTS,
+    new URL(suite.environments.prod.bicepOverrides!.SERVER_BASE_URL).hostname);
   const prod = suite.environments.prod;
   assert.equal(result.values.API_STEWARDSHIP_TEAMS_GROUP_ID, prod.apiStewardshipTeamsGroupId);
   assert.equal(result.values.API_STEWARDSHIP_TEAMS_CHANNEL_IDS, prod.apiStewardshipTeamsChannelIds.join(","));

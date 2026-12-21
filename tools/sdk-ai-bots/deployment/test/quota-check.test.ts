@@ -98,6 +98,20 @@ test("unchanged existing allocations pass without asking for free quota", () => 
   assert.equal(azure.calls.filter((url) => url.pathname.endsWith("/usages")).length, 0);
 });
 
+test("adoption does not request capacity for model deployments excluded from the live profile", () => {
+  const azure = fixture();
+  azure.state.deployments = azure.state.deployments.filter(item => item.name !== "text-embedding-3-small");
+  const selected = modelCapacities.filter(([name]) => name !== "text-embedding-3-small").map(([name]) => name);
+  const result = runQuotaCheck({
+    ...options, env: { ...env, MODEL_DEPLOYMENT_NAMES: JSON.stringify(selected) },
+  }, azure.run);
+  assert.equal(result.ok, true);
+  assert.equal(azure.calls.some(url => url.pathname.endsWith("/usages")), false);
+  assert.throws(() => runQuotaCheck({
+    ...options, env: { ...env, MODEL_DEPLOYMENT_NAMES: '["unsupported"]' },
+  }, azure.run), /supported deployment names/);
+});
+
 test("model growth uses the AI region and only the incremental capacity", () => {
   const azure = fixture();
   azure.state.usages.set("Microsoft.CognitiveServices/swedencentral", [

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { execFileSync } from "node:child_process";
 import { existsSync, readFileSync } from "node:fs";
 import test from "node:test";
 import { dirname, resolve } from "node:path";
@@ -9,6 +10,19 @@ const deploymentRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 
 function read(relativePath: string): string {
   return readFileSync(resolve(deploymentRoot, relativePath), "utf8");
+}
+
+function compileLayerParameters(layer: string, env: NodeJS.ProcessEnv) {
+  const compiled = JSON.parse(execFileSync("az", [
+    "bicep", "build-params", "--file", resolve(deploymentRoot, `infra/layers/${layer}/main.bicepparam`), "--stdout",
+  ], {
+    encoding: "utf8",
+    env: {
+      PATH: process.env.PATH, HOME: process.env.HOME, AZURE_CONFIG_DIR: process.env.AZURE_CONFIG_DIR,
+      AZURE_BICEP_CHECK_VERSION: "false", ...env,
+    },
+  }));
+  return JSON.parse(compiled.parametersJson).parameters;
 }
 
 test("provisions the chatbot evolution and feedback containers", () => {
@@ -29,7 +43,7 @@ test("adopts the existing dev infrastructure contract without losing live state"
   const frontendParameters = read("infra/layers/frontend/main.bicepparam");
   const agentServerParameters = read("infra/layers/agent-server/main.bicepparam");
 
-  assert.equal(dev.SEARCH_KNOWLEDGE_RETRIEVAL, "free");
+  assert.equal(dev.SEARCH_KNOWLEDGE_RETRIEVAL, "standard");
   assert.deepEqual(JSON.parse(dev.COSMOS_CAPABILITIES), [
     { name: "EnableServerless" },
     { name: "EnableNoSQLVectorSearch" },
@@ -119,6 +133,30 @@ test("deploys the Azure MCP Server agent and its Teams-group workflow", () => {
     "19:Jwo_T5Rls-7KVRFup69ij9R4CoBCqtVuV3_TC7JwfRM1@thread.tacv2",
   ]);
   assert.match(devChannels, /tenant: azure_mcp_server/);
+});
+
+test("uses each environment's frontend identity as the Logic App token audience", () => {
+  for (const [environment, upstream] of [["dev", "dev"], ["preview", "test"], ["prod", "prod"]]) {
+    const expected = JSON.parse(read(
+      `../azure-sdk-qa-bot-agent/pipelines/logicapp/parameters.azure_sdk.${upstream}.json`,
+    )).parameters.botAudience.value;
+    const parameters = compileLayerParameters("logic-app", { BOT_ID: expected });
+    assert.equal(parameters.botAudience.value, expected, environment);
+  }
+});
+
+test("reprovisioning keeps running images even when their registry differs from the build registry", () => {
+  for (const [layer, key] of [
+    ["frontend", "SERVICE_FRONTEND_IMAGE_NAME"],
+    ["agent-server", "SERVICE_AGENT_SERVER_IMAGE_NAME"],
+  ]) {
+    const image = `shared.azurecr.io/${layer}:running`;
+    const parameters = compileLayerParameters(layer, {
+      AZURE_CONTAINER_REGISTRY_ENDPOINT: "build.azurecr.io",
+      [key]: image,
+    });
+    assert.equal(parameters.containerImage.value, image, layer);
+  }
 });
 
 test("keeps all environment listener subscriptions aligned with the upstream Logic Apps", () => {
@@ -472,6 +510,37 @@ test("builds frontend TypeScript inside the native container context", () => {
   assert.doesNotMatch(dockerignore, /^src$/m);
   assert.doesNotMatch(dockerignore, /^\*\.ts$/m);
   assert.doesNotMatch(dockerignore, /^tsconfig\.json$/m);
+});
+
+test("layer inputs consume only upstream outputs in the full provisioning graph", () => {
+  const layers: Array<{ name: string; path: string; dependsOn?: string[] }> =
+    parse(read("../azure.yaml")).infra.layers;
+  const sources = layers.map(layer =>
+    readFileSync(resolve(deploymentRoot, "..", layer.path, "main.bicep"), "utf8")
+      .replace(/\/\/.*$/gm, ""),
+  );
+  const producers = new Map<string, number>();
+  for (const [index, source] of sources.entries()) {
+    for (const match of source.matchAll(/^\s*output\s+(\w+)\s+/gm)) {
+      assert.equal(producers.has(match[1]), false, `Duplicate layer output ${match[1]}`);
+      producers.set(match[1], index);
+    }
+  }
+  for (const [index, layer] of layers.entries()) {
+    const parameters = readFileSync(resolve(deploymentRoot, "..", layer.path, "main.bicepparam"), "utf8");
+    const source = `${sources[index]}\n${parameters}`.replace(/\/\/.*$/gm, "");
+    for (const match of source.matchAll(/readEnvironmentVariable\s*\(\s*'([^']+)'/g)) {
+      const producer = producers.get(match[1]);
+      if (producer !== undefined && producer !== index) {
+        assert.ok(producer < index,
+          `${layer.name} reads downstream output ${match[1]} from ${layers[producer].name}`);
+      }
+    }
+    for (const dependency of layer.dependsOn ?? []) {
+      const producer = layers.findIndex(candidate => candidate.name === dependency);
+      assert.ok(producer >= 0 && producer < index, `${layer.name} depends on non-upstream layer ${dependency}`);
+    }
+  }
 });
 
 test("does not provision or access an application secret vault", () => {

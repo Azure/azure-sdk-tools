@@ -13,14 +13,14 @@
  *                      postprovision hook already persists into the azd
  *                      environment (resource names / endpoints).
  *
- * Every key is written with `az appconfig kv set`, which creates-or-updates, so
- * this is safe to run on every provision.
+ * Only empty stores are initialized. Interrupted bootstrap resumes missing
+ * keys; established stores retain all runtime choices and optional defaults.
  *
  * Requires the caller to be logged in via `az login` with data-plane access
  * (App Configuration Data Owner) on the target store; uses `--auth-mode login`.
  */
 
-import { execSync } from "child_process";
+import { execFileSync } from "child_process";
 
 export interface SeedAppConfigurationOptions {
   /** App Configuration store name (APP_CONFIG_NAME output). */
@@ -28,14 +28,12 @@ export interface SeedAppConfigurationOptions {
   /** Environment values — normally `process.env` after azd env is loaded. */
   env: NodeJS.ProcessEnv;
   log?: (msg: string) => void;
+  runCommand?: (args: string[]) => string;
 }
 
 /** Azure DevOps global resource application ID — stable across every tenant. */
 const ADO_RESOURCE_APP_ID = "499b84ac-1321-427f-aa17-267ca6975798";
-
-function run(cmd: string): string {
-  return execSync(cmd, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim();
-}
+const BOOTSTRAP_MARKER = "AZD_BOOTSTRAP_IN_PROGRESS";
 
 // App Configuration returns a zero-byte 403 while a new data-plane role is
 // propagating; Azure CLI masks that response as this JSON parsing error.
@@ -180,16 +178,31 @@ export function seedAppConfiguration(opts: SeedAppConfigurationOptions): void {
     return;
   }
 
+  const run = opts.runCommand ?? ((args: string[]) =>
+    execFileSync("az", args, { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"] }).trim());
+  const endpoint = env.AZURE_APPCONFIG_ENDPOINT?.trim() || `https://${appConfigName}.azconfig.io`;
+  const keys: unknown = JSON.parse(run([
+    "appconfig", "kv", "list", "--endpoint", endpoint, "--auth-mode", "login",
+    "--label", "*", "--query", "[].key", "--output", "json",
+  ]));
+  if (!Array.isArray(keys) || keys.some(key => typeof key !== "string")) {
+    throw new Error("App Configuration returned an invalid key list.");
+  }
+  if (keys.length > 0 && !keys.includes(BOOTSTRAP_MARKER)) {
+    log(`Preserving existing App Configuration '${appConfigName}'; no runtime settings were changed.`);
+    return;
+  }
+
   // Operator-assigned roles can take time to propagate.
   const setKvOnce = (key: string, value: string): void => {
-    run(
-      `az appconfig kv set --name "${appConfigName}" --auth-mode login ` +
-        `--key "${key}" --value "${value}" --yes --output none`,
-    );
+    run([
+      "appconfig", "kv", "set", "--endpoint", endpoint, "--auth-mode", "login",
+      "--key", key, "--value", value, "--yes", "--output", "none",
+    ]);
   };
 
   const sleep = (seconds: number): void => {
-    execSync(`sleep ${seconds}`, { stdio: "ignore" });
+    execFileSync("sleep", [String(seconds)], { stdio: "ignore" });
   };
 
   const setKvWithRetry = (key: string, value: string): void => {
@@ -214,6 +227,8 @@ export function seedAppConfiguration(opts: SeedAppConfigurationOptions): void {
 
   const fixed = fixedAppConfigValues(env);
   const derived = derivedAppConfigValues(env);
+  const existingKeys = new Set(keys);
+  if (!existingKeys.has(BOOTSTRAP_MARKER)) setKvWithRetry(BOOTSTRAP_MARKER, "true");
 
   // Route every write through the retry wrapper: it absorbs both the initial
   // RBAC propagation delay and the intermittent Forbidden responses the App
@@ -221,20 +236,27 @@ export function seedAppConfiguration(opts: SeedAppConfigurationOptions): void {
   // only kicks in on a Forbidden/authorization error, so once access is stable
   // each write returns on the first attempt.
   const write = (key: string, value: string): void => {
-    setKvWithRetry(key, value);
+    if (existingKeys.has(key)) {
+      log(`  preserved ${key}`);
+    } else {
+      setKvWithRetry(key, value);
+      log(`  created ${key}`);
+    }
   };
 
   log(`Writing ${Object.keys(fixed).length} fixed value(s)...`);
   for (const [key, value] of Object.entries(fixed)) {
     write(key, value);
-    log(`  ✓ ${key}`);
   }
 
   log(`Writing ${Object.keys(derived).length} auto-injected value(s)...`);
   for (const [key, value] of Object.entries(derived)) {
     write(key, value);
-    log(`  ✓ ${key} = ${value}`);
   }
 
-  log(`App Configuration '${appConfigName}' seeded (${Object.keys(fixed).length + Object.keys(derived).length} keys).`);
+  run([
+    "appconfig", "kv", "delete", "--endpoint", endpoint, "--auth-mode", "login",
+    "--key", BOOTSTRAP_MARKER, "--yes", "--output", "none",
+  ]);
+  log(`App Configuration '${appConfigName}' initialized.`);
 }

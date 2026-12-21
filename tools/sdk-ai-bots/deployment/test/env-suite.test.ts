@@ -50,6 +50,15 @@ test("does not require or export application-vault settings", () => {
   }
 });
 
+test("exports an explicit frontend allowlist containing each environment's backend", () => {
+  const suite = loadEnvironmentSuite();
+  for (const environment of ["dev", "preview", "prod"]) {
+    const values = buildAzdEnvironmentValues(suite, environment);
+    const hosts = values.ALLOWED_BACKEND_HOSTS.split(",").map(host => host.trim());
+    assert.ok(hosts.includes(new URL(values.SERVER_BASE_URL).hostname), environment);
+  }
+});
+
 test("builds the complete local azd environment mapping", () => {
   const suite = loadEnvironmentSuite();
   const values = buildAzdEnvironmentValues(suite, "dev");
@@ -102,7 +111,7 @@ test("builds the complete local azd environment mapping", () => {
     "azuresdkqabotdevcontainer.azurecr.io",
   );
   assert.equal(values.GPT_5_1_CAPACITY, "2000");
-  assert.equal(values.SEARCH_KNOWLEDGE_RETRIEVAL, "free");
+  assert.equal(values.SEARCH_KNOWLEDGE_RETRIEVAL, "standard");
   assert.equal(values.AZD_DEPLOY_AGENT_SERVER_SLOT_NAME, "production");
   assert.equal(
     buildAzdEnvironmentValues(suite, "prod").MANAGE_AUTHORIZATION_RESOURCES,

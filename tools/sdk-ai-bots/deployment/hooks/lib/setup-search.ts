@@ -7,7 +7,7 @@ const AGENTIC_API_VERSION = "2026-08-01-preview";
 
 type JsonObject = Record<string, unknown>;
 
-export type SearchResourceAction = "create" | "update" | "unchanged";
+export type SearchResourceAction = "create" | "preserved" | "unchanged";
 
 export interface SearchResourceDefinition {
   collection: string;
@@ -34,8 +34,8 @@ export interface SearchResourcePlanOptions {
 export interface ReconcileSearchResourcesOptions extends SearchResourcePlanOptions {
   dryRun?: boolean;
   fetchImpl?: typeof fetch;
-  searchAdminKey?: string;
-  getSearchAdminKey?: (options: SearchResourcePlanOptions) => string;
+  accessToken?: string;
+  getAccessToken?: () => string;
   log?: (message: string) => void;
 }
 
@@ -598,21 +598,16 @@ export function buildSearchResourcePlan(options: SearchResourcePlanOptions): Sea
   ];
 }
 
-function defaultGetSearchAdminKey(options: SearchResourcePlanOptions): string {
+function defaultGetAccessToken(): string {
   return execFileSync(
     "az",
     [
-      "search",
-      "admin-key",
-      "show",
-      "--subscription",
-      options.subscriptionId,
-      "--resource-group",
-      options.resourceGroup,
-      "--service-name",
-      options.searchServiceName,
+      "account",
+      "get-access-token",
+      "--resource",
+      "https://search.azure.com",
       "--query",
-      "primaryKey",
+      "accessToken",
       "--output",
       "tsv",
     ],
@@ -701,18 +696,17 @@ export async function reconcileSearchResources(
   const dryRun = options.dryRun ?? true;
   const fetchImpl = options.fetchImpl ?? fetch;
   const log = options.log ?? ((message: string) => console.log(`[setup-search] ${message}`));
-  const adminKey =
-    options.searchAdminKey ??
-    (options.getSearchAdminKey ?? defaultGetSearchAdminKey)(options);
-  if (!adminKey) throw new Error("Azure AI Search admin key is empty.");
+  const accessToken = options.accessToken ?? (options.getAccessToken ?? defaultGetAccessToken)();
+  if (!accessToken.trim()) throw new Error("Azure AI Search access token is empty.");
 
   const endpoint = `https://${options.searchServiceName}.search.windows.net`;
   const headers = {
-    "api-key": adminKey,
+    Authorization: `Bearer ${accessToken}`,
     "Content-Type": "application/json",
   };
   const resources = buildSearchResourcePlan(options);
   const results: SearchResourceResult[] = [];
+  const missing: SearchResourceDefinition[] = [];
 
   log(`${dryRun ? "Dry-run" : "Applying"} ${resources.length} Search data-plane resources on ${options.searchServiceName}.`);
   for (const resource of resources) {
@@ -724,14 +718,22 @@ export async function reconcileSearchResources(
         ? "create"
         : isDesiredSubset(comparableBody(desired), current)
           ? "unchanged"
-          : "update";
+          : "preserved";
 
     results.push({ collection: resource.collection, name: resource.name, action });
     log(`  ${action.padEnd(9)} ${resource.collection}/${resource.name}`);
-    if (dryRun || action === "unchanged") continue;
-
-    const updated = await putResource(fetchImpl, url, headers, desired.body);
-    if (!isDesiredSubset(comparableBody(desired), updated)) {
+    if (current === null) missing.push(desired);
+  }
+  if (missing.length > 0 && results.some(result => result.action === "preserved")) {
+    throw new Error(
+      "Existing Search definitions differ from bootstrap defaults and some definitions are missing. " +
+      "A reviewed configuration or migration is required; no Search writes were made.",
+    );
+  }
+  if (dryRun) return results;
+  for (const resource of missing) {
+    const updated = await putResource(fetchImpl, resourceUrl(endpoint, resource), headers, resource.body);
+    if (!isDesiredSubset(comparableBody(resource), updated)) {
       throw new Error(`Azure AI Search did not return the desired definition for ${resource.collection}/${resource.name}.`);
     }
   }

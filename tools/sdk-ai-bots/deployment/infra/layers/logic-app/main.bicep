@@ -39,6 +39,15 @@ param managedIdentityName string
 @description('Name of the bot managed identity.')
 param botIdentityName string
 
+@description('Preserve the SDK workflow system-assigned identity when adopting an existing listener.')
+param workflowIdentityType 'UserAssigned' | 'SystemAssigned, UserAssigned' = 'UserAssigned'
+
+@description('Identity type retained for the Azure MCP workflow.')
+param azureMcpWorkflowIdentityType 'UserAssigned' | 'SystemAssigned, UserAssigned' = 'UserAssigned'
+
+@description('Identity type retained for the Stewardship workflow.')
+param apiStewardshipWorkflowIdentityType 'UserAssigned' | 'SystemAssigned, UserAssigned' = 'UserAssigned'
+
 @description('Enable the workflow only when the Teams API connection has completed OAuth consent.')
 param workflowEnabled bool = false
 
@@ -234,7 +243,7 @@ resource workflow 'Microsoft.Logic/workflows@2019-05-01' = {
     office365GroupsConnection
   ]
   identity: {
-    type: 'UserAssigned'
+    type: workflowIdentityType
     userAssignedIdentities: {
       '${botIdentityResourceId}': {}
       '${serverIdentityResourceId}': {}
@@ -255,7 +264,7 @@ resource azureMcpWorkflow 'Microsoft.Logic/workflows@2019-05-01' = if (deployAzu
     office365GroupsConnection
   ]
   identity: {
-    type: 'UserAssigned'
+    type: azureMcpWorkflowIdentityType
     userAssignedIdentities: {
       '${botIdentityResourceId}': {}
       '${serverIdentityResourceId}': {}
@@ -276,7 +285,7 @@ resource apiStewardshipWorkflow 'Microsoft.Logic/workflows@2019-05-01' = if (dep
     office365GroupsConnection
   ]
   identity: {
-    type: 'UserAssigned'
+    type: apiStewardshipWorkflowIdentityType
     userAssignedIdentities: {
       '${botIdentityResourceId}': {}
       '${serverIdentityResourceId}': {}

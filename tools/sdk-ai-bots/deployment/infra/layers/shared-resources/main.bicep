@@ -114,15 +114,10 @@ resource searchService 'Microsoft.Search/searchServices@2026-03-01-preview' = {
     encryptionWithCmk: {
       enforcement: 'Unspecified'
     }
-    authOptions: {
-      aadOrApiKey: {
-        aadAuthFailureMode: 'http401WithBearerChallenge'
-      }
-    }
     dataExfiltrationProtections: []
     semanticSearch: 'standard'
     knowledgeRetrieval: searchKnowledgeRetrieval
-    disableLocalAuth: false
+    disableLocalAuth: true
   }
   sku: {
     name: 'standard'

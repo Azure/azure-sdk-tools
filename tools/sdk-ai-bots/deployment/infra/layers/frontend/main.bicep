@@ -9,6 +9,9 @@ param containerRegistryName string
 @description('Frontend container image repository and tag (e.g. `azure-sdk-qa-bot:dev`), published through azd native remote build.')
 param frontendImageRepository string
 
+@description('Existing full image reference captured before provisioning, including its original registry.')
+param containerImage string = ''
+
 // Resource-name overrides — see the shared-resources layer. In
 // prod the frontend identity, Log Analytics workspace, App Service plan, web
 // app, and bot service share the same short name (`azsdkqabot`).
@@ -23,6 +26,9 @@ param frontendAppInsightsNameOverride string = ''
 
 @description('Name of the email-alerts action group.')
 param frontendEmailActionGroupNameOverride string = ''
+
+@description('Reuse the existing email action group without replacing its recipients.')
+param frontendEmailActionGroupIsExisting bool = false
 
 @description('Name of the frontend site diagnostic setting.')
 param frontendDiagnosticSettingNameOverride string = ''
@@ -73,6 +79,8 @@ var frontendHealthTestName = !empty(frontendHealthTestNameOverride) ? frontendHe
 var frontendServerErrorsAlertName = !empty(frontendServerErrorsAlertNameOverride) ? frontendServerErrorsAlertNameOverride : 'azsdkqabot-server-errors-${suffix}'
 var frontendHealthCheckAlertName = !empty(frontendHealthCheckAlertNameOverride) ? frontendHealthCheckAlertNameOverride : 'azsdkqabot-health-check-failure-${suffix}'
 var frontendDeleteLockName = !empty(frontendDeleteLockNameOverride) ? frontendDeleteLockNameOverride : 'azsdkqabot-delete-lock-${suffix}'
+var frontendContainerImage = !empty(containerImage) ? containerImage : '${sharedRegistry.properties.loginServer}/${frontendImageRepository}'
+var frontendEmailActionGroupId = frontendEmailActionGroupIsExisting ? resourceId('Microsoft.Insights/actionGroups', frontendEmailActionGroupName) : actionGroup!.id
 
 resource userAssignedIdentity 'Microsoft.ManagedIdentity/userAssignedIdentities@2025-05-31-preview' = {
   name: frontendBaseName
@@ -109,7 +117,7 @@ resource component 'Microsoft.Insights/components@2020-02-02' = {
   }
 }
 
-resource actionGroup 'Microsoft.Insights/actionGroups@2024-10-01-preview' = {
+resource actionGroup 'Microsoft.Insights/actionGroups@2024-10-01-preview' = if (!frontendEmailActionGroupIsExisting) {
   name: frontendEmailActionGroupName
   location: 'Global'
   properties: {
@@ -171,7 +179,7 @@ resource site 'Microsoft.Web/sites@2025-05-01' = {
     publicNetworkAccess: 'Enabled'
     serverFarmId: serverfarm.id
     siteConfig: {
-      linuxFxVersion: 'DOCKER|${sharedRegistry.properties.loginServer}/${frontendImageRepository}'
+      linuxFxVersion: 'DOCKER|${frontendContainerImage}'
       alwaysOn: true
       acrUseManagedIdentityCreds: true
       acrUserManagedIdentityID: userAssignedIdentity.properties.clientId
@@ -384,7 +392,7 @@ resource metricAlert 'Microsoft.Insights/metricAlerts@2024-03-01-preview' = {
     evaluationFrequency: 'PT1M'
     actions: [
       {
-        actionGroupId: actionGroup.id
+        actionGroupId: frontendEmailActionGroupId
       }
     ]
     windowSize: 'PT5M'
@@ -420,7 +428,7 @@ resource metricAlert2 'Microsoft.Insights/metricAlerts@2024-03-01-preview' = {
     evaluationFrequency: 'PT1M'
     actions: [
       {
-        actionGroupId: actionGroup.id
+        actionGroupId: frontendEmailActionGroupId
       }
     ]
     windowSize: 'PT5M'

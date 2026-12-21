@@ -99,6 +99,9 @@ export function collectEnvironmentSuiteErrors(
     if (!environment.bicepOverrides?.OFFICE365_GROUPS_CONNECTION_NAME?.trim()) {
       errors.push(`[${environmentName}] OFFICE365_GROUPS_CONNECTION_NAME is required`);
     }
+    if (!environment.bicepOverrides?.ALLOWED_BACKEND_HOSTS?.split(",").some(host => host.trim())) {
+      errors.push(`[${environmentName}] ALLOWED_BACKEND_HOSTS must contain a backend hostname`);
+    }
     if (typeof environment.chatbotEvolutionAgentEnabled !== "boolean") {
       errors.push(
         `[${environmentName}] chatbotEvolutionAgentEnabled must be true or false`,

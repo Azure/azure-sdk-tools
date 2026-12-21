@@ -301,6 +301,30 @@ verification sequence below.
 The pipeline does not perform a slot swap or automatic rollback. Stop promotion
 and use the rollback runbook if verification fails.
 
+### Preserving existing environments
+
+The existing dev, preview, and prod profiles set
+`REQUIRE_EXISTING_CORE_RESOURCES=true`. Preprovision checks require their
+configured Search, AI, Storage, Cosmos, App Configuration, registry, and apps
+to exist and be readable. A missing dependency stops provisioning; creating
+replacement or isolated dependencies requires a separately reviewed migration.
+The current preview Search/AI profile is not yet verified and must not be
+treated as an approved first-state bootstrap.
+
+App-layer hooks capture the running image before infrastructure provisioning,
+including an image in a different registry. Backend hooks also preserve the
+live Easy Auth response and non-secret WebJob storage, Kudu, and timeout settings.
+These reads require App Service configuration access, including
+`Microsoft.Web/sites/config/list/action`; access failures stop the operation.
+Image publication remains an application-deployment task.
+
+Predeploy preserves existing routing/tenant blobs, Search definitions, and
+populated App Configuration stores. Search uses Entra authentication, not admin
+keys. Only missing compatible Search resources and empty configuration stores
+are bootstrapped; interrupted store initialization resumes missing keys.
+Schema, embedding, model, memory, or routing changes require an explicit
+reviewed update rather than an incidental component deployment.
+
 ### Coordinated Feature Rollouts
 
 Teams image input requires updated agent-server and frontend images, the

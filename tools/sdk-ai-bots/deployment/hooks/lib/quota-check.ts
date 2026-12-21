@@ -71,6 +71,11 @@ export function runQuotaCheck(
     ? buildAzdEnvironmentValues(loadEnvironmentSuite(), options.envName)
     : {};
   const env = { ...defaults, ...(options.env ?? process.env) };
+  const selectedModels: unknown = JSON.parse(env.MODEL_DEPLOYMENT_NAMES ?? "[]");
+  if (!Array.isArray(selectedModels) ||
+      selectedModels.some(name => typeof name !== "string" || !MODEL_SETTINGS.some(model => model.name === name))) {
+    throw new Error("MODEL_DEPLOYMENT_NAMES must be a JSON array of supported deployment names.");
+  }
   const resourceGroup = env.AZURE_RESOURCE_GROUP?.trim();
   if (!options.subscriptionId || !options.location || !resourceGroup) {
     throw new Error(
@@ -206,6 +211,7 @@ export function runQuotaCheck(
     : [];
 
   for (const model of MODEL_SETTINGS) {
+    if (selectedModels.length > 0 && !selectedModels.includes(model.name)) continue;
     const rawCapacity = env[model.capacityKey] ?? String(model.defaultCapacity);
     const desired = Number(rawCapacity);
     if (!rawCapacity.trim() || !Number.isInteger(desired) || desired < 0) {

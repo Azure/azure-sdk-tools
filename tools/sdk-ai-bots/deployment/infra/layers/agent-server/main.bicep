@@ -21,6 +21,17 @@ param allowedCallerApplicationIds array = []
 @description('Allow dev requests to select a hosted agent by source branch.')
 param enableAgentRouting bool = false
 
+@description('Existing Easy Auth response behavior captured before provisioning.')
+param unauthenticatedClientAction string = 'Return401'
+
+@description('Existing non-secret WebJob storage, Kudu, and timeout settings.')
+param webJobAppSettings {
+  WEBSITES_ENABLE_APP_SERVICE_STORAGE: string?
+  WEBSITE_SKIP_RUNNING_KUDUAGENT: string?
+  WEBJOBS_IDLE_TIMEOUT: string?
+  SCM_COMMAND_IDLE_TIMEOUT: string?
+} = {}
+
 @description('Name of the shared user-assigned managed identity attached to the site.')
 param sharedIdentityName string
 
@@ -67,6 +78,10 @@ var agentServerAppInsightsName = !empty(agentServerAppInsightsNameOverride) ? ag
 var agentServerAlertName = !empty(agentServerAlertNameOverride) ? agentServerAlertNameOverride : 'azuresdkqabot-alert-${suffix}'
 var azureCliClientId = '04b07795-8ddb-461a-bbee-02f9e1bf7b46'
 var createAgentServerLogWorkspace = empty(agentServerLogWorkspaceResourceId)
+var webJobAppSettingsList = [for setting in filter(items(webJobAppSettings), setting => setting.value != null): {
+  name: setting.key
+  value: string(setting.value)
+}]
 var serviceCallerApplicationIds = union([
   managedIdentityClientId
   frontendIdentityClientId
@@ -144,7 +159,7 @@ resource site 'Microsoft.Web/sites@2025-05-01' = {
       ftpsState: 'FtpsOnly'
       httpLoggingEnabled: false
       minTlsVersion: '1.2'
-      appSettings: [
+      appSettings: concat([
         {
           // The agent-server container listens on :8089. App Service must be
           // told this port or it probes the default 8080 and returns 503.
@@ -189,7 +204,7 @@ resource site 'Microsoft.Web/sites@2025-05-01' = {
           name: 'ENABLE_AI_FOUNDRY_AGENT_ROUTING'
           value: string(enableAgentRouting)
         }
-      ]
+      ], webJobAppSettingsList)
     }
   }
   identity: {
@@ -209,7 +224,7 @@ resource config 'Microsoft.Web/sites/config@2025-05-01' = {
     }
     globalValidation: {
       requireAuthentication: true
-      unauthenticatedClientAction: 'RedirectToLoginPage'
+      unauthenticatedClientAction: unauthenticatedClientAction
     }
     identityProviders: {
       azureActiveDirectory: {

@@ -100,7 +100,7 @@ infra:
             preprovision:
                 shell: sh
                 dir: ../../..
-                run: ./node_modules/.bin/tsx hooks/layer-preprovision.ts
+                run: ./node_modules/.bin/tsx hooks/layer-preprovision.ts frontend
                 interactive: true
           dependsOn:
             - shared-resources
@@ -111,7 +111,7 @@ infra:
             preprovision:
                 shell: sh
                 dir: ../../..
-                run: ./node_modules/.bin/tsx hooks/layer-preprovision.ts
+                run: ./node_modules/.bin/tsx hooks/layer-preprovision.ts agent-server
                 interactive: true
           dependsOn:
             - shared-resources

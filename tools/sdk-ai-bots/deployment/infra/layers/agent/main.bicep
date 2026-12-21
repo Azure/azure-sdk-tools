@@ -33,8 +33,14 @@ param aiResourceUserAssignedIdentities object = {}
 @description('Retention period for the agent Log Analytics workspace.')
 param agentLogRetentionInDays int = 30
 
-@description('RAI policy applied to every deployment managed by this layer.')
+@description('Default RAI policy when a per-deployment override is absent.')
 param modelRaiPolicyName string = 'Microsoft.DefaultV2'
+
+@description('Per-deployment policy references retained from existing model deployments.')
+param modelRaiPolicyNames { *: string } = {}
+
+@description('Existing model deployments to manage. Empty enables all bootstrap model definitions.')
+param modelDeploymentNames ('gpt-4.1' | 'gpt-5.6-sol' | 'gpt-5.1' | 'gpt-5-mini' | 'text-embedding-3-small')[] = []
 
 @description('SKU used by the gpt-4.1 deployment.')
 param gpt41SkuName string = 'GlobalStandard'
@@ -44,6 +50,9 @@ param gpt41Capacity int = 1
 
 @description('Capacity used by the gpt-5.6-sol deployment.')
 param gpt56SolCapacity int = 500
+
+@description('Existing gpt-5.6-sol processing tier; dev and production use different tiers.')
+param gpt56SolServiceTier 'Default' | 'Priority' = 'Default'
 
 @description('Capacity used by the gpt-5.1 deployment.')
 param gpt51Capacity int = 1
@@ -148,6 +157,7 @@ var modelDeploymentConfigs = [
         name: 'gpt-5.6-sol'
         version: '2026-07-09'
       }
+      serviceTier: gpt56SolServiceTier
       versionUpgradeOption: 'OnceNewDefaultVersionAvailable'
       raiPolicyName: modelRaiPolicyName
       // 500 capacity units ≈ 500,000 TPM (GlobalStandard: 1 unit ≈ 1,000 TPM).
@@ -222,10 +232,12 @@ var modelDeploymentConfigs = [
 // same account with RequestConflict. A batch size of one deploys each model in
 // modelDeploymentConfigs order.
 @batchSize(1)
-resource modelDeployments 'Microsoft.CognitiveServices/accounts/deployments@2026-05-01' = [for deployment in modelDeploymentConfigs: {
+resource modelDeployments 'Microsoft.CognitiveServices/accounts/deployments@2026-05-01' = [for deployment in modelDeploymentConfigs: if (empty(modelDeploymentNames) || contains(modelDeploymentNames, deployment.name)) {
   name: deployment.name
   parent: account
-  properties: deployment.properties
+  properties: union(deployment.properties, {
+    raiPolicyName: modelRaiPolicyNames[?deployment.name] ?? modelRaiPolicyName
+  })
   sku: deployment.sku
 }]
 

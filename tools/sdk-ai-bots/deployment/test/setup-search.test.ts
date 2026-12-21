@@ -22,7 +22,7 @@ const identityEnv = {
   SEARCH_USER_ASSIGNED_IDENTITIES: JSON.stringify({ [identityId]: {} }),
 };
 
-test("builds the production-equivalent Search resources in dependency order", () => {
+test("builds bootstrap Search resources in dependency order", () => {
   const plan = buildSearchResourcePlan(options);
 
   assert.deepEqual(
@@ -62,7 +62,7 @@ test("dry-run reads every desired resource and never writes", async () => {
   const results = await reconcileSearchResources({
     ...options,
     dryRun: true,
-    searchAdminKey: "test-key",
+    accessToken: "test-token",
     fetchImpl,
     log: () => undefined,
   });
@@ -107,7 +107,7 @@ test("configured shared Search identity is used by both new datasources", () => 
   }), /MANAGED_IDENTITY_RESOURCE_ID is required/);
 });
 
-test("datasource updates preserve their existing explicit identity", async () => {
+test("adopted datasources preserve their existing definition and identity without PUT", async () => {
   const plan = buildSearchResourcePlan({ ...options, env: identityEnv });
   const existingIdentity = {
     "@odata.type": "#Microsoft.Azure.Search.DataUserAssignedIdentity",
@@ -135,13 +135,13 @@ test("datasource updates preserve their existing explicit identity", async () =>
     ...options,
     env: identityEnv,
     dryRun: false,
-    searchAdminKey: "test-key",
+    accessToken: "test-token",
     fetchImpl,
     log: () => undefined,
   });
 
-  assert.equal(results.filter(resource => resource.action === "update").length, 2);
-  assert.deepEqual(updatedIdentities, [existingIdentity, existingIdentity]);
+  assert.equal(results.filter(resource => resource.action === "preserved").length, 2);
+  assert.deepEqual(updatedIdentities, []);
 });
 
 test("matching adopted datasource identities do not cause redundant updates", async () => {
@@ -168,7 +168,7 @@ test("matching adopted datasource identities do not cause redundant updates", as
     ...options,
     env: identityEnv,
     dryRun: false,
-    searchAdminKey: "test-key",
+    accessToken: "test-token",
     fetchImpl,
     log: () => undefined,
   });
@@ -196,7 +196,7 @@ test("malformed existing datasource identities fail without writes", async () =>
   await assert.rejects(() => reconcileSearchResources({
     ...options,
     dryRun: false,
-    searchAdminKey: "test-key",
+    accessToken: "test-token",
     fetchImpl,
     log: () => undefined,
   }), /returned an invalid identity/);
@@ -223,7 +223,7 @@ test("does not write resources that already match", async () => {
   const results = await reconcileSearchResources({
     ...options,
     dryRun: false,
-    searchAdminKey: "test-key",
+    accessToken: "test-token",
     fetchImpl,
     log: () => undefined,
   });
@@ -244,11 +244,70 @@ test("apply creates missing resources in dependency order", async () => {
   const results = await reconcileSearchResources({
     ...options,
     dryRun: false,
-    searchAdminKey: "test-key",
+    accessToken: "test-token",
     fetchImpl,
     log: () => undefined,
   });
 
   assert.ok(results.every(({ action }) => action === "create"));
-  assert.deepEqual(methods, Array(10).fill(["GET", "PUT"]).flat());
+  assert.deepEqual(methods, [...Array(10).fill("GET"), ...Array(10).fill("PUT")]);
+});
+
+test("Entra-authenticated adoption preserves extra index fields and the live embedding model", async () => {
+  const plan = buildSearchResourcePlan(options);
+  const byPath = new Map(plan.map(resource => [`/${resource.collection}/${resource.name}`, resource]));
+  const methods: string[] = [];
+  const fetchImpl: typeof fetch = async (input, init) => {
+    methods.push(init?.method ?? "GET");
+    const headers = new Headers(init?.headers);
+    assert.equal(headers.get("Authorization"), "Bearer test-token");
+    assert.equal(headers.has("api-key"), false);
+    const resource = byPath.get(new URL(String(input)).pathname);
+    assert.ok(resource);
+    return Response.json(resource.collection === "indexes" ? {
+      ...resource.body,
+      fields: [
+        { name: "chunk_refs", type: "Collection(Edm.String)" },
+        { name: "related_slugs", type: "Collection(Edm.String)" },
+      ],
+      vectorSearch: {
+        vectorizers: [{
+          name: "live-vectorizer",
+          azureOpenAIParameters: { modelName: "text-embedding-ada-002" },
+        }],
+      },
+    } : resource.body);
+  };
+  const results = await reconcileSearchResources({
+    ...options, dryRun: false, accessToken: "test-token", fetchImpl, log: () => undefined,
+  });
+  assert.equal(results.find(resource => resource.collection === "indexes")?.action, "preserved");
+  assert.ok(methods.every(method => method === "GET"));
+});
+
+test("Search authorization failures stop adoption rather than falling back to keys or writes", async () => {
+  await assert.rejects(() => reconcileSearchResources({
+    ...options,
+    dryRun: false,
+    accessToken: "test-token",
+    fetchImpl: async () => new Response(null, { status: 403 }),
+    log: () => undefined,
+  }), /GET failed \(403/);
+});
+
+test("missing resources do not trigger bootstrap into an incompatible adopted Search schema", async () => {
+  const methods: string[] = [];
+  await assert.rejects(() => reconcileSearchResources({
+    ...options,
+    dryRun: false,
+    accessToken: "test-token",
+    fetchImpl: async (input, init) => {
+      methods.push(init?.method ?? "GET");
+      return new URL(String(input)).pathname.startsWith("/indexes/")
+        ? Response.json({ name: "azure-sdk-knowledge", fields: [{ name: "legacy" }] })
+        : new Response(null, { status: 404 });
+    },
+    log: () => undefined,
+  }), /reviewed configuration or migration is required/);
+  assert.deepEqual(methods, Array(10).fill("GET"));
 });

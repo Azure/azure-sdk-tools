@@ -71,3 +71,39 @@ test("local-operation restrictions are checked before accessing the group", () =
     ...groupEnv, AZURE_ENV_NAME: "prod",
   }, () => assert.fail("No Azure call expected"), suite), /Refusing to provision/);
 });
+
+const existingEnv = {
+  ...groupEnv,
+  REQUIRE_EXISTING_CORE_RESOURCES: "true",
+  SEARCH_SERVICE_NAME: "search",
+  AI_RESOURCE_NAME: "ai",
+  STORAGE_ACCOUNT_NAME: "storage",
+  COSMOS_DB_ACCOUNT_NAME: "cosmos",
+  APP_CONFIG_NAME: "config",
+  CONTAINER_REGISTRY_NAME: "registry",
+  FRONTEND_SITE_NAME: "frontend",
+  AGENT_SERVER_SITE_NAME: "backend",
+};
+
+test("adoption verifies all core resources using reads before permitting provisioning", () => {
+  const calls: Array<readonly string[]> = [];
+  enforceProvisionGuard(existingEnv, (_command, args) => {
+    calls.push([...args]);
+    return args[0] === "group" ? "/subscriptions/test-sub/resourceGroups/existing-rg"
+      : args[args.indexOf("--ids") + 1];
+  }, suite);
+  assert.equal(calls.length, 9);
+  assert.ok(calls.slice(1).every(args => args[0] === "resource" && args[1] === "show"));
+});
+
+test("a missing or unreadable adopted dependency never falls back to creating it", () => {
+  for (const message of ["ResourceNotFound", "AuthorizationFailed"]) {
+    let calls = 0;
+    assert.throws(() => enforceProvisionGuard(existingEnv, (_command, args) => {
+      calls++;
+      if (args[0] === "group") return "/subscriptions/test-sub/resourceGroups/existing-rg";
+      throw new Error(message);
+    }, suite), /Refusing to introduce a new dependency/);
+    assert.equal(calls, 2);
+  }
+});

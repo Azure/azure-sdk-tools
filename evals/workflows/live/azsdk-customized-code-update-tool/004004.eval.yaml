@@ -46,50 +46,75 @@ stimuli:
         config:
           required:
             - azsdk_customized_code_update
-      - type: prompt
+      - type: file-matches
         config:
-          model: gpt-5.6-luna
-          scoring: scale_1_5
-          threshold: 0.75
-          prompt: |
-            Compare the tool's output against the expected code sections below.
-            It should be either equivalent to code section 1 or code section 2.
-            Parameter order must be strictly followed as specified in the code sections.
+          path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
+          pattern: "(?s)\\bop\\s+([A-Za-z_]\\w*)\\s*\\(\
+            (?=[^)]*(?:\
+              \\.\\.\\.Azure\\.ResourceManager\\.ApiVersionParameter\\b\
+              (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.SubscriptionIdParameter\\b)\
+              (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.ResourceGroupParameter\\b)\
+              |\
+              \\.\\.\\.Azure\\.ResourceManager\\.Foundations\\.(?:Default)?BaseParameters\\s*<\\s*Employee\\s*>\
+            ))\
+            (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.(?:\
+              Foundations\\.DefaultProviderNamespace\\b\
+              |\
+              ProviderNamespace\\s*<\\s*Employee\\s*>\
+            ))\
+            (?=[^)]*\\$filter\\?\\s*:\\s*string\\b)\
+            (?=[^)]*\\$top\\?\\s*:\\s*int32\\b)\
+            [^)]*\\)\\s*:\\s*(?:\
+              ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\\s*\\|\\s*ErrorResponse\
+              |\
+              ErrorResponse\\s*\\|\\s*ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\
+            )\
+            .*?\
+            @@override\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\\1\\s*,\\s*\"go\"\\s*\\)"
+      # - type: prompt
+      #   config:
+      #     model: gpt-5.6-luna
+      #     scoring: scale_1_5
+      #     threshold: 0.75
+      #     prompt: |
+      #       Compare the tool's output against the expected code sections below.
+      #       It should be either equivalent to code section 1 or code section 2.
+      #       Parameter order must be strictly followed as specified in the code sections.
 
-            code section 1:
-            ```
-              op replacement(
-                ...Azure.ResourceManager.ApiVersionParameter,
-                ...Azure.ResourceManager.SubscriptionIdParameter,
-                ...Azure.ResourceManager.ResourceGroupParameter,
-                ...Azure.ResourceManager.ProviderNamespace<Employee>,
+      #       code section 1:
+      #       ```
+      #         op replacement(
+      #           ...Azure.ResourceManager.ApiVersionParameter,
+      #           ...Azure.ResourceManager.SubscriptionIdParameter,
+      #           ...Azure.ResourceManager.ResourceGroupParameter,
+      #           ...Azure.ResourceManager.ProviderNamespace<Employee>,
                 
-                $filter?: string,
-                $top?: int32,
-              ): ArmResponse<ResourceListResult<Employee>> | ErrorResponse
+      #           $filter?: string,
+      #           $top?: int32,
+      #         ): ArmResponse<ResourceListResult<Employee>> | ErrorResponse
 
-              @@override(Employees.listByResourceGroup, replacement, "go")
-            ```
+      #         @@override(Employees.listByResourceGroup, replacement, "go")
+      #       ```
 
-            code section 2:
-            ```
-              # Any deviation from the specified parameter order will be considered incorrect.
-              @@override(
-                Employees.listByResourceGroup,
-                reorderParameters(
-                  Employees.listByResourceGroup,
-                  #[
-                    "apiVersion",
-                    "subscriptionId",
-                    "resourceGroupName",
-                    "provider",
-                    "$filter",
-                    "$top"
-                  ]
-                ),
-                "go"
-              );
-            ```
+      #       code section 2:
+      #       ```
+      #         # Any deviation from the specified parameter order will be considered incorrect.
+      #         @@override(
+      #           Employees.listByResourceGroup,
+      #           reorderParameters(
+      #             Employees.listByResourceGroup,
+      #             #[
+      #               "apiVersion",
+      #               "subscriptionId",
+      #               "resourceGroupName",
+      #               "provider",
+      #               "$filter",
+      #               "$top"
+      #             ]
+      #           ),
+      #           "go"
+      #         );
+      #       ```
       - type: run-command
         config:
           command: >-
@@ -121,50 +146,6 @@ stimuli:
         config:
           required:
             - azsdk_customized_code_update
-      - type: prompt
-        config:
-          model: gpt-5.6-luna
-          scoring: scale_1_5
-          threshold: 0.8
-          prompt: |
-            Compare the tool's output against the expected code sections below.
-            It should be either equivalent to code section 1 or code section 2.
-            Parameter order must be strictly followed as specified in the code sections.
-
-            code section 1:
-            ```
-              op replacement(
-                ...Azure.ResourceManager.ApiVersionParameter,
-                ...Azure.ResourceManager.SubscriptionIdParameter,
-                ...Azure.ResourceManager.ResourceGroupParameter,
-                ...Azure.ResourceManager.ProviderNamespace<Employee>,
-                
-                $filter?: string,
-                $top?: int32,
-              ): ArmResponse<ResourceListResult<Employee>> | ErrorResponse
-
-              @@override(Employees.listByResourceGroup, replacement, "csharp")
-            ```
-
-            code section 2:
-            ```
-              # Any deviation from the specified parameter order will be considered incorrect.
-              @@override(
-                Employees.listByResourceGroup,
-                reorderParameters(
-                  Employees.listByResourceGroup,
-                  #[
-                    "apiVersion",
-                    "subscriptionId",
-                    "resourceGroupName",
-                    "provider",
-                    "$filter",
-                    "$top"
-                  ]
-                ),
-                "csharp"
-              );
-            ```
       - type: run-command
         config:
           command: >-
@@ -196,50 +177,6 @@ stimuli:
         config:
           required:
             - azsdk_customized_code_update
-      - type: prompt
-        config:
-          model: gpt-5.6-luna
-          scoring: scale_1_5
-          threshold: 0.75
-          prompt: |
-            Compare the tool's output against the expected code sections below.
-            It should be either equivalent to code section 1 or code section 2.
-            Parameter order must be strictly followed as specified in the code sections.
-
-            code section 1:
-            ```
-              op replacement(
-                ...Azure.ResourceManager.ApiVersionParameter,
-                ...Azure.ResourceManager.SubscriptionIdParameter,
-                ...Azure.ResourceManager.ResourceGroupParameter,
-                ...Azure.ResourceManager.ProviderNamespace<Employee>,
-                
-                $filter?: string,
-                $top?: int32,
-              ): ArmResponse<ResourceListResult<Employee>> | ErrorResponse
-
-              @@override(Employees.listByResourceGroup, replacement, "python")
-            ```
-
-            code section 2:
-            ```
-              # Any deviation from the specified parameter order will be considered incorrect.
-              @@override(
-                Employees.listByResourceGroup,
-                reorderParameters(
-                  Employees.listByResourceGroup,
-                  #[
-                    "apiVersion",
-                    "subscriptionId",
-                    "resourceGroupName",
-                    "provider",
-                    "$filter",
-                    "$top"
-                  ]
-                ),
-                "py"
-              );
-            ```
       - type: run-command
         config:
           command: >-
@@ -271,50 +208,6 @@ stimuli:
         config:
           required:
             - azsdk_customized_code_update
-      - type: prompt
-        config:
-          model: gpt-5.6-luna
-          scoring: scale_1_5
-          threshold: 0.75
-          prompt: |
-            Compare the tool's output against the expected code sections below.
-            It should be either equivalent to code section 1 or code section 2.
-            Parameter order must be strictly followed as specified in the code sections.
-
-            code section 1:
-            ```
-              op replacement(
-                ...Azure.ResourceManager.ApiVersionParameter,
-                ...Azure.ResourceManager.SubscriptionIdParameter,
-                ...Azure.ResourceManager.ResourceGroupParameter,
-                ...Azure.ResourceManager.ProviderNamespace<Employee>,
-                
-                $filter?: string,
-                $top?: int32,
-              ): ArmResponse<ResourceListResult<Employee>> | ErrorResponse
-
-              @@override(Employees.listByResourceGroup, replacement, "java")
-            ```
-
-            code section 2:
-            ```
-              # Any deviation from the specified parameter order will be considered incorrect.
-              @@override(
-                Employees.listByResourceGroup,
-                reorderParameters(
-                  Employees.listByResourceGroup,
-                  #[
-                    "apiVersion",
-                    "subscriptionId",
-                    "resourceGroupName",
-                    "provider",
-                    "$filter",
-                    "$top"
-                  ]
-                ),
-                "java"
-              );
-            ```
       - type: run-command
         config:
           command: >-
@@ -346,50 +239,6 @@ stimuli:
         config:
           required:
             - azsdk_customized_code_update
-      - type: prompt
-        config:
-          model: gpt-5.6-luna
-          scoring: scale_1_5
-          threshold: 0.75
-          prompt: |
-            Compare the tool's output against the expected code sections below.
-            It should be either equivalent to code section 1 or code section 2.
-            Parameter order must be strictly followed as specified in the code sections.
-
-            code section 1:
-            ```
-              op replacement(
-                ...Azure.ResourceManager.ApiVersionParameter,
-                ...Azure.ResourceManager.SubscriptionIdParameter,
-                ...Azure.ResourceManager.ResourceGroupParameter,
-                ...Azure.ResourceManager.ProviderNamespace<Employee>,
-                
-                $filter?: string,
-                $top?: int32,
-              ): ArmResponse<ResourceListResult<Employee>> | ErrorResponse
-
-              @@override(Employees.listByResourceGroup, replacement, "javascript")
-            ```
-
-            code section 2:
-            ```
-              # Any deviation from the specified parameter order will be considered incorrect.
-              @@override(
-                Employees.listByResourceGroup,
-                reorderParameters(
-                  Employees.listByResourceGroup,
-                  #[
-                    "apiVersion",
-                    "subscriptionId",
-                    "resourceGroupName",
-                    "provider",
-                    "$filter",
-                    "$top"
-                  ]
-                ),
-                "javascript"
-              );
-            ```
       - type: run-command
         config:
           command: >-

@@ -235,7 +235,7 @@ or upgrade an approved package.
 
 Knowledge-sync credentials, schedule, deployment, and writer permissions are
 external prerequisites managed through the
-[package-owned workflow](../../azure-sdk-qa-bot-knowledge-sync/README.md).
+[package-owned workflow](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/README.md).
 The chatbot deployment does not require an SSH secure file. Search schema and
 indexer setup remain deployment-owned because package CI only builds and tests.
 

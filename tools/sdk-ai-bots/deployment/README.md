@@ -19,12 +19,12 @@ after access has propagated. Configuration seeding runs before application
 deployment, not during resource provisioning.
 
 New hosted-agent identities need a separate role follow-up after registration.
-See the [deploy runbook](docs/runbook-deploy.md#manual-role-assignment-follow-up)
+See the [deploy runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#manual-role-assignment-follow-up)
 for resource and hosted-agent commands. No role-assignment pipeline is added.
 
 Knowledge-sync deployment is outside this directory. Its package owns
-[builds, tests, and runtime behavior](../azure-sdk-qa-bot-knowledge-sync/README.md),
-and the existing [backend CD pipeline](../azure-sdk-qa-bot-agent/pipelines/server-cd.yml)
+[builds, tests, and runtime behavior](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/README.md),
+and the existing [backend CD pipeline](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/server-cd.yml)
 owns knowledge-sync, wiki-index, and feedback-jobs WebJob packaging and deployment. The chatbot deployment
 does not duplicate those steps or grant shared-runtime Search write access for
 that job. Existing external jobs and grants are not revoked by this change.

@@ -401,6 +401,14 @@ test("pins the CLI and every required stable extension", () => {
   }
 });
 
+test("uses a direct GA hosted-agent definition without the legacy config block", () => {
+  const agent = parse(read("../azure.yaml")).services.agent;
+
+  assert.equal(Object.hasOwn(agent, "config"), false);
+  assert.equal(agent.kind, "hosted");
+  assert.deepEqual(agent.container.resources, { cpu: "1", memory: "2Gi" });
+});
+
 test("pipeline tooling uses a job-local pinned CLI and shares its extension profile", () => {
   const template = parse(read("pipelines/templates/azd-auth.yml"));
   const install = template.steps[0];

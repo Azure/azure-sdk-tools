@@ -19,6 +19,13 @@ profile for installation and federated authentication. The CLI path and profile
 are propagated to later tasks, so older preinstalled binaries or extensions
 cannot override the pins. Dependencies are installed before the agents extension.
 
+The GA agent definition belongs directly on `services.agent`: `kind`, `name`,
+`protocols`, and `container` are service-level fields. Do not wrap them in the
+legacy `config` block. The agent extension validates this definition during
+provisioning preview even when application deployment is disabled. Run
+`azd ai agent doctor --local-only` from `tools/sdk-ai-bots` to check the definition
+without provisioning resources or checking remote access.
+
 ## Sources of Truth
 
 Use these files to identify the desired configuration and deployment steps:

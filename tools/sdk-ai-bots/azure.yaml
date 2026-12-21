@@ -28,11 +28,6 @@ services:
                 shell: sh
                 run: cd ../../../deployment && ./node_modules/.bin/tsx hooks/agent-postdeploy.ts
                 interactive: true
-        config:
-            container:
-                resources:
-                    cpu: "1"
-                    memory: 2Gi
         container:
             resources:
                 cpu: "1"

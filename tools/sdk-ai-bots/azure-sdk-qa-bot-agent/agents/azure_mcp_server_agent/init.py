@@ -5,6 +5,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import Literal, cast
 
 import yaml
 from dotenv import load_dotenv
@@ -25,6 +26,7 @@ from agent_framework_foundry_hosting import ResponsesHostServer
 
 import config.app_config as app_config
 from config.app_config import get as cfg
+from middleware.tool_input_sanitization import ToolInputSanitizationMiddleware
 from models.chat import ChatAgentOutput
 from skills import tenant_skills
 from skills.tenant_skills import create_tenant_skills
@@ -32,7 +34,7 @@ from tools.github_mcp_tools import create_github_mcp_tool
 from tools.knowledge_tools import KnowledgeTools
 from tools.mslearn_mcp_tools import create_mslearn_mcp_tool
 from utils.azure_ai_foundry import (
-    create_web_search_tool,
+    AgentOptions,
     get_agent_client,
     get_project_client,
 )
@@ -40,6 +42,7 @@ from utils.content_sanitization import install_log_sanitization
 from utils.azure_memory_store import ensure_user_memory_store
 from utils.memory_context_provider import MemoryContextProvider
 from utils.tool_security import ToolOutputSecurityMiddleware
+from utils.foundry_toolbox import connect_toolbox
 
 logger = logging.getLogger(__name__)
 
@@ -74,11 +77,11 @@ async def main() -> None:
 
     project_client = get_project_client()
     knowledge_tools = KnowledgeTools()
-    web_search_tool = create_web_search_tool(agent_client)
+    toolbox = connect_toolbox()
     tools = [
         knowledge_tools.search_knowledge_base,
         knowledge_tools.wiki_search,
-        web_search_tool,
+        toolbox,
     ]
 
     async def _init_memory() -> None:
@@ -118,7 +121,7 @@ async def main() -> None:
         after_strategy=ToolResultCompactionStrategy(keep_last_tool_call_groups=1),
     )
 
-    agent = Agent(
+    agent = Agent[AgentOptions](
         agent_client,
         name=agent_name,
         id=agent_id,
@@ -129,11 +132,18 @@ async def main() -> None:
             memory_provider,
             compaction_provider,
         ],
-        middleware=[ToolOutputSecurityMiddleware()],
+        middleware=[
+            ToolInputSanitizationMiddleware(toolboxes=(toolbox,)),
+            ToolOutputSecurityMiddleware(),
+        ],
         default_options={
-            "reasoning": {"effort": cfg("AI_FOUNDRY_AGENT_REASONING_EFFORT")},
+            "reasoning": {
+                "effort": cast(
+                    Literal["none", "low", "medium", "high", "xhigh"],
+                    cfg("AI_FOUNDRY_AGENT_REASONING_EFFORT"),
+                )
+            },
             "max_tool_calls": MAX_TOOL_CALLS_PER_TURN,
-            "include": ["web_search_call.action.sources"],
             "response_format": ChatAgentOutput,
         },
     )

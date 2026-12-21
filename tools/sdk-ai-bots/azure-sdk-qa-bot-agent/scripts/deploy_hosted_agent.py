@@ -44,7 +44,11 @@ from azure.core.exceptions import ResourceNotFoundError
 
 import config.app_config as app_config
 from config.app_config import get as cfg
+from utils.azure_ai_foundry import get_web_search_allowed_domains
 from utils.azure_credential import close_credential
+from utils.foundry_toolbox import create_toolbox
+
+_TOOLBOX_AGENTS = frozenset({"chat_agent", "azure_mcp_server_agent"})
 
 
 def _run(cmd: list[str], **kwargs) -> None:
@@ -274,6 +278,30 @@ def main() -> None:
         metadata = {"enableVnextExperience": "true"}
         if branch is not None:
             metadata["branchname"] = branch
+        if args.agent_name in _TOOLBOX_AGENTS:
+            toolbox_name = os.environ.get("AI_FOUNDRY_TOOLBOX_NAME")
+            if not toolbox_name:
+                raise RuntimeError(
+                    "AI_FOUNDRY_TOOLBOX_NAME is required for Q&A agents."
+                )
+            version = create_toolbox(
+                project,
+                project_endpoint,
+                toolbox_name,
+                [
+                    {
+                        "type": "web_search",
+                        "name": "web_search",
+                        "search_context_size": "medium",
+                        "filters": {
+                            "allowed_domains": get_web_search_allowed_domains()
+                        },
+                    }
+                ],
+                rai_policy_id,
+            )
+            env_vars["AI_FOUNDRY_TOOLBOX"] = f"{toolbox_name}:{version}"
+            print(f"  Foundry Toolbox: {toolbox_name} v{version}")
 
         agent = project.agents.create_version(
             agent_name=image_name,

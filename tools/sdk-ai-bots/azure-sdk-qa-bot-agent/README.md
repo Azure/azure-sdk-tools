@@ -233,13 +233,19 @@ Builds the agent container image, pushes to ACR, and deploys a new hosted agent 
 
 - **Pipeline**: [agent-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/agent-cd.yml) | [Run in ADO](https://dev.azure.com/azure-sdk/internal/_build?definitionId=8159)
 - **Deploy script**: [scripts/deploy_hosted_agent.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/scripts/deploy_hosted_agent.py)
-- **Parameters**: `environment` (dev/prod), `agentName` (`chat_agent` or `chatbot_evolution_agent`)
+- **Parameters**: `environment` (dev/prod), `agentName` (`chat_agent`, `azure_mcp_server_agent`, or production-only `chatbot_evolution_agent`).
 - **What it does**:
   1. Builds the Docker image from `agents/<agentName>/Dockerfile`
   2. Pushes to `azuresdkqabotcontainer.azurecr.io`
   3. Runs `deploy_hosted_agent.py` to create a new agent version via Foundry API
 
+Both Q&A agents share the `azure-sdk-qa-bot-tools` Foundry Toolbox in each environment. Agent CD reuses the default version when its tool definitions and RAI policy match; otherwise it creates a new immutable version and pins `AI_FOUNDRY_TOOLBOX` to `name:version`. Existing agents remain on their pinned versions. The agent identity needs access to the project's Toolbox. The Evolution Agent remains on native search and does not create or connect to the Toolbox.
+
+[foundry_toolbox.py](utils/foundry_toolbox.py) only creates or connects to a versioned Toolbox. The deployment script owns the Toolbox contents, and the pinned version determines which functions the agents discover. The shared middleware automatically validates every discovered function, recursively sanitizes string values in schema-declared JSON arguments, and excludes runtime context. Toolbox results require successful guardrail annotations and use the standard MCP text parser.
+
 **Manual deploy** (from project root):
+
+Set `AI_FOUNDRY_TOOLBOX_NAME=azure-sdk-qa-bot-tools` before manually deploying either Q&A agent. The Evolution Agent does not use this setting.
 
 ```bash
 python scripts/deploy_hosted_agent.py chat_agent --tag <image-tag>

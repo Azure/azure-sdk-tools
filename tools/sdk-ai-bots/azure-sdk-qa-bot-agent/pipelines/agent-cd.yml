@@ -34,6 +34,8 @@ variables:
     value: '$(System.DefaultWorkingDirectory)/tools/sdk-ai-bots/azure-sdk-qa-bot-agent'
   - name: PythonIndexUrl
     value: 'https://pkgs.dev.azure.com/azure-sdk/public/_packaging/azure-sdk-for-python/pypi/simple/'
+  - name: toolboxName
+    value: 'azure-sdk-qa-bot-tools'
 
 extends:
   template: /eng/pipelines/templates/stages/1es-redirect.yml
@@ -90,6 +92,7 @@ extends:
                       --tag "$(Build.BuildId)" \
                       --appconfig-endpoint "$(AZURE_APPCONFIG_ENDPOINT)"
                 env:
+                  AI_FOUNDRY_TOOLBOX_NAME: $(toolboxName)
                   ENABLE_AI_FOUNDRY_AGENT_ROUTING: ${{ iif(eq(parameters.environment, 'dev'), 'true', 'false') }}
                   AZURE_CORE_WELCOME_MESSAGE: 'false'
                   AI_FOUNDRY_RAI_POLICY_ID: $(AI_FOUNDRY_RAI_POLICY_ID)

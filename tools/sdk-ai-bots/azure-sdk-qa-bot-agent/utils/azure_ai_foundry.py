@@ -12,9 +12,11 @@ import re
 import yaml
 from agent_framework import TruncationStrategy
 from agent_framework.foundry import FoundryChatClient
+from agent_framework_foundry import FoundryChatOptions
 from azure.ai.projects.aio import AIProjectClient
 from azure.core.exceptions import ResourceNotFoundError
 from openai import AsyncAzureOpenAI, AsyncOpenAI
+from pydantic import BaseModel
 
 from config.app_config import Settings, get as cfg
 from utils.azure_credential import get_credential
@@ -25,7 +27,9 @@ logger = logging.getLogger(__name__)
 COMPACTION_TRIGGER_TOKENS = 100000
 COMPACTION_TARGET_TOKENS = 80000
 
-_agent_client: FoundryChatClient | None = None
+AgentOptions = FoundryChatOptions[BaseModel | None]
+AgentClient = FoundryChatClient[AgentOptions]
+_agent_client: AgentClient | None = None
 _project_client: AIProjectClient | None = None
 _openai_clients: dict[str, AsyncOpenAI] = {}
 _embedding_client: AsyncAzureOpenAI | None = None
@@ -116,7 +120,7 @@ def create_web_search_tool(agent_client: FoundryChatClient):
     )
 
 
-def get_agent_client() -> FoundryChatClient:
+def get_agent_client() -> AgentClient:
     """Return the shared FoundryChatClient (created once on first call)."""
     global _agent_client
     if _agent_client is None:

@@ -95,7 +95,7 @@ This section describes how to update bot service logic in Azure web app
 
 > **Prerequisites**
 >
-> - Install either the [Teams Toolkit CLI](https://aka.ms/teamsfx-toolkit-cli) (`npm install -g @microsoft/teamsapp-cli`) and sign in with `teamsapp auth login azure` and `teamsapp auth login m365`, or optionally the [Teams Toolkit VS Code Extension](https://marketplace.visualstudio.com/items?itemName=TeamsDevApp.ms-teams-vscode-extension) (make sure accounts are signed in under the `ACCOUNTS` tab).
+> - Install either the [Microsoft 365 Agents Toolkit CLI](https://aka.ms/teamsfx-toolkit-cli) (`npm install -g @microsoft/m365agentstoolkit-cli`) and sign in with `atk auth login azure` and `atk auth login m365`, or optionally the [Teams Toolkit VS Code Extension](https://marketplace.visualstudio.com/items?itemName=TeamsDevApp.ms-teams-vscode-extension) (make sure accounts are signed in under the `ACCOUNTS` tab).
 > - acr-name-for-env: use the name of the ACR in the same resource group
 > - make sure the required azure resources are deployed:
 >   - resource group
@@ -104,6 +104,10 @@ This section describes how to update bot service logic in Azure web app
 
 1. Run `az login`
 2. Run `azd deploy frontend` to build and push the image (cloud-side via `az acr build`) and deploy it. Local Docker is not required.
+
+The frontend postdeploy hook uses `atk provision` and `atk publish` with the
+azd-owned Teams environment for package setup. Azure resource provisioning and
+container deployment remain owned by azd.
 
 ## Troubleshooting
 

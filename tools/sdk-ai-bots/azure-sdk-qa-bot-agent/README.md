@@ -267,6 +267,8 @@ Builds the backend API (FastAPI) container image and deploys to Azure App Servic
 WebJob deployment may restart the backend when applying App Service prerequisites,
 even when its container image is unchanged. See the [knowledge sync deployment guide](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/README.md).
 
+WebJob deployments require Entra-authenticated SCM access from an allowed network. Dev and production SCM permit CorpNet and the deployment pools' fixed NAT egress addresses, with all other traffic denied. See [WebJob trigger access](SECURITY.md#webjob-trigger-access) for authentication, allowlist maintenance, and rollout requirements.
+
 ### Logic App Deploy
 
 Deploys the Logic App ARM template for Teams channel message mirroring.

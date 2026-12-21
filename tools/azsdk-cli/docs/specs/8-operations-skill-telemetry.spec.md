@@ -328,7 +328,7 @@ The framework and rollout need these six work items. Onboarding a skill still re
 
 ## Third-Party Telemetry Decision
 
-Lori confirmed that an opt-out approach is acceptable for third-party users. The design therefore uses the existing `AZSDKTOOLS_COLLECT_TELEMETRY=false` opt-out for both internal and external users; the framework does not distinguish between them. The plugin disclosure described above remains a rollout requirement. Track any remaining disclosure or privacy-review follow-up in [issue #18039](https://github.com/Azure/azure-sdk-tools/issues/18039); this decision does not by itself complete a privacy review.
+Lori confirmed that an opt-out approach is acceptable for third-party users. The design therefore uses the existing `AZSDKTOOLS_COLLECT_TELEMETRY=false` opt-out for both internal and external users; the framework does not distinguish between them. No separate Phase 2 tracking issue is needed for this decision. The plugin disclosure described above remains a rollout requirement, and the opt-out decision does not by itself complete a privacy review.
 
 ## Open Questions
 

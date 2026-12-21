@@ -39,8 +39,40 @@ environments:
           AZSDKTOOLS_AGENT_TESTING: "true"
           AZSDKTOOLS_COLLECT_TELEMETRY: "false"
           AZSDK_COPILOT_CLI_PATH: "${AZSDK_COPILOT_CLI_PATH:-}"
-          # Copilot filters its own auth variables from MCP expansion; forward through the explicit SDK alias.
+
+  # Customization evals need an explicit SDK alias because the Copilot host may
+  # filter COPILOT_GITHUB_TOKEN while expanding the nested MCP environment.
+  azsdk-mcp-customization:
+    mcpServers:
+      azure-sdk-mcp:
+        type: stdio
+        command: dotnet
+        cwd: .
+        args: ["../artifacts/mcp/cli/azsdk.dll", "start"]
+        timeout: "5m"
+        env:
+          AZSDKTOOLS_AGENT_TESTING: "true"
+          AZSDKTOOLS_COLLECT_TELEMETRY: "false"
+          AZSDK_COPILOT_CLI_PATH: "${AZSDK_COPILOT_CLI_PATH:-}"
+          # Customization MCP auth uses the SDK-specific token alias.
           AZSDK_COPILOT_GITHUB_TOKEN: "${AZSDK_COPILOT_GITHUB_TOKEN:-}"
+
+  # File sources are relative to the 004001-004009 eval files.
+  customization-widget-fixture:
+    files:
+      - src: ../../../fixtures/Microsoft.Widget/Widget/main.tsp
+        dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp
+      - src: ../../../fixtures/Microsoft.Widget/Widget/employee.tsp
+        dest: specification/widget/resource-manager/Microsoft.Widget/Widget/employee.tsp
+      - src: ../../../fixtures/Microsoft.Widget/Widget/tspconfig.yaml
+        dest: specification/widget/resource-manager/Microsoft.Widget/Widget/tspconfig.yaml
+      - src: ../../../scripts/link-node-modules.cjs
+        dest: evals/scripts/link-node-modules.cjs
+      - src: ../../../../eng/common/knowledge/customizing-client-tsp.md
+        dest: eng/common/knowledge/customizing-client-tsp.md
+    commands:
+      - git init
+      - node evals/scripts/link-node-modules.cjs
 
 # Suites group evals for selective execution.
 #

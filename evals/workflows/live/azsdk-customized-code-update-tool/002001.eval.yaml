@@ -7,7 +7,7 @@ tags:
   area: customization
   input: feedback
 
-environment: azsdk-mcp-live
+environment: azsdk-mcp-customization
 
 defaults:
   runs: 1

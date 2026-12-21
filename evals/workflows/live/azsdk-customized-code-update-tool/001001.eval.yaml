@@ -7,7 +7,7 @@ tags:
   area: customization
   input: customizationRequest
 
-environment: azsdk-mcp-live
+environment: azsdk-mcp-customization
 
 # Execution configuration
 defaults:
@@ -36,7 +36,7 @@ stimuli:
 
       Do not pass a relative path or literal placeholder text as
       tspProjectPath.
-    environment:
+    agent_environment:
       files:
         - src: ../../../fixtures/Microsoft.Widget/Widget/main.tsp
           dest: specification/widget/resource-manager/Microsoft.Widget/Widget/main.tsp

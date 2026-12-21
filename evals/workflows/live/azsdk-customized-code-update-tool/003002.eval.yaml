@@ -7,7 +7,7 @@ tags:
   area: customization
   input: buildFailure
 
-environment: azsdk-mcp-live
+environment: azsdk-mcp-customization
 
 defaults:
   runs: 1

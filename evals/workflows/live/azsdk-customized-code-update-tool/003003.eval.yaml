@@ -8,7 +8,7 @@ tags:
   area: customization
   input: buildFailure
 
-agent_environment: azsdk-mcp-live
+agent_environment: azsdk-mcp-customization
 
 defaults:
   runs: 1

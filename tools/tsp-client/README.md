@@ -219,6 +219,10 @@ Install the dependencies pinned in emitter-package.json and emitter-package-lock
 tsp-client install-dependencies [optional install path]
 ```
 
+### Using pnpm for emitter dependencies
+
+Repositories can opt into installing emitter dependencies with `pnpm` by setting `packageManager: pnpm` in `<repo root>/eng/tsp-client-config.yaml` (with `pnpm` available on `PATH`). When configured, `generate` and `install-dependencies` run `pnpm install --ignore-workspace --no-lockfile` against the staged `emitter-package.json` instead of `npm ci` / `npm install`.
+
 ## Important concepts
 
 ### Per project setup

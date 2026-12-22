@@ -14,7 +14,7 @@ import {
   removeDirectory,
 } from "./fs.ts";
 import { cp, mkdir, readFile, stat, writeFile } from "fs/promises";
-import { npmCommand, npmViewPackageDevDependencies } from "./npm.ts";
+import { npmCommand, npmViewPackageDevDependencies, pnpmCommand } from "./npm.ts";
 import {
   compileTsp,
   discoverEntrypointFile,
@@ -28,9 +28,10 @@ import {
   makeSparseSpecDir,
   updateExistingTspLocation,
   parseTspClientRepoConfig,
+  getConfiguredPackageManager,
   type TspClientConfig,
 } from "./utils.ts";
-import { parse as parseYaml } from "yaml";
+import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { basename, dirname, extname, relative, resolve } from "node:path";
 import { doesFileExist } from "./network.ts";
 import { createTspClientMetadata } from "./metadata.ts";
@@ -466,28 +467,40 @@ export async function generateCommand(argv: any) {
   if (skipInstall) {
     Logger.info("Skipping installation of dependencies");
   } else {
-    Logger.info("Installing dependencies from npm...");
-    const args: string[] = [];
-    try {
-      // Check if package-lock.json exists, if it does, we'll install dependencies through `npm ci`
-      await stat(joinPaths(tempRoot, "package-lock.json"));
-      args.push("ci");
-    } catch (err) {
-      // If package-lock.json doesn't exist, we'll attempt to install dependencies through `npm install`
-      args.push("install");
-    }
+    const packageManager = await getConfiguredPackageManager(repoRoot);
     // NOTE: This environment variable should be used for developer testing only. A force
     // install may ignore any conflicting dependencies and result in unexpected behavior.
     loadRepoEnv(repoRoot);
-    if (process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true") {
-      args.push("--force");
-    }
-    await npmCommand(srcDir, args);
+    const forceInstall = process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true";
 
-    // Log all package versions for diagnostics, ignoring errors
-    try {
-      await npmCommand(srcDir, ["ls", "-a", "|", "grep", "-E", "'typespec|azure-tools'"]);
-    } catch (err) {}
+    if (packageManager === "pnpm") {
+      Logger.info("Installing dependencies from pnpm...");
+      const args = await preparePnpmInstall(tempRoot, { allowOverwriteWorkspace: true });
+      if (forceInstall) {
+        args.push("--force");
+      }
+      await pnpmCommand(tempRoot, args);
+    } else {
+      Logger.info("Installing dependencies from npm...");
+      const args: string[] = [];
+      try {
+        // Check if package-lock.json exists, if it does, we'll install dependencies through `npm ci`
+        await stat(joinPaths(tempRoot, "package-lock.json"));
+        args.push("ci");
+      } catch (err) {
+        // If package-lock.json doesn't exist, we'll attempt to install dependencies through `npm install`
+        args.push("install");
+      }
+      if (forceInstall) {
+        args.push("--force");
+      }
+      await npmCommand(srcDir, args);
+
+      // Log all package versions for diagnostics, ignoring errors
+      try {
+        await npmCommand(srcDir, ["ls", "-a", "|", "grep", "-E", "'typespec|azure-tools'"]);
+      } catch (err) {}
+    }
   }
   const result = await compileTsp({
     emitterPackage: emitter,
@@ -773,11 +786,27 @@ export async function installDependencies(argv: any) {
     installPath = resolvePath(outputPath);
   }
 
-  const args: string[] = [];
+  const packageManager = await getConfiguredPackageManager(repoRoot);
   await cp(
     joinPaths(repoRoot, "eng", "emitter-package.json"),
     joinPaths(installPath, "package.json"),
   );
+  // NOTE: This environment variable should be used for developer testing only. A force
+  // install may ignore any conflicting dependencies and result in unexpected behavior.
+  loadRepoEnv(repoRoot);
+  const forceInstall = process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true";
+
+  if (packageManager === "pnpm") {
+    const args = await preparePnpmInstall(installPath, { allowOverwriteWorkspace: false });
+    if (forceInstall) {
+      args.push("--force");
+    }
+    Logger.info("Installing dependencies from pnpm...");
+    await pnpmCommand(installPath, args);
+    return;
+  }
+
+  const args: string[] = [];
   try {
     // Check if emitter-package-lock.json exists, if it does, we'll install dependencies through `npm ci`
     const emitterLockPath = joinPaths(repoRoot, "eng", "emitter-package-lock.json");
@@ -788,10 +817,7 @@ export async function installDependencies(argv: any) {
     // If package-lock.json doesn't exist, we'll attempt to install dependencies through `npm install`
     args.push("install");
   }
-  // NOTE: This environment variable should be used for developer testing only. A force
-  // install may ignore any conflicting dependencies and result in unexpected behavior.
-  loadRepoEnv(repoRoot);
-  if (process.env["TSPCLIENT_FORCE_INSTALL"]?.toLowerCase() === "true") {
+  if (forceInstall) {
     args.push("--force");
   }
   Logger.info("Installing dependencies from npm...");
@@ -814,6 +840,64 @@ export async function sortSwaggerCommand(argv: any): Promise<void> {
 function getEmitterPackageJsonPath(repoRoot: string, tspLocation: TspLocation): string {
   const relativePath = tspLocation.emitterPackageJsonPath ?? defaultRelativeEmitterPackageJsonPath;
   return joinPaths(repoRoot, relativePath);
+}
+
+async function preparePnpmInstall(
+  workingDir: string,
+  options: { allowOverwriteWorkspace: boolean },
+): Promise<string[]> {
+  const packageJsonPath = joinPaths(workingDir, "package.json");
+  const packageJson = JSON.parse(await readFile(packageJsonPath, "utf8")) as Record<string, any>;
+  const rawOverrides = packageJson["overrides"];
+  const rawPnpmOverrides =
+    packageJson["pnpm"] && typeof packageJson["pnpm"] === "object"
+      ? packageJson["pnpm"]["overrides"]
+      : undefined;
+
+  const hasNpmOverrides =
+    rawOverrides &&
+    typeof rawOverrides === "object" &&
+    !Array.isArray(rawOverrides) &&
+    Object.keys(rawOverrides).length > 0;
+  const hasPnpmOverrides =
+    rawPnpmOverrides &&
+    typeof rawPnpmOverrides === "object" &&
+    !Array.isArray(rawPnpmOverrides) &&
+    Object.keys(rawPnpmOverrides).length > 0;
+
+  if (!hasNpmOverrides && !hasPnpmOverrides) {
+    return ["install", "--ignore-workspace", "--no-lockfile"];
+  }
+
+  if (hasNpmOverrides) {
+    for (const [pkg, target] of Object.entries(rawOverrides)) {
+      if (typeof target !== "string") {
+        throw new Error(
+          `Nested npm "overrides" entry "${pkg}" in package.json is not supported when packageManager is "pnpm". Use flat overrides or configure pnpm-workspace.yaml instead.`,
+        );
+      }
+    }
+  }
+
+  const mergedOverrides: Record<string, string> = {
+    ...(hasNpmOverrides ? rawOverrides : {}),
+    ...(hasPnpmOverrides ? rawPnpmOverrides : {}),
+  };
+  const workspaceContent = stringifyYaml({
+    packages: [],
+    overrides: mergedOverrides,
+  });
+  const workspacePath = joinPaths(workingDir, "pnpm-workspace.yaml");
+  if (!options.allowOverwriteWorkspace && (await doesFileExist(workspacePath))) {
+    const existing = await readFile(workspacePath, "utf8");
+    if (existing !== workspaceContent) {
+      throw new Error(
+        `Refusing to overwrite existing ${workspacePath} to apply emitter overrides; pass a separate install path.`,
+      );
+    }
+  }
+  await writeFile(workspacePath, workspaceContent);
+  return ["install", "--no-lockfile"];
 }
 
 function getEmitterLockPath(emitterPackageJsonPath: string): string {

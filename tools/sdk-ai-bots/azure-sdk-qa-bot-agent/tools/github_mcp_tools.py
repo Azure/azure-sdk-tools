@@ -1192,10 +1192,9 @@ async def create_github_mcp_tool(
     """Create a local MCP tool for GitHub with auto-refreshing auth.
 
     The tool connects directly from the agent container to GitHub's
-    remote MCP server (``api.githubcopilot.com``).  A custom httpx client
-    with an event hook injects fresh auth and toolset headers on every
-    outbound HTTP request (including the MCP handshake), so there is no
-    reliance on Foundry-side proxy state.
+    remote MCP server (``api.githubcopilot.com``). An ``httpx2.Auth``
+    implementation injects fresh auth and toolset headers on every outbound
+    HTTP request, including the MCP handshake, and rejects other destinations.
 
     Args:
         readonly: When True (default) the ``X-MCP-Readonly`` header is

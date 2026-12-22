@@ -118,8 +118,22 @@ async def test_tool_preserves_installation_on_refresh(owner: str, monkeypatch) -
         else:
             await github.create_github_mcp_tool(installation_owner=owner)
         auth = client_factory.call_args.kwargs["auth"]
-        assert (await auth.get_headers())["Authorization"] == "Bearer new"
-        assert (await auth.get_headers())["Authorization"] == "Bearer new"
+
+        async def authenticate(url: str):
+            flow = auth.async_auth_flow(github.httpx2.Request("POST", url))
+            try:
+                return await anext(flow)
+            finally:
+                await flow.aclose()
+
+        for _ in range(2):
+            request = await authenticate(github._GITHUB_MCP_URL)
+            assert request.headers["Authorization"] == "Bearer new"
+            assert request.headers["X-MCP-Readonly"] == "true"
+            assert request.headers["X-MCP-Toolsets"] == github._GITHUB_TOOLSETS
+        with pytest.raises(ValueError, match="Unexpected GitHub MCP destination"):
+            await authenticate("https://example.test/mcp")
+
         assert tool_factory.call_args.kwargs["http_client"] is client_factory.return_value
         initial.assert_awaited_once_with(owner)
         refresh.assert_awaited_once_with(owner)

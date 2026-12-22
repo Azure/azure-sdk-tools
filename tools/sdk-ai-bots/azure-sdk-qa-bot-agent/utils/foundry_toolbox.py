@@ -34,15 +34,11 @@ def create_toolbox(
         rai_config=RaiConfig(rai_policy_name=policy_id),
     )
     try:
-        toolbox = project.toolboxes.get(name)
+        for config in project.toolboxes.list_versions(name, order="desc"):
+            if _matches_toolbox_config(config, name, tools, policies):
+                return str(int(config.version))
     except ResourceNotFoundError:
-        toolbox = None
-
-    if toolbox is not None:
-        version = str(int(toolbox.default_version))
-        config = project.toolboxes.get_version(name, version)
-        if _matches_toolbox_config(config, name, tools, policies):
-            return version
+        pass
 
     config = project.toolboxes.create_version(
         name=name,

@@ -127,7 +127,7 @@ def test_get_web_search_allowed_domains_rejects_over_100_entries(tmp_path: Path)
 
 def test_deploy_creates_then_checks_toolbox():
     project = MagicMock()
-    project.toolboxes.get.side_effect = ResourceNotFoundError("missing")
+    project.toolboxes.list_versions.side_effect = ResourceNotFoundError("missing")
     project.toolboxes.create_version.return_value = _toolbox_version()
 
     assert create_toolbox(project, "search", _TOOL_DEFINITIONS, "policy") == "1"
@@ -136,9 +136,16 @@ def test_deploy_creates_then_checks_toolbox():
     assert create_call["policies"] == _POLICIES
     assert create_call["retry_total"] == 0
 
-    project.toolboxes.get.side_effect = None
-    project.toolboxes.get.return_value = MagicMock(default_version="1")
-    project.toolboxes.get_version.return_value = _toolbox_version()
+    project.toolboxes.list_versions.side_effect = None
+    project.toolboxes.list_versions.return_value = [
+        _toolbox_version(
+            "2",
+            policies=ToolboxPolicies(
+                rai_config=RaiConfig(rai_policy_name="other-policy"),
+            ),
+        ),
+        _toolbox_version(),
+    ]
     project.toolboxes.create_version.reset_mock()
     assert create_toolbox(project, "search", _TOOL_DEFINITIONS, "policy") == "1"
     project.toolboxes.create_version.assert_not_called()
@@ -150,6 +157,7 @@ def test_deploy_creates_then_checks_toolbox():
         "2",
         policies=changed_policy,
     )
+    project.toolboxes.list_versions.return_value = [_toolbox_version()]
     assert create_toolbox(
         project,
         "search",
@@ -171,6 +179,7 @@ def test_deploy_creates_then_checks_toolbox():
         "3",
         tools=changed_tools,
     )
+    project.toolboxes.list_versions.return_value = [_toolbox_version()]
     assert create_toolbox(project, "search", changed_tools, "policy") == "3"
     assert project.toolboxes.create_version.call_args.kwargs["tools"] == changed_tools
 

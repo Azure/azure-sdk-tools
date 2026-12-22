@@ -58,15 +58,23 @@ Each eval spec has two-level tags:
 
 ### Grader
 
+Graders:
 
-verify the typespec code and the API specification, and source code
+- `file-matches` / `file-contains`: assert expected TypeSpec edits or generated API content.
+- `run-command`: compile TypeSpec, build the SDK, or regenerate the SDK.
+- `diff-empty`: assert that no workspace changes were made.
+- `tool-calls`: assert that the expected MCP tool was invoked.
+- Rubric: assess the quality of the response, such as explaining an out-of-scope request.
 
-- file-contains: 
-    - typespec code match: validate typespec customization code
-    - source code match: validate customized SDK source code
-- typespec-compile:
-    - compile typespec and regen SDK and verify the SDK codefor editscope contains customCode
-- rubric: The request is resolved. e.g. for build failure inputs, the SDK can build successfully
+Edit-scope checks additionally compare changed files, including new files, against
+an allowlist for the selected `editScope`.
+
+|Case type|Graders|
+|---------|-------|
+|`SpecInputs` case with an expected TypeSpec customization|`file-matches` or `file-contains` to check the deterministic TypeSpec edit, plus `run-command` to compile the TypeSpec project.|
+|Request that cannot be completed within its permitted `editScope`|`diff-empty` to verify that the workspace remains unchanged; use `tool-calls` or a rubric to check invocation and explain the limitation.|
+|Representative generated-SDK cases, selected by customization primitive and language family|`file-matches` or `file-contains` to check the generated public API, and `run-command` to build and regenerate the SDK; repeat API and build checks after regeneration. These checks establish durability without regenerating every matrix cell.|
+|Any case with an edit-scope requirement|A changed-file allowlist check against the selected `editScope`, including newly created files. Use `diff-empty` when no changes are permitted.|
 
 #### SDK package diff verification
 
@@ -191,7 +199,7 @@ Breaking-change evals `004001`-`004009` share the
 `customization-widget-fixture` agent environment defined in the Vally configuration.
 Its fixture paths are relative to the eval files in this directory.
 
-The [shard setup](../../../scripts/setup-customization-eval.yml) downloads the
+The [shard setup](../../../scripts/eval-pre-setup.yml) downloads the
 Copilot CLI version specified by the azsdk CLI's SDK and sets
 `AZSDK_COPILOT_CLI_PATH` for customization MCP calls. If the version is missing,
 it warns and installs the latest version instead. The shared `azsdk.dll` artifact

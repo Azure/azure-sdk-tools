@@ -159,7 +159,7 @@ The backend FastAPI server ([server.py](https://github.com/Azure/azure-sdk-tools
 
 ### C14 — Logs, telemetry, trace queries, and evaluation data privacy
 
-The Teams frontend logs operational metadata and does not persist conversation content, user identity, image references, or contact-card state. The backend reports whether the current answer is the first bot reply by querying persisted bot messages for the conversation.
+The Teams frontend logs operational metadata and does not persist conversation content, user identity, image references, or contact-card state. The backend reports whether the current answer is the first bot reply by querying persisted bot messages for the conversation, and returns an unknown state when the conversation partition cannot be determined.
 
 The backend stores human participant IDs in Cosmos DB as deterministic, unkeyed SHA-256 pseudonyms. Someone with a candidate ID can verify a match. Display names, mentions, and live agent requests can identify users.
 

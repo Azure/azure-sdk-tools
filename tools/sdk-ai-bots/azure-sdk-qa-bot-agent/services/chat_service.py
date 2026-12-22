@@ -181,7 +181,7 @@ class ChatService:
         else:
             assert req.conversation_id is not None
             if req.conversation_type is None:
-                has_bot_reply = True
+                has_bot_reply = None
             else:
                 has_bot_reply = await self._conversation_service.has_bot_reply(
                     req.conversation_id,
@@ -326,7 +326,9 @@ class ChatService:
         )
         chat_response.agent_name = agent.name
         chat_response.trace_id = trace_id
-        chat_response.is_first_reply = not has_bot_reply
+        chat_response.is_first_reply = (
+            None if has_bot_reply is None else not has_bot_reply
+        )
         BackgroundTaskTracker.instance().track(
             asyncio.create_task(
                 self._save_bot_answer_to_conversation(

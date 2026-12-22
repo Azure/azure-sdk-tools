@@ -146,8 +146,8 @@ model ChatResponse {
   @doc("Whether the agent produced a non-empty answer")
   has_result: boolean;
 
-  @doc("Whether this is the first bot reply in the conversation")
-  is_first_reply: boolean;
+  @doc("Whether this is the first bot reply in the conversation, or null when conversation history cannot be queried")
+  is_first_reply: boolean | null;
 
   @doc("Deprecated: use route_channel_name and route_channel_link instead.")
   route_tenant?: string;

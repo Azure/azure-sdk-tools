@@ -29,7 +29,7 @@ export class ReplyHandler {
   }
 
   public async sendReply(reply: CompletionResponsePayload | RagApiError, currentChannelTenant?: string) {
-    if (isCompletionResponsePayload(reply) && reply.is_first_reply) {
+    if (isCompletionResponsePayload(reply) && reply.is_first_reply === true) {
       await this.sendContactCard();
     }
     const { answer, isError } = this.generateAnswer(reply);

@@ -88,7 +88,7 @@ class ChatResponse(BaseModel):
     id: str
     answer: str
     has_result: bool
-    is_first_reply: bool = False
+    is_first_reply: bool | None = None
     references: list[Reference] | None = None
     full_context: str | None = None
     route_tenant: TenantID | None = Field(

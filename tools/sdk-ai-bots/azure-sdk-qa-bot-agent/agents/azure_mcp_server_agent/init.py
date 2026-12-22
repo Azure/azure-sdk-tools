@@ -18,11 +18,15 @@ load_dotenv(override=False)
 os.environ.setdefault("ENABLE_SENSITIVE_DATA", "true")
 
 from agent_framework import Agent
+from agent_framework import AggregatingSkillsSource
+from agent_framework import CachingSkillsSource
 from agent_framework import CompactionProvider
+from agent_framework import DeduplicatingSkillsSource
 from agent_framework import FileSkillsSource
+from agent_framework import InMemorySkillsSource
 from agent_framework import SkillsProvider
 from agent_framework import ToolResultCompactionStrategy
-from agent_framework_foundry_hosting import ResponsesHostServer
+from agent_framework_foundry_hosting_responses import ResponsesHostServer
 
 import config.app_config as app_config
 from config.app_config import get as cfg
@@ -113,7 +117,12 @@ async def main() -> None:
     if not skills:
         raise RuntimeError(f"No tenant skills configured for agent {agent_name!r}")
     skills_dir = Path(tenant_skills.__file__).parent / "azure_mcp_server"
-    skills.extend(await FileSkillsSource(skills_dir).get_skills())
+    skills_source = AggregatingSkillsSource(
+        [InMemorySkillsSource(skills), FileSkillsSource(skills_dir)]
+    )
+    skills_provider = SkillsProvider(
+        DeduplicatingSkillsSource(CachingSkillsSource(skills_source))
+    )
 
     memory_provider = MemoryContextProvider(project_client)
     compaction_provider = CompactionProvider(
@@ -128,7 +137,7 @@ async def main() -> None:
         instructions=instructions,
         tools=tools,
         context_providers=[
-            SkillsProvider(skills),
+            skills_provider,
             memory_provider,
             compaction_provider,
         ],

@@ -31,10 +31,9 @@ os.environ.setdefault("ENABLE_SENSITIVE_DATA", "true")
 
 from agent_framework import Agent
 from agent_framework import CompactionProvider
-from agent_framework import FileSkillsSource
 from agent_framework import SkillsProvider
 from agent_framework import ToolResultCompactionStrategy
-from agent_framework_foundry_hosting import ResponsesHostServer
+from agent_framework_foundry_hosting_responses import ResponsesHostServer
 
 import config.app_config as app_config
 from config.app_config import get as cfg
@@ -168,10 +167,8 @@ async def main() -> None:
 
     # Paired evolution skills for modular chatbot features.
     skills_dir = _get_evolution_skill_dir()
-    skills = (
-        await FileSkillsSource(skills_dir).get_skills()
-        if skills_dir.exists()
-        else []
+    skills_provider = (
+        SkillsProvider.from_paths(skills_dir) if skills_dir.exists() else None
     )
 
     # Compaction provider — compact history before and after each turn.
@@ -181,8 +178,8 @@ async def main() -> None:
     )
 
     context_providers: list = [compaction_provider]
-    if skills:
-        context_providers.insert(0, SkillsProvider(skills))
+    if skills_provider:
+        context_providers.insert(0, skills_provider)
 
     agent = Agent[AgentOptions](
         agent_client,

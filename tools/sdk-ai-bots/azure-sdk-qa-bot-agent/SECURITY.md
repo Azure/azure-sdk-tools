@@ -98,7 +98,7 @@ All three agents use the configured shared, versioned Foundry Toolbox for `web_s
 
 - `ToolInputSecurityMiddleware` sanitizes schema-declared scalar string arguments, including known internal URLs, removes runtime-only arguments, and blocks invalid or sensitive-only calls.
 - Agent deployment reads the Toolbox resource name from App Configuration, creates or reuses a matching version without changing the project-wide default, and binds that immutable name and version to the hosted agent environment.
-- The Toolbox applies the attached blocking guardrail to tool calls and responses. The complete MCP result, including response content, citation annotations, and guardrail metadata, is serialized for the agent, and C4 labels it as untrusted data.
+- The official Agent Framework `FoundryToolbox` integration authenticates requests, forwards the hosted request context, and applies the required Foundry feature header. Its native MCP parser passes both response content and structured citation and guardrail metadata to the agent, and C4 labels the result as untrusted data.
 - [Web IQ queries can leave the Azure compliance boundary](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search), and Presidio does not recognize all private text. Workflows that cannot allow disclosure must not use web search.
 
 ### C3 — GitHub authored-body filtering

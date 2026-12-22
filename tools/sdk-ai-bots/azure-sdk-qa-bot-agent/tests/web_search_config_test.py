@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import httpx
+import httpx2
 import pytest
 from azure.ai.projects.models import (
     RaiConfig,
@@ -236,8 +236,9 @@ def _search_response():
 
 @pytest.mark.asyncio
 async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
-    from agent_framework import Agent, ChatResponse, Content, MCPStreamableHTTPTool, Message
+    from agent_framework import Agent, ChatResponse, Content, Message
     from agent_framework_foundry import FoundryChatClient
+    from agent_framework_foundry import FoundryToolbox
     from azure.identity.aio import AzureCliCredential
 
     credential = MagicMock()
@@ -253,10 +254,17 @@ async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
             f"{_PROJECT}/toolboxes/{_TOOLBOX_NAME}/versions/1/mcp?api-version=v1"
         )
         assert request.headers["Authorization"] == "Bearer test-token"
+        assert request.headers["Foundry-Features"] == "Toolboxes=V1Preview"
         data = json.loads(await request.aread())
         method = data["method"]
+        if method == "server/discover":
+            return httpx2.Response(200, json={
+                "jsonrpc": "2.0",
+                "id": data["id"],
+                "error": {"code": -32601, "message": "Method not found"},
+            })
         if method == "notifications/initialized":
-            return httpx.Response(202)
+            return httpx2.Response(202)
         if method == "initialize":
             result = {
                 "protocolVersion": "2025-11-25",
@@ -283,13 +291,13 @@ async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
             assert method == "tools/call"
             calls.append(data["params"]["arguments"])
             result = _search_response()
-        return httpx.Response(200, json={"jsonrpc": "2.0", "id": data["id"], "result": result})
+        return httpx2.Response(200, json={"jsonrpc": "2.0", "id": data["id"], "result": result})
 
-    monkeypatch.setattr(httpx.AsyncHTTPTransport, "handle_async_request", transport)
+    monkeypatch.setattr(httpx2.AsyncHTTPTransport, "handle_async_request", transport)
     async with AzureCliCredential() as auth:
         client = FoundryChatClient(project_endpoint=_PROJECT, model="test", credential=auth)
         remote = connect_toolbox()
-        assert isinstance(remote, MCPStreamableHTTPTool)
+        assert isinstance(remote, FoundryToolbox)
         tools = [remote]
         async with remote:
             assert [tool.name for tool in remote.functions] == ["web_search", "other_tool"]
@@ -312,7 +320,19 @@ async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
                         "Private conversation",
                         function_invocation_kwargs={"private_context": "not for search"},
                     )
-                return next(c.result for m in response.messages for c in m.contents if c.type == "function_result")
+                result = next(
+                    c.result
+                    for m in response.messages
+                    for c in m.contents
+                    if c.type == "function_result"
+                )
+                if isinstance(result, list):
+                    return "\n".join(
+                        item.text
+                        for item in result
+                        if isinstance(item, Content) and item.type == "text" and item.text
+                    )
+                return str(result)
 
             answer = await run(search_query="TypeSpec docs")
             assert "TypeSpec docs" in answer

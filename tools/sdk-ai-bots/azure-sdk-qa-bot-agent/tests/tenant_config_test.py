@@ -3,9 +3,10 @@
 import asyncio
 import json
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
-from agent_framework import FileSkillsSource
+from agent_framework import Agent, FileSkillsSource, SkillsSourceContext
 
 from config import tenant_config
 from config.tenant_config import (
@@ -32,6 +33,10 @@ from skills.tenant_skills import (
 )
 
 _AGENT_ROOT = Path(__file__).parents[1]
+
+
+def _skills_source_context() -> SkillsSourceContext:
+    return SkillsSourceContext(agent=Agent(MagicMock()))
 
 
 def _read_pr_review_skill() -> str:
@@ -667,7 +672,9 @@ def test_chat_agent_pr_review_skill_is_discoverable_and_registered(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     skills = asyncio.run(
-        FileSkillsSource(_AGENT_ROOT / "skills" / "chat_agent").get_skills()
+        FileSkillsSource(_AGENT_ROOT / "skills" / "chat_agent").get_skills(
+            _skills_source_context()
+        )
     )
     assert {skill.frontmatter.name for skill in skills} == {"find-owner", "pr-review"}
     assert "pr-review" not in get_skill_to_tenant_map()
@@ -676,7 +683,7 @@ def test_chat_agent_pr_review_skill_is_discoverable_and_registered(
     init = (
         _AGENT_ROOT / "agents" / "chat_agent" / "init.py"
     ).read_text(encoding="utf-8")
-    assert "FileSkillsSource(skills_dir).get_skills()" in init
+    assert "AggregatingSkillsSource" in init
     assert "skills_dir = _get_chat_skill_dir()" in init
 
     from agents.chat_agent import init as chat_agent_init
@@ -797,7 +804,9 @@ def test_api_spec_review_tenant_delegates_workflow_diagnosis_to_shared_guidance(
 def test_azure_mcp_server_pr_review_help_skill_is_discoverable() -> None:
     root = Path(__file__).parents[1]
     skills = asyncio.run(
-        FileSkillsSource(root / "skills" / "azure_mcp_server").get_skills()
+        FileSkillsSource(root / "skills" / "azure_mcp_server").get_skills(
+            _skills_source_context()
+        )
     )
     instruction = (
         root / "agents" / "azure_mcp_server_agent" / "instruction.md"

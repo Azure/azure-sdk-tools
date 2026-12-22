@@ -3,8 +3,7 @@
 import os
 from urllib.parse import quote
 
-import httpx
-from agent_framework import MCPStreamableHTTPTool
+from agent_framework_foundry import FoundryToolbox
 from azure.ai.projects import AIProjectClient
 from azure.ai.projects.models import (
     RaiConfig,
@@ -17,7 +16,6 @@ from azure.core.exceptions import ResourceNotFoundError
 from config.app_config import get as cfg
 from utils.azure_credential import get_credential
 
-_TIMEOUT_SECONDS = 90
 TOOLBOX_NAME_ENV = "AI_FOUNDRY_TOOLBOX_NAME"
 TOOLBOX_VERSION_ENV = "AI_FOUNDRY_TOOLBOX_VERSION"
 
@@ -58,7 +56,7 @@ def create_toolbox(
     return str(int(config.version))
 
 
-def connect_toolbox() -> MCPStreamableHTTPTool:
+def connect_toolbox() -> FoundryToolbox:
     """Connect to the Toolbox version bound to this hosted agent deployment."""
     project_endpoint = cfg("AI_FOUNDRY_PROJECT_ENDPOINT")
     if not project_endpoint:
@@ -76,27 +74,12 @@ def connect_toolbox() -> MCPStreamableHTTPTool:
         f"/versions/{quote(toolbox_version, safe='')}/mcp?api-version=v1"
     )
 
-    async def authenticate(request: httpx.Request) -> None:
-        if request.url != httpx.URL(url):
-            raise ValueError("Unexpected Toolbox destination.")
-        token = await get_credential().get_token("https://ai.azure.com/.default")
-        request.headers["Authorization"] = f"Bearer {token.token}"
-
-    return MCPStreamableHTTPTool(
+    return FoundryToolbox(
+        get_credential(),
         name="foundry-toolbox",
         url=url,
         approval_mode="never_require",
-        load_prompts=False,
-        terminate_on_close=False,
-        request_timeout=_TIMEOUT_SECONDS,
-        http_client=httpx.AsyncClient(
-            follow_redirects=False,
-            timeout=_TIMEOUT_SECONDS,
-            event_hooks={"request": [authenticate]},
-        ),
-        parse_tool_results=lambda result: result.model_dump_json(
-            by_alias=True, exclude_none=True
-        ),
+        tool_result_content="both",
     )
 
 

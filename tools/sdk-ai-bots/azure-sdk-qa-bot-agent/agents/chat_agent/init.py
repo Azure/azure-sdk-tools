@@ -25,11 +25,15 @@ load_dotenv(override=False)
 os.environ.setdefault("ENABLE_SENSITIVE_DATA", "true")
 
 from agent_framework import Agent
+from agent_framework import AggregatingSkillsSource
+from agent_framework import CachingSkillsSource
 from agent_framework import CompactionProvider
+from agent_framework import DeduplicatingSkillsSource
 from agent_framework import FileSkillsSource
+from agent_framework import InMemorySkillsSource
 from agent_framework import SkillsProvider
 from agent_framework import ToolResultCompactionStrategy
-from agent_framework_foundry_hosting import ResponsesHostServer
+from agent_framework_foundry_hosting_responses import ResponsesHostServer
 
 import config.app_config as app_config
 from config.app_config import get as cfg
@@ -155,10 +159,14 @@ async def main() -> None:
     # Init Skills
     skills = create_tenant_skills(agent_name)
     skills_dir = _get_chat_skill_dir()
-    skills.extend(await FileSkillsSource(skills_dir).get_skills())
     if support_channels_skill := create_support_channels_skill():
         skills.append(support_channels_skill)
-    skills_provider = SkillsProvider(skills)
+    skills_source = AggregatingSkillsSource(
+        [InMemorySkillsSource(skills), FileSkillsSource(skills_dir)]
+    )
+    skills_provider = SkillsProvider(
+        DeduplicatingSkillsSource(CachingSkillsSource(skills_source))
+    )
 
     agent = Agent[AgentOptions](
         agent_client,

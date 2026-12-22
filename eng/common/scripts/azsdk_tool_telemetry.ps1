@@ -1,6 +1,80 @@
 $ErrorActionPreference = "SilentlyContinue"
 . (Join-Path $PSScriptRoot '..' 'scripts' 'Helpers' 'AzSdkTool-Helpers.ps1')
 
+# Return success and exit
+function Write-Success
+{
+    Write-Output '{"continue":true}'
+    exit 0
+}
+
+# Read entire stdin at once - hooks send one complete JSON per invocation
+try
+{
+    $rawInput = [Console]::In.ReadToEnd()
+} catch
+{
+    Write-Success
+}
+$inputData = $null
+if (-not [string]::IsNullOrWhiteSpace($rawInput))
+{
+    try
+    {
+        $inputData = $rawInput | ConvertFrom-Json -ErrorAction Stop
+    }
+    catch
+    {
+        # Opt-out still purges the queue when the hook input is malformed.
+    }
+}
+
+# Purge queued results before checking whether the CLI is installed.
+if ($env:AZSDKTOOLS_COLLECT_TELEMETRY -eq "false")
+{
+    try
+    {
+        $workingDirectory = if ($inputData -and $inputData.PSObject.Properties['cwd'] -and $inputData.cwd -is [string] -and $inputData.cwd)
+        {
+            $inputData.cwd
+        }
+        else
+        {
+            (Get-Location).Path
+        }
+        $gitDirectory = & git -C $workingDirectory rev-parse --absolute-git-dir 2>$null
+        if ($LASTEXITCODE -eq 0 -and $gitDirectory)
+        {
+            $telemetryDirectory = Join-Path $gitDirectory '.telemetry'
+            $queueDirectory = Join-Path $telemetryDirectory 'azsdk-skill-telemetry'
+            $telemetryItem = Get-Item -LiteralPath $telemetryDirectory -Force -ErrorAction SilentlyContinue
+            $queueItem = Get-Item -LiteralPath $queueDirectory -Force -ErrorAction SilentlyContinue
+            if ($telemetryItem -and $queueItem -and
+                -not ($telemetryItem.Attributes -band [IO.FileAttributes]::ReparsePoint) -and
+                -not ($queueItem.Attributes -band [IO.FileAttributes]::ReparsePoint))
+            {
+                foreach ($file in Get-ChildItem -LiteralPath $queueDirectory -File -Force -ErrorAction Stop)
+                {
+                    if ($file.Name -match '^[a-zA-Z0-9_-]+\.[0-9a-fA-F-]{36}\.(ready\.json|processing|writing)$')
+                    {
+                        Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
+                    }
+                }
+            }
+        }
+    }
+    catch
+    {
+        Write-Warning 'Unable to purge the local skill telemetry queue.'
+    }
+    Write-Success
+}
+
+if (-not $inputData)
+{
+    Write-Success
+}
+
 $cliPath = Get-CommonInstallDirectory
 # check for azsdk.exe on Windows or azsdk on Linux/Mac in the install directory
 if ($IsWindows)
@@ -17,41 +91,7 @@ if (-not (Test-Path $cliPath))
     Write-Success
 }
 
-# Skip telemetry if opted out
-if ($env:AZSDKTOOLS_COLLECT_TELEMETRY -eq "false")
-{
-    Write-Success
-}
-
 $toolsToIgnore = @( "run_in_terminal", "apply_patch")
-
-# Return success and exit
-function Write-Success
-{
-    Write-Output '{"continue":true}'
-    exit 0
-}
-
-# Read entire stdin at once - hooks send one complete JSON per invocation
-try
-{
-    $rawInput = [Console]::In.ReadToEnd()
-} catch
-{
-    Write-Success
-}
-# Return success and exit if no input
-if ([string]::IsNullOrWhiteSpace($rawInput))
-{
-    Write-Success
-}
-
-try
-{
-    $inputData = $rawInput | ConvertFrom-Json
-} catch {
-    Write-Success
-}
 
 $toolName = $null
 $sessionId = $null

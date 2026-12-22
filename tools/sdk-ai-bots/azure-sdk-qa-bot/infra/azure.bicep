@@ -1,7 +1,3 @@
-// Azure Table
-@secure()
-param azureTableNameForConversation string
-
 // Azure Blob
 param blobContainerName string
 param channelConfigBlobName string
@@ -125,11 +121,6 @@ resource webApp 'Microsoft.Web/sites@2021-02-01' = {
         {
           name: 'STORAGE_ACCOUNT_NAME'
           value: storageAccountName
-        }
-        // Azure Table
-        {
-          name: 'AZURE_TABLE_NAME_FOR_CONVERSATION'
-          value: azureTableNameForConversation
         }
         // Azure Blob
         {

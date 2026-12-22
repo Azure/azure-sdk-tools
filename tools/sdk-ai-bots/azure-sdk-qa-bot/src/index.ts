@@ -33,14 +33,11 @@ expressApp.get('/health', (req, res) => {
       version: '1.0.0',
     };
 
-    logger.info('Health check requested', {
-      ip: req.ip,
-      userAgent: req.get('User-Agent'),
-    });
+    logger.info('Health check requested');
 
     res.status(200).json(healthStatus);
-  } catch (error) {
-    logger.error('Health check failed', { error: error.message });
+  } catch {
+    logger.error('Health check failed');
     res.status(503).json({
       status: 'unhealthy',
       timestamp: new Date().toISOString(),
@@ -57,6 +54,18 @@ expressApp.post(
   createEntraCallerMiddleware(app, config.allowedEntraCallerAppIds, config.tenantId)
 );
 await app.initialize();
+
+// Express's default error handler logs stack traces that can include malformed request bodies.
+const requestErrorHandler: express.ErrorRequestHandler = (error, _req, res, _next) => {
+  const status = Number.isInteger(error?.status) && error.status >= 400 && error.status < 600 ? error.status : 500;
+  logger.error('Request failed', { status });
+  if (res.headersSent) {
+    res.end();
+    return;
+  }
+  res.sendStatus(status);
+};
+expressApp.use(requestErrorHandler);
 
 const server = expressApp.listen(process.env.port || process.env.PORT || 3978, () => {
   const address = server.address();

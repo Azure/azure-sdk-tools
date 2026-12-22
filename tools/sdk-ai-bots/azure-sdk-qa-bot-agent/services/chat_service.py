@@ -174,11 +174,11 @@ class ChatService:
         # threading and reuse a warm sandbox; threaded calls resolve history.
         stateless = not req.conversation_id
         if stateless:
-            agent_conversation_id, is_new = None, True
+            agent_conversation_id, is_new, has_bot_reply = None, True, True
             agent_session_id = self._get_stateless_session_id(agent.name, agent.version)
             logger.info("Stateless request: reusing warm session=%s", agent_session_id)
         else:
-            agent_conversation_id, is_new = await self._resolve_conversation(
+            agent_conversation_id, is_new, has_bot_reply = await self._resolve_conversation(
                 openai_client, req
             )
             agent_session_id = None
@@ -209,8 +209,7 @@ class ChatService:
                 )
             )
             logger.info(
-                "Memory scope injected into conversation: scope=%s, conversation=%s",
-                memory_scope,
+                "Memory scope injected into conversation: conversation=%s",
                 agent_conversation_id,
             )
         else:
@@ -270,6 +269,7 @@ class ChatService:
                 req.conversation_id,
                 req.conversation_type,
                 agent_conversation_id=agent_conversation_id,
+                has_bot_reply=has_bot_reply,
             )
             trace_id, response = await agent_client.invoke(
                 conversation_items=conversation_items,
@@ -318,6 +318,7 @@ class ChatService:
         )
         chat_response.agent_name = agent.name
         chat_response.trace_id = trace_id
+        chat_response.is_first_reply = not has_bot_reply
         BackgroundTaskTracker.instance().track(
             asyncio.create_task(
                 self._save_bot_answer_to_conversation(
@@ -360,6 +361,19 @@ class ChatService:
         except Exception:
             logger.warning(
                 "Failed to persist bot answer for conversation=%s",
+                req.conversation_id,
+                exc_info=True,
+            )
+            return
+
+        try:
+            await self._conversation_service.mark_bot_reply(
+                req.conversation_id,
+                req.conversation_type,
+            )
+        except Exception:
+            logger.warning(
+                "Failed to update bot reply metadata for conversation=%s",
                 req.conversation_id,
                 exc_info=True,
             )
@@ -440,23 +454,27 @@ class ChatService:
 
     async def _resolve_conversation(
         self, openai_client: AsyncOpenAI, req: ChatRequest
-    ) -> tuple[str, bool]:
+    ) -> tuple[str, bool, bool]:
         """Get an existing conversation id or create a new conversation."""
-        stored_conversation_id = (
-            await self._conversation_service.get_agent_conversation_id(
-                req.conversation_id,
-                req.conversation_type,
-            )
+        mapping = await self._conversation_service.get_conversation_mapping(
+            req.conversation_id,
+            req.conversation_type,
         )
 
-        if stored_conversation_id:
+        if mapping:
             try:
-                await openai_client.conversations.retrieve(stored_conversation_id)
-                return stored_conversation_id, False
+                await openai_client.conversations.retrieve(
+                    mapping.agent_conversation_id
+                )
+                return (
+                    mapping.agent_conversation_id,
+                    False,
+                    mapping.has_bot_reply,
+                )
             except NotFoundError:
                 logger.info(
                     "Stored conversation %s no longer exists, creating new one",
-                    stored_conversation_id,
+                    mapping.agent_conversation_id,
                 )
 
         conversation = await openai_client.conversations.create()
@@ -466,10 +484,11 @@ class ChatService:
             req.conversation_id,
             req.conversation_type,
             agent_conversation_id=new_id,
+            has_bot_reply=mapping.has_bot_reply if mapping else False,
         )
 
         logger.info("Created new AI Foundry conversation: %s", new_id)
-        return new_id, True
+        return new_id, True, mapping.has_bot_reply if mapping else False
 
     async def _rebuild_conversation_after_failure(
         self,
@@ -660,7 +679,6 @@ class ChatService:
         user_id = getattr(req.message, "user_id", None)
         if user_id and user_id.strip():
             scope = build_user_memory_scope(user_id)
-            logger.info("Memory scope resolved: scope=%s", scope)
             return scope
         logger.info("Memory scope not resolved: no user_id in request message")
         return None

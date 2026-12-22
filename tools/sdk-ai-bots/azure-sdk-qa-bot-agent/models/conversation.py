@@ -7,7 +7,6 @@ from enum import Enum
 
 from pydantic import BaseModel, Field
 
-
 class Role(str, Enum):
     """Message roles in the conversation."""
 
@@ -60,6 +59,7 @@ class ConversationMappingItem(BaseModel):
     customer_conversation_id: str
     mapping_key: str
     agent_conversation_id: str
+    has_bot_reply: bool = True
     conversation_type: ConversationType | None = None
     document_type: ConversationDocumentType = Field(
         default=ConversationDocumentType.mapping

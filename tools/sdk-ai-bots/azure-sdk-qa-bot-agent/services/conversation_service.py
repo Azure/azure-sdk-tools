@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
+from azure.cosmos.exceptions import CosmosResourceNotFoundError
+
 logger = logging.getLogger(__name__)
 
 from models.conversation import (
@@ -26,6 +28,7 @@ from utils.azure_cosmosdb import (
     get_conversation_mapping_container,
     get_conversation_message_container,
 )
+from utils.user_identity import hash_user_id
 
 
 class ConversationService:
@@ -53,12 +56,12 @@ class ConversationService:
         )
         return f"{conversation_type_value}:{message.conversation_id}"
 
-    async def get_agent_conversation_id(
+    async def get_conversation_mapping(
         self,
         customer_conversation_id: str | None,
         conversation_type: ConversationType | None = None,
-    ) -> str | None:
-        """Get an AI Foundry agent conversation ID from the local store.
+    ) -> ConversationMappingItem | None:
+        """Get an AI Foundry conversation mapping from the local store.
 
         Args:
             customer_conversation_id: The source conversation identifier
@@ -67,7 +70,7 @@ class ConversationService:
                 (e.g. teams_channel).
 
         Returns:
-            The AI Foundry conversation ID if found, otherwise ``None``.
+            The conversation mapping if found, otherwise ``None``.
         """
         if not customer_conversation_id:
             return None
@@ -83,18 +86,17 @@ class ConversationService:
                 item=customer_conversation_id,
                 partition_key=mapping_key,
             )
-        except Exception as exc:
-            if getattr(exc, "status_code", None) == 404:
-                return None
-            raise
+        except CosmosResourceNotFoundError:
+            return None
 
-        return ConversationMappingItem.model_validate(raw).agent_conversation_id
+        return ConversationMappingItem.model_validate(raw)
 
     async def save_agent_conversation_mapping(
         self,
         customer_conversation_id: str | None,
         conversation_type: ConversationType | None,
         agent_conversation_id: str,
+        has_bot_reply: bool = False,
     ) -> str | None:
         """Save the mapping relationship in the local store.
 
@@ -112,7 +114,6 @@ class ConversationService:
             return None
 
         container = await get_conversation_mapping_container()
-        conversation_type_value = self._to_conversation_type_value(conversation_type)
         mapping_key = self._build_mapping_key(
             customer_conversation_id,
             conversation_type,
@@ -124,6 +125,7 @@ class ConversationService:
             conversation_type=conversation_type,
             mapping_key=mapping_key,
             agent_conversation_id=agent_conversation_id,
+            has_bot_reply=has_bot_reply,
         )
 
         await container.upsert_item(mapping_item.model_dump(mode="json"))
@@ -135,7 +137,26 @@ class ConversationService:
         )
         return agent_conversation_id
 
-    async def save_conversation(self, message: ConversationMessage) -> None:
+    async def mark_bot_reply(
+        self,
+        customer_conversation_id: str,
+        conversation_type: ConversationType,
+    ) -> None:
+        """Record that the conversation has at least one persisted bot reply."""
+        mapping_key = self._build_mapping_key(
+            customer_conversation_id,
+            conversation_type,
+        )
+        container = await get_conversation_mapping_container()
+        await container.patch_item(
+            item=customer_conversation_id,
+            partition_key=mapping_key,
+            patch_operations=[
+                {"op": "set", "path": "/has_bot_reply", "value": True}
+            ],
+        )
+
+    async def save_conversation(self, message: ConversationMessage) -> ConversationMessageItem:
         """Save a conversation message to the backing store."""
         if not message.conversation_id or not message.conversation_type:
             raise ValueError("conversation_id and conversation_type are required")
@@ -151,9 +172,11 @@ class ConversationService:
             **message.model_dump(mode="json"),
             conversation_partition=self._build_message_partition_key(message),
         )
+        if message_item.sender_role == Role.User:
+            message_item.sender_id = hash_user_id(message.sender_id)
         result = await container.upsert_item(message_item.model_dump(mode="json"))
         logger.info("Saved conversation message: %s", result["id"])
-        return
+        return message_item
 
     async def record_should_reply(
         self,
@@ -218,7 +241,7 @@ class ConversationService:
         )
         parameters: list[dict[str, object]] = [
             {"name": "@partition", "value": partition_key},
-            {"name": "@user_id", "value": user_id},
+            {"name": "@user_id", "value": hash_user_id(user_id)},
         ]
 
         async for _ in container.query_items(

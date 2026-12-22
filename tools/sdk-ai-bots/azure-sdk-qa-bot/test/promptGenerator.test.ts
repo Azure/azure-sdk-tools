@@ -1,6 +1,5 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
-import { PromptGenerator } from '../src/input/PromptGenerator.js';
-import { Prompt, ConversationMessage } from '../src/input/ConversationHandler.js';
+import { Prompt, PromptGenerator } from '../src/input/PromptGenerator.js';
 import { logger } from '../src/logging/logger.js';
 import axios from 'axios';
 import { getRAGReply, CompletionRequestPayload } from '../src/backend/rag.js';
@@ -67,7 +66,7 @@ describe('PromptGenerator', () => {
       vi.mocked(axios.post).mockRejectedValue({
         isAxiosError: true,
         name: 'AxiosError',
-        message: 'Request failed',
+        message: `Request failed: ${image}`,
         response: { status: 500 },
         config: { data: JSON.stringify(payload) },
       });
@@ -88,30 +87,16 @@ describe('PromptGenerator', () => {
       conversationID: 'test-conversation',
     };
 
-    const conversationMessages: ConversationMessage[] = [
-      {
-        conversationId: 'test-conversation-1',
-        activityId: 'message-1',
-        text: 'I need help with Azure SDK',
-        prompt: {
-          textWithoutMention: 'I need help with Azure SDK',
-          userName: 'testUser',
-          userID: 'user-123',
-          timestamp: new Date('2023-01-01T00:00:00Z'),
-          conversationID: 'test-conversation-1',
-        },
-        timestamp: new Date('2023-01-01T00:00:00Z'),
-      },
-    ];
-
-    const result = await promptGenerator.generateFullPrompt(prompt, conversationMessages, {});
+    const result = await promptGenerator.generateFullPrompt(prompt, {});
 
     expect(result.currentQuestion).toBe(userQuery);
     expect(result.userName).toBe('testUser');
     expect(result.userID).toBe('user-123');
     expect(result.conversationID).toBe('test-conversation');
     expect(result.additionalInfo.images).toBeDefined();
-    expect(result.additionalInfo.images.length).toBe(1);
+    expect(result.additionalInfo.images.map((image) => image.url.href)).toEqual([
+      'http://example.com/image1.jpg',
+    ]);
   });
 
   it('should strip only the bot recipient mention when generating current prompt', () => {
@@ -164,7 +149,7 @@ describe('PromptGenerator', () => {
       },
     } as any;
     const current = promptGenerator.generateCurrentPrompt(context, {});
-    const full = await promptGenerator.generateFullPrompt(current, [], {});
+    const full = await promptGenerator.generateFullPrompt(current, {});
 
     expect(current.images).toEqual([dataUri]);
     expect(full.additionalInfo.images[0].url.toString()).toBe(dataUri);

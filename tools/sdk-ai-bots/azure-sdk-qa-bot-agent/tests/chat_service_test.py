@@ -107,7 +107,9 @@ def placeholder_chat(monkeypatch):
         return_value=SimpleNamespace(name="chat-agent", version="1"),
     )
     service._resolve_agent_configuration = MagicMock(return_value=("chat-agent", "1"))
-    service._resolve_conversation = AsyncMock(return_value=("hosted-conversation", True))
+    service._resolve_conversation = AsyncMock(
+        return_value=("hosted-conversation", True, False)
+    )
     service._save_bot_answer_to_conversation = AsyncMock()
     invoke = AsyncMock(return_value=("trace-id", SimpleNamespace(
         id="response-1", status="completed", output=[],
@@ -171,6 +173,7 @@ async def test_backend_resolves_before_returning_and_saving_the_answer(
     assert result["trace_id"] == "trace-id"
     assert result["agent_name"] == "chat-agent"
     assert result["has_result"]
+    assert result["is_first_reply"]
     state.lookup.assert_awaited_once_with(usernames=["reviewer-a"])
     state.invoke.assert_awaited_once()
     await asyncio.gather(*state.tasks)
@@ -196,6 +199,70 @@ async def test_failed_backend_lookup_saves_plain_handles(placeholder_chat):
     assert result.answer == "@reviewer-a, please help. Contact: @reviewer-a."
     assert result.mentions is None
     assert state.service._save_bot_answer_to_conversation.await_args.args[2] == result.answer
+
+
+@pytest.mark.asyncio
+async def test_existing_bot_reply_is_reported_without_an_extra_history_query(
+    placeholder_chat,
+):
+    state = placeholder_chat
+    state.service._resolve_conversation.return_value = (
+        "hosted-conversation",
+        False,
+        True,
+    )
+
+    result = await state.service.chat(
+        ChatRequest(
+            tenant_id="azure_sdk_qa_bot",
+            conversation_id="thread",
+            conversation_type="teams_channel",
+            message=ChatMessage(role="user", content="Who can help?"),
+        )
+    )
+
+    await asyncio.gather(*state.tasks)
+    assert not result.is_first_reply
+
+
+@pytest.mark.asyncio
+async def test_recovery_preserves_existing_bot_reply_metadata(placeholder_chat):
+    from utils.azure_ai_foundry_agent import ConversationBrokenError
+
+    state = placeholder_chat
+    state.service._resolve_conversation.return_value = (
+        "hosted-conversation",
+        False,
+        True,
+    )
+    recovered_response = state.invoke.return_value
+    state.invoke.side_effect = [
+        ConversationBrokenError(),
+        recovered_response,
+    ]
+    state.service._rebuild_conversation_after_failure = AsyncMock(
+        return_value=("replacement-conversation", [])
+    )
+    state.service._conversation_service.save_agent_conversation_mapping = (
+        AsyncMock()
+    )
+
+    await state.service.chat(
+        ChatRequest(
+            tenant_id="azure_sdk_qa_bot",
+            conversation_id="thread",
+            conversation_type="teams_channel",
+            message=ChatMessage(role="user", content="Who can help?"),
+        )
+    )
+
+    await asyncio.gather(*state.tasks)
+    state.service._conversation_service.save_agent_conversation_mapping.assert_awaited_once_with(
+        "thread",
+        "teams_channel",
+        agent_conversation_id="replacement-conversation",
+        has_bot_reply=True,
+    )
 
 
 @pytest.mark.asyncio

@@ -22,7 +22,7 @@ interface Agent {
 }
 
 @route("/message")
-interface Message {
+interface MessageOperations {
   /** Classify whether the bot should auto-reply to a message. */
   @route("/intention")
   @post

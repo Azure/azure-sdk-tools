@@ -193,10 +193,22 @@ def test_deploy_creates_then_checks_toolbox():
     project.toolboxes.update.assert_not_called()
 
 
-def test_toolbox_name_is_required_in_app_configuration(monkeypatch):
-    monkeypatch.setattr("utils.foundry_toolbox.cfg", lambda *_: None)
-    with pytest.raises(RuntimeError, match=TOOLBOX_NAME_ENV):
-        get_toolbox_name()
+@pytest.mark.parametrize(
+    ("configured_name", "expected_name"),
+    [
+        (None, "azure-sdk-qa-bot-tools"),
+        ("", "azure-sdk-qa-bot-tools"),
+        ("custom-toolbox", "custom-toolbox"),
+    ],
+)
+def test_toolbox_name_uses_configured_value_or_default(
+    monkeypatch, configured_name, expected_name
+):
+    monkeypatch.setattr(
+        "utils.foundry_toolbox.cfg",
+        lambda *_: configured_name,
+    )
+    assert get_toolbox_name() == expected_name
 
 
 def test_without_project_endpoint_fails_closed(monkeypatch):

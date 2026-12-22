@@ -97,7 +97,7 @@ The three agents reuse the controls below where the corresponding tools are regi
 All three agents use the configured shared, versioned Foundry Toolbox for `web_search`. The domain allowlist is defined in [web-search-domains.yaml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/config/web-search-domains.yaml).
 
 - `ToolInputSecurityMiddleware` sanitizes schema-declared scalar string arguments, including known internal URLs, removes runtime-only arguments, and blocks invalid or sensitive-only calls.
-- Agent deployment reads the Toolbox resource name from App Configuration, creates or reuses a matching version without changing the project-wide default, and binds that immutable name and version to the hosted agent environment.
+- Agent deployment uses the Toolbox resource name from App Configuration when configured and otherwise uses the shared `azure-sdk-qa-bot-tools` default. It creates or reuses a matching version without changing the project-wide default and binds that immutable name and version to the hosted agent environment.
 - The official Agent Framework `FoundryToolbox` integration authenticates requests, forwards the hosted request context, and applies the required Foundry feature header. Its native MCP parser passes both response content and structured citation and guardrail metadata to the agent, and C4 labels the result as untrusted data.
 - [Web IQ queries can leave the Azure compliance boundary](https://learn.microsoft.com/azure/foundry/openai/how-to/web-search), and Presidio does not recognize all private text. Workflows that cannot allow disclosure must not use web search.
 

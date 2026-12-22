@@ -18,14 +18,13 @@ from utils.azure_credential import get_credential
 
 TOOLBOX_NAME_ENV = "AI_FOUNDRY_TOOLBOX_NAME"
 TOOLBOX_VERSION_ENV = "AI_FOUNDRY_TOOLBOX_VERSION"
+_DEFAULT_TOOLBOX_NAME = "azure-sdk-qa-bot-tools"
 
 
 def get_toolbox_name() -> str:
-    """Return the required Toolbox resource name from App Configuration."""
+    """Return the configured Toolbox resource name or the shared default."""
     toolbox_name = (cfg(TOOLBOX_NAME_ENV) or "").strip()
-    if not toolbox_name:
-        raise RuntimeError(f"{TOOLBOX_NAME_ENV} is required in App Configuration.")
-    return toolbox_name
+    return toolbox_name or _DEFAULT_TOOLBOX_NAME
 
 
 def create_toolbox(

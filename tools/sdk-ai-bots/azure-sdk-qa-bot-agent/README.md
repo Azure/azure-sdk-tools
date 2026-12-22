@@ -239,7 +239,7 @@ Builds the agent container image, pushes to ACR, and deploys a new hosted agent 
   2. Pushes to `azuresdkqabotcontainer.azurecr.io`
   3. Runs `deploy_hosted_agent.py` to create a new agent version via Foundry API
 
-Agent CD requires `AI_FOUNDRY_TOOLBOX_NAME` in Azure App Configuration, creates or reuses a matching Toolbox version, and binds that immutable name and version to the deployed agent. All three agents use the bound Toolbox version for web search. Hosted deployments set `AI_FOUNDRY_TOOLBOX_NAME` and `AI_FOUNDRY_TOOLBOX_VERSION` automatically; local agent runs must set both variables to an existing Toolbox version.
+Agent CD uses `AI_FOUNDRY_TOOLBOX_NAME` from Azure App Configuration when configured and otherwise uses the shared `azure-sdk-qa-bot-tools` default. It creates or reuses a matching Toolbox version and binds that immutable name and version to the deployed agent. All three agents use the bound Toolbox version for web search. Hosted deployments set `AI_FOUNDRY_TOOLBOX_NAME` and `AI_FOUNDRY_TOOLBOX_VERSION` automatically; local agent runs must set both variables to an existing Toolbox version.
 
 **Manual deploy** (from project root):
 

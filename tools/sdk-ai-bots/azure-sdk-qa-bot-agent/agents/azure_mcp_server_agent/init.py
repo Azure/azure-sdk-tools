@@ -26,7 +26,8 @@ from agent_framework_foundry_hosting import ResponsesHostServer
 
 import config.app_config as app_config
 from config.app_config import get as cfg
-from middleware.tool_input_sanitization import ToolInputSanitizationMiddleware
+from middleware.tool_input_security import ToolInputSecurityMiddleware
+from middleware.tool_output_security import ToolOutputSecurityMiddleware
 from models.chat import ChatAgentOutput
 from skills import tenant_skills
 from skills.tenant_skills import create_tenant_skills
@@ -41,7 +42,6 @@ from utils.azure_ai_foundry import (
 from utils.content_sanitization import install_log_sanitization
 from utils.azure_memory_store import ensure_user_memory_store
 from utils.memory_context_provider import MemoryContextProvider
-from utils.tool_security import ToolOutputSecurityMiddleware
 from utils.foundry_toolbox import connect_toolbox
 
 logger = logging.getLogger(__name__)
@@ -133,7 +133,7 @@ async def main() -> None:
             compaction_provider,
         ],
         middleware=[
-            ToolInputSanitizationMiddleware(toolboxes=(toolbox,)),
+            ToolInputSecurityMiddleware(toolboxes=(toolbox,)),
             ToolOutputSecurityMiddleware(),
         ],
         default_options={

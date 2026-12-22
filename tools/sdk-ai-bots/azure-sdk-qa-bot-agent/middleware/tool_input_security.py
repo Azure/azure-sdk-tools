@@ -1,4 +1,4 @@
-"""Middleware sanitizing sensitive content in outbound tool arguments."""
+"""Middleware securing outbound tool arguments."""
 
 from __future__ import annotations
 
@@ -26,8 +26,8 @@ def is_target_private_github_repo(owner: str | None, repo: str | None) -> bool:
     return f"{owner.strip()}/{repo.strip()}".casefold() in _PRIVATE_GITHUB_REPOS
 
 
-class ToolInputSanitizationMiddleware(FunctionMiddleware):
-    """Sanitize credentials, PII, and internal links before writes and Toolbox calls."""
+class ToolInputSecurityMiddleware(FunctionMiddleware):
+    """Validate and sanitize arguments before writes and Toolbox calls."""
 
     _INTERNAL_WRITE_TOOLS = frozenset(
         {

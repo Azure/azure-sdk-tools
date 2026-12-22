@@ -26,14 +26,14 @@ if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
 from utils.azure_ai_foundry import get_web_search_allowed_domains
-from middleware.tool_input_sanitization import ToolInputSanitizationMiddleware
+from middleware.tool_input_security import ToolInputSecurityMiddleware
+from middleware.tool_output_security import ToolOutputSecurityMiddleware
 from utils.foundry_toolbox import (
     TOOLBOX_NAME,
     _parse_toolbox_result,
     connect_toolbox,
     create_toolbox,
 )
-from utils.tool_security import ToolOutputSecurityMiddleware
 
 _PROJECT = "https://example.services.ai.azure.com/api/projects/dev"
 _TOOL_DEFINITIONS: list[ToolboxTool] = [
@@ -309,7 +309,7 @@ async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
             agent = Agent(
                 client, name="test", tools=[remote],
                 middleware=[
-                    ToolInputSanitizationMiddleware(toolboxes=(remote,)),
+                    ToolInputSecurityMiddleware(toolboxes=(remote,)),
                     ToolOutputSecurityMiddleware(),
                 ],
             )
@@ -335,7 +335,7 @@ async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
             assert "blocked" in await run(search_query="  ")
             assert "blocked" in await run(search_query=private)
             assert "blocked" in await run(search_query="TypeSpec", previous_response_id="private")
-            with patch("middleware.tool_input_sanitization.sanitize_text", side_effect=RuntimeError):
+            with patch("middleware.tool_input_security.sanitize_text", side_effect=RuntimeError):
                 assert "failed" in await run(search_query="TypeSpec")
             assert calls == [
                 {"search_query": "TypeSpec docs"},

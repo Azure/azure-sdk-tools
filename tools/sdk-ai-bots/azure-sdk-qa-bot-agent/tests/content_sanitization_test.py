@@ -12,8 +12,8 @@ _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from middleware.tool_input_sanitization import (
-    ToolInputSanitizationMiddleware,
+from middleware.tool_input_security import (
+    ToolInputSecurityMiddleware,
     is_target_private_github_repo,
 )
 from utils.content_sanitization import (
@@ -135,7 +135,7 @@ def test_repo_visibility_helper():
 
 @pytest.mark.asyncio
 async def test_middleware_sanitizes_public_issue_and_pr_before_call():
-    mw = ToolInputSanitizationMiddleware()
+    mw = ToolInputSecurityMiddleware()
     called = 0
 
     async def call_next():
@@ -179,7 +179,7 @@ async def test_middleware_sanitizes_public_issue_and_pr_before_call():
 
 @pytest.mark.asyncio
 async def test_middleware_keeps_teams_link_for_private_repo():
-    mw = ToolInputSanitizationMiddleware()
+    mw = ToolInputSecurityMiddleware()
     called = False
 
     async def call_next():
@@ -204,7 +204,7 @@ async def test_middleware_keeps_teams_link_for_private_repo():
 
 @pytest.mark.asyncio
 async def test_middleware_sanitizes_update_knowledge_and_ado_comment_write():
-    mw = ToolInputSanitizationMiddleware()
+    mw = ToolInputSecurityMiddleware()
     called = 0
 
     async def call_next():
@@ -252,7 +252,7 @@ async def test_middleware_sanitizes_update_knowledge_and_ado_comment_write():
 
 @pytest.mark.asyncio
 async def test_middleware_redacts_secrets_and_proceeds():
-    mw = ToolInputSanitizationMiddleware()
+    mw = ToolInputSecurityMiddleware()
     secret_ctx = _make_context(
         "issue_write",
         {

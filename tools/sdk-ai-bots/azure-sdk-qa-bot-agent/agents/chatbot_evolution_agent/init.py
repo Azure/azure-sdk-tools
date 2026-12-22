@@ -55,11 +55,11 @@ from utils.azure_ai_foundry import (
     get_project_client,
 )
 from middleware.evolution_write_policy import EvolutionWritePolicyMiddleware
-from middleware.tool_input_sanitization import ToolInputSanitizationMiddleware
+from middleware.tool_input_security import ToolInputSecurityMiddleware
+from middleware.tool_output_security import ToolOutputSecurityMiddleware
 from utils.azure_storage import create_blob_service_client
 from utils.content_sanitization import install_log_sanitization
 from utils.foundry_toolbox import connect_toolbox
-from utils.tool_security import ToolOutputSecurityMiddleware
 
 logger = logging.getLogger(__name__)
 
@@ -192,7 +192,7 @@ async def main() -> None:
         tools=tools,
         context_providers=context_providers,
         middleware=[
-            ToolInputSanitizationMiddleware(toolboxes=(toolbox,)),
+            ToolInputSecurityMiddleware(toolboxes=(toolbox,)),
             EvolutionWritePolicyMiddleware(),
             ToolOutputSecurityMiddleware(),
         ],

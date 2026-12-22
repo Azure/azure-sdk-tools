@@ -32,6 +32,11 @@ public class InstrumentedTool(
 
     public override async ValueTask<CallToolResult> InvokeAsync(RequestContext<CallToolRequestParams> request, CancellationToken ct = default)
     {
+        if (innerTool.ProtocolTool.Name == SkillResultPublisherTool.ToolName)
+        {
+            return await base.InvokeAsync(request, ct);
+        }
+
         mcpServerContextAccessor.Initialize(request?.Server);
         using var activity = await telemetryService.StartActivity(ActivityName.ToolExecuted, request?.Server?.ClientInfo, ct);
         Activity.Current = activity;  // Required so things like TokenUsageHelper can add activity properties and tags

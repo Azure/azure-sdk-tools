@@ -964,7 +964,10 @@
       }
       if (
         record.reasoning
-        && record.feedback?.error !== "agent_remediation_failed"
+        && !(
+          record.feedback?.error === "agent_remediation_failed"
+          && !record.feedback?.issue_url
+        )
       ) {
         step.append(evidence("Assessment reasoning", record.reasoning));
       }
@@ -980,7 +983,8 @@
     function renderDiagnosis(record) {
       const classification = record.feedback?.classification;
       const remediationFailed =
-        record.feedback?.error === "agent_remediation_failed";
+        record.feedback?.error === "agent_remediation_failed"
+        && !record.feedback?.issue_url;
       if (!classification && !remediationFailed) return null;
       const step = timelineStep(
         "Diagnosis and remediation attempt",

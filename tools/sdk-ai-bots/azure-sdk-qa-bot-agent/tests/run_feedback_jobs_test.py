@@ -18,6 +18,7 @@ from models.feedback import (
     ChatbotEvolutionAgentMode,
     ChatbotEvolutionAgentOutcome,
     ChatbotEvolutionAgentResult,
+    RootCauseClassification,
 )
 from models.qa_record import FeedbackState, FeedbackStatus, QARecord, QAStatus
 from scripts import run_feedback_jobs
@@ -61,6 +62,17 @@ def _record(
 def _result(
     outcome: ChatbotEvolutionAgentOutcome,
 ) -> ChatbotEvolutionAgentResult:
+    if outcome in (
+        ChatbotEvolutionAgentOutcome.issue_created,
+        ChatbotEvolutionAgentOutcome.issue_reused,
+    ):
+        return ChatbotEvolutionAgentResult(
+            outcome=outcome,
+            classification=RootCauseClassification.reasoning_gap,
+            issue_url="https://github.com/Azure/azure-sdk-pr/issues/456",
+            reasoning="Grounded.",
+            confidence=0.9,
+        )
     return ChatbotEvolutionAgentResult(
         outcome=outcome,
         reasoning="Grounded.",
@@ -301,17 +313,20 @@ async def test_scan_auto_closes_with_negative_feedback_without_agent_invocation(
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
-    ("outcome", "validated", "failed", "skipped"),
+    ("outcome", "issues", "validated", "failed", "skipped"),
     [
-        (ChatbotEvolutionAgentOutcome.validation_passed, 1, 0, 0),
-        (ChatbotEvolutionAgentOutcome.validation_failed, 0, 1, 0),
-        (ChatbotEvolutionAgentOutcome.validation_skipped, 0, 0, 1),
-        (ChatbotEvolutionAgentOutcome.processing_failed, 0, 1, 0),
-        (None, 0, 1, 0),
+        (ChatbotEvolutionAgentOutcome.validation_passed, 0, 1, 0, 0),
+        (ChatbotEvolutionAgentOutcome.validation_failed, 0, 0, 1, 0),
+        (ChatbotEvolutionAgentOutcome.validation_skipped, 0, 0, 0, 1),
+        (ChatbotEvolutionAgentOutcome.issue_created, 1, 0, 0, 0),
+        (ChatbotEvolutionAgentOutcome.issue_reused, 1, 0, 0, 0),
+        (ChatbotEvolutionAgentOutcome.remediation_failed, 0, 0, 1, 0),
+        (ChatbotEvolutionAgentOutcome.processing_failed, 0, 0, 1, 0),
+        (None, 0, 0, 1, 0),
     ],
 )
 async def test_run_validates_only_after_issue_closes(
-    outcome, validated, failed, skipped, caplog
+    outcome, issues, validated, failed, skipped, caplog
 ) -> None:
     caplog.set_level("INFO", logger="run_feedback_jobs")
     qa_service = MagicMock()
@@ -377,11 +392,19 @@ async def test_run_validates_only_after_issue_closes(
         == ChatbotEvolutionAgentMode.validation
     )
     assert (
-        f"waiting-validation=0 validated={validated} validation-failed={failed} "
-        f"validation-skipped={skipped} evolution-failed=0 skipped=0"
+        f"issues={issues} waiting-validation=0 validated={validated} "
+        f"validation-failed={failed} validation-skipped={skipped} "
+        f"evolution-failed=0 skipped=0"
     ) in caplog.text
     if skipped:
         assert "Validation skipped for teams_channel:conversation-1" in caplog.text
+    if issues:
+        assert (
+            "Replacement remediation issue registered for "
+            "teams_channel:conversation-1 "
+            "(https://github.com/Azure/azure-sdk-pr/issues/123 -> "
+            "https://github.com/Azure/azure-sdk-pr/issues/456)"
+        ) in caplog.text
 
 
 @pytest.mark.asyncio

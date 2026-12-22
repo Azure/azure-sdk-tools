@@ -1,5 +1,11 @@
 # Release History
 
+## 0.2.12 (2026-12-22)
+
+### Features Added
+
+- Support re-remediation during Chatbot Evolution Agent validation mode when a maintainer closes an issue because it targeted the wrong root cause or needs a replacement issue: allow `issue_created`, `issue_reused`, and `remediation_failed` in validation mode, reject returning the same closed `issue_url`, update the QA record to `pending_validation` on the replacement issue and classification, and avoid reopening the closed original issue in `scripts/run_feedback_jobs.py`.
+
 ## 0.2.11 (2026-12-15)
 
 ### Features Added

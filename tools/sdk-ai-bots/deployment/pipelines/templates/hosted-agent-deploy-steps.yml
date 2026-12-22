@@ -56,6 +56,12 @@ steps:
           exit 1
         fi
 
+        RAI_POLICY_ID="${AI_FOUNDRY_RAI_POLICY_ID:-}"
+        if [ -z "${RAI_POLICY_ID//[[:space:]]/}" ] || [[ "$RAI_POLICY_ID" == '$('* ]]; then
+          echo '##[error]AI_FOUNDRY_RAI_POLICY_ID must select an existing hosted-agent guardrail. Configure it in the environment suite or pipeline variables.'
+          exit 1
+        fi
+
         export AZURE_CORE_WELCOME_MESSAGE=false
         az version >/dev/null 2>&1 || true
         az config set core.welcome_message=false 2>/dev/null || true
@@ -70,6 +76,7 @@ steps:
           --tag '$(AZD_IMAGE_TAG)' \
           --appconfig-endpoint '$(AZURE_APPCONFIG_ENDPOINT)'
     env:
+      AI_FOUNDRY_RAI_POLICY_ID: $(AI_FOUNDRY_RAI_POLICY_ID)
       ENABLE_AI_FOUNDRY_AGENT_ROUTING: $(ENABLE_AI_FOUNDRY_AGENT_ROUTING)
       AZURE_CORE_WELCOME_MESSAGE: 'false'
       CANDIDATE_APPCONFIG_ENDPOINT: $(CANDIDATE_APPCONFIG_ENDPOINT)

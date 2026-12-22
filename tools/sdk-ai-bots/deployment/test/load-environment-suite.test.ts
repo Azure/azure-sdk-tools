@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFileSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
@@ -56,6 +57,90 @@ function runLoader(environment: string, overrides: NodeJS.ProcessEnv = {}) {
   );
   return { ...result, values };
 }
+
+function runHostedDeployment(environment: string, values: Record<string, string>) {
+  const hosted = parse(readFileSync(
+    resolve(deploymentRoot, "pipelines/templates/hosted-agent-deploy-steps.yml"), "utf8",
+  ));
+  const task = hosted.steps.find((step: { displayName?: string }) =>
+    step.displayName === "Build, push, and deploy ${{ parameters.agentName }}");
+  assert.ok(task);
+  const directory = mkdtempSync(join(tmpdir(), "qabot-hosted-policy-"));
+  const callsPath = join(directory, "calls.jsonl");
+  writeFileSync(callsPath, "");
+  const fakeCli = `#!${process.execPath}
+const { appendFileSync } = require("node:fs");
+const { basename } = require("node:path");
+appendFileSync(process.env.AUDIT_CALLS, JSON.stringify({
+  command: basename(process.argv[1]),
+  args: process.argv.slice(2),
+  policy: process.env.AI_FOUNDRY_RAI_POLICY_ID,
+}) + "\\n");
+`;
+  for (const command of ["az", "python", "pip"]) {
+    writeFileSync(join(directory, command), fakeCli, { mode: 0o700 });
+  }
+  const expand = (value: string): string => value
+    .replaceAll("${{ parameters.agentName }}", "azure_mcp_server_agent")
+    .replaceAll("${{ parameters.environment }}", environment)
+    .replace(/\$\(([A-Z_0-9]+)\)/g, (macro, name: string) => values[name] ?? macro);
+  const taskEnv = Object.fromEntries(Object.entries(task.env).map(([name, value]) => {
+    assert.equal(typeof value, "string");
+    return [name, expand(String(value))];
+  }));
+  try {
+    const result = spawnSync("bash", ["-c", expand(task.inputs.inlineScript)], {
+      cwd: directory,
+      encoding: "utf8",
+      env: {
+        PATH: `${directory}:${process.env.PATH}`,
+        HOME: process.env.HOME,
+        AUDIT_CALLS: callsPath,
+        PIP_INDEX_URL: "https://packages.example.test/simple",
+        ...taskEnv,
+      },
+    });
+    if (result.error) throw result.error;
+    const calls: Array<{ command: string; args: string[]; policy?: string }> =
+      readFileSync(callsPath, "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line));
+    return { ...result, calls };
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}
+
+test("standalone hosted-agent deployment receives the environment's custom guardrail without seeding App Configuration", () => {
+  for (const environment of ["dev", "prod"]) {
+    const loaded = runLoader(environment);
+    assert.equal(loaded.status, 0, loaded.stderr || loaded.stdout);
+    assert.equal(loaded.values.AI_FOUNDRY_RAI_POLICY_ID, "azure-sdk-qa-bot-guardrail", environment);
+    const deployed = runHostedDeployment(environment, loaded.values);
+    assert.equal(deployed.status, 0, deployed.stderr || deployed.stdout);
+    const call = deployed.calls.find(call =>
+      call.command === "python" && call.args[0] === "scripts/deploy_hosted_agent.py");
+    assert.ok(call);
+    assert.equal(call.policy, loaded.values.AI_FOUNDRY_RAI_POLICY_ID, environment);
+  }
+});
+
+test("missing or unresolved hosted-agent guardrails stop before installation and image deployment", () => {
+  for (const policy of ["", "   ", "$(AI_FOUNDRY_RAI_POLICY_ID)"]) {
+    const result = runHostedDeployment("dev", { AI_FOUNDRY_RAI_POLICY_ID: policy });
+    assert.notEqual(result.status, 0, policy);
+    assert.match(result.stdout, /AI_FOUNDRY_RAI_POLICY_ID/);
+    assert.deepEqual(result.calls, []);
+  }
+});
+
+test("pipeline guardrail overrides reach hosted-agent deployment unchanged", () => {
+  const policy = "/subscriptions/test/resourceGroups/rg/providers/Microsoft.CognitiveServices/accounts/ai/raiPolicies/approved";
+  const loaded = runLoader("dev", { AI_FOUNDRY_RAI_POLICY_ID: policy });
+  assert.equal(loaded.status, 0, loaded.stderr || loaded.stdout);
+  const result = runHostedDeployment("dev", loaded.values);
+  assert.equal(result.status, 0, result.stderr || result.stdout);
+  assert.equal(result.calls.find(call =>
+    call.command === "python" && call.args[0] === "scripts/deploy_hosted_agent.py")?.policy, policy);
+});
 
 test("pipeline agent repositories resolve the same single-tag images as local deployment inputs", () => {
   for (const environment of ["dev", "preview", "prod"]) {

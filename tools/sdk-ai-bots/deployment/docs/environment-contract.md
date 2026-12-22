@@ -248,12 +248,21 @@ they cross different contracts:
 | `FRONTEND_IMAGE_REPOSITORY` / `AGENT_SERVER_IMAGE_REPOSITORY` | Provisioning baselines include an environment tag; application deployment replaces it with the reviewed immutable tag. |
 | `SERVICE_AGENT_SERVER_IMAGE_NAME` | azd-owned full image actually published for agent-server. Bicep prefers it during reprovisioning so it does not restore a placeholder image. |
 | `BOT_ID` / `AZURE_CLIENT_ID` | The frontend UAMI client ID: `BOT_ID` is the bot application ID and Logic App token audience; `AZURE_CLIENT_ID` is Azure Identity's standard selector. |
+| `AI_FOUNDRY_RAI_POLICY_ID` | Existing hosted-agent guardrail name or full resource ID. The standalone hosted-agent pipeline passes it explicitly to the deployment script; it is separate from model-deployment `MODEL_RAI_POLICY_NAMES`. |
 
 The Logic App layer consumes the frontend layer's `BOT_ID` output for
 `botAudience`. This must identify the receiving frontend, not the Bot Framework
 service or the Teams app catalog entry. Dev, preview (the existing test bot),
 and prod each use their own frontend client ID, even when preview monitors
 production Teams channels.
+
+Standalone hosted-agent deployments require `AI_FOUNDRY_RAI_POLICY_ID` before
+installing dependencies or building an image. Dev and prod select the existing
+`azure-sdk-qa-bot-guardrail` policy; a short name is qualified against the target
+Foundry account by the deployment script. Pipeline overrides remain supported.
+Existing App Configuration stores are not rewritten to supply this deployment
+input, and a missing policy never falls back to a built-in default. Preview
+requires an explicitly verified policy as part of its dependency setup.
 
 The deployment contract tests compile Bicep parameters locally. Install Bicep
 with `az bicep install` before running `npm test`; Azure sign-in is not required

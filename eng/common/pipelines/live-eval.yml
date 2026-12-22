@@ -46,3 +46,4 @@ extends:
     threshold: 0.8
     # Configure the threshold and install dependencies for the customization shard.
     preEvalTemplate: ${{ variables.EvalPreTemplate }}
+    postEvalTemplate: /eng/common/pipelines/templates/steps/eval-live-cleanup.yml

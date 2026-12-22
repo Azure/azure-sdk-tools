@@ -227,6 +227,21 @@ async def test_existing_bot_reply_is_reported_from_persisted_messages(
 
 
 @pytest.mark.asyncio
+async def test_stateless_request_is_reported_as_first_reply(placeholder_chat):
+    state = placeholder_chat
+
+    result = await state.service.chat(
+        ChatRequest(
+            tenant_id="azure_sdk_qa_bot",
+            message=ChatMessage(role="user", content="Who can help?"),
+        )
+    )
+
+    await asyncio.gather(*state.tasks)
+    assert result.is_first_reply
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("with_placeholder", [False, True])
 async def test_backend_mentions_come_only_from_placeholders_not_identity_tool_output(
     placeholder_chat, with_placeholder,

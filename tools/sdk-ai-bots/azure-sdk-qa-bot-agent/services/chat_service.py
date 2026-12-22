@@ -175,7 +175,7 @@ class ChatService:
         stateless = not req.conversation_id
         if stateless:
             agent_conversation_id, is_new = None, True
-            has_bot_reply = True
+            has_bot_reply = False
             agent_session_id = self._get_stateless_session_id(agent.name, agent.version)
             logger.info("Stateless request: reusing warm session=%s", agent_session_id)
         else:

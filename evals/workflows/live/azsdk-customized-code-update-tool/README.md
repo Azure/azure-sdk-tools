@@ -64,6 +64,7 @@ Graders:
 - `run-command`: compile TypeSpec, build the SDK, or regenerate the SDK.
 - `diff-empty`: assert that no workspace changes were made.
 - `tool-calls`: assert that the expected MCP tool was invoked.
+- `sdk-code-snippet`: assert expected sdk code edits
 - Rubric: assess the quality of the response, such as explaining an out-of-scope request.
 
 Edit-scope checks additionally compare changed files, including new files, against
@@ -73,7 +74,7 @@ an allowlist for the selected `editScope`.
 |---------|-------|
 |`SpecInputs` case with an expected TypeSpec customization|`file-matches` or `file-contains` to check the deterministic TypeSpec edit, plus `run-command` to compile the TypeSpec project.|
 |Request that cannot be completed within its permitted `editScope`|`diff-empty` to verify that the workspace remains unchanged; use `tool-calls` or a rubric to check invocation and explain the limitation.|
-|Representative generated-SDK cases, selected by customization primitive and language family|`file-matches` or `file-contains` to check the generated public API, and `run-command` to build and regenerate the SDK; repeat API and build checks after regeneration. These checks establish durability without regenerating every matrix cell.|
+|Representative generated-SDK cases, selected by customization primitive and language family|`file-matches` or `file-contains` to check the generated public API, and `run-command` to build and regenerate the SDK; repeat API and build checks after regeneration; check the expected sdk code edits. These checks establish durability without regenerating every matrix cell.|
 |Any case with an edit-scope requirement|A changed-file allowlist check against the selected `editScope`, including newly created files. Use `diff-empty` when no changes are permitted.|
 
 #### SDK package diff verification

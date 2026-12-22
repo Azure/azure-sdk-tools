@@ -128,6 +128,28 @@ def test_sanitize_text_public_and_internal_policies():
     assert "<INTERNAL_URL>." in url_text
 
 
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://contoso.visualstudio.com/PrivateProject/_build/results?buildId=42",
+        "https://github.com/Azure/azure-sdk-pr/issues/3483",
+    ],
+)
+def test_sanitize_text_public_redacts_known_private_service_urls(url):
+    assert sanitize_text(url, policy=SanitizationPolicy.PUBLIC) == "<INTERNAL_URL>"
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "https://marketplace.visualstudio.com/items?itemName=ms-python.python",
+        "https://github.com/Azure/azure-sdk-for-python/issues/123",
+    ],
+)
+def test_sanitize_text_public_keeps_public_service_urls(url):
+    assert sanitize_text(url, policy=SanitizationPolicy.PUBLIC) == url
+
+
 def test_repo_visibility_helper():
     assert is_target_private_github_repo("Azure", "azure-sdk-pr") is True
     assert is_target_private_github_repo("Azure", "azure-sdk-for-net") is False

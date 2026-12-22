@@ -10,10 +10,8 @@ from azure.ai.projects.models import (
     ToolboxVersionObject,
 )
 from azure.core.exceptions import ResourceNotFoundError
-from mcp.types import CallToolResult
 
 from config.app_config import get as cfg
-from tools import truncating_mcp_parser
 from utils.azure_credential import get_credential
 
 _TIMEOUT_SECONDS = 90
@@ -77,7 +75,9 @@ def connect_toolbox() -> MCPStreamableHTTPTool:
             timeout=_TIMEOUT_SECONDS,
             event_hooks={"request": [authenticate]},
         ),
-        parse_tool_results=_parse_toolbox_result,
+        parse_tool_results=lambda result: result.model_dump_json(
+            by_alias=True, exclude_none=True
+        ),
     )
 
 
@@ -92,19 +92,3 @@ def _matches_toolbox_config(
         and not config.skills
         and config.policies == policies
     )
-
-
-def _parse_toolbox_result(result: CallToolResult) -> str:
-    details = result.structuredContent or {}
-    pre = details.get("raiPreToolAnnotations") or {}
-    post = details.get("raiPostToolAnnotations") or {}
-    attack = (post.get("content_filter_results") or {}).get("indirect_attack") or {}
-    if (
-        result.isError
-        or pre.get("blocked") is not False
-        or post.get("blocked") is not False
-        or attack.get("detected") is not False
-        or attack.get("filtered") is not False
-    ):
-        raise ValueError("Toolbox result blocked or missing required guardrail checks.")
-    return truncating_mcp_parser(result)

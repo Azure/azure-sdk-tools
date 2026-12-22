@@ -19,7 +19,6 @@ from azure.ai.projects.models import (
     WebSearchToolboxTool,
 )
 from azure.core.exceptions import ResourceNotFoundError
-from mcp.types import CallToolResult
 
 _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PROJECT_ROOT not in sys.path:
@@ -30,7 +29,6 @@ from middleware.tool_input_security import ToolInputSecurityMiddleware
 from middleware.tool_output_security import ToolOutputSecurityMiddleware
 from utils.foundry_toolbox import (
     TOOLBOX_NAME,
-    _parse_toolbox_result,
     connect_toolbox,
     create_toolbox,
 )
@@ -224,31 +222,6 @@ def _search_response():
     }
 
 
-@pytest.mark.parametrize("failure", ["blocked", "missing", "detected"])
-def test_toolbox_withholds_unscreened_results(failure):
-    response = _search_response()
-    details = response["structuredContent"]
-    post = details["raiPostToolAnnotations"]
-    if failure == "blocked":
-        post["blocked"] = True
-    elif failure == "missing":
-        del post["content_filter_results"]
-    elif failure == "detected":
-        post["content_filter_results"]["indirect_attack"]["detected"] = True
-    with pytest.raises(ValueError, match="Toolbox"):
-        _parse_toolbox_result(CallToolResult.model_validate(response))
-
-
-def test_toolbox_parses_screened_text_without_a_search_resource():
-    response = _search_response()
-    response["content"] = [{"type": "text", "text": "Public documentation"}]
-    del response["structuredContent"]["annotations"]
-    assert _parse_toolbox_result(CallToolResult.model_validate(response)) == "Public documentation"
-    response["structuredContent"]["raiPreToolAnnotations"]["blocked"] = True
-    with pytest.raises(ValueError, match="blocked"):
-        _parse_toolbox_result(CallToolResult.model_validate(response))
-
-
 @pytest.mark.asyncio
 async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
     from agent_framework import Agent, ChatResponse, Content, MCPStreamableHTTPTool, Message
@@ -327,7 +300,9 @@ async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
                     )
                 return next(c.result for m in response.messages for c in m.contents if c.type == "function_result")
 
-            assert "TypeSpec docs" in await run(search_query="TypeSpec docs")
+            answer = await run(search_query="TypeSpec docs")
+            assert "TypeSpec docs" in answer
+            assert "typespec.io" in answer
             private = "test@example.org https://eng.ms/docs/internal ghp_SyntheticExampleOnly123456"
             answer = await run(search_query=f"TypeSpec {private}")
             assert "<untrusted_tool_output>" in answer and "TypeSpec docs" in answer

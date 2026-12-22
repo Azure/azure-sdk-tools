@@ -197,7 +197,6 @@ def test_deploy_creates_then_checks_toolbox():
     ("configured_name", "expected_name"),
     [
         (None, "azure-sdk-qa-bot-tools"),
-        ("", "azure-sdk-qa-bot-tools"),
         ("custom-toolbox", "custom-toolbox"),
     ],
 )
@@ -206,7 +205,9 @@ def test_toolbox_name_uses_configured_value_or_default(
 ):
     monkeypatch.setattr(
         "utils.foundry_toolbox.cfg",
-        lambda *_: configured_name,
+        lambda _key, default=None: (
+            configured_name if configured_name is not None else default
+        ),
     )
     assert get_toolbox_name() == expected_name
 

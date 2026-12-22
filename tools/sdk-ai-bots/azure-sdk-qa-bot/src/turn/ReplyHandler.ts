@@ -30,6 +30,15 @@ export class ReplyHandler {
   }
 
   public async sendReply(replyStartTime: Date, reply: CompletionResponsePayload | RagApiError, currentPrompt: Prompt, conversationMessages: ConversationMessage[], currentChannelTenant?: string) {
+    if (isCompletionResponsePayload(reply) && reply.suppress_reply) {
+      logger.info('Suppressing automatic reply after another human joined', {
+        responseId: reply.id,
+        provisionalBand: reply.assessment?.provisional_band,
+        meta: this.meta,
+      });
+      return;
+    }
+
     await this.trySendContactCard(conversationMessages);
     const { answer, isError } = this.generateAnswer(reply);
     const routeTenant = isCompletionResponsePayload(reply) ? reply.route_tenant : undefined;

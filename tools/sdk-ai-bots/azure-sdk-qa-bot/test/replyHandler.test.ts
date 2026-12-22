@@ -374,6 +374,62 @@ describe('ReplyHandler', () => {
     });
   });
 
+  describe('Low-band suppression rule', () => {
+    const lowAssessment = {
+      aspects: {
+        support: { value: 'pass' as const, reason: 'Supported.' },
+        fit: { value: 'pass' as const, reason: 'In scope.' },
+        source_quality: { value: 'pass' as const, reason: 'Authoritative.' },
+        consistency: { value: 'pass' as const, reason: 'Consistent.' },
+        coverage: { value: 'fail' as const, reason: 'Main outcome unresolved.' },
+      },
+      provisional_band: 'Low' as const,
+    };
+
+    const basePrompt: Prompt = {
+      textWithoutMention: 'Follow-up question',
+      userName: 'TestUser',
+      userID: 'user-123',
+      timestamp: new Date(),
+      conversationID: '19:channel@thread.tacv2;messageid=root-1',
+    };
+
+    it('suppresses replies when backend sets suppress_reply to true', async () => {
+      const reply: CompletionResponsePayload = {
+        id: 'reply-low',
+        answer: 'Low-confidence reply after another human joined',
+        has_result: true,
+        assessment: lowAssessment,
+        suppress_reply: true,
+      };
+
+      await replyHandler.sendReply(new Date(), reply, basePrompt, existingConversationMessages);
+
+      expect(mockContext.send).not.toHaveBeenCalled();
+      expect(mockConversationHandler.saveMessage).not.toHaveBeenCalled();
+    });
+
+    it.each([false, undefined])(
+      'displays Low-band replies when suppress_reply is %s (root, author-only, or direct @mention)',
+      async (suppressReply) => {
+        const reply: CompletionResponsePayload = {
+          id: `reply-low-${String(suppressReply)}`,
+          answer: 'Visible Low-band reply.',
+          has_result: true,
+          assessment: lowAssessment,
+          ...(suppressReply !== undefined ? { suppress_reply: suppressReply } : {}),
+        };
+
+        await replyHandler.sendReply(new Date(), reply, basePrompt, existingConversationMessages);
+
+        expect(mockContext.send).toHaveBeenCalledTimes(1);
+        expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
+          text: 'Visible Low-band reply.',
+        }));
+      }
+    );
+  });
+
   describe('sendReply', () => {
     it('delivers verified mentions alongside the existing AI and trace entities', async () => {
       const reply: CompletionResponsePayload = {

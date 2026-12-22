@@ -68,7 +68,9 @@ export class RAGModel {
     const completionPayload = this.convertFullPromptToCompletionRequestPayload(
       fullPrompt,
       ragTenantId,
-      channelName
+      channelName,
+      this.isDirectBotMention(context.activity),
+      context.activity.id
     );
 
     logger.info('prompt to RAG', {
@@ -90,9 +92,12 @@ export class RAGModel {
   private convertFullPromptToCompletionRequestPayload(
     fullPrompt: MessageWithRemoteContent,
     tenantId: string,
-    channelName?: string
+    channelName?: string,
+    isDirectMention = false,
+    messageId?: string
   ): CompletionRequestPayload {
     const message: Message = {
+      ...(messageId ? { id: messageId } : {}),
       role: 'user',
       content: fullPrompt.currentQuestion,
       user_name: fullPrompt.userName,
@@ -111,9 +116,20 @@ export class RAGModel {
       additional_infos,
       conversation_id: fullPrompt.conversationID,
       conversation_type: 'teams_channel',
+      is_direct_mention: isDirectMention,
     };
 
     return payload;
+  }
+
+  private isDirectBotMention(activity: IMessageActivity): boolean {
+    const recipientId = activity.recipient?.id;
+    if (!recipientId) {
+      return false;
+    }
+    return (activity.entities ?? []).some(
+      (entity) => entity.type === 'mention' && entity.mentioned?.id === recipientId
+    );
   }
 
   private async generateFullPrompt(

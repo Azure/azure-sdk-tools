@@ -2,7 +2,7 @@
 
 Hybrid approach:
 1. Rule-based pre-filters handle clear-cut cases (zero latency).
-2. Lightweight LLM call for ambiguous cases (post author, no expert reply yet).
+2. Lightweight LLM call for ambiguous cases.
 """
 
 from __future__ import annotations
@@ -36,6 +36,15 @@ def _extract_root_message_id(conversation_id: str | None) -> str | None:
         return None
     match = re.search(r"messageid=([^;]+)", conversation_id)
     return match.group(1) if match else None
+
+
+def _format_user_message(
+    content: str, sender_name: str | None, sender_id: str | None
+) -> str:
+    """Prefix a user turn with sender metadata when available."""
+    if sender_name or sender_id:
+        return f"[sender: {sender_name}; id: {sender_id}]\n{content}"
+    return content
 
 
 class IntentionService:
@@ -88,17 +97,6 @@ class IntentionService:
         """
         history: list[ConversationMessageItem] = []
 
-        if req.message.user_id and req.conversation_id and req.conversation_type:
-            if await self._conversation_service.has_expert_reply(
-                req.conversation_id,
-                req.conversation_type,
-                req.message.user_id,
-            ):
-                return IntentionResponse(
-                    should_respond=False,
-                    reason="expert_already_replied",
-                )
-
         if req.conversation_id and req.conversation_type:
             history = await self._conversation_service.get_messages_by_conversation_id(
                 req.conversation_id,
@@ -122,22 +120,7 @@ class IntentionService:
                 reason="no_history_and_not_root_message",
             )
 
-        if req.message.user_id and self._has_expert_reply(history, req.message.user_id):
-            return IntentionResponse(
-                should_respond=False,
-                reason="expert_already_replied",
-            )
-
-        # Ambiguous case: post author message, no expert reply yet → ask LLM
         return await self._classify_with_llm(req, history)
-
-    def _has_expert_reply(
-        self, history: Sequence[ConversationMessageItem], user_id: str
-    ) -> bool:
-        return any(
-            item.sender_role == Role.User and item.sender_id != user_id
-            for item in history
-        )
 
     async def _classify_with_llm(
         self,
@@ -166,13 +149,31 @@ class IntentionService:
             # Include conversation history when available
             if history:
                 for item in history:
+                    if req.message.id and item.id == req.message.id:
+                        continue
                     if item.sender_role in (Role.Assistant, Role.System):
                         messages.append({"role": "assistant", "content": item.content})
                     else:
-                        messages.append({"role": "user", "content": item.content})
+                        messages.append(
+                            {
+                                "role": "user",
+                                "content": _format_user_message(
+                                    item.content, item.sender_name, item.sender_id
+                                ),
+                            }
+                        )
 
             # Append current message (may not be saved yet)
-            messages.append({"role": "user", "content": req.message.content})
+            messages.append(
+                {
+                    "role": "user",
+                    "content": _format_user_message(
+                        req.message.content,
+                        req.message.user_name,
+                        req.message.user_id,
+                    ),
+                }
+            )
 
             response = await openai_client.chat.completions.create(
                 model=model,

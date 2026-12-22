@@ -126,6 +126,7 @@ class HostedAgentClient:
         self._retry_delay = retry_delay
         self._stream_timeout = stream_timeout
         self._session_ready_max_attempts = session_ready_max_attempts
+        self._active_response_id: str | None = None
 
     async def invoke(
         self,
@@ -133,21 +134,30 @@ class HostedAgentClient:
         agent_ref: dict[str, str],
         agent_conversation_id: str | None = None,
         agent_session_id: str | None = None,
+        previous_response_id: str | None = None,
     ) -> tuple[str | None, OpenAIResponse]:
         """Invoke the agent with bounded retries and return ``(trace_id, response)``.
 
-        Threaded calls pass ``agent_conversation_id``; stateless calls pass a
+        Threaded calls pass ``agent_conversation_id``; isolated drafts pass
+        ``previous_response_id`` with a session ID and never restart execution
+        after a timeout. Stateless calls pass a
         reused ``agent_session_id``. A cached session rejected by the platform
         (404/400) is dropped so the next attempt creates a fresh one. Empty
         responses and transient errors are retried.
         """
+        if previous_response_id and agent_conversation_id:
+            raise ValueError("Use either conversation or previous_response_id, not both")
         last_error: Exception | None = None
+        max_attempts = 1 if previous_response_id else self._max_retries
 
-        for attempt in range(1, self._max_retries + 1):
+        for attempt in range(1, max_attempts + 1):
+            self._active_response_id = None
             extra_body: dict[str, Any] = {"agent_reference": agent_ref}
             kwargs: dict[str, Any] = {}
             if agent_conversation_id:
                 kwargs["conversation"] = agent_conversation_id
+            if previous_response_id:
+                kwargs["previous_response_id"] = previous_response_id
             if agent_session_id:
                 extra_body["agent_session_id"] = agent_session_id
             stream = None
@@ -211,7 +221,7 @@ class HostedAgentClient:
                     )
                     return None, _build_content_safety_response()
                 # Rejected cached session: drop it and retry without one.
-                if agent_session_id:
+                if agent_session_id and not previous_response_id:
                     set_stateless_session_id(
                         agent_ref["name"], agent_ref["version"], None
                     )
@@ -249,6 +259,13 @@ class HostedAgentClient:
                     self._max_retries,
                     agent_conversation_id,
                 )
+                if previous_response_id and self._active_response_id:
+                    try:
+                        completed = await self._client.responses.retrieve(self._active_response_id)
+                        if completed.status == "completed" and completed.output_text:
+                            return self._extract_trace_id(stream), completed
+                    except (APIConnectionError, APITimeoutError, APIStatusError):
+                        logger.warning("Could not retrieve timed-out draft response", exc_info=True)
             except EmptyAgentResponseError as ex:
                 last_error = ex
                 await self.close_stream(stream)
@@ -275,13 +292,13 @@ class HostedAgentClient:
                     ex,
                 )
 
-            if attempt >= self._max_retries:
+            if attempt >= max_attempts:
                 break
             await asyncio.sleep(self._retry_delay * attempt)
 
         raise RuntimeError(
             f"Failed to obtain an agent response after "
-            f"{self._max_retries} attempts (conversation={agent_conversation_id}): "
+            f"{max_attempts} attempts (conversation={agent_conversation_id}): "
             f"{last_error}"
         ) from last_error
 
@@ -323,6 +340,9 @@ class HostedAgentClient:
         async for event in stream:
             logger.debug("Stream event: type=%s, content=%s", event.type, event)
             last_event_type = event.type
+            event_response = getattr(event, "response", None)
+            if event_response is not None:
+                self._active_response_id = event_response.id
             if event.type == STREAM_EVENT_RESPONSE_COMPLETED:
                 response = event.response
                 break

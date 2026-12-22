@@ -1,5 +1,11 @@
 # Release History
 
+## 0.2.12 (2026-12-18)
+
+### Features Added
+
+- Add evidence-based answer assessments to both the chat and Azure MCP Server agents, enabling continued participation after humans join a thread while suppressing automatic replies with low or missing assessments. Root posts, author-only follow-ups, and direct bot mentions remain exempt from suppression.
+
 ## 0.2.11 (2026-12-15)
 
 ### Features Added

@@ -59,6 +59,39 @@ class _NotFound(Exception):
 
 
 @pytest.mark.asyncio
+async def test_conversation_mapping_persists_response_chain_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Persist hybrid anchors and default absent fields for existing named conversations."""
+    container = _ContainerStub(None)
+
+    async def fake_container():
+        return container
+
+    monkeypatch.setattr(conversation_service_module, "get_conversation_mapping_container", fake_container)
+    service = ConversationService()
+    assert await service.get_agent_conversation_mapping("thread", ConversationType.teams_channel) is None
+    for response_id in ("parent", "accepted"):
+        await service.save_agent_conversation_mapping(
+            "thread", ConversationType.teams_channel, "conv-existing",
+            last_response_id=response_id, agent_session_id="session",
+        )
+        container._item = container.upserted
+        mapping = await ConversationService().get_agent_conversation_mapping(
+            "thread", ConversationType.teams_channel,
+        )
+        assert mapping is not None
+        assert mapping.agent_conversation_id == "conv-existing"
+        assert mapping.last_response_id == response_id
+        assert mapping.agent_session_id == "session"
+    assert container._item is not None
+    for key in ("last_response_id", "agent_session_id"):
+        del container._item[key]
+    legacy = await service.get_agent_conversation_mapping("thread", ConversationType.teams_channel)
+    assert legacy is not None
+    assert legacy.agent_conversation_id == "conv-existing"
+    assert legacy.last_response_id is None and legacy.agent_session_id is None
+
+
+@pytest.mark.asyncio
 async def test_record_should_reply_updates_existing_message(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:

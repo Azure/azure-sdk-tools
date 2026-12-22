@@ -7,7 +7,8 @@ See: tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tsp/models.tsp
 from __future__ import annotations
 
 from enum import Enum
-from pydantic import BaseModel, Field
+from typing import Literal
+from pydantic import BaseModel, ConfigDict, Field
 from config.tenant_config import TenantID
 from models.conversation import ConversationType, Role
 from models.knowledge import Reference
@@ -67,6 +68,61 @@ class AdditionalInfo(BaseModel):
     link: str | None = None
 
 
+# ===== Evidence Assessment Models =====
+
+AspectValue = Literal["pass", "limited", "fail"]
+
+
+class ProvisionalBand(str, Enum):
+    """Evidence band derived from five aspect ratings, not a calibrated probability."""
+
+    High = "High"
+    Medium = "Medium"
+    Low = "Low"
+
+
+class AspectResult(BaseModel):
+    """Single evidence aspect rating paired with a one-line explanation."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    value: AspectValue
+    reason: str = Field(
+        description="One short, single-line sentence identifying the evidence or gap behind this value.",
+    )
+
+
+class EvidenceAspects(BaseModel):
+    """All five evidence assessment aspects for a generated answer."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    support: AspectResult
+    fit: AspectResult
+    source_quality: AspectResult
+    consistency: AspectResult
+    coverage: AspectResult
+
+    def items(self) -> tuple[tuple[str, AspectResult], ...]:
+        """Return ordered ``(aspect_name, AspectResult)`` pairs."""
+        return (
+            ("support", self.support),
+            ("fit", self.fit),
+            ("source_quality", self.source_quality),
+            ("consistency", self.consistency),
+            ("coverage", self.coverage),
+        )
+
+
+class EvidenceAssessment(BaseModel):
+    """Assessment metadata returned alongside the processed chat answer."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    aspects: EvidenceAspects
+    provisional_band: ProvisionalBand
+
+
 # ===== Request/Response Models =====
 
 
@@ -80,6 +136,7 @@ class ChatRequest(BaseModel):
     message: Message
     with_full_context: bool | None = False
     additional_infos: list[AdditionalInfo] | None = None
+    is_direct_mention: bool = False
 
 
 class ChatResponse(BaseModel):
@@ -98,6 +155,8 @@ class ChatResponse(BaseModel):
     route_channel_link: str | None = None
     agent_conversation_id: str | None = None
     trace_id: str | None = None
+    assessment: EvidenceAssessment | None = None
+    suppress_reply: bool = False
     mentions: list[TeamsMention] | None = None
     agent_name: str | None = None
 
@@ -112,5 +171,8 @@ class ChatAgentReference(BaseModel):
 class ChatAgentOutput(BaseModel):
     """Structured output returned by the hosted chat agent."""
 
+    model_config = ConfigDict(extra="forbid")
+
     answer: str
     references: list[ChatAgentReference]
+    aspects: EvidenceAspects | None = None

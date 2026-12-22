@@ -124,6 +124,57 @@ model ChatRequest {
 
   @doc("Additional information to provide to the agent, such as links or images")
   additional_infos?: AdditionalInfo[];
+
+  @doc("Whether the user explicitly @mentioned the bot in this turn. Default is false")
+  is_direct_mention?: boolean;
+}
+
+@doc("An evidence sufficiency rating, not a correctness probability")
+union AspectValue {
+  @doc("The evidence meets this aspect's requirement")
+  Pass: "pass",
+
+  @doc("A material, bounded limitation remains")
+  Limited: "limited",
+
+  @doc("An essential requirement remains unmet")
+  Fail: "fail",
+}
+
+@doc("An aspect rating and its short explanation")
+model AspectResult {
+  @doc("The evidence sufficiency rating")
+  value: AspectValue;
+
+  @doc("One short, single-line sentence identifying the decisive evidence or gap")
+  reason: string;
+}
+
+@doc("The answering model's five evidence aspects")
+model EvidenceAspects {
+  @doc("Whether the answer's claims are supported by the gathered evidence")
+  support: AspectResult;
+
+  @doc("Whether the guidance applies to the user's stated situation")
+  fit: AspectResult;
+
+  @doc("Whether the evidence has the required provenance and authority")
+  source_quality: AspectResult;
+
+  @doc("Whether relevant evidence disagreements remain unresolved")
+  consistency: AspectResult;
+
+  @doc("Whether the original requested outcomes are resolved, not merely whether the response is useful")
+  coverage: AspectResult;
+}
+
+@doc("Assessment metadata returned alongside the processed answer")
+model EvidenceAssessment {
+  @doc("All five value/reason pairs")
+  aspects: EvidenceAspects;
+
+  @doc("Application-derived provisional evidence band")
+  provisional_band: "High" | "Medium" | "Low";
 }
 
 @doc("Response from chat completion")
@@ -136,6 +187,12 @@ model ChatResponse {
 
   @doc("The answer from the agent")
   answer: string;
+
+  @doc("The answering model's assessment and derived band; omitted for older agents without assessment output")
+  assessment?: EvidenceAssessment | null;
+
+  @doc("Whether the Teams frontend should suppress posting this reply (Low band after another human joined, without a direct @mention)")
+  suppress_reply?: boolean;
 
   @doc("The references to the documents used to generate the answer")
   references?: Reference[];

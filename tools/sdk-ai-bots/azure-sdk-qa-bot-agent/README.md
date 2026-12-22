@@ -152,7 +152,7 @@ The agent derives `tenant_id` from `fetch_conversation`, then calls `fetch_chat_
 
 `ChatbotEvolutionAgentService` runs the hosted chatbot evolution agent synchronously against the *deployed* Foundry agent, using the chat agent's shared streaming response client with a 600-second job limit and a 40-tool-call budget. For explicit HTTP 424 `session_not_ready` rejections, the wrapper allows up to three readiness attempts with 10- and 20-second backoffs. These additional retries apply only before stream acceptance; the OpenAI SDK's default HTTP retry policy is unchanged. Its settings (`AI_FOUNDRY_CHATBOT_EVOLUTION_AGENT_NAME`, `AI_FOUNDRY_CHATBOT_EVOLUTION_AGENT_VERSION`, `CHATBOT_EVOLUTION_AGENT_ENABLED`, `AGENT_APPLICATIONINSIGHTS_RESOURCE_ID`) are read from Azure App Configuration and are already provisioned per environment — you do not need to set them locally.
 
-The daily poller treats the global `ADO_ISSUE_CLOSED_STATE` App Configuration value as terminal (defaulting to `Closed`) and uses `ADO_ISSUE_REOPEN_STATE` (defaulting to `Active`) when reopening Azure Boards work items. When validation returns `validation_failed`, the poller keeps `feedback.status = validation_failed` in Cosmos DB and automatically reopens the linked GitHub issue or ADO work item; `list_pending_validation()` polls `pending_validation`, `failed`, and `validation_failed` records so reopened items wait while `open` and re-validate automatically once `closed` again.
+The daily poller treats the global `ADO_ISSUE_CLOSED_STATE` App Configuration value as terminal (defaulting to `Closed`) and uses `ADO_ISSUE_REOPEN_STATE` (defaulting to `Active`) when reopening Azure Boards work items. When validation returns `validation_failed`, the poller keeps `feedback.status = validation_failed` in Cosmos DB and automatically reopens the linked GitHub issue or ADO work item; `list_pending_validation()` polls `pending_validation`, `failed`, and `validation_failed` records so reopened items wait while `open` and re-validate automatically once `closed` again. When a maintainer closes an issue without fixing the original problem because it targeted the wrong root cause or needs a replacement issue, validation mode re-diagnoses the original conversation, links the replacement issue on the closed item, updates `feedback.issue_url` and `feedback.classification`, and returns the record to `pending_validation` without reopening the closed item.
 
 Trace lookup searches retained history rather than only the last 30 days. The WebJob logs retryable per-item failures without failing the batch.
 
@@ -266,6 +266,8 @@ Builds the backend API (FastAPI) container image and deploys to Azure App Servic
 
 WebJob deployment may restart the backend when applying App Service prerequisites,
 even when its container image is unchanged. See the [knowledge sync deployment guide](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/README.md).
+
+WebJob deployments require Entra-authenticated SCM access from CorpNet or the deployment pools' allowlisted NAT addresses (including failover); see [Shared Controls](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/SECURITY.md#5-shared-controls).
 
 ### Logic App Deploy
 

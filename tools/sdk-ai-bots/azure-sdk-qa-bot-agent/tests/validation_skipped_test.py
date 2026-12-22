@@ -178,7 +178,32 @@ async def test_validation_re_remediation_replaces_issue_and_returns_to_pending(
 
 
 @pytest.mark.asyncio
-async def test_validation_re_remediation_rejects_same_issue_url():
+@pytest.mark.parametrize(
+    ("existing_url", "replacement_url", "classification", "source_id", "source_url"),
+    [
+        (
+            "https://github.com/Azure/azure-sdk-pr/issues/3477",
+            "https://github.com/azure/azure-sdk-pr/issues/3477",
+            RootCauseClassification.reasoning_gap,
+            None,
+            None,
+        ),
+        (
+            "https://dev.azure.com/azure-sdk/internal/_workitems/edit/456",
+            "https://dev.azure.com/Azure-SDK/00000000-0000-0000-0000-000000000001/_workitems/edit/456",
+            RootCauseClassification.missing_content,
+            "internal_wiki",
+            "https://azure-sdk@dev.azure.com/azure-sdk/internal/_git/internal.wiki",
+        ),
+    ],
+)
+async def test_validation_re_remediation_rejects_same_issue_url(
+    existing_url: str,
+    replacement_url: str,
+    classification: RootCauseClassification,
+    source_id: str | None,
+    source_url: str | None,
+):
     now = datetime.now(timezone.utc)
     record = QARecord(
         id="teams_channel:same-issue", tenant_id="azure_sdk_onboarding",
@@ -188,14 +213,16 @@ async def test_validation_re_remediation_rejects_same_issue_url():
         reasoning="Original reasoning.", confidence=0.8,
         feedback=FeedbackState(
             status=FeedbackStatus.pending_validation,
-            issue_url="https://github.com/Azure/azure-sdk-pr/issues/3477",
-            classification=RootCauseClassification.reasoning_gap,
+            issue_url=existing_url,
+            classification=classification,
         ), first_seen_at=now, created_at=now, updated_at=now,
     )
     result = ChatbotEvolutionAgentResult(
         outcome=ChatbotEvolutionAgentOutcome.issue_reused,
-        classification=RootCauseClassification.reasoning_gap,
-        issue_url="https://github.com/azure/azure-sdk-pr/issues/3477",
+        classification=classification,
+        issue_url=replacement_url,
+        source_id=source_id,
+        source_url=source_url,
         reasoning="Incorrectly reused the closed issue.",
         confidence=0.9,
     )
@@ -210,7 +237,7 @@ async def test_validation_re_remediation_rejects_same_issue_url():
     persisted = QARecord.from_cosmos(save.await_args.args[0])
     assert persisted.feedback is not None
     assert persisted.feedback.status == FeedbackStatus.failed
-    assert persisted.feedback.issue_url == "https://github.com/Azure/azure-sdk-pr/issues/3477"
+    assert persisted.feedback.issue_url == existing_url
     assert persisted.feedback.error is not None
     assert "distinct from the closed issue" in persisted.feedback.error
 

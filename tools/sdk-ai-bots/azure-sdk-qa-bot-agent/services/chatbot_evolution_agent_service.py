@@ -599,7 +599,6 @@ def _same_issue_reference(left: str, right: str) -> bool:
         return (
             left_ref.organization.casefold()
             == right_ref.organization.casefold()
-            and left_ref.project.casefold() == right_ref.project.casefold()
             and left_ref.work_item_id == right_ref.work_item_id
         )
     return False

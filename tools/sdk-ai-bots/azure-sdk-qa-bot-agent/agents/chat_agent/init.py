@@ -35,6 +35,7 @@ from agent_framework import SkillsProvider
 from agent_framework import ToolResultCompactionStrategy
 from agent_framework_foundry_hosting_responses import ResponsesHostServer
 
+from agents.chat_agent.input_parser import parse_chat_agent_input
 import config.app_config as app_config
 from config.app_config import get as cfg
 from middleware.tool_input_security import ToolInputSecurityMiddleware
@@ -191,7 +192,7 @@ async def main() -> None:
         },
     )
 
-    server = ResponsesHostServer(agent)
+    server = ResponsesHostServer(agent, parse_input=parse_chat_agent_input)
     await server.run_async()
 
 

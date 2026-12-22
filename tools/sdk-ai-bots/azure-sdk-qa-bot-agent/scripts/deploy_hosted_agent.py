@@ -48,9 +48,11 @@ import config.app_config as app_config
 from config.app_config import get as cfg
 from utils.azure_ai_foundry import get_web_search_allowed_domains
 from utils.azure_credential import close_credential
-from utils.foundry_toolbox import create_toolbox
-
-_TOOLBOX_NAME = "azure-sdk-qa-bot-tools"
+from utils.foundry_toolbox import (
+    TOOLBOX_NAME,
+    TOOLBOX_VERSION_ENV,
+    create_toolbox,
+)
 
 
 def _run(cmd: list[str], **kwargs) -> None:
@@ -282,7 +284,6 @@ def main() -> None:
             metadata["branchname"] = branch
         version = create_toolbox(
             project,
-            _TOOLBOX_NAME,
             [
                 WebSearchToolboxTool(
                     name="web_search",
@@ -294,8 +295,8 @@ def main() -> None:
             ],
             rai_policy_id,
         )
-        env_vars["AI_FOUNDRY_TOOLBOX"] = f"{_TOOLBOX_NAME}:{version}"
-        print(f"  Foundry Toolbox: {_TOOLBOX_NAME} v{version}")
+        env_vars[TOOLBOX_VERSION_ENV] = version
+        print(f"  Foundry Toolbox: {TOOLBOX_NAME} v{version}")
 
         agent = project.agents.create_version(
             agent_name=image_name,

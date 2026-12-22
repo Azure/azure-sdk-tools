@@ -39,7 +39,6 @@ from models.knowledge import DocumentContext, Reference, SearchKnowledgeBaseResu
 from models.support_channel import get_support_channel
 from services.conversation_service import ConversationService
 from services.evidence_assessment_service import provisional_band
-from services.hosted_history_service import HostedHistoryService
 from services.teams_mention_service import resolve_answer_mentions
 from tools import TOOL_REGISTRY
 from skills.tenant_skills import (
@@ -158,15 +157,16 @@ class ChatService:
             return await self._chat(req)
         normal_started = False
         try:
+            has_other_user = await self._has_other_user_reply(req)
             async with self._conversation_service.hold_conversation_turn(
-                req.conversation_id, req.conversation_type,
+                req.conversation_id, req.conversation_type, serialize=has_other_user,
             ):
-                suppressible = await self._is_suppressible_turn(req)
-                mapping = await self._conversation_service.get_agent_conversation_mapping(
-                    req.conversation_id, req.conversation_type,
-                )
-                if suppressible or (mapping is not None and mapping.response_only):
+                suppressible = has_other_user and self._is_automatic_followup(req)
+                if suppressible:
                     try:
+                        mapping = await self._conversation_service.get_agent_conversation_mapping(
+                            req.conversation_id, req.conversation_type,
+                        )
                         if mapping is None:
                             raise RuntimeError("No existing hosted history for an isolated follow-up")
                         return await self._chat(
@@ -206,11 +206,10 @@ class ChatService:
             req.message.id and root_match and req.message.id == root_match.group(1)
         )
 
-    async def _is_suppressible_turn(self, req: ChatRequest) -> bool:
-        """Check participation before generating anything in named history."""
+    async def _has_other_user_reply(self, req: ChatRequest) -> bool:
+        """Check thread participation independently of suppression exemptions."""
         if (
-            not self._is_automatic_followup(req)
-            or not req.conversation_id or not req.conversation_type or not req.message.user_id
+            not req.conversation_id or not req.conversation_type or not req.message.user_id
         ):
             return False
         return await self._conversation_service.has_other_user_reply(
@@ -241,14 +240,15 @@ class ChatService:
             req.tenant_id,
         )
         openai_client = self._get_openai_client(agent_name)
-        history = HostedHistoryService(self._conversation_service, openai_client)
         previous_response_id = None
 
         # Stateless calls (no customer conversation_id) skip conversation
         # threading and reuse a warm sandbox; threaded calls resolve history.
         stateless = not req.conversation_id
         if isolated_mapping is not None:
-            isolated_mapping = await history.anchor(isolated_mapping)
+            isolated_mapping = await self._conversation_service.resolve_response_anchor(
+                openai_client, isolated_mapping,
+            )
             agent_conversation_id, is_new = isolated_mapping.agent_conversation_id, False
             agent_session_id = isolated_mapping.agent_session_id
             previous_response_id = isolated_mapping.last_response_id
@@ -413,7 +413,9 @@ class ChatService:
             if response.status != "completed":
                 raise RuntimeError("Isolated draft did not complete")
             if not chat_response.suppress_reply:
-                await history.accept(isolated_mapping, response, conversation_items)
+                await self._conversation_service.append_accepted_turn(
+                    openai_client, isolated_mapping, response, conversation_items,
+                )
         if not chat_response.suppress_reply:
             BackgroundTaskTracker.instance().track(
                 asyncio.create_task(
@@ -423,40 +425,6 @@ class ChatService:
                 )
             )
         return chat_response
-
-    async def _reset_hosted_conversation_to_visible_messages(
-        self,
-        req: ChatRequest,
-        openai_client: AsyncOpenAI,
-        tenant_system_item: ResponseInputItemParam,
-        *,
-        exclude_message_id: str | None = None,
-    ) -> str:
-        """Recover legacy rebuild markers written before isolated drafts were introduced."""
-        if not req.conversation_id or not req.conversation_type:
-            raise ValueError("Conversation metadata is required to rebuild hosted history")
-        replay_items = await self._list_message_items(
-            req.conversation_id,
-            req.conversation_type,
-            exclude_message_id=exclude_message_id,
-        )
-        replacement = await openai_client.conversations.create()
-        await openai_client.conversations.items.create(
-            conversation_id=replacement.id,
-            items=[tenant_system_item, *replay_items],
-        )
-        await self._conversation_service.save_agent_conversation_mapping(
-            req.conversation_id,
-            req.conversation_type,
-            agent_conversation_id=replacement.id,
-        )
-        logger.info(
-            "Reset hosted conversation after suppressed reply: conversation=%s -> %s (replay_messages=%d)",
-            req.conversation_id,
-            replacement.id,
-            len(replay_items),
-        )
-        return replacement.id
 
     async def _save_bot_answer_to_conversation(
         self,
@@ -580,22 +548,6 @@ class ChatService:
             )
         )
 
-        if mapping is not None and mapping.requires_rebuild:
-            tenant_system_item = cast(
-                ResponseInputItemParam,
-                ConversationItem(
-                    role=Role.System,
-                    content=self._build_tenant_system_message(req.tenant_id, req.channel_name),
-                ).model_dump(mode="json", exclude_none=True),
-            )
-            replacement_id = await self._reset_hosted_conversation_to_visible_messages(
-                req,
-                openai_client,
-                tenant_system_item,
-                exclude_message_id=req.message.id,
-            )
-            return replacement_id, False
-
         stored_conversation_id = mapping.agent_conversation_id if mapping is not None else None
         if stored_conversation_id:
             try:
@@ -645,8 +597,6 @@ class ChatService:
         self,
         conversation_id: str | None,
         conversation_type: ConversationType | None,
-        *,
-        exclude_message_id: str | None = None,
     ) -> list[ResponseInputItemParam]:
         """Read replayable conversation messages from Cosmos in chronological order."""
         replay: list[ResponseInputItemParam] = []
@@ -658,8 +608,6 @@ class ChatService:
                 conversation_type,
             )
             for message in messages:
-                if exclude_message_id and message.id == exclude_message_id:
-                    continue
                 if message.sender_role == Role.User:
                     role = Role.User
                 elif message.sender_role in (Role.System, Role.Assistant):

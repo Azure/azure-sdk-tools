@@ -18,7 +18,7 @@ flowchart LR
     la -->|No @mention| intent[IntentionService<br/>thread history + sender labels]
     intent -->|should_respond=false| stop([Stay silent])
     intent -->|should_respond=true| bot
-    bot -->|/completion<br/>is_direct_mention + message.id| chat[ChatService<br/>thread turn lease]
+    bot -->|/completion<br/>is_direct_mention + message.id| chat[ChatService<br/>shared or serialized turn admission]
     chat --> eligible{Automatic follow-up<br/>after another human joined?}
     eligible -->|No| normal[Normal hosted invocation<br/>conversation=conv_...]
     normal --> save[Save answer to Cosmos<br/>suppress_reply=false]
@@ -101,19 +101,19 @@ Skipping Cosmos DB persistence when `suppress_reply` is `true` keeps suppressed 
 
 ### Hybrid hosted history
 
-The Teams thread ID and existing `agent_conversation_id` are preserved. Normal turns continue using `conversation=conv_...`. Before a potentially suppressible turn, `HostedHistoryService` resolves the last response and its `agent_session_id`; old mappings are resolved lazily from existing hosted items without migrating or replacing their conversations.
+The Teams thread ID and existing `agent_conversation_id` are preserved. Normal turns continue using `conversation=conv_...`. Before a potentially suppressible turn, `ConversationService.resolve_response_anchor` resolves the last response and its `agent_session_id`; old mappings are resolved lazily from existing hosted items without migrating or replacing their conversations.
 
-Draft requests pass `previous_response_id` and the same hosted session ID, never `conversation`. Suppressed drafts remain retrievable by response ID but do not enter the named conversation. Accepted drafts append the original request items (including images), assistant answer, and supported function-call/result pairs to that conversation. A mapping records the accepted branch response so later drafts can continue from it; a subsequent native response takes precedence. No suppression-triggered rebuild is needed.
+Draft requests pass `previous_response_id` and the same hosted session ID, never `conversation`. Suppressed drafts remain retrievable by response ID but do not enter the named conversation. `ConversationService.append_accepted_turn` appends accepted drafts' original request items (including images), assistant answer, and supported function-call/result pairs to that conversation. A mapping records the accepted branch response so later drafts can continue from it; a subsequent native response takes precedence. No suppression-triggered rebuild is needed.
 
 ### Hybrid failure policy
 
 - **Branch lookup, generation, or assessment failure:** Log the failure and return `suppress_reply=true` without appending or showing a generic Teams error.
 - **Generation timeout:** Retrieve the existing response if its ID was observed; do not restart draft execution. New draft requests and append calls disable transport-level retries that could repeat writes or tools.
-- **Uncertain append:** Before appending, persist the last confirmed response/session with `response_only=true`. Never retry an uncertain append. Later turns use that confirmed response chain rather than possibly modified named history, retaining the original conversation ID for correlation. This fallback does not require successful cleanup or block later invocation.
-- **Confirmed append:** Save the accepted response anchor and return to normal named-conversation operation. A timeout saving that metadata is read back rather than repeating the append.
-- **Concurrent turns:** An expiring Cosmos turn lease serializes history changes across workers. A competing automatic turn stays silent rather than racing the append; crashed-worker leases expire. The local turn deadline precedes lease expiry.
+- **Append failure or timeout:** Attempt the append once, log the failure, and stay silent for this turn. Do not retry the append, reconcile its outcome, or persist a recovery-mode flag. Subsequent turns continue through the ordinary selection between a named-conversation invocation and an isolated draft.
+- **Confirmed append:** Save the accepted response anchor for future drafts, then return the answer for Teams posting. A failure saving this metadata also logs and silences the current turn; it does not trigger an append retry.
+- **Concurrent turns:** Author-only turns register as active and run concurrently, preserving normal generation behavior. When another human joins, an ETag-guarded Cosmos coordination record switches that thread to serialized admission before waiting for its already-running turns to finish. All later history-writing turns in that thread, including direct mentions exempt from suppression, participate in serialization; the coordination marker also catches requests whose participation check happened before the transition. Waiting turns read current history after admission instead of being dropped. Registrations expire after a worker crash, and the processing deadline precedes registration expiry. Other threads remain independent. This request-scoped coordination is not a durable FIFO queue or a guarantee of Teams delivery order.
 
-Normal root-post, direct-mention, and author-only invocation/retry behavior otherwise remains unchanged. Once a thread needs the response-only fallback, even direct mentions continue through that isolated history; its original named conversation is not automatically reused. This avoids indefinitely blocking a thread on rebuild failures. Existing `requires_rebuild` mappings from older deployments retain their legacy recovery path.
+Normal root-post, direct-mention, and author-only invocation/retry behavior otherwise remains unchanged. There is no permanent response-chain mode or suppression-related rebuild requirement. An accepted draft on a later eligible turn gets its own append attempt; an earlier failed turn is not replayed. Recovery for a broken hosted conversation remains separate from suppression.
 
 ## API & Component Summary
 
@@ -122,7 +122,7 @@ Normal root-post, direct-mention, and author-only invocation/retry behavior othe
 | Rubric prompt | `azure-sdk-qa-bot-agent/prompts/evidence_assessment.md` | Shared assessment instructions loaded by both hosted agents. |
 | Models & TypeSpec | `models/chat.py`, `tsp/models.tsp` | Strict `AspectResult`, `EvidenceAspects`, `EvidenceAssessment`; adds `ChatAgentOutput.aspects`, `ChatRequest.is_direct_mention`, `ChatResponse.assessment`, and `ChatResponse.suppress_reply`. |
 | Band derivation | `services/evidence_assessment_service.py` | Exports `EVIDENCE_ASSESSMENT_PROMPT_PATH` and deterministic `provisional_band()`. |
-| Backend orchestration | `services/chat_service.py`, `services/hosted_history_service.py`, `services/intention_service.py` | Classifies multi-human threads, generates isolated drafts when needed, accepts or suppresses them, and preserves existing hosted conversation IDs. |
+| Backend orchestration | `services/chat_service.py`, `services/conversation_service.py`, `services/intention_service.py` | Classifies multi-human threads, generates isolated drafts when needed, accepts or suppresses them, and preserves existing hosted conversation IDs. |
 | Teams frontend | `azure-sdk-qa-bot/src/models/RAGModel.ts`, `src/turn/ReplyHandler.ts`, `src/backend/rag.ts` | Sends `is_direct_mention` on `/completion` requests and suppresses posting when `reply.suppress_reply` is `true`. |
 
 ## Known Limitations
@@ -130,4 +130,5 @@ Normal root-post, direct-mention, and author-only invocation/retry behavior othe
 - **Self-assessment is not independent verification:** Model ratings can still over-rate (for example, marking `coverage: pass` on a refusal or partial answer). Treat aspect values as an operational signal rather than a calibrated correctness grade.
 - **No user-facing confidence labels:** Assessment metadata is used for participation policy and log inspection, not rendered as badges in Teams.
 - **Output compatibility:** Empty reasoning placeholders are omitted on append because they were not preserved in the live test. Substantive reasoning and unsupported output types cause a silent failed turn rather than claiming a lossless commit. Tool pairs were verified live; images are covered by payload-preservation tests, not live image-model tests.
-- **Delivery is not transactional:** Accepted history is appended before Teams delivery, preserving the existing ordering rather than adding a delivery acknowledgment protocol. A later Teams failure, process crash, or unreconciled metadata-write outage can still leave accepted-but-undelivered history; the hybrid change does not provide exactly-once delivery.
+- **Best-effort append consistency:** A timeout can mean the append succeeded or partially succeeded even though the current Teams reply was skipped. Later turns may therefore see an unpublished answer, miss accepted context, or encounter an incomplete tool exchange. This design deliberately does not reconcile uncertain appends or guarantee unchanged history after failures.
+- **Delivery is not transactional:** Accepted history is appended before Teams delivery, preserving the existing ordering rather than adding a delivery acknowledgment protocol. A later Teams failure, process crash, or metadata-write outage can still leave accepted-but-undelivered history; the hybrid change does not provide exactly-once delivery.

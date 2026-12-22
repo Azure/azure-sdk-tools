@@ -31,7 +31,7 @@ from services.conversation_service import ConversationService
 @pytest.fixture(autouse=True)
 def isolate_conversation_storage(monkeypatch):
     @asynccontextmanager
-    async def hold_turn(self, *_args):
+    async def hold_turn(self, *_args, **_kwargs):
         yield
 
     monkeypatch.setattr(ConversationService, "hold_conversation_turn", hold_turn)

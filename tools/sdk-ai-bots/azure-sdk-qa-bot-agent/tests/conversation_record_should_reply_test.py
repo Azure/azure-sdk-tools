@@ -59,8 +59,8 @@ class _NotFound(Exception):
 
 
 @pytest.mark.asyncio
-async def test_conversation_mapping_persists_rebuild_state(monkeypatch: pytest.MonkeyPatch) -> None:
-    """Persist rebuild requirements across reads and clear only with a replacement mapping."""
+async def test_conversation_mapping_persists_response_chain_state(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Persist hybrid anchors and default absent fields for existing named conversations."""
     container = _ContainerStub(None)
 
     async def fake_container():
@@ -69,21 +69,26 @@ async def test_conversation_mapping_persists_rebuild_state(monkeypatch: pytest.M
     monkeypatch.setattr(conversation_service_module, "get_conversation_mapping_container", fake_container)
     service = ConversationService()
     assert await service.get_agent_conversation_mapping("thread", ConversationType.teams_channel) is None
-    for conversation_id, requires_rebuild in (("old", True), ("replacement", False)):
+    for response_id in ("parent", "accepted"):
         await service.save_agent_conversation_mapping(
-            "thread", ConversationType.teams_channel, conversation_id, requires_rebuild=requires_rebuild,
+            "thread", ConversationType.teams_channel, "conv-existing",
+            last_response_id=response_id, agent_session_id="session",
         )
         container._item = container.upserted
         mapping = await ConversationService().get_agent_conversation_mapping(
             "thread", ConversationType.teams_channel,
         )
         assert mapping is not None
-        assert mapping.agent_conversation_id == conversation_id
-        assert mapping.requires_rebuild is requires_rebuild
+        assert mapping.agent_conversation_id == "conv-existing"
+        assert mapping.last_response_id == response_id
+        assert mapping.agent_session_id == "session"
     assert container._item is not None
-    del container._item["requires_rebuild"]
+    for key in ("last_response_id", "agent_session_id"):
+        del container._item[key]
     legacy = await service.get_agent_conversation_mapping("thread", ConversationType.teams_channel)
-    assert legacy is not None and legacy.requires_rebuild is False
+    assert legacy is not None
+    assert legacy.agent_conversation_id == "conv-existing"
+    assert legacy.last_response_id is None and legacy.agent_session_id is None
 
 
 @pytest.mark.asyncio

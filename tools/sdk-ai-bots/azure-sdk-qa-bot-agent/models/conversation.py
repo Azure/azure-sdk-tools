@@ -24,6 +24,7 @@ class ConversationType(str, Enum):
 class ConversationDocumentType(str, Enum):
     mapping = "conversation_mapping"
     message = "conversation_message"
+    turn_state = "conversation_turn_state"
 
 
 class ConversationPartitionPrefix(str, Enum):
@@ -60,10 +61,8 @@ class ConversationMappingItem(BaseModel):
     customer_conversation_id: str
     mapping_key: str
     agent_conversation_id: str
-    requires_rebuild: bool = False
     last_response_id: str | None = None
     agent_session_id: str | None = None
-    response_only: bool = False
     conversation_type: ConversationType | None = None
     document_type: ConversationDocumentType = Field(
         default=ConversationDocumentType.mapping
@@ -75,6 +74,17 @@ class ConversationMessageItem(ConversationMessage):
     document_type: ConversationDocumentType = Field(
         default=ConversationDocumentType.message
     )
+
+
+class ConversationTurnState(BaseModel):
+    """Track concurrent turns and the transition to serialized hosted history."""
+
+    id: str
+    mapping_key: str
+    serialize_turns: bool = False
+    active_turns: dict[str, float] = Field(default_factory=dict)
+    etag: str | None = Field(default=None, alias="_etag", exclude=True)
+    document_type: ConversationDocumentType = ConversationDocumentType.turn_state
 
 
 class SaveConversationMessageResponse(BaseModel):

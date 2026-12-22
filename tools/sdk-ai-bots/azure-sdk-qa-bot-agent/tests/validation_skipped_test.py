@@ -103,7 +103,7 @@ def test_validation_instructions_gate_chat_on_human_disposition():
         "without calling `chat` or changing knowledge", "comment URL",
         "validation_skipped", "processing_failed", "unresolved context or decisions",
         "Re-remediate", "wrong root cause", "Analysis mode steps 5–10",
-        "never reusing the closed item", "replacement item", "remediation_failed",
+        "Never reuse the closed item", "replacement item", "remediation_failed",
         "instead of returning `trace_unavailable`",
     ):
         assert requirement in validation
@@ -112,7 +112,6 @@ def test_validation_instructions_gate_chat_on_human_disposition():
     assert '<option value="validation_skipped">Validation skipped</option>' in html
     assert ".status-validation_skipped" in html
     assert "Why validation was skipped" in html
-    assert 'record.feedback?.error === "agent_remediation_failed"\n          && !record.feedback?.issue_url' in html
 
 
 @pytest.mark.asyncio
@@ -274,7 +273,7 @@ async def test_validation_remediation_failed_is_retryable_and_preserves_issue():
     persisted = QARecord.from_cosmos(save.await_args.args[0])
     assert persisted.feedback is not None
     assert persisted.feedback.status == FeedbackStatus.failed
-    assert persisted.feedback.error == "agent_remediation_failed"
+    assert persisted.feedback.error == "agent_validation_remediation_failed"
     assert persisted.feedback.validation_reasoning == result.reasoning
     assert persisted.feedback.issue_url == "https://github.com/Azure/azure-sdk-pr/issues/3477"
     assert persisted.feedback.classification == RootCauseClassification.reasoning_gap

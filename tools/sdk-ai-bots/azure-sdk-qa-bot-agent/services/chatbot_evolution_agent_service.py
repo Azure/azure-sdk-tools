@@ -452,7 +452,7 @@ class ChatbotEvolutionAgentService:
 
         if result.outcome == ChatbotEvolutionAgentOutcome.remediation_failed:
             record.feedback.status = FeedbackStatus.failed
-            record.feedback.error = "agent_remediation_failed"
+            record.feedback.error = "agent_validation_remediation_failed"
             return
 
         if result.outcome == ChatbotEvolutionAgentOutcome.validation_passed:

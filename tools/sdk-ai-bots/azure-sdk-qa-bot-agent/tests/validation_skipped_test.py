@@ -104,10 +104,14 @@ def test_validation_instructions_gate_chat_on_human_disposition():
         "validation_skipped", "processing_failed", "unresolved context or decisions",
         "Re-remediate", "wrong root cause", "Analysis mode steps 5–10",
         "Never reuse the closed item", "replacement item", "remediation_failed",
+        "before registering a replacement item",
+        "commenting on or relabeling the closed item fails afterward, return `processing_failed`",
         "instead of returning `trace_unavailable`",
     ):
         assert requirement in validation
     assert "fix-validation:skipped" in instruction
+    chatagent_tools = (root / "tools/chatagent_tools.py").read_text(encoding="utf-8")
+    assert "validation-mode re-remediation" in chatagent_tools
     html = (root / "static/qa_records_dashboard.html").read_text(encoding="utf-8")
     assert '<option value="validation_skipped">Validation skipped</option>' in html
     assert ".status-validation_skipped" in html

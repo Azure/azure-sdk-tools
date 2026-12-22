@@ -71,7 +71,7 @@ The Chatbot Evolution Agent is built on the `agent_framework` library and deploy
 | `create_ado_issue` | `tools/ado_mcp_tools.py` | `FunctionTool` | Re-resolves the exact knowledge-source identity and URL, selects its configured ADO project, and creates only the `Issue` work-item type. |
 | `wit_query_by_wiql`, `wit_get_work_item`, `wit_list_work_item_comments`, `wit_add_work_item_comment` | `tools/ado_mcp_tools.py` | MCP Server | Searches, reads, and comments on Azure Boards work items. The raw create primitive is not exposed. |
 | `update_knowledge` | `tools/knowledge_tools.py` | `FunctionTool` | Writes candidate markdown to an existing tenant-configured folder in dev storage and refreshes the dev AI Search index. The injected clients prevent production KB mutation. |
-| `validate_agent_response` | `tools/chatagent_tools.py` | `FunctionTool` | Sends the original bad case to the explicitly selected Chat Agent. `target="candidate"` routes to the dev Chat Agent during remediation analysis; `target="prod"` is used only for post-close final validation. |
+| `validate_agent_response` | `tools/chatagent_tools.py` | `FunctionTool` | Sends the original bad case to the explicitly selected Chat Agent. `target="candidate"` routes to the dev Chat Agent during remediation analysis or validation-mode re-remediation; `target="prod"` is used only for post-close final validation. |
 
 #### 2.2.2 Issue classification
 

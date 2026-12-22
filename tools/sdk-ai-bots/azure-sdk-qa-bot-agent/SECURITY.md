@@ -132,7 +132,7 @@ The attached policy defines the enabled risk checks, the input/output and suppor
 
 In [GitHub App mode](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/tools/github_mcp_tools.py), the signing key stays in Key Vault. A Key Vault signing operation creates the authentication JWT without exporting the key. The app uses short-lived installation tokens to access GitHub and refreshes them as needed. Static `GITHUB_TOKEN` overrides are rejected in production and hosted App Service / Foundry runtimes unless an explicit non-production environment (`dev`, `development`, `local`, or `test`) and `GITHUB_ALLOW_STATIC_TOKEN=true` are both configured.
 
-All backend WebJobs (knowledge sync, Wiki Index, and feedback jobs) share Kudu SCM access controls. Dev and production SCM require Entra publishing RBAC with Basic Auth disabled and use independent default-deny allowlists for CorpNet and deployment-pool/failover NAT addresses; these restrictions also cover Kudu deployments, without changing application ingress or cron scheduling.
+All backend WebJobs (knowledge sync, Wiki Index, and feedback jobs) share Kudu SCM access controls. Dev and production SCM require Entra publishing RBAC with Basic Auth disabled and use independent default-deny allowlists for CorpNet and deployment-pool/failover NAT addresses.
 
 Additional runtime secret isolation controls:
 

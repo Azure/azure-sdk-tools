@@ -174,11 +174,20 @@ class ChatService:
         # threading and reuse a warm sandbox; threaded calls resolve history.
         stateless = not req.conversation_id
         if stateless:
-            agent_conversation_id, is_new, has_bot_reply = None, True, True
+            agent_conversation_id, is_new = None, True
+            has_bot_reply = True
             agent_session_id = self._get_stateless_session_id(agent.name, agent.version)
             logger.info("Stateless request: reusing warm session=%s", agent_session_id)
         else:
-            agent_conversation_id, is_new, has_bot_reply = await self._resolve_conversation(
+            assert req.conversation_id is not None
+            if req.conversation_type is None:
+                has_bot_reply = True
+            else:
+                has_bot_reply = await self._conversation_service.has_bot_reply(
+                    req.conversation_id,
+                    req.conversation_type,
+                )
+            agent_conversation_id, is_new = await self._resolve_conversation(
                 openai_client, req
             )
             agent_session_id = None
@@ -269,7 +278,6 @@ class ChatService:
                 req.conversation_id,
                 req.conversation_type,
                 agent_conversation_id=agent_conversation_id,
-                has_bot_reply=has_bot_reply,
             )
             trace_id, response = await agent_client.invoke(
                 conversation_items=conversation_items,
@@ -364,19 +372,6 @@ class ChatService:
                 req.conversation_id,
                 exc_info=True,
             )
-            return
-
-        try:
-            await self._conversation_service.mark_bot_reply(
-                req.conversation_id,
-                req.conversation_type,
-            )
-        except Exception:
-            logger.warning(
-                "Failed to update bot reply metadata for conversation=%s",
-                req.conversation_id,
-                exc_info=True,
-            )
 
     async def _resolve_request_version(
         self, content: str, agent_name: str,
@@ -454,27 +449,23 @@ class ChatService:
 
     async def _resolve_conversation(
         self, openai_client: AsyncOpenAI, req: ChatRequest
-    ) -> tuple[str, bool, bool]:
+    ) -> tuple[str, bool]:
         """Get an existing conversation id or create a new conversation."""
-        mapping = await self._conversation_service.get_conversation_mapping(
-            req.conversation_id,
-            req.conversation_type,
+        stored_conversation_id = (
+            await self._conversation_service.get_agent_conversation_id(
+                req.conversation_id,
+                req.conversation_type,
+            )
         )
 
-        if mapping:
+        if stored_conversation_id:
             try:
-                await openai_client.conversations.retrieve(
-                    mapping.agent_conversation_id
-                )
-                return (
-                    mapping.agent_conversation_id,
-                    False,
-                    mapping.has_bot_reply,
-                )
+                await openai_client.conversations.retrieve(stored_conversation_id)
+                return stored_conversation_id, False
             except NotFoundError:
                 logger.info(
                     "Stored conversation %s no longer exists, creating new one",
-                    mapping.agent_conversation_id,
+                    stored_conversation_id,
                 )
 
         conversation = await openai_client.conversations.create()
@@ -484,11 +475,10 @@ class ChatService:
             req.conversation_id,
             req.conversation_type,
             agent_conversation_id=new_id,
-            has_bot_reply=mapping.has_bot_reply if mapping else False,
         )
 
         logger.info("Created new AI Foundry conversation: %s", new_id)
-        return new_id, True, mapping.has_bot_reply if mapping else False
+        return new_id, True
 
     async def _rebuild_conversation_after_failure(
         self,

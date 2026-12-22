@@ -56,12 +56,12 @@ class ConversationService:
         )
         return f"{conversation_type_value}:{message.conversation_id}"
 
-    async def get_conversation_mapping(
+    async def get_agent_conversation_id(
         self,
         customer_conversation_id: str | None,
         conversation_type: ConversationType | None = None,
-    ) -> ConversationMappingItem | None:
-        """Get an AI Foundry conversation mapping from the local store.
+    ) -> str | None:
+        """Get an AI Foundry agent conversation ID from the local store.
 
         Args:
             customer_conversation_id: The source conversation identifier
@@ -70,7 +70,7 @@ class ConversationService:
                 (e.g. teams_channel).
 
         Returns:
-            The conversation mapping if found, otherwise ``None``.
+            The AI Foundry conversation ID if found, otherwise ``None``.
         """
         if not customer_conversation_id:
             return None
@@ -89,14 +89,13 @@ class ConversationService:
         except CosmosResourceNotFoundError:
             return None
 
-        return ConversationMappingItem.model_validate(raw)
+        return ConversationMappingItem.model_validate(raw).agent_conversation_id
 
     async def save_agent_conversation_mapping(
         self,
         customer_conversation_id: str | None,
         conversation_type: ConversationType | None,
         agent_conversation_id: str,
-        has_bot_reply: bool = False,
     ) -> str | None:
         """Save the mapping relationship in the local store.
 
@@ -125,7 +124,6 @@ class ConversationService:
             conversation_type=conversation_type,
             mapping_key=mapping_key,
             agent_conversation_id=agent_conversation_id,
-            has_bot_reply=has_bot_reply,
         )
 
         await container.upsert_item(mapping_item.model_dump(mode="json"))
@@ -137,24 +135,36 @@ class ConversationService:
         )
         return agent_conversation_id
 
-    async def mark_bot_reply(
+    async def has_bot_reply(
         self,
-        customer_conversation_id: str,
+        conversation_id: str,
         conversation_type: ConversationType,
-    ) -> None:
-        """Record that the conversation has at least one persisted bot reply."""
-        mapping_key = self._build_mapping_key(
-            customer_conversation_id,
-            conversation_type,
+    ) -> bool:
+        """Return whether the conversation already contains a bot reply."""
+        partition_key = self._build_mapping_key(conversation_id, conversation_type)
+        container = await get_conversation_message_container()
+        query = (
+            "SELECT TOP 1 VALUE 1 FROM c "
+            "WHERE c.conversation_partition = @partition "
+            "AND c.document_type = @dtype "
+            "AND ARRAY_CONTAINS(@bot_roles, c.sender_role)"
         )
-        container = await get_conversation_mapping_container()
-        await container.patch_item(
-            item=customer_conversation_id,
-            partition_key=mapping_key,
-            patch_operations=[
-                {"op": "set", "path": "/has_bot_reply", "value": True}
-            ],
-        )
+        parameters: list[dict[str, object]] = [
+            {"name": "@partition", "value": partition_key},
+            {"name": "@dtype", "value": ConversationDocumentType.message.value},
+            {
+                "name": "@bot_roles",
+                "value": [Role.System.value, Role.Assistant.value],
+            },
+        ]
+        async for _ in container.query_items(
+            query=query,
+            parameters=parameters,
+            partition_key=partition_key,
+            max_item_count=1,
+        ):
+            return True
+        return False
 
     async def save_conversation(self, message: ConversationMessage) -> ConversationMessageItem:
         """Save a conversation message to the backing store."""

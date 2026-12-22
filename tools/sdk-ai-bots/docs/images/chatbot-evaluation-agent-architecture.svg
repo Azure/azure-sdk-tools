@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="1524" height="660" viewBox="0 0 1524 660" role="img" aria-labelledby="title description">
-  <title id="title">Azure SDK Chatbot Evaluation Agent architecture</title>
-  <desc id="description">Azure DevOps publishes failed evaluation cases. The Evaluation Agent retrieves reference passages, checks document history, assesses the expected and actual answers independently, and separates required omissions from optional details. A reviewer files a chatbot fix issue for a confirmed answer defect or a case refinement issue for a false positive with flawed criteria. Routing-only and unresolved results are reported without direct issue filing. In the proposed verification stage, resolving either linked issue triggers a rerun of the affected evaluation case once the change is available. A pass verifies the resolution; a failure returns to triage.</desc>
+<svg xmlns="http://www.w3.org/2000/svg" width="1836" height="910" viewBox="0 0 1836 910" role="img" aria-labelledby="title description">
+  <title id="title">Azure SDK Chatbot Evolution architecture: conversation and evaluation analysis</title>
+  <desc id="description">Two analysis paths share the detect, analyze, evolve, and verify stages. In the existing conversation path, the Evolution Agent diagnoses production QA threads, validates knowledge candidates in dev, creates or reuses issues, and replays the original question in production after the fix is available. In the proposed fifth stage, conversation fixes that pass production verification become candidate regression cases for the evaluation dataset and are added after review. In the evaluation path, the Evaluation Agent checks expected and actual answers from failed Azure DevOps tests against the same documentation. A reviewer can file a chatbot fix or case refinement issue. In the proposed verification stage, a chatbot fix is verified in production, while a case refinement is verified by rerunning the affected Azure DevOps evaluation test. Unresolved and routing-only cases remain report-only.</desc>
   <defs>
     <marker id="arrow" markerWidth="7" markerHeight="7" refX="6" refY="3.5" orient="auto" markerUnits="strokeWidth">
       <path d="M0 0L7 3.5L0 7Z" fill="#526783"/>
@@ -24,19 +24,67 @@
     </style>
   </defs>
 
-  <rect width="1524" height="660" rx="18" fill="#f5f8fc"/>
-  <text x="35" y="54" class="title">Azure SDK Chatbot Evaluation Agent</text>
-  <text x="36" y="84" class="subtitle">Detect failed cases, assess both answers, and verify resolutions through a follow-up evaluation.</text>
+  <rect width="1836" height="910" rx="18" fill="#f5f8fc"/>
+  <text x="35" y="54" class="title">Azure SDK Chatbot Evolution</text>
+  <text x="36" y="84" class="subtitle">Production conversation feedback and failed pipeline evaluations follow the same improvement stages.</text>
 
   <rect x="35" y="112" width="272" height="44" rx="9" fill="#deedff" stroke="#92b6e2"/>
   <rect x="330" y="112" width="450" height="44" rx="9" fill="#ede3fc" stroke="#b899e7"/>
   <rect x="804" y="112" width="361" height="44" rx="9" fill="#def2e8" stroke="#91c5a9"/>
   <rect x="1189" y="112" width="300" height="44" rx="9" fill="#deedff" stroke="#92b6e2"/>
+  <rect x="1513" y="112" width="288" height="44" rx="9" fill="#deedff" stroke="#92b6e2" class="proposed"/>
   <text x="53" y="140" class="lane blue">1. Detect</text>
-  <text x="350" y="140" class="lane purple">2. Analyze the failed case</text>
-  <text x="824" y="140" class="lane green">3. Triage and file issues</text>
+  <text x="350" y="140" class="lane purple">2. Analyze and diagnose</text>
+  <text x="824" y="140" class="lane green">3. Evolve and file issues</text>
   <text x="1209" y="140" class="lane blue">4. Verify after resolution</text>
+  <text x="1533" y="140" class="lane blue">5. Add evaluation cases</text>
 
+  <rect x="35" y="170" width="1766" height="30" rx="8" fill="#e8eef6"/>
+  <text x="53" y="190" class="tag blue">CONVERSATION ANALYSIS</text>
+  <text x="270" y="191" class="detail">Production feedback workflow with proposed regression coverage</text>
+
+  <rect x="35" y="209" width="272" height="169" rx="15" fill="#eef5ff" stroke="#b9d1ef"/>
+  <rect x="330" y="209" width="450" height="169" rx="15" fill="#f3edfd" stroke="#ae8ee3"/>
+  <rect x="804" y="209" width="361" height="169" rx="15" fill="#eff8f3" stroke="#b3d5c1"/>
+  <rect x="1189" y="209" width="300" height="169" rx="15" fill="#eef5ff" stroke="#b9d1ef"/>
+  <rect x="1513" y="209" width="288" height="169" rx="15" fill="#eef5ff" stroke="#92b6e2" class="proposed"/>
+  <path class="line" d="M287 294H350"/>
+  <path class="line" d="M760 294H824"/>
+  <path class="line" d="M1145 294H1209"/>
+  <path class="line proposed" d="M1469 294H1533"/>
+  <text x="1501" y="284" class="detail" text-anchor="middle">Pass</text>
+
+  <rect x="55" y="225" width="232" height="137" rx="9" fill="#fff" stroke="#b9d1ef"/>
+  <text x="70" y="251" class="label">Production QA threads</text>
+  <text x="70" y="277" class="detail">User feedback or expert replies</text>
+  <text x="70" y="302" class="detail">Daily feedback job selects</text>
+  <text x="70" y="322" class="detail">threads for review</text>
+  <rect x="350" y="225" width="410" height="137" rx="9" class="step"/>
+  <text x="365" y="251" class="label">Conversation</text>
+  <text x="365" y="277" class="detail">Reconstruct the conversation and check the bot trace</text>
+  <text x="365" y="302" class="detail">Check completion and answer quality</text>
+  <text x="365" y="327" class="detail">Diagnose the root cause of a confirmed failure</text>
+  <rect x="824" y="225" width="321" height="137" rx="9" fill="#fff" stroke="#b3d5c1"/>
+  <text x="840" y="251" class="label">Create or reuse a fix issue</text>
+  <text x="840" y="277" class="detail">Knowledge gap: validate a candidate in dev</text>
+  <text x="840" y="302" class="detail">Bot defect: provide diagnosis and a fix</text>
+  <text x="840" y="327" class="detail">File in GitHub or Azure Boards as applicable</text>
+  <rect x="1209" y="225" width="260" height="137" rx="9" fill="#fff" stroke="#b9d1ef"/>
+  <text x="1224" y="251" class="label">Verify in production</text>
+  <text x="1224" y="277" class="detail">Wait for issue closure and rollout</text>
+  <text x="1224" y="302" class="detail">Replay the original question</text>
+  <text x="1224" y="327" class="detail">Record result; reopen if it fails</text>
+  <rect x="1533" y="225" width="248" height="137" rx="9" fill="#fff" stroke="#b9d1ef"/>
+  <text x="1548" y="250" class="tag blue">CONVERSATIONS ONLY</text>
+  <text x="1548" y="277" class="label">Create a regression case</text>
+  <text x="1548" y="302" class="detail">Review and add to the dataset</text>
+  <text x="1548" y="327" class="detail">Run in future evaluations</text>
+
+  <rect x="35" y="385" width="1454" height="30" rx="8" fill="#ede3fc"/>
+  <text x="53" y="405" class="tag purple">EVALUATION ANALYSIS</text>
+  <text x="270" y="406" class="detail">Pipeline failures as a second input to the improvement workflow</text>
+
+  <g transform="translate(0 250)">
   <rect x="35" y="170" width="272" height="420" rx="15" fill="#eef5ff" stroke="#b9d1ef"/>
   <rect x="330" y="170" width="450" height="420" rx="15" fill="#f3edfd" stroke="#ae8ee3"/>
   <rect x="804" y="170" width="361" height="420" rx="15" fill="#eff8f3" stroke="#b3d5c1"/>
@@ -52,8 +100,8 @@
   <path class="line" d="M792 245H824"/>
   <path class="line" d="M792 367H824"/>
   <path class="line" d="M792 495H824"/>
-  <path class="branch proposed" d="M1145 245H1177V367H1145"/>
-  <path class="line proposed" d="M1177 255H1209"/>
+  <path class="line proposed" d="M1145 245H1177V71H1209"/>
+  <path class="line proposed" d="M1145 367H1177V255H1209"/>
   <path class="line" d="M1339 292V321"/>
   <path class="line" d="M1339 409V438"/>
 
@@ -66,7 +114,7 @@
   <text x="70" y="358" class="detail">Question, expected answer,</text>
   <text x="70" y="377" class="detail">actual answer, failed graders</text>
 
-  <text x="350" y="202" class="tag purple">CHATBOT EVALUATION AGENT</text>
+  <text x="350" y="202" class="tag purple">Evaluation case</text>
   <rect x="350" y="226" width="410" height="49" rx="9" class="step"/>
   <text x="365" y="246" class="label">Retrieve reference passages</text>
   <text x="365" y="266" class="detail">Use the named document when supplied</text>
@@ -100,8 +148,8 @@
 
   <text x="1209" y="202" class="tag blue">PROPOSED</text>
   <rect x="1209" y="218" width="260" height="74" rx="9" fill="#fff" stroke="#b9d1ef"/>
-  <text x="1224" y="247" class="label">Linked issue is resolved</text>
-  <text x="1224" y="272" class="detail">Fix or case change is available</text>
+  <text x="1224" y="247" class="label">Case issue is resolved</text>
+  <text x="1224" y="272" class="detail">Revised criteria are available</text>
   <rect x="1209" y="321" width="260" height="88" rx="9" fill="#fff" stroke="#b9d1ef"/>
   <text x="1224" y="349" class="label">Rerun chatbot evaluation</text>
   <text x="1224" y="373" class="detail">Trigger the Azure DevOps pipeline</text>
@@ -111,6 +159,8 @@
   <text x="1224" y="490" class="detail">Pass: resolution verified</text>
   <text x="1224" y="510" class="detail">Fail: return to triage</text>
 
-  <rect x="35" y="609" width="1454" height="33" rx="8" fill="#e8eef6"/>
-  <text x="762" y="631" class="detail" text-anchor="middle">The agent reports findings. Reviewers decide whether to file issues or update cases.</text>
+  </g>
+
+  <rect x="35" y="859" width="1766" height="33" rx="8" fill="#e8eef6"/>
+  <text x="918" y="881" class="detail" text-anchor="middle">Reviewers own evaluation issue filing and dataset review. Dashed arrows show proposed steps.</text>
 </svg>

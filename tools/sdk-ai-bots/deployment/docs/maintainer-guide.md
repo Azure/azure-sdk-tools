@@ -240,6 +240,10 @@ predeploy hook; azd and the `azure.ai.agents` extension own its image build and
 initial Foundry deployment before `agent-postdeploy.ts` reconciles runtime
 state. The deployment pipeline does not package or deploy knowledge sync.
 
+The backend build context uses an explicit `.dockerignore` allowlist. Include
+each new Dockerfile `COPY` source in that allowlist; otherwise remote builds
+cannot see the file even when it is committed.
+
 Their layer preprovision hooks capture running image references rather than
 repointing infrastructure at an unbuilt environment tag. The backend also
 captures its existing Easy Auth action and non-secret WebJob settings. Adopted

@@ -512,6 +512,18 @@ test("builds frontend TypeScript inside the native container context", () => {
   assert.doesNotMatch(dockerignore, /^tsconfig\.json$/m);
 });
 
+test("keeps every backend Docker COPY source in the explicit build-context allowlist", () => {
+  const project = "../azure-sdk-qa-bot-agent";
+  const dockerfile = read(`${project}/Dockerfile`);
+  const inclusions = new Set(read(`${project}/.dockerignore`).split(/\r?\n/));
+  const sources = [...dockerfile.matchAll(/^COPY\s+(\S+)\s+\S+\s*$/gm)].map(match => match[1]);
+  assert.ok(sources.length > 0);
+  for (const source of sources) {
+    assert.ok(existsSync(resolve(deploymentRoot, project, source)), `Missing COPY source: ${source}`);
+    assert.ok(inclusions.has(`!${source}`), `Docker context excludes COPY source: ${source}`);
+  }
+});
+
 test("layer inputs consume only upstream outputs in the full provisioning graph", () => {
   const layers: Array<{ name: string; path: string; dependsOn?: string[] }> =
     parse(read("../azure.yaml")).infra.layers;

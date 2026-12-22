@@ -16,6 +16,7 @@
 !utils/
 !skills/
 !server.py
+!channel_mirror_routes.py
 !_version.py
 
 # Drop caches that may live inside the re-included directories.

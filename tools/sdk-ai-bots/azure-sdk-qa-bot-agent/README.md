@@ -267,6 +267,8 @@ Builds the backend API (FastAPI) container image and deploys to Azure App Servic
 WebJob deployment may restart the backend when applying App Service prerequisites,
 even when its container image is unchanged. See the [knowledge sync deployment guide](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/README.md).
 
+WebJob deployments require Entra-authenticated SCM access from CorpNet or the deployment pools' allowlisted NAT addresses (including failover); see [Shared Controls](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/SECURITY.md#5-shared-controls).
+
 ### Logic App Deploy
 
 Deploys the Chat Logic App ARM template. This pipeline does not deploy the

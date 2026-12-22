@@ -49,8 +49,10 @@ from config.app_config import get as cfg
 from utils.azure_ai_foundry import get_web_search_allowed_domains
 from utils.azure_credential import close_credential
 from utils.foundry_toolbox import (
-    TOOLBOX_NAME,
+    TOOLBOX_NAME_ENV,
+    TOOLBOX_VERSION_ENV,
     create_toolbox,
+    get_toolbox_name,
 )
 
 
@@ -182,6 +184,7 @@ def main() -> None:
         and not candidate_appconfig_endpoint
     ):
         sys.exit("ERROR: CANDIDATE_APPCONFIG_ENDPOINT not set in the environment")
+    toolbox_name = get_toolbox_name()
 
     print(f"Deployment config:")
     print(f"  Registry: {registry}")
@@ -283,6 +286,7 @@ def main() -> None:
             metadata["branchname"] = branch
         version = create_toolbox(
             project,
+            toolbox_name,
             [
                 WebSearchToolboxTool(
                     name="web_search",
@@ -294,7 +298,9 @@ def main() -> None:
             ],
             rai_policy_id,
         )
-        print(f"  Foundry Toolbox: {TOOLBOX_NAME} v{version}")
+        env_vars[TOOLBOX_NAME_ENV] = toolbox_name
+        env_vars[TOOLBOX_VERSION_ENV] = version
+        print(f"  Foundry Toolbox: {toolbox_name} v{version}")
 
         agent = project.agents.create_version(
             agent_name=image_name,

@@ -132,7 +132,9 @@ def test_sanitize_text_public_and_internal_policies():
     "url",
     [
         "https://contoso.visualstudio.com/PrivateProject/_build/results?buildId=42",
+        "https://contoso.visualstudio.com:443/PrivateProject/_git/PrivateRepo",
         "https://github.com/Azure/azure-sdk-pr/issues/3483",
+        "https://github.com:443/Azure/azure-sdk-pr/issues/3483",
     ],
 )
 def test_sanitize_text_public_redacts_known_private_service_urls(url):
@@ -143,7 +145,9 @@ def test_sanitize_text_public_redacts_known_private_service_urls(url):
     "url",
     [
         "https://marketplace.visualstudio.com/items?itemName=ms-python.python",
+        "https://marketplace.visualstudio.com:443/items?itemName=ms-python.python",
         "https://github.com/Azure/azure-sdk-for-python/issues/123",
+        "https://github.com:443/Azure/azure-sdk-for-python/issues/123",
     ],
 )
 def test_sanitize_text_public_keeps_public_service_urls(url):

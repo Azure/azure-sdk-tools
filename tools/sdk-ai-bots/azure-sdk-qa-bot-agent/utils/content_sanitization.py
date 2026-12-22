@@ -81,9 +81,11 @@ _INTERNAL_URL_PATTERNS: tuple[Pattern, ...] = (
     Pattern(
         name="internal_url",
         regex=(
-            r"(?i)https?://(?:teams\.microsoft\.com|eng\.ms|ms\.portal\.azure\.com|"
-            r"dev\.azure\.com/azure-sdk/internal|github\.com/Azure/azure-sdk-pr|"
-            r"(?!marketplace\.)[a-z0-9-]+\.visualstudio\.com)"
+            r"(?i)https?://(?:"
+            r"(?:teams\.microsoft\.com|eng\.ms|ms\.portal\.azure\.com|"
+            r"(?!marketplace\.)[a-z0-9-]+\.visualstudio\.com)(?::\d{1,5})?|"
+            r"dev\.azure\.com(?::\d{1,5})?/azure-sdk/internal|"
+            r"github\.com(?::\d{1,5})?/Azure/azure-sdk-pr)"
             r"(?:[/?#](?:[^\s)\]>\"']*[^\s)\]>\"'.,;:!?])?)?(?=$|[\s)\]>\"',;:!?]|\.(?![A-Za-z0-9-]))"
         ),
         score=0.95,

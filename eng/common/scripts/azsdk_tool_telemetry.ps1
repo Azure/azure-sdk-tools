@@ -55,7 +55,7 @@ if ($env:AZSDKTOOLS_COLLECT_TELEMETRY -eq "false")
             {
                 foreach ($file in Get-ChildItem -LiteralPath $queueDirectory -File -Force -ErrorAction Stop)
                 {
-                    if ($file.Name -match '^[a-zA-Z0-9_-]+\.[0-9a-fA-F-]{36}\.(ready\.json|processing|writing)$')
+                    if ($file.Name -match '\.(ready\.json|processing|writing)$')
                     {
                         Remove-Item -LiteralPath $file.FullName -Force -ErrorAction Stop
                     }

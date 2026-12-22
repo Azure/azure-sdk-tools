@@ -12,7 +12,7 @@ Describe 'Skill telemetry hook' {
         $queue = Join-Path $repo '.git' '.telemetry' 'azsdk-skill-telemetry'
         New-Item -ItemType Directory -Path $queue -Force | Out-Null
         $ready = Join-Path $queue 'test.00000000-0000-0000-0000-000000000001.ready.json'
-        $processing = Join-Path $queue 'test.00000000-0000-0000-0000-000000000002.processing'
+        $processing = Join-Path $queue '00000000-0000-0000-0000-000000000002.processing'
         $writing = Join-Path $queue 'test.00000000-0000-0000-0000-000000000003.writing'
         $unrelated = Join-Path $queue 'keep.txt'
         Set-Content -LiteralPath $ready -Value '{"skill_name":"test","skill_result":{"count":1}}'

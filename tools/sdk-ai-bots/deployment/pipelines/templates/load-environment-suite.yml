@@ -119,7 +119,10 @@ steps:
               echo "##[error]imageName missing for component=${component}"
               exit 1
             fi
-            set_var_from_pipeline_or_default "$name" "${image_name}:${ENV}"
+            if [ "$component" != "agent" ]; then
+              image_name="${image_name}:${ENV}"
+            fi
+            set_var_from_pipeline_or_default "$name" "$image_name"
           }
 
           echo "Loading environment-suite contract for '$ENV'..."

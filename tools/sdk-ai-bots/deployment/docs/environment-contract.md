@@ -244,7 +244,8 @@ they cross different contracts:
 | `SERVER_APPLICATION_CLIENT_ID` / `SERVER_APPLICATION_ID_URI` | Entra application client ID versus Application ID URI. Easy Auth registration and token audiences use different forms. |
 | `<NAME>_OVERRIDE` / `<NAME>` | Desired resource name versus deployed layer output. The override survives `azd env refresh`; the canonical output feeds downstream layers and hooks. |
 | `REQUIRE_EXISTING_CORE_RESOURCES` | Adopted environments require all configured core dependencies to exist before provisioning. Missing or unreadable dependencies stop the operation rather than introducing a new environment topology. |
-| `*_IMAGE_REPOSITORY` / `AZD_IMAGE_TAG` | Repository names derive from `azure.yaml`; provisioning baselines add an environment tag, while application deployment uses the reviewed immutable tag. |
+| `AGENT_IMAGE_REPOSITORY` / `AZD_IMAGE_TAG` | Both loaders export the hosted-agent repository without a tag. The image resolver appends the separately selected deployment tag exactly once. |
+| `FRONTEND_IMAGE_REPOSITORY` / `AGENT_SERVER_IMAGE_REPOSITORY` | Provisioning baselines include an environment tag; application deployment replaces it with the reviewed immutable tag. |
 | `SERVICE_AGENT_SERVER_IMAGE_NAME` | azd-owned full image actually published for agent-server. Bicep prefers it during reprovisioning so it does not restore a placeholder image. |
 | `BOT_ID` / `AZURE_CLIENT_ID` | The frontend UAMI client ID: `BOT_ID` is the bot application ID and Logic App token audience; `AZURE_CLIENT_ID` is Azure Identity's standard selector. |
 

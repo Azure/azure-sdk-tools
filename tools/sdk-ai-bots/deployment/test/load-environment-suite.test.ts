@@ -6,7 +6,8 @@ import test from "node:test";
 import { fileURLToPath } from "node:url";
 import { parse } from "yaml";
 
-import { loadEnvironmentSuite } from "../hooks/lib/env-suite.js";
+import { buildAzdEnvironmentValues, loadEnvironmentSuite } from "../hooks/lib/env-suite.js";
+import { resolveAgentTargetImage } from "../hooks/lib/resolve-agent-image.js";
 
 const deploymentRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const suite = loadEnvironmentSuite();
@@ -55,6 +56,24 @@ function runLoader(environment: string, overrides: NodeJS.ProcessEnv = {}) {
   );
   return { ...result, values };
 }
+
+test("pipeline agent repositories resolve the same single-tag images as local deployment inputs", () => {
+  for (const environment of ["dev", "preview", "prod"]) {
+    const result = runLoader(environment);
+    assert.equal(result.status, 0, result.stderr || result.stdout);
+    const local = buildAzdEnvironmentValues(suite, environment);
+    assert.equal(result.values.AGENT_IMAGE_REPOSITORY, local.AGENT_IMAGE_REPOSITORY, environment);
+    assert.equal(resolveAgentTargetImage({
+      ...result.values,
+      AZURE_CONTAINER_REGISTRY_ENDPOINT: "registry.azurecr.io",
+      AZD_IMAGE_TAG: "azd-deploy-7207299",
+    }), `registry.azurecr.io/${local.AGENT_IMAGE_REPOSITORY}:azd-deploy-7207299`, environment);
+    if (environment === "dev") {
+      assert.equal(result.values.FRONTEND_IMAGE_REPOSITORY, local.FRONTEND_IMAGE_REPOSITORY);
+      assert.equal(result.values.AGENT_SERVER_IMAGE_REPOSITORY, local.AGENT_SERVER_IMAGE_REPOSITORY);
+    }
+  }
+});
 
 test("preserves every JSON-valued dev Bicep override through pipeline logging", () => {
   const result = runLoader("dev");

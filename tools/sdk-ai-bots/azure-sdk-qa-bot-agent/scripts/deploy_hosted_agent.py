@@ -33,11 +33,13 @@ if str(_PROJECT_DIR) not in sys.path:
 
 from azure.ai.projects import AIProjectClient
 from azure.ai.projects.models import (
-    AgentProtocol,
+    AgentEndpointProtocol,
     ContainerConfiguration,
     HostedAgentDefinition,
     ProtocolVersionRecord,
     RaiConfig,
+    WebSearchToolFilters,
+    WebSearchToolboxTool,
 )
 from azure.identity import AzureCliCredential
 from azure.core.exceptions import ResourceNotFoundError
@@ -280,17 +282,15 @@ def main() -> None:
             metadata["branchname"] = branch
         version = create_toolbox(
             project,
-            project_endpoint,
             _TOOLBOX_NAME,
             [
-                {
-                    "type": "web_search",
-                    "name": "web_search",
-                    "search_context_size": "medium",
-                    "filters": {
-                        "allowed_domains": get_web_search_allowed_domains()
-                    },
-                }
+                WebSearchToolboxTool(
+                    name="web_search",
+                    search_context_size="medium",
+                    filters=WebSearchToolFilters(
+                        allowed_domains=get_web_search_allowed_domains(),
+                    ),
+                )
             ],
             rai_policy_id,
         )
@@ -305,7 +305,7 @@ def main() -> None:
                 container_configuration=ContainerConfiguration(image=image),
                 protocol_versions=[
                     ProtocolVersionRecord(
-                        protocol=AgentProtocol.RESPONSES, version="1.0.0"
+                        protocol=AgentEndpointProtocol.RESPONSES, version="1.0.0"
                     )
                 ],
                 environment_variables=env_vars,

@@ -4,11 +4,21 @@ from __future__ import annotations
 
 import json
 import sys
+from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import httpx
 import pytest
+from azure.ai.projects.models import (
+    RaiConfig,
+    ToolboxPolicies,
+    ToolboxTool,
+    ToolboxVersionObject,
+    WebSearchToolFilters,
+    WebSearchToolboxTool,
+)
+from azure.core.exceptions import ResourceNotFoundError
 from mcp.types import CallToolResult
 
 _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
@@ -25,14 +35,33 @@ from utils.foundry_toolbox import (
 from utils.tool_security import ToolOutputSecurityMiddleware
 
 _PROJECT = "https://example.services.ai.azure.com/api/projects/dev"
-_TOOL_DEFINITIONS = [
-    {
-        "type": "web_search",
-        "name": "web_search",
-        "search_context_size": "medium",
-        "filters": {"allowed_domains": get_web_search_allowed_domains()},
-    }
+_TOOL_DEFINITIONS: list[ToolboxTool] = [
+    WebSearchToolboxTool(
+        name="web_search",
+        search_context_size="medium",
+        filters=WebSearchToolFilters(
+            allowed_domains=get_web_search_allowed_domains(),
+        ),
+    )
 ]
+_POLICIES = ToolboxPolicies(rai_config=RaiConfig(rai_policy_name="policy"))
+
+
+def _toolbox_version(
+    version: str = "1",
+    *,
+    tools: list[ToolboxTool] | None = None,
+    policies: ToolboxPolicies | None = None,
+) -> ToolboxVersionObject:
+    return ToolboxVersionObject(
+        metadata={},
+        id=f"toolbox_search_{version}",
+        name="search",
+        version=version,
+        created_at=datetime.now(UTC),
+        tools=tools or _TOOL_DEFINITIONS,
+        policies=policies or _POLICIES,
+    )
 
 
 def test_get_web_search_allowed_domains_reads_repo_yaml() -> None:
@@ -98,52 +127,52 @@ def test_get_web_search_allowed_domains_rejects_over_100_entries(tmp_path: Path)
 
 def test_deploy_creates_then_checks_toolbox():
     project = MagicMock()
-    missing = MagicMock(status_code=404)
-    created = MagicMock()
-    project.send_request.side_effect = [missing, created]
+    project.toolboxes.get.side_effect = ResourceNotFoundError("missing")
+    project.toolboxes.create_version.return_value = _toolbox_version()
 
-    def created_config():
-        request = project.send_request.call_args.args[0]
-        assert request.method == "POST"
-        return {"name": "search", "version": "1", **json.loads(request.content)}
+    assert create_toolbox(project, "search", _TOOL_DEFINITIONS, "policy") == "1"
+    create_call = project.toolboxes.create_version.call_args.kwargs
+    assert create_call["tools"] == _TOOL_DEFINITIONS
+    assert create_call["policies"] == _POLICIES
+    assert create_call["retry_total"] == 0
 
-    created.json.side_effect = created_config
-    assert create_toolbox(project, _PROJECT, "search", _TOOL_DEFINITIONS, "policy") == "1"
-    config = created_config()
-    assert config["tools"][0]["filters"]["allowed_domains"] == get_web_search_allowed_domains()
-    assert config["policies"]["rai_config"]["rai_policy_name"] == "policy"
-    existing = MagicMock()
-    existing.json.return_value = {"default_version": "1"}
-    version = MagicMock()
-    version.json.return_value = config
-    project.send_request.side_effect = [existing, version]
-    assert create_toolbox(project, _PROJECT, "search", _TOOL_DEFINITIONS, "policy") == "1"
+    project.toolboxes.get.side_effect = None
+    project.toolboxes.get.return_value = MagicMock(default_version="1")
+    project.toolboxes.get_version.return_value = _toolbox_version()
+    project.toolboxes.create_version.reset_mock()
+    assert create_toolbox(project, "search", _TOOL_DEFINITIONS, "policy") == "1"
+    project.toolboxes.create_version.assert_not_called()
 
-    changed_policy = {
-        **config,
-        "version": "2",
-        "policies": {"rai_config": {"rai_policy_name": "other-policy"}},
-    }
-    created_policy = MagicMock()
-    created_policy.json.return_value = changed_policy
-    project.send_request.side_effect = [existing, version, created_policy]
+    changed_policy = ToolboxPolicies(
+        rai_config=RaiConfig(rai_policy_name="other-policy"),
+    )
+    project.toolboxes.create_version.return_value = _toolbox_version(
+        "2",
+        policies=changed_policy,
+    )
     assert create_toolbox(
-        project, _PROJECT, "search", _TOOL_DEFINITIONS, "other-policy"
+        project,
+        "search",
+        _TOOL_DEFINITIONS,
+        "other-policy",
     ) == "2"
-    assert project.send_request.call_args.args[0].method == "POST"
+    assert project.toolboxes.create_version.call_args.kwargs["policies"] == changed_policy
 
-    changed_tools = [*_TOOL_DEFINITIONS, {"type": "openapi", "name": "docs"}]
-    created_tools = MagicMock()
-    created_tools.json.return_value = {
-        **config,
-        "version": "3",
-        "tools": changed_tools,
-    }
-    project.send_request.side_effect = [existing, version, created_tools]
-    assert create_toolbox(
-        project, _PROJECT, "search", changed_tools, "policy"
-    ) == "3"
-    assert project.send_request.call_args.args[0].method == "POST"
+    changed_tools: list[ToolboxTool] = [
+        WebSearchToolboxTool(
+            name="web_search",
+            search_context_size="high",
+            filters=WebSearchToolFilters(
+                allowed_domains=get_web_search_allowed_domains(),
+            ),
+        )
+    ]
+    project.toolboxes.create_version.return_value = _toolbox_version(
+        "3",
+        tools=changed_tools,
+    )
+    assert create_toolbox(project, "search", changed_tools, "policy") == "3"
+    assert project.toolboxes.create_version.call_args.kwargs["tools"] == changed_tools
 
 
 def test_without_toolbox_fails_closed(monkeypatch):

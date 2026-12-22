@@ -2,13 +2,18 @@
 
 import os
 import re
-from typing import Any
 from urllib.parse import urlsplit
 
 import httpx
 from agent_framework import MCPStreamableHTTPTool
 from azure.ai.projects import AIProjectClient
-from azure.core.rest import HttpRequest
+from azure.ai.projects.models import (
+    RaiConfig,
+    ToolboxPolicies,
+    ToolboxTool,
+    ToolboxVersionObject,
+)
+from azure.core.exceptions import ResourceNotFoundError
 from mcp.types import CallToolResult
 
 from config.app_config import get as cfg
@@ -20,39 +25,34 @@ _TIMEOUT_SECONDS = 90
 
 def create_toolbox(
     project: AIProjectClient,
-    endpoint: str,
     name: str,
-    tools: list[dict[str, Any]],
+    tools: list[ToolboxTool],
     policy_id: str,
 ) -> str:
     """Return a verified version, creating one when the required config is absent."""
-    url = _toolbox_url(endpoint, name)
-    policies = {"rai_config": {"rai_policy_name": policy_id}}
-    response = project.send_request(HttpRequest("GET", f"{url}?api-version=v1"))
-    if response.status_code != 404:
-        response.raise_for_status()
-        version = int(response.json()["default_version"])
-        response = project.send_request(
-            HttpRequest("GET", f"{url}/versions/{version}?api-version=v1")
-        )
-        response.raise_for_status()
-        config = response.json()
-        if _matches_toolbox_config(config, name, tools, policies):
-            return str(int(config["version"]))
+    policies = ToolboxPolicies(
+        rai_config=RaiConfig(rai_policy_name=policy_id),
+    )
+    try:
+        toolbox = project.toolboxes.get(name)
+    except ResourceNotFoundError:
+        toolbox = None
 
-    response = project.send_request(
-        HttpRequest(
-            "POST",
-            f"{url}/versions?api-version=v1",
-            json={"tools": tools, "policies": policies},
-        ),
+    if toolbox is not None:
+        version = str(int(toolbox.default_version))
+        config = project.toolboxes.get_version(name, version)
+        if _matches_toolbox_config(config, name, tools, policies):
+            return version
+
+    config = project.toolboxes.create_version(
+        name=name,
+        tools=tools,
+        policies=policies,
         retry_total=0,
     )
-    response.raise_for_status()
-    config = response.json()
     if not _matches_toolbox_config(config, name, tools, policies):
         raise RuntimeError("Foundry Toolbox does not match the required configuration.")
-    return str(int(config["version"]))
+    return str(int(config.version))
 
 
 def connect_toolbox() -> MCPStreamableHTTPTool:
@@ -105,16 +105,16 @@ def _toolbox_url(endpoint: str, name: str) -> str:
 
 
 def _matches_toolbox_config(
-    config: dict[str, Any],
+    config: ToolboxVersionObject,
     name: str,
-    tools: list[dict[str, Any]],
-    policies: dict[str, Any],
+    tools: list[ToolboxTool],
+    policies: ToolboxPolicies,
 ) -> bool:
     return (
-        config.get("name") == name
-        and config.get("tools") == tools
-        and not config.get("skills")
-        and config.get("policies") == policies
+        config.name == name
+        and config.tools == tools
+        and not config.skills
+        and config.policies == policies
     )
 
 

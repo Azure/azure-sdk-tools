@@ -109,7 +109,7 @@ describe("eval template authentication source contract", () => {
   });
 
   it("runs dependency setup and threshold configuration only for the customization shard", () => {
-    const setup = load("../../../../../evals/scripts/setup-customization-eval.yml");
+    const setup = load("../../../../../evals/scripts/eval-pre-setup.yml");
     const [, installStep, thresholdStep] = setup.split(/^  - script: /m);
     assert.match(installStep, /setup-typespec-dependencies\.sh/);
     assert.match(thresholdStep, /##vso\[task\.setvariable variable=EVAL_SHARD_THRESHOLD\]1\.0/);

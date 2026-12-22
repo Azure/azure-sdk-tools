@@ -45,4 +45,4 @@ extends:
     # Default gate for live evals; the customization shard sets its own threshold in a separate step.
     threshold: 0.8
     # Configure the threshold and install dependencies for the customization shard.
-    preEvalTemplate: /evals/scripts/setup-customization-eval.yml
+    preEvalTemplate: ${{ variables.EvalPreTemplate }}

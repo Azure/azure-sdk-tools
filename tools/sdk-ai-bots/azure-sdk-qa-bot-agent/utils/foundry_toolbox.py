@@ -1,7 +1,5 @@
 """Create and connect to a versioned Foundry Toolbox."""
 
-import os
-
 import httpx
 from agent_framework import MCPStreamableHTTPTool
 from azure.ai.projects import AIProjectClient
@@ -20,7 +18,6 @@ from utils.azure_credential import get_credential
 
 _TIMEOUT_SECONDS = 90
 TOOLBOX_NAME = "azure-sdk-qa-bot-tools"
-TOOLBOX_VERSION_ENV = "AI_FOUNDRY_TOOLBOX_VERSION"
 
 
 def create_toolbox(
@@ -35,7 +32,9 @@ def create_toolbox(
     try:
         for config in project.toolboxes.list_versions(TOOLBOX_NAME, order="desc"):
             if _matches_toolbox_config(config, tools, policies):
-                return str(int(config.version))
+                version = str(int(config.version))
+                project.toolboxes.update(TOOLBOX_NAME, default_version=version)
+                return version
     except ResourceNotFoundError:
         pass
 
@@ -47,24 +46,18 @@ def create_toolbox(
     )
     if not _matches_toolbox_config(config, tools, policies):
         raise RuntimeError("Foundry Toolbox does not match the required configuration.")
-    return str(int(config.version))
+    version = str(int(config.version))
+    project.toolboxes.update(TOOLBOX_NAME, default_version=version)
+    return version
 
 
 def connect_toolbox() -> MCPStreamableHTTPTool:
-    """Connect to the pinned Toolbox version."""
-    version = os.environ.get(TOOLBOX_VERSION_ENV)
-    if version is None:
-        raise RuntimeError(f"{TOOLBOX_VERSION_ENV} is required.")
-    if not version.isdigit() or int(version) < 1 or str(int(version)) != version:
-        raise ValueError(f"{TOOLBOX_VERSION_ENV} must be a positive integer.")
+    """Connect to the Toolbox default version."""
     project_endpoint = cfg("AI_FOUNDRY_PROJECT_ENDPOINT")
     if not project_endpoint:
         raise RuntimeError("AI_FOUNDRY_PROJECT_ENDPOINT is required.")
     project_endpoint = project_endpoint.rstrip("/")
-    url = (
-        f"{project_endpoint}/toolboxes/{TOOLBOX_NAME}"
-        f"/versions/{version}/mcp?api-version=v1"
-    )
+    url = f"{project_endpoint}/toolboxes/{TOOLBOX_NAME}/mcp?api-version=v1"
 
     async def authenticate(request: httpx.Request) -> None:
         if request.url != httpx.URL(url):

@@ -29,7 +29,6 @@ from utils.azure_ai_foundry import get_web_search_allowed_domains
 from middleware.tool_input_sanitization import ToolInputSanitizationMiddleware
 from utils.foundry_toolbox import (
     TOOLBOX_NAME,
-    TOOLBOX_VERSION_ENV,
     _parse_toolbox_result,
     connect_toolbox,
     create_toolbox,
@@ -137,6 +136,10 @@ def test_deploy_creates_then_checks_toolbox():
     assert create_call["tools"] == _TOOL_DEFINITIONS
     assert create_call["policies"] == _POLICIES
     assert create_call["retry_total"] == 0
+    project.toolboxes.update.assert_called_once_with(
+        TOOLBOX_NAME,
+        default_version="1",
+    )
 
     project.toolboxes.list_versions.side_effect = None
     project.toolboxes.list_versions.return_value = [
@@ -149,8 +152,13 @@ def test_deploy_creates_then_checks_toolbox():
         _toolbox_version(),
     ]
     project.toolboxes.create_version.reset_mock()
+    project.toolboxes.update.reset_mock()
     assert create_toolbox(project, _TOOL_DEFINITIONS, "policy") == "1"
     project.toolboxes.create_version.assert_not_called()
+    project.toolboxes.update.assert_called_once_with(
+        TOOLBOX_NAME,
+        default_version="1",
+    )
 
     changed_policy = ToolboxPolicies(
         rai_config=RaiConfig(rai_policy_name="other-policy"),
@@ -166,6 +174,10 @@ def test_deploy_creates_then_checks_toolbox():
         "other-policy",
     ) == "2"
     assert project.toolboxes.create_version.call_args.kwargs["policies"] == changed_policy
+    project.toolboxes.update.assert_called_with(
+        TOOLBOX_NAME,
+        default_version="2",
+    )
 
     changed_tools: list[ToolboxTool] = [
         WebSearchToolboxTool(
@@ -183,17 +195,15 @@ def test_deploy_creates_then_checks_toolbox():
     project.toolboxes.list_versions.return_value = [_toolbox_version()]
     assert create_toolbox(project, changed_tools, "policy") == "3"
     assert project.toolboxes.create_version.call_args.kwargs["tools"] == changed_tools
+    project.toolboxes.update.assert_called_with(
+        TOOLBOX_NAME,
+        default_version="3",
+    )
 
 
-def test_without_toolbox_fails_closed(monkeypatch):
-    monkeypatch.delenv(TOOLBOX_VERSION_ENV, raising=False)
+def test_without_project_endpoint_fails_closed(monkeypatch):
+    monkeypatch.setattr("utils.foundry_toolbox.cfg", lambda *_: None)
     with pytest.raises(RuntimeError, match="required"):
-        connect_toolbox()
-
-
-def test_invalid_toolbox_version_fails_closed(monkeypatch):
-    monkeypatch.setenv(TOOLBOX_VERSION_ENV, "latest")
-    with pytest.raises(ValueError, match="positive integer"):
         connect_toolbox()
 
 
@@ -245,7 +255,6 @@ async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
     from agent_framework_foundry import FoundryChatClient
     from azure.identity.aio import AzureCliCredential
 
-    monkeypatch.setenv(TOOLBOX_VERSION_ENV, "7")
     credential = MagicMock()
     credential.get_token = AsyncMock(return_value=MagicMock(token="test-token"))
     monkeypatch.setattr("utils.foundry_toolbox.get_credential", lambda: credential)
@@ -254,7 +263,7 @@ async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
 
     async def transport(self, request):
         assert str(request.url) == (
-            f"{_PROJECT}/toolboxes/{TOOLBOX_NAME}/versions/7/mcp?api-version=v1"
+            f"{_PROJECT}/toolboxes/{TOOLBOX_NAME}/mcp?api-version=v1"
         )
         assert request.headers["Authorization"] == "Bearer test-token"
         data = json.loads(await request.aread())

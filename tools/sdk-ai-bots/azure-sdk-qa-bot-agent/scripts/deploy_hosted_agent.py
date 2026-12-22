@@ -50,7 +50,6 @@ from utils.azure_ai_foundry import get_web_search_allowed_domains
 from utils.azure_credential import close_credential
 from utils.foundry_toolbox import (
     TOOLBOX_NAME,
-    TOOLBOX_VERSION_ENV,
     create_toolbox,
 )
 
@@ -295,7 +294,6 @@ def main() -> None:
             ],
             rai_policy_id,
         )
-        env_vars[TOOLBOX_VERSION_ENV] = version
         print(f"  Foundry Toolbox: {TOOLBOX_NAME} v{version}")
 
         agent = project.agents.create_version(

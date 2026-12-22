@@ -1,4 +1,4 @@
-"""Responses input parsing for the hosted Chat Agent."""
+"""Shared Responses input parsing for agents invoked by Chat Service."""
 
 from agent_framework_foundry_hosting import ParsedHostedAgentRequest
 from agent_framework_foundry_hosting_responses import ResponsesRequest
@@ -10,7 +10,7 @@ _ALLOWED_CONTENT_TYPES = frozenset({"data", "text", "uri"})
 _ALLOWED_URI_SCHEMES = frozenset({"data", "https"})
 
 
-def parse_chat_agent_input(
+def parse_chat_service_input(
     request: ResponsesRequest,
 ) -> ParsedHostedAgentRequest[AgentOptions]:
     """Accept the service's tenant context, replay history, text, and images."""

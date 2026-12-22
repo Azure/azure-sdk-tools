@@ -1,4 +1,4 @@
-"""Tests for the hosted Chat Agent Responses input parser."""
+"""Tests for the shared Chat Service Responses input parser."""
 
 from typing import cast
 
@@ -13,7 +13,7 @@ from azure.ai.agentserver.responses import ResponseContext
 from azure.ai.agentserver.responses.models import CreateResponse, Item
 from azure.ai.agentserver.responses.models.runtime import ResponseModeFlags
 
-from agents.chat_agent.input_parser import parse_chat_agent_input
+from utils.hosted_agent_input import parse_chat_service_input
 
 
 def _request(input_items: list[dict[str, object]]) -> ResponsesRequest:
@@ -44,7 +44,7 @@ def _request(input_items: list[dict[str, object]]) -> ResponsesRequest:
 
 
 def test_parser_accepts_service_context_history_and_images() -> None:
-    parsed = parse_chat_agent_input(
+    parsed = parse_chat_service_input(
         _request(
             [
                 {
@@ -91,7 +91,7 @@ def test_parser_rejects_unexpected_message_roles() -> None:
         InvalidHostedRequest,
         match="message role that is not accepted",
     ):
-        parse_chat_agent_input(
+        parse_chat_service_input(
             _request(
                 [
                     {

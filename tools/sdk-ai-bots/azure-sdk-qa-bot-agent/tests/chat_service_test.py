@@ -174,9 +174,7 @@ async def test_backend_resolves_before_returning_and_saving_the_answer(
     assert result["trace_id"] == "trace-id"
     assert result["agent_name"] == "chat-agent"
     assert result["has_result"]
-    assert result["is_first_reply"] is (
-        True if conversation_type == "teams_channel" else None
-    )
+    assert result["is_first_reply"] is (conversation_type == "teams_channel")
     state.lookup.assert_awaited_once_with(usernames=["reviewer-a"])
     state.invoke.assert_awaited_once()
     await asyncio.gather(*state.tasks)

@@ -93,19 +93,6 @@ describe('ReplyHandler', () => {
       );
     });
 
-    it('does not send the contact card when first-reply state is unknown', async () => {
-      await replyHandler.sendReply({
-        id: 'reply',
-        answer: 'Answer',
-        has_result: true,
-        is_first_reply: null,
-      });
-
-      expect(mockContext.send).toHaveBeenCalledTimes(1);
-      expect(mockContext.send).toHaveBeenCalledWith(
-        expect.objectContaining({ text: 'Answer' })
-      );
-    });
   });
 
   describe('generateAnswer', () => {

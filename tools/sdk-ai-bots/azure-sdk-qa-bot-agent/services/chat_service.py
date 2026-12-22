@@ -326,9 +326,7 @@ class ChatService:
         )
         chat_response.agent_name = agent.name
         chat_response.trace_id = trace_id
-        chat_response.is_first_reply = (
-            None if has_bot_reply is None else not has_bot_reply
-        )
+        chat_response.is_first_reply = has_bot_reply is False
         BackgroundTaskTracker.instance().track(
             asyncio.create_task(
                 self._save_bot_answer_to_conversation(

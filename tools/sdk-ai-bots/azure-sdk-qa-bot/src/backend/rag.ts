@@ -114,7 +114,7 @@ export interface CompletionResponsePayload {
   id: string;
   answer: string;
   has_result: boolean;
-  is_first_reply?: boolean | null;
+  is_first_reply?: boolean;
   references?: Reference[];
   full_context?: string;
   intension?: IntensionResult;

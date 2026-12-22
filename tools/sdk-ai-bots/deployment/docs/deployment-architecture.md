@@ -126,8 +126,9 @@ lifecycle hooks:
 
 - preprovision validates the environment contract, checks quota, detects local
   drift, and records the deployment principal;
-- predeploy uploads per-environment bot routing, reconciles Search objects,
-  and seeds App Configuration;
+- predeploy creates missing bot-routing blobs and compatible Search objects,
+  initializes empty App Configuration stores, and preserves existing data-plane
+  configuration;
 - agent hooks reconcile Foundry settings and tag dev hosted-agent versions
   with their source branch; role assignment is a separate operator follow-up;
 - frontend postdeploy probes `/health` and, when interactive Teams provisioning
@@ -177,10 +178,10 @@ write/indexer grants. Existing grants are not deleted.
 
 ## Release and Recovery Model
 
-- Normal layered preview operates on environments with existing layer state.
-  Dev has a documented workstation bootstrap; a new preview or production
-  environment requires an approved first-state bootstrap pipeline before its
-  first normal deployment.
+- Normal layered preview requires deployed layer state and configured core
+  resources. Dev supports adopting existing resources into that state.
+  Missing core resources and preview/prod without deployed state do not have a
+  supplied creation/bootstrap path; see the setup guide's supported-path table.
 - Application rollout targets the production service resources directly.
   Release completion requires the endpoint, workflow, Teams, and telemetry
   checks in the [deploy runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md).

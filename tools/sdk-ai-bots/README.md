@@ -54,6 +54,12 @@ The bot provides intelligent responses by searching through comprehensive knowle
 - **Azure Subscription**: For deploying cloud resources
 - **Teams Toolkit**: For Teams app development and deployment
 
+### Deployment and Operations
+
+Start with the [deployment task guide](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/README.md)
+to deploy an existing environment, assign roles, change configuration, or recover
+a deployment. It separates pipeline operations from local setup and resource adoption.
+
 ### Local Development
 
 #### Teams Bot

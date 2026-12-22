@@ -1,81 +1,99 @@
-# Rollback Runbook
+# Recovery Runbook
 
-Code recovery reruns `qa-bot-deploy.yml` with the affected component from a
-known-good source revision, producing a new remote build and reapplying its
-deployment hooks.
+**Who:** the deployment operator, supported by the affected resource/data owner.
+**Inputs:** failed source/run, affected component, known-good source/image/agent
+version, and any configuration/data backup required for the change.
 
-## 1. Decide and Contain
+## 1. Contain and Choose the Recovery
 
-Rollback when a deployment causes sustained health, authentication, message
-delivery, data integrity, or latency regression.
+Stop promotion on health, authentication, message-delivery, data-integrity or
+latency regression. Preserve relevant logs and identify the affected scope.
+Disable affected Logic Apps when continued processing could cause harm.
 
-1. Stop further promotion and record the failed source revision and pipeline
-   run.
-2. Identify the affected component and last verified source revision.
-3. For a dangerous Logic App path, disable the workflow while recovery is in
-   progress.
-4. Preserve logs, deployment output, App Insights traces, and relevant data-job
-   manifests before making another change.
-
-## 2. Redeploy a Known-good Revision
-
-Queue `qa-bot-deploy.yml` at the last verified source revision and select the
-affected component. Use `component=all` only when the failure crosses component
-or infrastructure contracts.
-
-| Failure area | Recovery path |
+| Failure | Recovery |
 | --- | --- |
-| Frontend | Run with `component=frontend`. Reapply the prior Teams package if its manifest changed. |
-| Agent-server | Run with `component=agent-server`. It deploys only the server directly to the production site. |
-| Chat agent | Run with `component=agent` or use the hosted-agent pipeline, then verify the new active Foundry version. |
-| Evolution agent | Run the production hosted-agent deployment from the known-good revision and verify primary/candidate RBAC. |
-| Logic App | Run with `component=logic-app` to reapply its workflow, or keep the workflow disabled during investigation. |
+| Application code/image | Redeploy known-good code |
+| Routing/tenant settings or App Configuration | Restore the exact prior configuration |
+| New agent lacks access | Repair access for the existing registered version |
+| Search schema/embedding or application data | Use the resource owner's migration/data-recovery plan |
+| Deployment identity switch | Restore the previous connection selection; retain runtime grants |
 
-Review and approve the infrastructure preview even during rollback. A prior
-source revision may also contain older Bicep; do not approve unintended
-infrastructure reversions merely to restore application code.
+These are different operations. Redeploying code does not restore populated
+configuration stores, routing blobs, Search definitions, or application data.
 
-Knowledge-sync recovery belongs to its package-owned backend CD workflow, not
-`qa-bot-deploy.yml`; restoring chatbot code does not deploy or roll back that job.
+## 2. Redeploy Known-good Code
 
-For dev-only emergency testing, check out the known-good revision and run
-`azd deploy <service> --environment dev`. Production recovery remains
-pipeline-only.
+Use `qa-bot-deploy.yml` from an approved branch/revision containing the known-good
+code and select the affected scope. It builds/publishes a new deployment artifact;
+do not assume it simply points the app back at an old image.
 
-## 3. Recover Data Jobs
+| Component | Selection |
+| --- | --- |
+| Frontend | `component=frontend`; restore its Teams package too if the manifest changed |
+| Backend | `component=agent-server` |
+| Chat/MCP agents | `component=agent`; verify newly created versions and their roles |
+| Evolution | Production standalone hosted-agent workflow from the known-good revision |
+| Logic App | `component=logic-app`, or keep it disabled until the repair is approved |
 
-Code redeployment does not automatically restore data.
+Review the infrastructure preview even for a code rollback. A known-good source
+revision can contain older Bicep or role/configuration behavior. Reject unintended
+resource reversions; if that revision cannot be safely deployed with the current
+infrastructure, stop and prepare a reviewed compatibility fix.
 
-- **Knowledge sync:** rerun from the last known-good source/input snapshot. If
-   blob versioning is part of the tested recovery plan, restore the affected
-   versions first; otherwise reconstruct the input snapshot, then start the
-   primary Search indexer.
-- **Generated wiki:** clear only the generated wiki state when required, rebuild
-   from the known-good corpus, then start the wiki Search indexer.
-- **Search schema:** prefer creating a compatible replacement index and moving
-   consumers after validation. Do not delete a populated production index as an
-   emergency first step.
-- **Cosmos DB:** use the configured continuous-backup restore procedure. Restore
-   to a separate account and validate before redirecting consumers.
+WebJob recovery uses the package-owned backend CD pipeline, not the chatbot
+application pipeline. Production recovery remains pipeline-only.
 
-## 4. Verify Recovery
+## 3. Restore Configuration
 
-Repeat every relevant check in the deploy runbook:
+Use the [configuration-update and restore procedures](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/config/README.md).
 
-1. service health endpoints;
-2. Teams message and Logic App activity path;
-3. hosted-agent active versions and RBAC;
-4. App Insights errors and dependencies;
-5. Search document availability and indexer status;
-6. source and deployed version recording.
+- **Routing/tenant blobs:** restore saved prior content using the expected ETag;
+  stop on a concurrent change. Restore related files together, clear consumer
+  caches, and test affected routes before enabling listeners.
+- **App Configuration:** restore the exact key/label/value/content type/tags,
+  refresh affected consumers, and test the behavior controlled by the setting.
+- **Agent selection:** point version keys only to a registered, verified version
+  with the intended image and working runtime access. Keep the matching name and
+  version together; do not select an arbitrary `latest`.
 
-Keep traffic or the workflow disabled until verification passes. Do not
-redeploy the failed revision without a reviewed fix.
+If no known-good configuration is available, stop and obtain an approved value
+from its owner. Do not repopulate the store from bootstrap defaults.
 
-## 5. Follow Up
+## 4. Repair an Existing Hosted-Agent Version
 
-1. File an incident and identify the failure mechanism.
-2. Record the recovery source revision, pipeline runs, and data actions.
-3. Add a CI, readiness, or observability gate when it would have detected the
-    problem earlier.
-4. Update this runbook when the deployment or recovery contract changes.
+1. Identify the final version created by the failed run and retrieve its runtime
+   principal using the [role handoff procedure](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#hosted-agent-role-handoff).
+2. Assign only that identity's required profile and allow propagation.
+3. Verify that same version's activation and runtime data access.
+4. If publication of its version setting was skipped, use the targeted
+   configuration procedure to select the verified version.
+5. Resume downstream work where supported. Do not repeatedly rerun agent
+   creation: it can register another version with another identity.
+
+If the failure is not caused by access, use its runtime logs to establish the
+cause before registering a replacement version.
+
+## 5. Recover Data
+
+Code or configuration rollback does not reconstruct data.
+
+- **Knowledge sync:** use the package-owned recovery process with known-good
+  authoritative inputs or tested Blob-version backups, then run and verify the
+  Search indexer.
+- **Wiki:** rebuild only the approved generated state from known-good inputs,
+  then verify indexing completion and query results.
+- **Search:** use an approved compatible-index/cutover or reindexing plan. Do
+  not delete a populated index as the first emergency action.
+- **Cosmos:** use the configured continuous-backup restore process to a separate
+  account; validate it before redirecting consumers.
+
+If the required backup or recovery workflow is unavailable, escalate to the
+resource owner instead of improvising destructive cleanup.
+
+## 6. Accept Recovery
+
+Repeat the applicable
+[post-deployment acceptance checks](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/operational-readiness-checklist.md#post-deployment-acceptance):
+endpoints, Teams routes, exact agent versions/roles, configuration, ingestion,
+and telemetry. Keep affected traffic/workflows disabled until those checks pass.
+Record the recovery result in the incident/change system, not in this runbook.

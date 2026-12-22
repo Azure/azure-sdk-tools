@@ -1,92 +1,71 @@
-# Operational Readiness Checklist
+# Deployment Readiness and Acceptance
 
-Complete this checklist before approving a production deployment. Record any
-exception with an owner and due date.
+Use the two gates at different times. Initial deployment needs the prerequisites
+below; it does not require the new service's endpoints or agents to be healthy
+before they are deployed. Complete post-deployment acceptance before promotion.
+Record approvals/exceptions in the pipeline or operational tracking system.
 
-## Source and Configuration
+## Pre-deployment Approval
 
-- [ ] The candidate source revision is recorded and all relevant build and test
-      checks are green.
-- [ ] `npm run validate-env-suite -- --environment prod` passes.
-- [ ] No selected production value contains `REPLACE_WITH_*`.
-- [ ] Production tenant/channel YAML matches the environment suite.
-- [ ] Resource names and `bicepOverrides` identify the intended existing
-      production resources.
-- [ ] The production preview has been reviewed for Create, Modify, and Delete
-      operations by someone other than the requester.
+### Source and Target
 
-## Pipeline Controls
+- [ ] The reviewed source revision has passing component checks.
+- [ ] The target profile has no unresolved placeholders and
+      `npm run validate-env-suite -- --environment <env>` passes.
+- [ ] Configured core resources exist and match the intended environment.
+- [ ] Required deployed layer state exists; otherwise complete the supported
+      adoption/bootstrap path before normal deployment.
+- [ ] Resource names, identities, model policies/capacities and external
+      telemetry references match the approved plan.
+- [ ] An authorized reviewer understands every preview Create/Modify/Delete.
 
-- [ ] Production and candidate-dev service connections use workload identity
-      federation and are authorized only for the required definitions.
-- [ ] Production service-connection approval and branch-control checks are
-      active.
-- [ ] The pipeline manual preview-to-apply gate has designated approvers.
+### Identities and Authorization
 
-## Identity and Access
+- [ ] The deployment WIF connection is authorized for the pipeline and branch,
+      with the required approval/check policy.
+- [ ] The deployment identity has its
+      [operation-specific permissions](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#deployment-identity-permissions),
+      including access required at external resource scopes.
+- [ ] A role operator with the required Azure/Cosmos/vault permissions is
+      available for any new runtime identity handoff.
+- [ ] The backend Entra registration and deployment/runtime caller allowlists
+      are configured for the selected environment.
+- [ ] Microsoft 365 administrators/operators can provide required connector
+      consent and Teams package publication/installation.
+- [ ] Required external signing keys, ingestion-writer access, and evolution
+      candidate-environment access are configured or have an explicit setup plan.
+- [ ] No secrets are committed or printed in logs.
 
-- [ ] The deployment principal can provision resources at
-      the intended scope; no human developer identity is used by automation.
-- [ ] Frontend Azure Bot authentication uses the declared user-assigned managed
-      identity and the same Entra tenant as Teams.
-- [ ] Agent-server Easy Auth uses the expected backend application client ID and
-      Application ID URI.
-- [ ] Runtime identities have only the required App Configuration, Storage,
-      Search, Cosmos DB, ACR, and AI Services roles, plus signing access to the
-      external GitHub App key.
-- [ ] The evolution-agent identity has production access plus only the required
-      candidate-dev access.
-- [ ] No client secrets or credentials appear in repository or pipeline YAML.
+### Capacity and Recovery
 
-## Runtime Configuration and Integrations
+- [ ] Model quota and App Service/Search/Storage/Cosmos capacity cover the change.
+- [ ] Component and data-job owners are identified.
+- [ ] The known-good source/image/version and configuration recovery values are
+      available.
+- [ ] Required Blob/Cosmos recovery protection and procedures are established.
+- [ ] The change window accounts for restarts, connector interruptions, and
+      hosted-agent role propagation.
 
-- [ ] Manual role assignment was completed by an authorized operator, including
-      the final hosted-agent runtime identities.
-- [ ] Predeploy completed App Configuration, Search reconciliation,
-      and bot-config upload without skipped required values.
-- [ ] Hosted web search uses the approved domains in `config/web-search-domains.yaml`.
-- [ ] Backend service-caller and frontend backend-host allowlists match the
-      selected environment.
-- [ ] The configured GitHub App signing key exists and the frontend identity
-      can sign with it.
-- [ ] Teams and Office 365 Groups connections report `Connected`, and the
-      configured trusted-member group is correct.
-- [ ] The Azure Bot `MsTeamsChannel` exists.
-- [ ] The approved Teams app version is published in the tenant catalog.
+## Post-deployment Acceptance
 
-## Data and Recovery
+- [ ] The run used the approved source, environment, and deployment principal.
+- [ ] Resulting images and selected Foundry versions match the run.
+- [ ] Required runtime grants exist for the final identities, not predecessor
+      versions.
+- [ ] Frontend `/health` and authenticated backend `/ping` succeed.
+- [ ] Selected chat/MCP agents are active and can access their required data.
+- [ ] Production evolution has the required primary and candidate access.
+- [ ] Required Logic Apps are enabled and Teams/Groups connections are `Connected`.
+- [ ] The approved Teams package is installed and each changed route passes a
+      message test; image handling is tested when affected.
+- [ ] Required routing blobs, Search definitions and App Configuration values
+      exist without unintended overwrites.
+- [ ] Affected Search ingestion and external WebJobs are healthy. A successful
+      indexer-start request is not proof that indexing completed.
+- [ ] Telemetry reaches the intended Application Insights/Log Analytics target,
+      with no unexplained startup, authorization, dependency or 5xx regression.
+- [ ] Monitoring, alert destinations and recovery ownership are operational.
+- [ ] The release owner and production approver accept the result.
 
-- [ ] External knowledge and wiki ingestion are healthy and the Search index
-      contains the expected source data.
-- [ ] The production daily feedback WebJob has completed with the evolution
-      gate enabled and the required primary/candidate access.
-- [ ] Cosmos DB continuous backup is enabled and its restore procedure is known.
-- [ ] The selected Blob recovery method is enabled, tested, and documented in
-      the [rollback runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-rollback.md).
-- [ ] A known-good source revision is recorded for each deployed component.
-- [ ] Operators have reviewed the known-good redeployment and data-recovery
-      procedures in the [rollback runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-rollback.md).
-
-## Observability and Verification
-
-- [ ] Application Insights and diagnostic settings are connected for each
-      service.
-- [ ] Frontend availability test and deployment alerts report healthy.
-- [ ] Alert destinations and on-call ownership have been exercised.
-- [ ] Operators can verify frontend `/health` and agent-server `/ping`.
-- [ ] The Teams message path and Logic App trigger have been tested in the
-      target tenant.
-- [ ] Dashboard or saved-query links are recorded in the team's operational
-      system.
-
-## Ownership and Capacity
-
-- [ ] Every component and data job has a primary and backup DRI.
-- [ ] Model quota covers the capacities declared in the agent Bicep layer.
-- [ ] App Service, Search, Cosmos DB, and ACR capacity are reviewed
-      for expected production load.
-- [ ] The release owner and production approver sign off below.
-
-| Date | Source revision | Release owner | Approver | Exceptions |
-| --- | --- | --- | --- | --- |
-| | | | | |
+On failure, stop promotion and follow the
+[rollback runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-rollback.md).

@@ -92,7 +92,7 @@ The first run against an empty manifest is a full build. A run over an unchanged
 
 Operational requirements:
 
-- **The build writes and indexes.** After writing blobs, the pipeline starts `azure-sdk-knowledge-wiki-indexer`; its daily schedule remains a fallback.
+- **The build requests indexing.** After writing blobs, the pipeline starts `azure-sdk-knowledge-wiki-indexer`; output is queryable after the indexer succeeds. Its daily schedule is a fallback.
 - **A clean physical rebuild is still operationally distinct.** Prompt/model/build changes invalidate cached generation automatically, but recreating the blob and search state still requires clearing the wiki container, deleting only index documents matching `page_type ne null`, rebuilding, then running the dedicated indexer.
 
 ## Scheduling

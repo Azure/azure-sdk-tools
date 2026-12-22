@@ -49,9 +49,9 @@ the prior active page and leaves it marked for retry.
 
 The first run against an empty manifest is a full build.
 
-The build writes blobs and then starts the deployment-provisioned
-`azure-sdk-knowledge-wiki-indexer`, so successful pipeline output is queryable
-without waiting for its daily fallback schedule.
+The build writes blobs and requests a run of `azure-sdk-knowledge-wiki-indexer`.
+New output becomes queryable after indexing succeeds; the daily schedule is a
+fallback.
 
 ### Full rebuild
 
@@ -91,11 +91,15 @@ Settings are read from the environment first and then from Azure App Configurati
 | `STORAGE_ACCOUNT_RESOURCE_ID` | — | storage account the indexer reads (setup only) |
 
 Authentication uses `DefaultAzureCredential`; `AZURE_OPENAI_API_KEY` is used for
-Azure OpenAI when set. Provisioning grants the Search service's system-assigned
-identity access to Storage and Azure OpenAI. Both source and wiki skillsets use
-`AI_SEARCH_EMBEDDING_MODEL` (default `text-embedding-3-small`) so vectors in the
-shared index remain compatible. The deployment hook is authoritative for Search
-resource creation; `setup_indexer.py` is a compatible repair tool.
+Azure OpenAI when set. An authorized operator grants Blob read access to the
+datasource identity and Cognitive Services OpenAI User to the Search identity
+used for embeddings. Provisioning does not assign these roles.
+Source and wiki skillsets must use the same embedding deployment.
+`AI_SEARCH_EMBEDDING_MODEL` selects the deployment for new definitions (default
+`text-embedding-3-small`); changing an existing embedding model requires a
+reviewed reindexing plan. The deployment hook bootstraps missing Search
+resources and preserves existing definitions. Use `setup_indexer.py` only for
+an explicitly reviewed repair.
 
 ## Index fields
 

@@ -1,88 +1,108 @@
 # SDK AI Bots Deployment
 
-This directory is the source of truth for provisioning, deploying, and
-operating the SDK AI chatbot in Azure. The supported workflow pins
-`azd 1.37.3` and the required Foundry extensions to `1.0.0`, using five ordered
-Bicep layers, Azure DevOps workload identity federation,
-and lifecycle hooks for state that cannot be expressed safely in Bicep.
-The selected resource group must already exist; this deployment does not create
-or manage the resource group itself.
+The Azure SDK chatbot answers questions in Microsoft Teams. Its deployed system
+includes a Teams bot frontend and API backend on App Service, hosted agents in
+Microsoft Foundry, and Logic Apps that connect Teams channels to the bot.
+Shared Azure services provide configuration, storage, knowledge search,
+managed identities, and monitoring.
 
-Resource provisioning/deployment and role assignment are independent tasks.
-The deployment pipeline never creates Azure or Cosmos role assignments.
-For initial setup, use `component=all, provisionOnly=true`, then have an
-authorized operator run `npm run assign-roles -- --environment <env>`.
-This binds only provisioned runtime identities to their required roles.
-Pipeline and developer grants are separate, explicit operations described in
-the deploy runbook. Rerun application deployment
-after access has propagated. Configuration seeding runs before application
-deployment, not during resource provisioning.
+This directory contains the deployment definitions and operator procedures for
+dev, preview, and prod. Azure DevOps pipelines use Azure Developer CLI (`azd`)
+to provision infrastructure through five Bicep layers and build, publish, and
+deploy application images.
 
-New hosted-agent identities need a separate role follow-up after registration.
-See the [deploy runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#manual-role-assignment-follow-up)
-for resource and hosted-agent commands. No role-assignment pipeline is added.
+Resource provisioning changes Azure resources; application deployment updates
+their code or images. Role assignment is a separate task for an authorized
+operator—the deployment pipeline does not assign Azure or Cosmos roles.
 
-Knowledge-sync deployment is outside this directory. Its package owns
-[builds, tests, and runtime behavior](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/README.md),
-and the existing [backend CD pipeline](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/server-cd.yml)
-owns knowledge-sync, wiki-index, and feedback-jobs WebJob packaging and deployment. The chatbot deployment
-does not duplicate those steps or grant shared-runtime Search write access for
-that job. Existing external jobs and grants are not revoked by this change.
+Knowledge-sync, wiki-index, feedback WebJobs, and channel mirroring use their
+package-owned pipelines. The deploy runbook identifies each entry point.
 
-Search schema, datasource, indexer, and knowledge-base provisioning remain here:
-the knowledge-sync package consumes those resources but does not create them.
-Adopted Search datasources retain their explicit identity on updates. When the
-shared user-assigned identity is attached to Search, new datasources use it and
-reuse its Blob access instead of requiring an unused system-identity grant.
+## Choose Your Task
 
-The Logic App uses authenticated backend calls for message resolution and image
-conversion; it no longer requires an Integration Account. Teams and Office 365
-Groups connections require separate delegated consent. Verified membership in
-`TRUSTED_TEAM_GROUP_ID` controls trusted shared-memory input.
+| I need to... | Start here |
+| --- | --- |
+| Deploy application code or change infrastructure | [Routine deployment](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#routine-deployment) |
+| Check the deployment identity's permissions | [Deployment identity permissions](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#deployment-identity-permissions) |
+| Assign roles to provisioned or hosted-agent identities | [Role-assignment tasks](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#role-assignment-tasks) |
+| Switch dev deployment to `qa-bot-dev` | [Switch deployment identity](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#switching-dev-deployment-to-qa-bot-dev) |
+| Change routing, tenant settings, or App Configuration | [Configuration updates](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/config/README.md) |
+| Set up local tooling or adopt resources without azd state | [Setup and adoption](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/manual-setup.md) |
+| Recover a failed deployment | [Rollback](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-rollback.md) |
+| Approve production promotion | [Readiness checks](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/operational-readiness-checklist.md) |
+
+## Know Which Identity Acts
+
+| Identity | Responsibility |
+| --- | --- |
+| Deployment identity | The service connection's principal provisions resources and deploys applications |
+| Role-assignment operator | An authorized Azure login grants access to the intended recipient |
+| Runtime identities | The backend, frontend, Search, and hosted agents access their dependencies |
+
+Deployments preserve existing routing blobs, Search definitions, and populated
+App Configuration stores. Editing their source defaults and rerunning deployment
+does not update that live configuration; use the configuration-update procedure.
+New hosted-agent identities require a separate role-assignment handoff.
+
+## Check the Environment State
+
+| State | Supported path |
+| --- | --- |
+| Required resources and azd layer state exist | Normal deployment pipeline |
+| Required resources exist, but azd layer state is absent | Dev adoption procedure; preview/prod require an approved bootstrap pipeline |
+| Required core resources are missing | Stop. The shipped profiles require existing resources; they are not a complete new-environment creation workflow |
+
+`provisionOnly=true` applies infrastructure without deploying applications. It
+does not bypass missing-resource or missing-state checks.
 
 ## Layout
 
+The azd project definition is
+[`../azure.yaml`](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure.yaml).
+It registers the services, five infrastructure layers, and lifecycle hooks.
+The deployment source is organized as follows; installed dependencies and
+local azd state are omitted:
+
 ```text
 deployment/
-├─ config/                       ← source-controlled Teams tenant/channel routing
-├─ docs/                         ← setup, readiness, deploy, and rollback guides
-├─ hooks/                        ← azd lifecycle reconciliation
-├─ infra/
-│  ├─ environments/              ← dev/preview/prod contract
-│  └─ layers/                    ← five resource-group-scoped Bicep entry points
-├─ pipelines/
-│  ├─ orchestrators/             ← unified deployment entry point
-│  └─ templates/                 ← reusable authentication and deployment stages
-├─ scripts/                      ← validation and operator utilities
-└─ test/                         ← deployment contract tests
+|-- config/                       # dev/preview/prod channel and tenant bootstrap YAML
+|-- docs/                         # setup, deployment, access, verification, recovery
+|-- hooks/                        # azd lifecycle handlers
+|   `-- lib/                      # shared configuration, state, and role-plan helpers
+|-- infra/
+|   |-- environments/
+|   |   `-- environment-suite.yaml # target resources, identities, routing, overrides
+|   `-- layers/                   # main.bicep and main.bicepparam in each layer
+|       |-- shared-resources/
+|       |-- agent/
+|       |-- frontend/
+|       |-- agent-server/
+|       `-- logic-app/
+|-- pipelines/
+|   |-- orchestrators/
+|   |   `-- qa-bot-deploy.yml      # deployment pipeline entry point
+|   `-- templates/                # authentication, preview, approval, apply, deploy
+|-- scripts/                      # manual role assignments and deployment utilities
+|-- test/                         # Node.js deployment contract and behavior tests
+|-- package.json                  # npm commands and hook/tool dependencies
+|-- package-lock.json             # locked dependencies
+`-- tsconfig.json                 # TypeScript configuration
 ```
 
-## Documentation
+## Reference Material
 
-Start with setup for a new environment or the deploy runbook for an existing
-one. The references describe the configuration, permissions, and lifecycle
-steps used by those procedures.
+Read these when the task requires their details:
 
-| Document | Use it for |
-| --- | --- |
-| [Manual setup](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/manual-setup.md) | One-time environment, identity, service-connection, pipeline, and consent setup. |
-| [Environment contract](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/environment-contract.md) | Environment-suite schema, azd values, and variable ownership. |
-| [Identity and access](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/identity-and-access.md) | Principals, authentication, RBAC, consent, and grant lifecycles. |
-| [Deployment architecture](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/deployment-architecture.md) | Deployed topology, layer graph, service order, data flows, and release model. |
-| [Deployment process reference](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/maintainer-guide.md) | Pipeline execution, lifecycle hooks, image selection, and operational boundaries. |
-| [Operational readiness](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/operational-readiness-checklist.md) | Production approval checklist. |
-| [Deploy runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md) | Routine pipeline and local dev deployment procedures. |
-| [Rollback runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-rollback.md) | Known-good redeployment and data recovery procedures. |
-| [Bot configuration](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/config/README.md) | Source-controlled Teams routing uploaded during provisioning. |
+- [Environment contract](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/environment-contract.md): names, locations, routing, and variable ownership.
+- [Identity and access](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/identity-and-access.md): runtime role profiles and authentication.
+- [Architecture](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/deployment-architecture.md): components, dependencies, and data flows.
+- [Maintainer reference](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/maintainer-guide.md): hooks, image selection, and pipeline internals.
 
-## Local Utilities
-
-Run local deployment utilities from this directory through npm after completing
-the tooling setup. Their CLI options use kebab-case.
+Local utilities run from `tools/sdk-ai-bots/deployment` after tooling setup:
 
 | Command | Purpose |
 | --- | --- |
-| `npm run validate-env-suite -- --environment dev` | Validate one environment and its Teams routing. Omit `--environment` to validate all environments. |
-| `npm run sync-env-suite -- --environment dev` | Synchronize the suite into the selected local azd environment. |
-| `npm run smoke-test -- --component frontend --environment dev` | Probe a component endpoint; add `--resolve-only` to inspect the target without Azure calls. |
-| `npm run detect-drift -- --environment dev` | Preview every Bicep layer and fail on Modify or Delete operations. |
+| `npm run validate-env-suite -- --environment dev` | Validate the environment and routing |
+| `npm run sync-env-suite -- --environment dev` | Load source configuration into local azd state; does not provision Azure resources |
+| `npm run smoke-test -- --component frontend --environment dev` | Probe the selected endpoint; `--resolve-only` makes no Azure calls |
+| `npm run detect-drift -- --environment dev` | Preview the Bicep layers and report Modify/Delete operations |

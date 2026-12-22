@@ -1,422 +1,356 @@
 # Deploy Runbook
 
-Use this runbook for routine deployments after the one-time
-[manual setup](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/manual-setup.md) is complete.
+## Routine Deployment
 
-## 1. Select the Deployment Path
+**Who:** an operator authorized to queue/approve the deployment pipeline.
+**Use for:** an environment whose required Azure resources and deployed azd
+layer state exist. For missing local or deployed state, use
+[setup and adoption](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/manual-setup.md).
 
-Use the deployment pipeline with `component=all` when infrastructure contracts
-or multiple services change. Select one component for an isolated application
-or infrastructure change. Agent-server deployments update only the server.
+**Your permissions:** Azure DevOps queue permission and approval permission
+when acting as an approver. No Azure resource or role-assignment permission is
+needed merely to queue the run. The selected service connection must already
+be authorized for the pipeline and configured for the selected scope.
 
-| Scope | Pipeline | `component` |
+### Choose the Scope
+
+Use `deployment/pipelines/orchestrators/qa-bot-deploy.yml`:
+
+| Task | `component` | Application scope |
 | --- | --- | --- |
-| Full environment | `deployment/pipelines/orchestrators/qa-bot-deploy.yml` | `all` |
-| Agent platform, chat agent, and Azure MCP Server agent | `deployment/pipelines/orchestrators/qa-bot-deploy.yml` | `agent` |
-| Agent-server | `deployment/pipelines/orchestrators/qa-bot-deploy.yml` | `agent-server` |
-| Frontend | `deployment/pipelines/orchestrators/qa-bot-deploy.yml` | `frontend` |
-| Shared resources | `deployment/pipelines/orchestrators/qa-bot-deploy.yml` | `shared-resources` |
-| Logic App | `deployment/pipelines/orchestrators/qa-bot-deploy.yml` | `logic-app` |
+| Coordinated infrastructure/application change | `all` | Chat agent, MCP agent, backend, frontend; evolution agent in prod |
+| Agent platform or chat-agent update | `agent` | Chat agent and MCP agent |
+| Backend update | `agent-server` | Backend only |
+| Frontend update | `frontend` | Frontend only |
+| Shared-resource change | `shared-resources` | No application deployment |
+| Listener/workflow change | `logic-app` | No application deployment |
 
-Production evolution-agent deployment is included in the full-stack path. Wiki
-generation and feedback processing run as scheduled App Service WebJobs.
-
-| Related job | YAML definition |
+| Run input | Selection |
 | --- | --- |
-| External knowledge-sync WebJob (dev/prod) | `azure-sdk-qa-bot-agent/pipelines/server-cd.yml`, `deploymentTarget=knowledge-sync` |
-| Generated wiki WebJob (dev/prod) | `azure-sdk-qa-bot-agent/pipelines/server-cd.yml`, `deploymentTarget=wiki-index` |
-| Hosted-agent deployment | `azure-sdk-qa-bot-agent/pipelines/agent-cd.yml` |
-| Feedback/evolution WebJob (prod only) | `azure-sdk-qa-bot-agent/pipelines/server-cd.yml`, `deploymentTarget=feedback-jobs` |
+| `environment` | `dev`, `preview`, or `prod` |
+| `provisionOnly` | `true` applies infrastructure only; `false` also deploys applications |
+| `imageTag` | `auto` selects the component's automatic tag; an explicit value selects the tag for all application images in the run |
+
+`provisionOnly=true` is not preview-only and does not bypass missing-resource or
+missing-state checks. A component run can still change its infrastructure.
+Review its preview even when the intent is only an application update.
+
+### Run, Observe, and Verify
+
+1. Select the reviewed source revision and target environment. Confirm its
+   component checks passed, configuration has no unresolved placeholders, and
+   the service connection is ready for that scope. If it is not, stop for the
+   connection administrator rather than assigning new permissions as part of
+   a routine run.
+2. Queue the selected scope. The pipeline loads configuration, authenticates
+   through its WIF service connection, validates inputs, and publishes a Bicep
+   preview. Reject unexpected resources, identities, regions, or unexplained
+   Modify/Delete operations.
+3. Approve apply only after reviewing the preview. Complete Teams/Office 365
+   Groups consent when the pipeline requests it. Role assignment is not an
+   automatic pipeline step.
+4. When a new hosted-agent identity is registered, complete the
+   [hosted-agent role handoff](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#hosted-agent-role-handoff)
+   for that exact version. Do not repeatedly redeploy to repair missing roles.
+5. Complete [post-deployment verification](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#post-deployment-verification).
+   Stop promotion and use the [rollback runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-rollback.md)
+   on failure.
+
+Full-stack application order is:
+
+```text
+Chat agent -> MCP agent -> backend -> authenticated /ping -> frontend
+           -> evolution agent (prod, independent of the frontend branch)
+```
+
+Only the full-stack path includes the backend readiness stage. A component-only
+success does not replace the endpoint and integration checks below. Promote
+environments sequentially: dev -> preview -> prod.
+
+### Related Pipelines
+
+| Task | Entry point |
+| --- | --- |
+| Knowledge-sync WebJob | `azure-sdk-qa-bot-agent/pipelines/server-cd.yml`, `deploymentTarget=knowledge-sync` |
+| Wiki WebJob | Same definition, `deploymentTarget=wiki-index` |
+| Feedback/evolution WebJob, prod only | Same definition, `deploymentTarget=feedback-jobs` |
+| Standalone hosted-agent update | `azure-sdk-qa-bot-agent/pipelines/agent-cd.yml` |
 | Channel mirroring | `azure-sdk-qa-bot-agent/pipelines/logicapp-mirror-cd.yml` |
 
-Knowledge-sync deployment is owned by that external backend CD definition, not
-`qa-bot-deploy.yml`. Its variable groups, service connection, App Service
-settings, schedule, and writer permissions must be configured
-through the package-owned workflow. Package CI builds and tests only; Search
-schema and indexer provisioning remain in this deployment. Existing external
-jobs and Azure role assignments are not removed.
+These workflows own their packaging, schedules, credentials, and writer access.
+The chatbot deployment does not deploy their WebJobs.
 
-## 2. Pre-deployment Checks
+## Role-Assignment Tasks
 
-### Required permissions
+### Resource Role Assignments
 
-`provisionOnly=true` still applies Azure infrastructure; it is not preview-only.
-`false` additionally runs the selected application stages. `shared-resources`
-and `logic-app` are always infrastructure-only. Neither value grants access or
-changes which service-connection identity is used.
+**Who:** the role-assignment operator. **When:** after resource identities exist,
+before applications need their access. Prepare the
+[local context](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/manual-setup.md#prepare-local-azd-context)
+and both Azure logins first.
 
-The person queuing a pipeline, its Azure service-connection identity, the
-operator assigning roles, and the runtime managed identities are distinct.
-The signed-in operator authorizes a role assignment; the provisioned identity
-is its recipient. Running a script locally does not make the operator a
-recipient.
+**Your permissions for this command:**
 
-| Operation | Acting identity | Access required before running |
-| --- | --- | --- |
-| Queue or approve a run | Azure DevOps user | Permission to queue the pipeline and approve its manual gate, as applicable. The pipeline must be authorized to use the selected service connection and branch. These permissions do not grant Azure access. |
-| Provision resources, including `provisionOnly=true` | WIF service-connection identity | Contributor or equivalent resource-management access on the existing target resource group; `Microsoft.Authorization/locks/read` and `Microsoft.Authorization/locks/write` for the frontend's resource-group lock; subscription read access for quota/discovery checks. Reused dependencies outside that group need their own read, identity-assignment, or build permissions for the operations performed. |
-| Deploy applications, with `provisionOnly=false` | Same service-connection identity | Provisioning permissions above, plus the application-deployment access listed below. No automatic role assignment occurs. |
-| Run resource or chat-agent role assignments | Local operator's Azure login | `Microsoft.Authorization/roleAssignments/read`, `Microsoft.Authorization/roleAssignments/write`, and role-definition read access at every target scope. Role Based Access Control Administrator or User Access Administrator can supply Azure RBAC assignment access, subject to assignment conditions. Also provide Cosmos account read access, `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments/read`, `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments/write`, and `Microsoft.DocumentDB/databaseAccounts/sqlRoleDefinitions/read` when the selected operation assigns Cosmos SQL roles. Resource/deployment read access is needed to refresh azd outputs. |
-| Run hosted-agent `primary` or `candidate` profiles | Same local operator | Assignment access above at all scopes used by that profile, plus App Configuration Data Reader on the selected store. `primary` also requires subscription resource-discovery access for vault lookup, read access to the configured Application Insights resource and external GitHub signing vault, Azure RBAC assignment access at that vault when it uses RBAC, and Cosmos SQL assignment access. |
+- Role Based Access Control Administrator or User Access Administrator at each
+  selected assignment scope, subject to assignment conditions. Required actions
+  are role-assignment read/write and role-definition read.
+- Resource-group, deployment, and resource read access for the output refresh.
+- Cosmos account read and `sqlRoleAssignments/read`, `sqlRoleAssignments/write`,
+  and `sqlRoleDefinitions/read` under `Microsoft.DocumentDB/databaseAccounts`
+  when using the default command, `--layer shared-resources`,
+  `--layer deployment`, or `--layer developer`. The `agent` and `frontend`
+  layers do not assign Cosmos roles.
 
-Important distinctions:
-
-- **Contributor alone is not sufficient for the whole workflow.** It does not
-  include Azure RBAC assignment writes, resource-lock writes, or service data
-  permissions such as App Configuration access. Conversely, Role Based Access
-  Control Administrator and User Access Administrator do not themselves grant
-  Cosmos native SQL role-assignment writes.
-  Cosmos DB Operator also excludes those writes; use a separately approved
-  account-management/custom role containing the required actions.
-- The scripts bind existing role definitions. They do not require permission
-  to create custom role definitions and never delete assignments. A human or
-  pipeline identity's Cosmos data-reader/contributor role is not permission to
-  manage Cosmos role assignments.
-- No Entra directory-admin role is needed merely to bind existing principal
-  object IDs to these roles. Creating Entra applications and granting
-  Microsoft 365 consent are separate setup operations.
-- Activate any required PIM access before running the operation. Subscription
-  Owner is not a blanket prerequisite; scope grants to the actual resources
-  and required actions. Check external resources separately.
-- For a signing vault using legacy access policies, a vault administrator must
-  grant the final agent identity `Sign` and `Verify` before its `primary`
-  follow-up. The script checks this policy; it does not add the policy itself.
-- Teams and Office 365 Groups consent requires an authorized Microsoft 365
-  account with access to the monitored teams and trusted-member group.
-  Teams catalog publication/installation needs the corresponding Microsoft 365
-  permissions. Azure RBAC does not supply these permissions; normal pipeline
-  runs skip interactive Teams app provisioning.
-
-Application deployment additionally requires:
-
-- **App Configuration Data Owner** on the environment's store for seeding,
-  and **Storage Blob Data Contributor** on its storage account for bot routing.
-- **Search Service Contributor**, or equivalent permissions including Search
-  admin-key retrieval, for the current Search reconciliation implementation.
-- Permission on the selected **ACR** to read images and run/publish remote
-  builds. Contributor at that registry covers its control-plane build actions;
-  AcrPull alone does not. Reused registries are not automatically granted new
-  deployment access; check any repository/ABAC restrictions separately.
-- **Foundry User** or equivalent agent-version management access on the AI
-  account/project, plus the model access needed by the selected workflow.
-- Permission to update the target App Services and read their deployment state,
-  covered by the resource-management grant above. For authenticated backend
-  readiness, the service connection's application/client ID must also be an
-  allowed Easy Auth caller. Configure `AGENT_SERVER_ALLOWED_CLIENT_IDS` when it
-  is not already one of the allowed runtime/frontend identities. This client ID
-  is different from the object ID used by `--deployment-principal-id`.
-
-The explicit `--layer deployment` command below grants the configured deployment
-role plan after resources exist. It does **not** bootstrap the initial
-resource-group Contributor, lock-write, external-registry, or backend API
-allowlist prerequisites. These requirements describe what must exist; a
-successful WIF login alone does not prove that the current connection has them.
-
-References: [Azure privileged built-in roles](https://learn.microsoft.com/azure/role-based-access-control/built-in-roles/privileged),
-[resource locks](https://learn.microsoft.com/azure/azure-resource-manager/management/lock-resources),
-and [Cosmos control-plane and native data-plane RBAC](https://learn.microsoft.com/azure/cosmos-db/how-to-connect-role-based-access-control).
-
-### First-time execution order
-
-Complete each environment before promoting to the next: **dev -> preview ->
-prod**, never in parallel.
-
-1. **Administrator: bootstrap access and configuration.** Create the resource
-   group, authorize the WIF service connection, grant its infrastructure
-   permissions above, and complete the environment/Entra application setup.
-   Register required resource providers and approve quotas first; resource-group
-   Contributor does not grant subscription-level provider registration.
-   The role-assignment operator must separately have assignment permissions.
-2. **Provision infrastructure without applications.** With existing layer state,
-   queue `qa-bot-deploy.yml` with `component=all`, the selected environment, and
-   `provisionOnly=true`; review and approve its preview. This still deploys
-   Bicep resources, not just a preview. If no layer state exists, use the
-   [first-state bootstrap procedure](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/manual-setup.md#7-bootstrap-dev-layer-state)
-   instead: normal full-stack preview requires prior state. Preview/prod need
-   an approved bootstrap pipeline; the flag does not bypass this requirement.
-3. **Operator: assign runtime access.** Refresh local azd outputs and run
-   `npm run assign-roles -- --environment <env>`. Its recipients are the
-   provisioned runtime identities, not the operator or pipeline.
-4. **Operator: bootstrap application-deployment access if missing.** Use the
-   separate `--layer deployment --deployment-principal-id <pipeline-object-id>`
-   operation below, or equivalent approved grants. Skip it when the pipeline
-   already has the required access. Developer grants are optional and separate.
-   Allow new grants to propagate before continuing.
-5. **Deploy application code.** Queue `component=all, provisionOnly=false`, or
-   the intended component. Predeploy now uploads routing, reconciles Search,
-   and seeds App Configuration using previously granted access.
-6. **Operator: grant access to new hosted-agent identities after registration.**
-   Use the final version's principal ID and the hosted-agent commands below.
-   This is an external operator handoff, **not an automatic pipeline gate**:
-   deployment may wait or fail readiness while a new identity lacks access.
-   Inspect the registered version even if the run has not succeeded, apply
-   its grants, and verify that same version before retrying a deployment that
-   could create another identity. Do not repeatedly redeploy to fix missing RBAC.
-7. **Verify and continue.** Complete connector consent, reapply the Logic App
-   after consent when needed, and finish the readiness and Teams checks in
-   section 5 before promoting the next environment.
-
-### Routine execution order
-
-For an existing environment with unchanged identities and sufficient access,
-run the selected component with `provisionOnly=false`, then verify it. There
-is no need to rerun all role assignments on every deployment.
-
-If provisioning replaces an identity or introduces a resource scope, use the
-provision-only -> targeted role follow-up -> application-deployment sequence.
-For each new hosted-agent identity, perform its post-registration follow-up.
-Existing assignments are reused; running the scripts does not revoke old grants.
-
-### Checks for every run
-
-1. Record the candidate source revision.
-2. Confirm the relevant component build and test checks passed for that revision.
-3. Confirm the target environment contains no unresolved placeholders.
-4. Run `npm run validate-env-suite -- --environment <env>` for local verification.
-5. For production, complete the
-   [operational readiness checklist](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/operational-readiness-checklist.md).
-6. Confirm the source revision is permitted by the target service connection's
-   branch-control policy.
-7. Verify that the selected resource group already exists and is readable by
-   the deployment identity. The pipeline will not create it.
-8. When migrating dev to the shared SDK/MCP listener, disable any
-   retired standalone MCP workflow through an approved operator action.
-   Incremental provisioning omits that workflow but does not delete or disable
-   an already deployed resource.
-
-## 3. Preview, Approve, and Apply
-
-Queue the selected pipeline with `environment=dev`, `preview`, or `prod`. For
-`qa-bot-deploy.yml`, also select `component`. Optionally set `imageTag` to use
-one tag for every selected application image; keep the default `auto` to use
-automatic tagging. The pipeline performs these stages:
-
-1. Load the environment suite and authenticate with WIF.
-2. Compile Bicep and validate the selected environment.
-3. Run `azd provision --preview` for the complete graph or selected layer.
-4. Publish the preview summary.
-5. Pause for manual approval.
-6. Apply with `azd provision` after approval.
-7. Pause for Teams and Office 365 Groups consent when the Logic App layer requires it.
-
-Reject the run if the preview targets an unexpected subscription, resource
-group, region, identity, or resource name, or if a Delete/Modify operation is
-not understood.
-
-For a new environment, select `component=all, provisionOnly=true`. This applies
-resources without deploying applications or seeding data planes. Complete the
-manual role follow-up below, then rerun with `provisionOnly=false`. Existing
-environments can continue normal deployment when their required grants exist.
-
-### Manual role-assignment follow-up
-
-This is an operator task, not a pipeline stage. Use the operator permissions
-in section 2; the pipeline identity itself does not need role-assignment
-administration rights.
-
-Refresh the provisioned environment's local azd outputs, then run:
+No App Configuration/Blob data role, Foundry data role, or directory-admin role
+is needed merely to bind these existing role definitions. Azure RBAC
+administrator access alone does not grant Cosmos SQL assignment actions.
 
 ```bash
-az login
-azd auth login
-az account set --subscription <environment-subscription-id>
-cd tools/sdk-ai-bots
-azd env refresh --environment <env> --no-prompt
-cd deployment
-npm run assign-roles -- --environment <env>
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+PROJECT_ROOT="$REPO_ROOT/tools/sdk-ai-bots"
+export TARGET_ENV=dev
+az account set --subscription "$(azd env get-value AZURE_SUBSCRIPTION_ID --environment "$TARGET_ENV" --cwd "$PROJECT_ROOT")"
+azd env refresh --environment "$TARGET_ENV" --cwd "$PROJECT_ROOT" --no-prompt
+cd "$PROJECT_ROOT/deployment"
+npm run assign-roles -- --environment "$TARGET_ENV"
 ```
 
-Select the environment's Azure subscription before running the command.
-It rejects mismatched saved state and reuses existing assignments. For a
-targeted resource layer, add `--layer shared-resources|agent|frontend`.
-By default, every recipient is a provisioned runtime identity read from the
-environment outputs. The operator's identity and saved deployment/developer
-principal settings do not affect these bindings. The command never deletes
-assignments.
+The default command targets provisioned runtime identities, not the signed-in
+operator or pipeline. Select only the operation needed:
 
-Pipeline and developer access are separate, optional bootstrap operations. Run
-them only when that access is needed and has not already been assigned:
+| Need | Additional arguments |
+| --- | --- |
+| One resource-role layer | `--layer shared-resources`, `--layer agent`, or `--layer frontend` |
+| Explicit deployment recipient | `--layer deployment --deployment-principal-id <object-id>` |
+| Configured developer recipient | `--layer developer` |
+
+The deployment bootstrap profile is broader than minimum deployment access:
+it also includes a Cosmos data grant. Assign the required roles directly when
+that broader profile is not appropriate. See the
+[profile reference](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/identity-and-access.md#deployment-roles).
+
+**Success:** each required principal/role/scope tuple exists. Use
+`az role assignment list --assignee <object-id> --scope <resource-id> --include-inherited`
+for Azure grants and `az cosmosdb sql role assignment list` for native Cosmos
+grants. Commands reuse existing assignments and never revoke grants. Allow
+propagation before testing data access.
+
+### Hosted-Agent Role Handoff
+
+**Who:** the deployer identifies the version; the role operator grants access.
+**When:** a deployment registers a version with a new runtime identity. There
+is no automatic pipeline pause for this handoff. Activation/readiness can fail
+before the deployment script prints its principal ID.
+
+Use the local shell/context from the resource-role task (`PROJECT_ROOT`,
+`TARGET_ENV`, both logins, and refreshed outputs). The metadata lookup is
+read-only and can be performed by the deployer separately from role assignment.
+
+**Permissions for this handoff:** retrieving the version needs Foundry
+version-read access (for example Foundry User on the project). The deployer can
+supply the principal ID instead. The role operator needs resource/deployment
+read access for local outputs and the permissions for the chosen profile:
+
+| Profile | Operator permissions |
+| --- | --- |
+| Chat | Azure role-assignment read/write and role-definition read on the target App Configuration, AI account, Storage, and Search resources; Role Based Access Control Administrator or User Access Administrator can provide these |
+| Candidate | Azure role-assignment read/write and role-definition read on the target App Configuration, AI account, Storage, and Search resources, plus App Configuration Data Reader on that store |
+| Primary | Azure role-assignment read/write and role-definition read on the target App Configuration, AI account, Storage, Search, agent Application Insights, and RBAC-enabled signing vault; App Configuration Data Reader; signing-vault discovery/configuration read; Cosmos account read and SQL role-assignment read/write plus SQL role-definition read |
+
+For a legacy-policy signing vault, its administrator must separately grant the
+agent `Sign`/`Verify`; the `primary` script checks but does not create that policy.
+Only the selected profile's permissions are required.
+
+1. Take the agent name and **final created version** from that run's deployment
+   output. Native chat-agent postdeploy can create a follow-up version; use
+   that version, not its predecessor or an unrelated `latest` version.
+2. A caller with Foundry metadata access retrieves its identity:
+
+   ```bash
+   export AGENT_NAME='<agent name from the run>'
+   export AGENT_VERSION='<final created version from the run>'
+   PROJECT_ENDPOINT="$(azd env get-value FOUNDRY_PROJECT_ENDPOINT --environment "$TARGET_ENV" --cwd "$PROJECT_ROOT")"
+   AGENT_PRINCIPAL_ID="$(az rest --method GET \
+     --resource https://ai.azure.com \
+     --url "${PROJECT_ENDPOINT}/agents/${AGENT_NAME}/versions/${AGENT_VERSION}?api-version=2025-11-15-preview" \
+     --query instance_identity.principal_id --output tsv)"
+   test -n "$AGENT_PRINCIPAL_ID" && test "$AGENT_PRINCIPAL_ID" != null
+   ```
+
+   If identity metadata is not available yet, wait and repeat the same GET.
+   Do not register another version to obtain it. The deployer can supply this
+   object ID to an operator who lacks Foundry read access.
+3. From `deployment/`, run the command for that identity and environment:
+
+   | Recipient | Command |
+   | --- | --- |
+   | Chat agent | `npm run assign-roles -- --environment "$TARGET_ENV" --agent-principal-id "$AGENT_PRINCIPAL_ID"` |
+   | MCP agent | Same command with `--profile primary` |
+   | Production evolution agent | Use `--environment prod --profile primary` |
+   | Evolution candidate access | Use the same evolution object ID with `--environment dev --profile candidate` |
+
+   Refresh local state for each selected environment first. Never use a dev
+   principal from a different agent version for production grants.
+4. Verify the grants and then the **same version's** activation and runtime
+   access. If a standalone deployment failed before publishing its version
+   setting, use the [configuration-update procedure](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/config/README.md#update-app-configuration)
+   to select that verified version: `AZURE_MCP_SERVER_AGENT_NAME`/
+   `AZURE_MCP_SERVER_AGENT_VERSION` for MCP, or
+   `AI_FOUNDRY_CHATBOT_EVOLUTION_AGENT_VERSION` for evolution.
+5. Continue or retry downstream work only after verification. Rerunning a
+   hosted-agent creation job can create another version/identity; if the run
+   cannot resume without doing that, stop and plan recovery rather than looping
+   deployments.
+
+## Post-Deployment Verification
+
+**Who:** the deployment operator. Verify the selected change before promotion:
+
+1. Confirm the source revision, target environment, resulting image/version,
+   and expected deployment principal.
+2. Verify frontend `/health` and authenticated backend `/ping`. Full-stack
+   deployment runs the backend probe automatically; component-only paths do not.
+3. Verify the intended chat/MCP versions are active and their runtime identities
+   have access. Verify evolution and its primary/candidate access in prod.
+4. Verify required Logic Apps are enabled, Teams/Groups connections are
+   `Connected`, and messages reach `/activity/convert`. Send a Teams test through
+   each changed route; include an image when image handling changes.
+5. Check Application Insights for startup, authentication, and dependency errors.
+   Confirm expected Search content and external data-job health when affected.
+6. Publish/install the approved Teams package when its manifest changes.
+
+Production promotion requires the applicable
+[post-deployment acceptance checks](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/operational-readiness-checklist.md#post-deployment-acceptance).
+On failure, stop promotion and follow the rollback runbook.
+
+## Special Operations
+
+### Switching Dev Deployment to qa-bot-dev
+
+This changes deployment authentication, not runtime identities.
+
+**Who:** a repository maintainer updates the selection; a service-connection
+administrator authorizes pipeline use; an Azure role operator grants any
+missing resource roles. These can be different people.
+
+| Input | Value |
+| --- | --- |
+| WIF service connection | `qa-bot-dev` |
+| Client ID | `2a0eb32e-233f-4ccf-8977-0588c3d554b5` |
+| Service-principal object ID | `f177a89e-2025-447c-ab31-a4b8dba3751a` |
+
+**Prerequisites for this switch:** verify the following for `qa-bot-dev`.
+Reuse existing grants; do not add another role when its actions are already
+covered.
+
+| Target | Required access for the new deployment principal |
+| --- | --- |
+| `azure-sdk-qa-bot-dev` resource group | Contributor for provisioning, App Service configuration read/list/update, Search definition management, and ACR build/publish operations on its resources |
+| Frontend lock in that group | `Microsoft.Authorization/locks/read` and `Microsoft.Authorization/locks/write`; Contributor alone does not cover lock writes |
+| `azuresdkqabot-dev-config` | App Configuration Data Owner |
+| `azuresdkqabotdevstorage` | Storage Blob Data Contributor |
+| `azuresdkqabot-dev-ai-resource` | Foundry User |
+| Subscription discovery/quota endpoints | Read access for the preprovision discovery/quota checks |
+| Dependencies outside the dev group | Only the permissions required by the referenced operation. The backend links to a Log Analytics workspace in `DefaultResourceGroup-WUS2`; this reference alone does not justify Contributor on that group |
+
+The person assigning missing roles needs role-assignment read/write and
+role-definition read at those scopes, normally through Role Based Access
+Control Administrator or User Access Administrator, subject to conditions.
+The deployment principal itself does not need role-assignment administration,
+Cosmos data access, or new runtime-identity grants for this switch.
+
+1. Verify the prerequisites in this task and have an authorized role operator
+   grant only the missing access. Allow permission propagation.
+2. Authorize pipeline **8265** under **Project settings -> Service connections
+   -> qa-bot-dev -> Pipeline permissions**, with the required branch/check policy.
+3. Change only dev's `AZURE_SERVICE_CONNECTION` in
+   `pipelines/templates/service-connection.yml`. Add the client ID to dev's
+   `AGENT_SERVER_ALLOWED_CLIENT_IDS` JSON array in the environment suite,
+   retaining other approved callers.
+4. Keep `MANAGED_IDENTITY_*`, `BOT_ID`, and runtime `AZURE_CLIENT_ID` settings
+   unchanged. Update the connection/caller contract tests and type-check.
+5. To switch package-owned CD too, set `SERVICE_CONNECTION=qa-bot-dev` in
+   **Azure SDK QA Bot Dev Variables** and authorize each affected pipeline.
+6. Run a reviewed dev full-stack deployment. Verify the authentication task's
+   deployment object ID and the authenticated backend readiness check.
+
+For rollback, restore the previous connection selection. Do not revoke shared
+runtime grants. No new service-connection secret is needed.
+
+### Local Dev Deployment
+
+Use only for an existing, bootstrapped dev environment after
+[local setup](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/manual-setup.md#local-tooling-and-login).
+
+**Your permissions for the commands below:** read deployed outputs and update
+the selected App Service (Contributor at the app/group); run/publish remote
+builds at its ACR; App Configuration Data Owner on the store; Storage Blob Data
+Contributor on Storage; and Search Service Contributor on Search (covered by
+resource-group Contributor). Predeploy checks the shared data configuration
+even for a backend-only deployment. No role-assignment administrator permission
+is needed. Selecting `agent` additionally requires Foundry User on the AI
+account/project.
 
 ```bash
-npm run assign-roles -- --environment <env> --layer deployment --deployment-principal-id <pipeline-object-id>
-npm run assign-roles -- --environment <env> --layer developer
-```
-
-Deployment grants require an explicit recipient object ID, even if a
-`DEPLOYMENT_PRINCIPAL_ID` was saved by provisioning. The recipient type defaults
-to `ServicePrincipal`; use `--deployment-principal-type User|Group` when needed.
-Developer grants use only the configured `DEVELOPER_PRINCIPAL_ID` and
-`DEVELOPER_PRINCIPAL_TYPE`. Neither operation falls back to the signed-in user.
-
-Hosted-agent principals exist only after version registration. Read the
-**final** version's `instance_identity.principal_id` through Foundry or the
-deployment output, then run the appropriate follow-up:
-
-```bash
-npm run assign-roles -- --environment <env> --agent-principal-id <chat-agent-object-id>
-npm run assign-roles -- --environment <env> --agent-principal-id <mcp-agent-object-id> --profile primary
-npm run assign-roles -- --environment prod --agent-principal-id <evolution-object-id> --profile primary
-npm run assign-roles -- --environment dev --agent-principal-id <evolution-object-id> --profile candidate
-```
-
-Repeat for each new runtime identity. Allow propagation and rerun readiness
-checks or the application deployment as needed; a newly registered hosted agent
-may not become healthy before its manual follow-up. Never treat a registered
-version as verified healthy solely because its resource exists.
-
-The preview covers infrastructure changes and preprovision checks. It does not
-preview predeploy writes to App Configuration, Search, or bot
-routing, or postdeploy changes to Foundry and Teams. Review the selected
-environment's reconciliation steps before approving apply.
-
-Normal preview requires existing layer state. Use the manual setup procedure for
-a new dev environment. A new preview or production environment enters the
-normal deployment path after its approved first-state bootstrap pipeline has
-completed.
-
-## 4. Deploy Application Code
-
-After apply, `qa-bot-deploy.yml` deploys the selected application service.
-`shared-resources` and `logic-app` stop after provisioning. With `component=all`,
-chat-agent deployment starts first. The Azure MCP Server agent follows the chat
-agent, and agent-server waits for both hosted agents. The production-only
-evolution agent follows the chat agent on an independent branch. Before
-frontend deployment, the pipeline acquires an Easy
-Auth token and retries agent-server `/ping`; a failed readiness probe stops the
-rollout.
-
-Each service uses an `azd` native remote build or the shared hosted-agent
-deployment helper. Bicep owns the configured SDK, MCP, and Stewardship workflows.
-Pipeline deployments normally set `AZD_SKIP_TEAMS_PROVISION=1`; complete Teams
-catalog publication and group installation separately using the manual setup
-procedure. The frontend postdeploy hook performs that work only when enabled
-in an authenticated Microsoft 365 session. It invokes Microsoft 365 Agents
-Toolkit (`atk`) through `@microsoft/m365agentstoolkit-cli`, using `--env azd`;
-it does not provision Azure resources.
-
-The rollout deploys directly to each service's production target. Frontend
-postdeploy also probes `/health`; release completion requires the full
-verification sequence below.
-
-The pipeline does not perform a slot swap or automatic rollback. Stop promotion
-and use the rollback runbook if verification fails.
-
-### Preserving existing environments
-
-The existing dev, preview, and prod profiles set
-`REQUIRE_EXISTING_CORE_RESOURCES=true`. Preprovision checks require their
-configured Search, AI, Storage, Cosmos, App Configuration, registry, and apps
-to exist and be readable. A missing dependency stops provisioning; creating
-replacement or isolated dependencies requires a separately reviewed migration.
-The current preview Search/AI profile is not yet verified and must not be
-treated as an approved first-state bootstrap.
-
-App-layer hooks capture the running image before infrastructure provisioning,
-including an image in a different registry. Backend hooks also preserve the
-live Easy Auth response and non-secret WebJob storage, Kudu, and timeout settings.
-These reads require App Service configuration access, including
-`Microsoft.Web/sites/config/list/action`; access failures stop the operation.
-Image publication remains an application-deployment task.
-
-Predeploy preserves existing routing/tenant blobs, Search definitions, and
-populated App Configuration stores. Search uses Entra authentication, not admin
-keys. Only missing compatible Search resources and empty configuration stores
-are bootstrapped; interrupted store initialization resumes missing keys.
-Schema, embedding, model, memory, or routing changes require an explicit
-reviewed update rather than an incidental component deployment.
-
-### Coordinated Feature Rollouts
-
-Teams image input requires updated agent-server and frontend images, the
-deployment-owned Logic App workflows, and Teams catalog publication and
-installation of manifest version `1.0.5` (schema `1.25`, channel features
-`tier1`). Use `component=all` for this rollout; a frontend-only deployment does
-not update the workflows or backend. The Teams connector downloads up to four
-Graph-hosted images, with a 5 MiB per-image limit. Download outputs and bot
-request inputs are secured; bot requests do not use chunked transfer.
-Non-image messages bypass downloads, and failed downloads retain the original
-activity or successfully downloaded images.
-
-PR-review skills are included in the hosted-agent image, while result decoding
-and retrieval changes also require the matching backend image. Evolution
-readiness retries and retained-history trace lookup require the backend and
-production evolution-agent images; partial feedback-job failures are reported
-as `SucceededWithIssues`, not a fully successful scan. Confirm the upstream knowledge configuration includes
-Azure DevOps `areaPath`; the backend reads that configuration from GitHub with a
-one-hour cache. Retain work-item permissions under the configured area.
-
-## 5. Verify the Deployment
-
-1. Confirm the pipeline used the expected source revision and environment.
-2. Confirm frontend `/health` is healthy.
-3. Call agent-server `/ping` with an Easy Auth token for the backend
-   Application ID URI.
-4. Confirm the Search index contains the expected externally ingested knowledge
-   and wiki data.
-5. Confirm the primary Logic App is enabled and both managed connections are
-   `Connected`. Dev uses one listener including MCP and API Stewardship Board;
-   preview and production each use a separate MCP listener. Production also
-   has a dedicated API Stewardship Board listener that is enabled only when the
-   shared connections are authorized. If provisioning created a connection while
-   disconnected, rerun Logic App provisioning after consent to enable the
-   workflows. Verify activities from every configured group reach the
-   agent-server `/activity/convert` endpoint.
-6. Send a test Teams message through each newly changed route.
-7. Confirm the hosted chat and Azure MCP Server agent versions are active. For
-   production, also confirm the evolution-agent version and its
-   primary/candidate RBAC.
-8. Inspect Application Insights for new 4xx/5xx, authentication, dependency, or
-   startup errors.
-9. In production, confirm the daily feedback WebJob runs with
-   `CHATBOT_EVOLUTION_AGENT_ENABLED=true` and its latest scan completed.
-10. Record the source revision and resulting App Service or Foundry versions.
-
-For dev branch routing, confirm the deployed version has `metadata.branchname`
-matching the source branch, then send `[branch:<branch-name>] <question>`.
-Preview and production must keep `ENABLE_AI_FOUNDRY_AGENT_ROUTING=false`.
-
-For a knowledge or wiki run, also confirm the expected blobs were written and
-the corresponding Search indexer start request was accepted.
-
-For image-input rollout, send both a text-only message and a message with an
-inline Teams image through each listener. Confirm the image reaches the bot
-as a data URL without appearing in workflow history, and verify that a failed
-image download does not prevent the message from reaching the bot.
-
-## 6. Local Dev Deployment
-
-Local azd commands update individual services in an already bootstrapped dev
-environment. Confirm its hosted agents and external integrations are ready
-before deploying consumers:
-
-```bash
-cd tools/sdk-ai-bots/deployment
-azd auth login
-azd env select dev
+cd "$PROJECT_ROOT/deployment"
+export TARGET_ENV=dev
 npm run sync-env-suite -- --environment dev
 npm run validate-env-suite -- --environment dev
-azd provision --environment dev --no-prompt
-azd deploy agent --environment dev --no-prompt
-azd deploy agent-server --environment dev --no-prompt
-azd deploy frontend --environment dev --no-prompt
+az account set --subscription "$(azd env get-value AZURE_SUBSCRIPTION_ID --environment dev --cwd "$PROJECT_ROOT")"
+azd env refresh --environment dev --cwd "$PROJECT_ROOT" --no-prompt
+azd deploy agent-server --environment dev --cwd "$PROJECT_ROOT" --no-prompt
 ```
 
-These commands do not deploy the separate Azure MCP Server agent. The unified
-pipeline owns that step. Use it for a complete chatbot deployment or follow the hosted-agent path
-above for an isolated hosted-agent update. Preview and production use their
-mapped pipelines and service connections.
-The local developer needs the same operation-specific resource/data permissions
-as the pipeline, not role-administrator permissions. If provisioning or agent
-registration creates a new identity, stop and complete the applicable operator
-follow-up above before expecting the application to be healthy.
+Replace `agent-server` with `frontend` for a frontend-only update, or `agent` for
+the native chat agent. A chat-agent deployment does not deploy the separate MCP
+agent and can require a new identity handoff. Use the unified pipeline for the
+complete application graph. Preview/prod application deployment is pipeline-only.
 
-## 7. Re-provisioning
+### Re-provisioning and Configuration Changes
 
-After infrastructure apply, run the corresponding application deployment
-stages and repeat post-deployment verification. This establishes the selected
-application images. External data jobs are operated through their package-owned
-workflows. If backend reprovisioning changes App Service settings used by an
-external WebJob, restore those prerequisites through its owner workflow.
+Provisioning preserves running images and the backend's auth/WebJob settings.
+Predeploy preserves existing routing, Search definitions, and populated App
+Configuration stores. Use the [configuration procedures](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/config/README.md)
+for intentional changes; rerunning deployment is not a configuration-update or
+configuration-rollback operation. Review schema/model migrations separately.
 
-If verification fails, stop promotion and follow the
-[rollback runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-rollback.md).
+## Permission Reference
+
+This catalog is for administrators checking a particular operation. Task
+procedures state their prerequisites where they are used; this is not a
+combined grant list to assign to every caller.
+
+### Deployment Identity Permissions
+
+| Operation | Scope | Required access |
+| --- | --- | --- |
+| Provision/update resources | Existing target resource group | Contributor or equivalent resource-management permissions |
+| Manage the frontend lock | Target resource group | `Microsoft.Authorization/locks/read` and `Microsoft.Authorization/locks/write`; Contributor alone does not grant lock writes |
+| Preserve App Service settings | Target apps | Configuration read/list and update access, including `Microsoft.Web/sites/config/list/action`; covered by Contributor at the app/group |
+| Discover resources/check quota | Subscription and referenced external resources | Read access for the operations performed; linked-resource or identity-assignment permissions where required |
+| Build/publish images | Selected ACR | Remote-build, image-read, and publish permissions; registry Contributor covers control-plane build actions. AcrPull alone is insufficient; check repository/ABAC restrictions separately |
+| Read/write runtime settings | App Configuration store | App Configuration Data Owner |
+| Read/bootstrap routing blobs | Storage account | Storage Blob Data Contributor |
+| Manage Search definitions through Entra | Search service | Search Service Contributor or equivalent; resource-group Contributor covers these management actions. No admin key is used |
+| Manage hosted-agent versions | AI account/project | Foundry User or equivalent data-plane access |
+| Call backend readiness endpoints | Backend application | Deployment client ID allowed by Easy Auth and the service-caller policy through `AGENT_SERVER_ALLOWED_CLIENT_IDS` |
+
+The pipeline does not require Azure or Cosmos role-assignment administration.
+Resource-group grants do not extend to external dependencies; determine access
+from the actual operation, not just the presence of a resource ID.
+
+### Role-Assignment Operator Permissions
+
+| Operation | Required access |
+| --- | --- |
+| Bind Azure roles at each scope | `Microsoft.Authorization/roleAssignments/read`, `Microsoft.Authorization/roleAssignments/write`, and `Microsoft.Authorization/roleDefinitions/read`; Role Based Access Control Administrator or User Access Administrator can supply these, subject to conditions |
+| Refresh identity/resource outputs | Read access to the resource group, deployments, and referenced resources |
+| Assign Cosmos SQL roles | Account read plus `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments/read`, `Microsoft.DocumentDB/databaseAccounts/sqlRoleAssignments/write`, and `Microsoft.DocumentDB/databaseAccounts/sqlRoleDefinitions/read` |
+| Inspect hosted-agent version metadata | Foundry version-read access; alternatively, the deployer supplies the exact version/principal |
+| Read profile target settings | App Configuration Data Reader; only `primary`/`candidate` scripts need this |
+| Discover/check signing-vault access | Vault discovery/configuration read; only `primary` needs this |
+
+Azure RBAC administrator roles do not themselves grant Cosmos SQL assignment
+actions or service data access. Cosmos DB Operator excludes SQL assignment
+writes. The scripts bind existing definitions; no custom-role creation or
+directory-admin permission is needed when using existing object IDs.

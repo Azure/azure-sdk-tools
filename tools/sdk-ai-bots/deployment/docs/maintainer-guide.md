@@ -247,8 +247,8 @@ cannot see the file even when it is committed.
 Their layer preprovision hooks capture running image references rather than
 repointing infrastructure at an unbuilt environment tag. The backend also
 captures its existing Easy Auth action and non-secret WebJob settings. Adopted
-core dependencies must exist before provisioning; this prevents the incomplete
-preview profile from introducing new Search/AI dependencies without review.
+core dependencies must exist and be readable before provisioning. Missing
+dependencies require approved setup rather than implicit creation during deployment.
 
 ### Rerunning a Hook
 
@@ -288,8 +288,9 @@ use a build-based tag when no override is supplied.
   `--layer developer` operation; pipeline grants require `--layer deployment`
   and an explicit recipient. Default role assignment targets runtime identities only.
 - Preview and apply must use the same Bicep entry point and parameter adapter.
-- Re-provisioning can restore placeholder container images. The matching
-  application deploy must run afterward.
+- Re-provisioning preserves running image references through app-layer hooks.
+  First-time provisioning requires valid published image inputs; application
+  deployment builds and publishes the selected version.
 - Production is pipeline-only. Do not weaken the provision guard to debug a
   production issue locally.
 - `.azure/` contains machine-local state. Never use it as review evidence or

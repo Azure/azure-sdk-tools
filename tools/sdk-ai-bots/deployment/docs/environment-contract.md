@@ -80,7 +80,7 @@ channel list must either both be set or both be empty.
 Dev includes its MCP and API Stewardship Board channels in the primary
 listener. Preview and production have a second listener for the production MCP
 team; only production adds the Board's dedicated listener. Preview uses the
-production SDK and MCP teams, not the legacy test team's channels.
+production SDK and MCP teams with its own bot and backend.
 
 ## Local azd sync
 
@@ -88,7 +88,8 @@ production SDK and MCP teams, not the legacy test team's channels.
 keep the two in sync on a developer workstation:
 
 ```bash
-npm run sync-env-suite -- --environment <env>
+export TARGET_ENV=dev
+npm run sync-env-suite -- --environment "$TARGET_ENV"
 ```
 
 This script reads the per-env block from `environment-suite.yaml` and calls
@@ -132,8 +133,9 @@ explicit `--deployment-principal-id`.
 
 The deployment identity needs resource-management and lock-write permissions,
 not role-assignment write permissions. Before application deployment, its
-required data-plane grants must exist. The predeploy hook then uploads bot
-routing, reconciles Search, and seeds App Configuration without granting access.
+required data-plane grants must exist. Predeploy bootstraps missing routing,
+compatible Search definitions, and empty App Configuration stores without
+changing existing configuration or granting access.
 
 Existing environments can also carry adopted live-state values in
 `bicepOverrides`. These include stable resource IDs and principal IDs, JSON
@@ -147,7 +149,7 @@ policy, immutable partition key, or model capacity will be removed.
 `SEARCH_USER_ASSIGNED_IDENTITIES` and `MANAGED_IDENTITY_RESOURCE_ID` select the
 existing shared identity for new Search datasources when it is attached to the
 service. Identity matching is case-insensitive for ARM resource IDs. Existing
-datasources retain their explicit identity on reconciliation, and the shared
+datasources retain their definitions and identity, and the shared
 identity's Blob access is reused rather than adding an unused system-identity
 Blob Reader grant. Fresh services without an attached shared identity retain the
 system-assigned default.
@@ -158,8 +160,9 @@ cannot reassign the production identity, so shared-resource provisioning reads
 the registry as an existing resource rather than issuing a registry PUT.
 
 For the adopted dev environment, the suite supplies stable cross-layer
-outputs. Container image outputs remain azd-owned; a saved image must belong
-to the selected environment's ACR.
+outputs. App-layer preprovision hooks capture running image references,
+including images in another registry. Application deployment publishes to the
+selected environment's ACR using the selected deployment tag.
 
 The existing agent-server site has a `digital-avatar` slot. Dev therefore sets
 `AZD_DEPLOY_AGENT_SERVER_SLOT_NAME=production` so local and pipeline deployment
@@ -171,10 +174,9 @@ needed by that layer. Pipeline preview and apply use the same layer adapters.
 ## Preview resource ownership
 
 Preview targets subscription `a18897a6-7e44-457d-9260-f2854c0aca42` and resource
-group `azure-sdk-qa-bot-test`. Its name overrides reuse the existing test-group
-resources:
+group `azure-sdk-qa-bot-test`. Its configured resource names are:
 
-| Component | Existing name |
+| Component | Configured name |
 | --- | --- |
 | Frontend site, identity, App Service plan, workspace, and bot | `azsdkqabottest` |
 | Container registry | `azsdkqabottest` |
@@ -188,9 +190,10 @@ The frontend diagnostic setting, alerts, and resource-group delete lock also
 retain their existing names. Backend Application Insights reuses the
 `azsdkqabottest` workspace.
 
-The deployment contract plans preview-owned Storage, Search, Cosmos DB,
-Foundry, a shared runtime identity, backend App Service plan, Teams connection,
-and Office 365 Groups connection. These are not existing resources in the test group.
+Storage, Search, Cosmos DB, Foundry, the shared runtime identity, backend App
+Service plan, and managed API connections must belong to preview. Configured
+names do not prove that these resources exist; the existing-core-resource guard
+requires them to exist and be readable before provisioning.
 Preview intentionally monitors the same production Teams channels as
 production: 12 channels in the SDK team
 (`3e17dcb0-4257-4a30-b843-77f47f1d4121`) and one channel in the MCP team
@@ -211,14 +214,11 @@ Backend service authorization is seeded
 from the shared identity, frontend identity, and `AGENT_SERVER_ALLOWED_CLIENT_IDS`.
 Azure CLI remains an Easy Auth caller, not an authorized app-only service caller.
 
-The existing backend and Logic App currently reference dev/prod hosting,
-identities, and connector resources. A future approved deployment of this
-contract will move those dependencies to preview-owned resources and use
-`TeamsChannelConversationsPreview` in preview Storage. It must include the
-application rollout, Search/routing setup, and new Teams connection consent;
-do not reuse production resource names to satisfy missing preview dependencies.
-The current Azure resources and stored App Configuration values are not changed
-by editing this contract.
+Before enabling preview, verify its resource, backend, and connector targets
+against this profile. Use `TeamsChannelConversationsPreview` in preview Storage.
+Missing dependencies require approved setup, including Search/routing and
+managed-connection consent; do not substitute dev/prod resources to satisfy
+missing preview dependencies.
 
 ## Branch-based agent routing
 
@@ -268,7 +268,8 @@ The deployment contract tests compile Bicep parameters locally. Install Bicep
 with `az bicep install` before running `npm test`; Azure sign-in is not required
 for those compilation tests.
 
-Postprovision seeds the routing settings used by the backend and feedback jobs:
+Empty-store initialization supplies the routing settings used by the backend
+and feedback jobs; populated stores retain their configured values:
 
 | App Configuration key | Deployed value |
 | --- | --- |
@@ -281,7 +282,12 @@ are unaffected — they read the suite directly via
 `pipelines/templates/load-environment-suite.yml` and never touch
 `.azure/<env>/.env`.
 
-## Adding a new environment
+## Preparing an Environment Profile
+
+Configuration does not create an environment. The shipped profiles require
+existing core resources and normal pipeline preview requires deployed layer
+state. Check the [supported setup paths](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/manual-setup.md#choose-the-supported-path)
+before changing a profile.
 
 1. Add a top-level block under `environments:` in `environment-suite.yaml`.
 2. Run `scripts/create-entra-app.ts`, then add its client ID and Application ID
@@ -295,7 +301,7 @@ are unaffected — they read the suite directly via
 6. Restrict that connection to the intended pipelines and configure any
     required approvals or branch-control checks on the connection.
 7. Re-run `npm run validate-env-suite`.
-8. For a new preview or production environment, implement an approved
-    first-state bootstrap pipeline. The normal full-stack preview requires
-    existing layer state, and local deployment is disabled for those
-    environments.
+8. If deployed layer state is missing, use dev resource adoption where
+    supported. Preview/prod require a separately approved bootstrap pipeline;
+    this repository does not supply one. Missing core resources require an
+    approved infrastructure-creation workflow before normal deployment.

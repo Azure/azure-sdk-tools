@@ -49,11 +49,15 @@ flowchart LR
 Azure DevOps selects an Azure Resource Manager service connection for each
 environment through `pipelines/templates/service-connection.yml`.
 
-| Environment | Deployment connection | Candidate-dev connection |
-| --- | --- | --- |
-| Dev | `azuresdkqabot-dev` | Not used |
-| Preview | `azuresdkqabot-preview` | Not used |
-| Prod | `azuresdkqabot` | `azuresdkqabot-dev` |
+| Environment | Deployment connection |
+| --- | --- |
+| Dev | `azuresdkqabot-dev` |
+| Preview | `azuresdkqabot-preview` |
+| Prod | `azuresdkqabot` |
+
+Evolution-agent candidate access belongs to its runtime identity and the
+authorized role operator. Deployment does not use a separate candidate-dev
+service connection.
 
 Connection selection occurs at template expansion time. Authorize each pipeline
 to use the selected connections in Azure DevOps, and verify their backing Azure
@@ -81,6 +85,11 @@ data-plane access are assigned separately. It does not need
 operator needs authorization-management permissions at the target scopes.
 
 The pipeline identity must never be copied into `DEVELOPER_PRINCIPAL_ID`.
+
+For the concrete dev cutover, see
+[switching dev deployment to qa-bot-dev](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#switching-dev-deployment-to-qa-bot-dev).
+The procedure covers required permissions, service-connection selection,
+backend caller authorization, verification, and rollback.
 
 ### Developer principal
 
@@ -159,8 +168,8 @@ unavailable. The deployment does not invent or grant portal permissions.
 ### Teams consent identity
 
 The Teams and Office 365 Groups connectors use delegated OAuth from the person or service
-account that completes consent. Its token is stored in the managed connection's
-ARM state. It is not one of the managed identities above.
+account that completes consent. Azure manages its delegated credentials through
+the managed connection. It is not one of the managed identities above.
 
 The frontend Teams installation flow separately uses a Microsoft Graph token
 for the signed-in account.
@@ -190,8 +199,10 @@ Assigned manually after provisioning through `npm run assign-roles`, using
   without a redundant assignment. The deployment does not revoke existing
   grants or provision shared-runtime Search write/indexer access for an external
   ingestion job.
-- **Contributor** (`b24988ac-6180-42a0-ab88-20f7382dd24c`) and **AcrPull**
-  (`7f951dda-4ed3-4680-a7ca-43fe172d538d`) on ACR.
+- **AcrPull** (`7f951dda-4ed3-4680-a7ca-43fe172d538d`) on ACR. The script also
+  grants **Contributor** (`b24988ac-6180-42a0-ab88-20f7382dd24c`) when
+  `CONTAINER_REGISTRY_IS_EXISTING` is not `true`; adopted registries require
+  separately configured management access.
 - **Cosmos DB Built-in Data Contributor**
   (`00000000-0000-0000-0000-000000000002`) at the Cosmos account root. This is
   Cosmos SQL data-plane RBAC, not Azure RBAC.
@@ -238,7 +249,7 @@ configured `DEVELOPER_PRINCIPAL_ID` these roles:
 
 - Storage Blob Data Contributor;
 - App Configuration Data Reader;
-- Contributor on ACR;
+- Contributor on ACR only when `CONTAINER_REGISTRY_IS_EXISTING` is not `true`;
 - Cosmos DB Built-in Data Contributor;
 - Search Service Contributor
   (`7ca78c08-252a-4471-8644-bb5ff32d4ba0`);
@@ -251,16 +262,26 @@ Search administration, and hosted-agent management.
 
 ### Deployment roles
 
-Only `assign-roles --layer deployment --deployment-principal-id <id>` assigns
-the explicitly selected deployment principal these permissions:
+The [deployment identity permission requirements](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#deployment-identity-permissions)
+are separate from the [role-assignment operator requirements](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#role-assignment-operator-permissions).
+The pipeline does not require role-assignment administration rights.
+
+An authorized operator can assign the required roles directly or use
+`assign-roles --layer deployment --deployment-principal-id <id>`. This command's
+bootstrap profile includes:
 
 - Storage Blob Data Contributor for bot configuration upload;
 - App Configuration Data Owner for configuration access and seeding;
-- Contributor on ACR for remote builds and registry management;
+- Contributor on ACR only when `CONTAINER_REGISTRY_IS_EXISTING` is not `true`;
 - Search Service Contributor for Search control-plane operations;
-- Cosmos DB Built-in Data Contributor for deployment and scheduled jobs;
+- Cosmos DB Built-in Data Contributor;
 - Cognitive Services OpenAI User;
 - Foundry User for hosted-agent version creation and management.
+
+This profile is not a minimal permission requirement for every deployment.
+Cosmos data access is not needed merely to provision resources. For adopted
+registries, configure remote-build permissions separately. Known broader
+roles, such as Foundry User for the OpenAI User check, avoid redundant grants.
 
 The default `assign-roles --environment <env>` operation assigns runtime roles
 only. Its recipients come from provisioned identity outputs, not the current
@@ -304,14 +325,9 @@ defined by [`grant-agent-data-access.sh`](https://github.com/Azure/azure-sdk-too
 This includes the application data roles plus GitHub signing-vault and Cosmos
 DB access required by its tools and memory provider.
 
-The dev container registry, Search service, and AI Services account preserve
-their pre-existing user-assigned identities. Fresh environments use the layer
-defaults instead of inheriting these environment-specific identity maps.
-
-The GitHub signing vault still uses legacy Key Vault access policies. Agent
-access reconciliation checks for `Sign` and `Verify` there instead of creating
-an Azure RBAC assignment; RBAC is used only when the target vault has
-`enableRbacAuthorization=true`.
+For a GitHub signing vault using legacy access policies, access reconciliation
+checks the agent's `Sign` and `Verify` permissions. It creates an Azure RBAC
+assignment only when `enableRbacAuthorization=true`.
 
 ### Evolution agent
 

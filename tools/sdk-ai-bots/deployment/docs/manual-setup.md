@@ -1,260 +1,181 @@
-# Manual Setup Guide
+# Setup and Resource Adoption
 
-Use this guide once for each new deployment environment. Complete the sections
-in order. Routine deployments use the [deploy runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md).
+## Choose the Supported Path
 
-## 1. Install Local Prerequisites
+| Environment state | What to do |
+| --- | --- |
+| Core resources and azd layer state exist | Use the [deploy runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#routine-deployment) |
+| Core resources exist, but local azd state is missing | Prepare the local context below and refresh deployed layer outputs |
+| Core resources exist, but no deployed azd layer state exists | Dev can use the resource-adoption procedure below |
+| Core resources are missing | Stop. The shipped profiles require existing resources; this repository does not provide a complete new-environment creation procedure |
+| Preview/prod have no deployed layer state | Stop until an approved first-state bootstrap pipeline is available; none is supplied here. Local provisioning/deployment is disabled for these environments |
 
-Local tooling is needed only for dev bootstrap or maintenance from a
-workstation. Azure DevOps agents install their own dependencies.
+Core resources include the configured Search, AI account, Storage, Cosmos DB,
+App Configuration, ACR, frontend, and backend. `provisionOnly=true` does not
+bypass their existence checks or the pipeline's layer-state refresh.
+Do not disable guards or substitute another environment's resources to pass
+these checks.
 
-- Azure CLI 2.60 or later
-- Azure Developer CLI (`azd`) 1.37.3, matching the exact project pin
-- Bicep CLI 0.30 or later (`az bicep install`)
-- Node.js 20 or later and npm
-- Bash and `yq` v4 for environment loading, extension setup, and deployment checks
-- Docker only for optional local image builds; pipelines build remotely in ACR
+The procedures below prepare local tools or adopt existing dev resources.
+They do not create a resource group or define a new environment topology.
 
-Install and validate the deployment tooling:
+## Local Tooling and Login
 
-Use the pinned azd installation before installing the required Foundry extensions.
-The extension installer reads each exact version from `azure.yaml`, installs
-dependencies before agents, and verifies all installed versions. Pipeline jobs
-install the pinned CLI and extensions in their own temporary directories rather
-than relying on agent-global tooling.
+**Who:** a developer or role-assignment operator using a workstation. People
+who only queue an existing pipeline do not need this local setup.
+
+Install Azure CLI, pinned azd `1.37.3`, Node.js 20+ and npm, Bash, and `yq` v4.
+Use Bicep through `az bicep install`. Docker is optional for local builds;
+the deployment pipelines build remotely in ACR.
+
+Run local command blocks in the same Bash session from an existing repository
+checkout. Initialize absolute paths once; later blocks reuse them:
 
 ```bash
-cd tools/sdk-ai-bots/deployment
+REPO_ROOT="$(git rev-parse --show-toplevel)"
+PROJECT_ROOT="$REPO_ROOT/tools/sdk-ai-bots"
+cd "$PROJECT_ROOT/deployment"
 npm ci
-bash ./scripts/install-azd-extensions.sh
-az --version
-azd version
-```
-
-## 2. Choose Azure Targets and Check Quota
-
-Choose the subscription, tenant, resource-group name, and locations for each of
-`dev`, `preview`, and `prod`. Environments may share a subscription, but they
-must have isolated resource groups and globally unique resource names.
-
-The selected resource group must already exist and be readable by the
-deployment identity. Resource-group creation and management are outside this
-pipeline; all five infrastructure layers deploy into that existing group.
-
-Review the model names, versions, SKUs, and capacities in the agent Bicep layer
-and the selected environment's `bicepOverrides`. Use the environment-specific
-capacities, not only the layer defaults, when checking availability and quota
-in each selected AI region:
-
-```bash
-az cognitiveservices usage list \
-  --subscription <subscription-id> \
-  --location <ai-region> \
-  --output table
-```
-
-Request quota or choose another supported region before proceeding.
-
-## 3. Bootstrap the Backend Entra Application
-
-The agent-server Easy Auth application is external deployment input. Create one
-per environment from an identity authorized to create applications in the
-target tenant:
-
-```bash
-cd tools/sdk-ai-bots/deployment
-npm run create-entra-app -- \
-  --display-name azuresdkqabot-server-<env> \
-  --application-id-uri "api://<tenant-id>/azure-sdk-qa-bot-<env>" \
-  --tenant-id <tenant-id> \
-  --service-management-reference <reference>
-```
-
-The script exposes delegated and application permissions and preauthorizes
-Azure CLI. It prints `serverApplicationClientId` and
-`serverApplicationIdUri`; record both for the environment suite. Run with
-`--dry-run` first when modifying an existing registration.
-
-This backend application is separate from the Azure Bot identity. Azure Bot
-uses the frontend user-assigned managed identity directly. The supported
-deployment keeps Azure resources and Teams in the same Entra tenant and does
-not create a multitenant bot or client secret.
-
-## 4. Define the Environment and Bot Routing
-
-Populate the selected environment in
-`deployment/infra/environments/environment-suite.yaml` according to the
-[environment contract](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/environment-contract.md). Use `bicepOverrides` for
-adopted resource names and set `candidateEnvironment` when chatbot evolution is
-enabled.
-
-Update `deployment/config/<env>/channel.yaml` and `tenant.yaml` for the same
-Teams routes. The predeploy configuration step substitutes resource placeholders and
-uploads these files to the `bot-configs` container. Do not hard-code a different
-environment's backend endpoint.
-
-```bash
-npm run validate-env-suite -- --environment <env>
-```
-
-All `REPLACE_WITH_*` values for the selected environment must be resolved.
-
-## 5. Create Federated Service Connections
-
-Create an Azure Resource Manager workload-identity-federated service connection
-for each environment. Define its name in
-`pipelines/templates/service-connection.yml` and ensure it targets the
-environment suite's `subscriptionId`.
-
-Give the provisioning identity authority to manage resources, not to assign
-roles. An independently authorized operator assigns resource and data access
-after provisioning through the standalone command in the deploy runbook.
-
-| Bootstrap requirement | Scope | Typical grant |
-| --- | --- | --- |
-| Create/update infrastructure | Target resource group | Contributor |
-| Manage deployment locks | Target resource group | Explicit lock-write permission |
-| Assign roles (separate operator only) | Resource and external grant scopes | User Access Administrator or RBAC Administrator; Cosmos SQL role-assignment write permission |
-| Read usage and discover shared resources | Subscription | Reader or equivalent existing read access |
-
-No subscription-wide Owner grant is required. Contributor alone cannot create
-Azure role assignments. A reused backend/runtime identity should not be given
-broad authorization-management authority without an explicit security decision.
-
-Resource deployments and role grants target the existing resource group.
-Subscription-level deployment or resource-group creation permission is not
-required. Role assignment creation requires `Microsoft.Authorization/roleAssignments/write`,
-typically supplied by User Access Administrator or Role Based Access Control
-Administrator at the assignment scope.
-
-Authorize only the intended pipeline definitions. Add service-connection
-approval and branch-control checks for preview and production. The pipelines
-also include their own preview-to-apply manual gate.
-
-The operator assigning evolution-agent candidate access must have the required
-permissions in the candidate environment; deployment does not use a candidate
-role-assignment service connection.
-
-Backend authentication is configured during the pipeline's `agent-server`
-infrastructure provisioning, before backend readiness checks.
-
-## 6. Register the Pipeline Definitions
-
-Register or reuse these five definitions from their YAML paths. Names below
-follow the deployment naming convention for new registrations.
-
-| Purpose | Pipeline name | YAML |
-| --- | --- | --- |
-| Application provision/deploy | `tools - sdk-ai-bots - deploy` | `deployment/pipelines/orchestrators/qa-bot-deploy.yml` |
-| Wiki CI | `tools - sdk-ai-bots-wiki-index - ci` | `azure-sdk-qa-bot-wiki-index/ci.yml` |
-| Backend and WebJobs | `tools - sdk-ai-bots-agent-server - deploy` | `azure-sdk-qa-bot-agent/pipelines/server-cd.yml` |
-| Hosted-agent deploy | `tools - sdk-ai-bots-hosted-agent - deploy` | `azure-sdk-qa-bot-agent/pipelines/agent-cd.yml` |
-| Channel mirroring | `tools - sdk-ai-bots-logicapp-mirror - deploy` | `azure-sdk-qa-bot-agent/pipelines/logicapp-mirror-cd.yml` |
-
-Component CI remains in existing package-owned workflows and is not registered
-from `deployment/pipelines/orchestrators`.
-
-The application deployment definition accepts `component=all` (the default),
-`shared-resources`, `agent`, `frontend`, `agent-server`, or `logic-app`. Use
-`all` for the full environment. Selecting `agent` deploys the chat and Azure MCP
-Server agents. `agent-server` deploys only the server in every environment. `frontend` deploys the
-frontend, while `shared-resources` and `logic-app` are provision-only selections.
-
-Wiki generation, hosted-agent deployment, and feedback jobs use the
-package-owned definitions listed in the [deploy runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md).
-
-## 7. Bootstrap Dev Layer State
-
-The normal full-stack preflight refreshes existing layer state. Bootstrap a new
-dev environment in an existing resource group once from an authorized
-workstation. Before initializing a preview or production environment, provide
-an approved first-state bootstrap pipeline;
-those environments disable local provision and deploy through
-`localDeployAllowed`.
-
-The command below is for dev only:
-
-```bash
-cd tools/sdk-ai-bots/deployment
+bash scripts/install-azd-extensions.sh
+az bicep install
+az login
 azd auth login
-azd env new dev \
-  --subscription <dev-subscription-id> \
-  --location <dev-region> \
-  --no-prompt
-npm run sync-env-suite -- --environment dev
-npm run validate-env-suite -- --environment dev
-azd provision --environment dev --no-prompt
 ```
 
-Provisioning creates the five-layer resource graph inside the existing group
-without assigning roles or accessing the new data planes. In a pipeline, select
-`component=all, provisionOnly=true` for this first pass. Refresh local azd layer
-outputs, then follow the deploy runbook's manual role-assignment step.
+Use browser sign-in, not device-code authentication. `az` and `azd` both need
+authentication because hooks invoke Azure CLI even when azd is signed in.
 
-Application deployment subsequently uploads bot routing, reconciles Search
-objects, and seeds App Configuration with the previously granted access.
+**Success:** the pinned CLI/extensions are installed and both Azure logins
+succeed. Resolve tool or authentication failures before running other commands.
 
-## 8. Complete Interactive and External Setup
+## Check the Target Profile and Access
 
-### Teams and Office 365 Groups managed-API consent
+Read `infra/environments/environment-suite.yaml` for the selected subscription,
+tenant, resource group, locations, and resource names.
 
-When the Logic App layer is provisioned through a pipeline, the run pauses if
-either managed connection is not authorized. Open each supplied Azure portal URL,
-authorize as the Teams service account, save, and resume. The next job verifies
-that both connections are `Connected`. The Groups connection verifies
-`TRUSTED_TEAM_GROUP_ID` membership before marking a conversation as trusted.
-Provisioning preserves each authorized connection without issuing another PUT.
+- Resolve all `REPLACE_WITH_*` values for the selected profile.
+- Verify that the backend Entra application's client ID and Application ID URI
+  match the profile. Application creation/repair is a separate identity-admin
+  task using `scripts/create-entra-app.ts`; normal deployment does not create it.
+- Make source tenant/channel routes match the environment suite. Preview uses
+  production channel subscriptions with its own bot/backend resources.
+- Confirm resource names, identities, model capacities/policies, telemetry links,
+  and required quota against the target environment.
+- Grant the [deployment identity permissions](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#deployment-identity-permissions)
+  before running deployment. The person granting roles separately needs the
+  [operator permissions](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#role-assignment-operator-permissions).
 
-For local dev, authorize both connections in the portal and reapply the workflow after
-provisioning if consent was completed separately:
+**Success:** the profile describes the intended existing resources and the
+acting identities have the required access. Stop on missing dependencies,
+unresolved inputs, or unexplained resource differences.
+
+## Prepare Local azd Context
+
+**Inputs:** `TARGET_ENV`, subscription ID, and location from the selected profile.
+This only prepares local state; it does not provision Azure resources.
 
 ```bash
-cd ..
-azd provision logic-app --environment dev --no-prompt
+export TARGET_ENV=dev
+export AZURE_SUBSCRIPTION_ID='<subscription ID from the selected profile>'
+export AZURE_LOCATION='<location from the selected profile>'
+az account set --subscription "$AZURE_SUBSCRIPTION_ID"
+cd "$PROJECT_ROOT/deployment"
+npm run validate-env-suite -- --environment "$TARGET_ENV"
+npm run sync-env-suite -- --environment "$TARGET_ENV"
 ```
 
-### Teams app publication
+The sync command selects or creates the local azd environment and loads the
+profile. When deployed layer state already exists, refresh its outputs:
 
-Bicep creates the Azure Bot and `MsTeamsChannel`. Verify both after the first
-apply. Publish the generated Teams package to the tenant catalog and install it
-in each configured Teams group through an authorized Microsoft 365 session.
-Pipeline deployments skip interactive Teams provisioning by default. When
-enabled in an authenticated session, the frontend postdeploy hook can install
-or upgrade an approved package.
+```bash
+azd env refresh --environment "$TARGET_ENV" --cwd "$PROJECT_ROOT" --no-prompt
+```
 
-### External credentials
+**Success:** local state identifies the intended subscription/resource group
+and contains the deployed identity/resource outputs. If the deployed layer state
+is absent, use dev adoption below; preview/prod require a separate approved
+bootstrap pipeline.
 
-- The GitHub App signing key is expected in the vault configured by
-  `GITHUB_APP_KEYVAULT_URL` and `GITHUB_APP_KEY_NAME`; this deployment does not
-  create it. The frontend identity
-  needs key `Sign` permission through a legacy access policy, or Key Vault
-  Crypto User on an RBAC-enabled vault, for the remote signing API used by the
-  frontend.
-- Do not create a Cosmos DB connection-string secret for a Logic App; channel
-  mirroring accesses Cosmos DB through authenticated backend routes.
+## Adopt Existing Dev Resources into azd State
 
-Knowledge-sync credentials, schedule, deployment, and writer permissions are
-external prerequisites managed through the
-[package-owned workflow](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/README.md).
-The chatbot deployment does not require an SSH secure file. Search schema and
-indexer setup remain deployment-owned because package CI only builds and tests.
+**Who:** an authorized infrastructure operator. **Environment:** dev only.
+**Prerequisites:** all configured core resources already exist; the target
+profile, application images, and proposed Bicep changes have resource-owner
+approval. Complete the local setup above first.
 
-Storage soft delete and seven-day continuous Cosmos backup are provisioned. If
-the recovery plan requires blob-version restoration, enable and test blob
-versioning before production use.
+**Your permissions for adoption:** Contributor on the dev resource group,
+lock read/write for its frontend lock, and read access for subscription
+discovery/quota checks. App Service access must include configuration list/read
+so hooks can preserve backend settings; resource-group Contributor covers this.
+Access to an
+external workspace or attached identity is required only for the corresponding
+linked-resource operation. Adoption does not require App Configuration/Blob
+data roles or Azure/Cosmos role-assignment permissions.
 
-### Existing-environment cutover
+Adoption is a real infrastructure apply, not a read-only import. Review resource
+names, identities, model policies/capacities, and telemetry links before applying.
+Do not proceed without approval for any differences.
 
-Keep a legacy Function App until all configured Logic Apps have successfully called
-agent-server `/activity/convert`. After verification, remove obsolete Function
-App resources and the `ado-token` secret through an approved cleanup change.
-They are not runtime dependencies of this deployment.
-The same applies to Integration Accounts after all workflows use backend
-`/message/resolve` and `/activity/convert`; do not delete adopted resources
-without a separately approved cleanup.
+```bash
+test "$TARGET_ENV" = dev
+azd provision --environment dev --cwd "$PROJECT_ROOT" --no-prompt
+azd env refresh --environment dev --cwd "$PROJECT_ROOT" --no-prompt
+```
 
-## 9. Validate Readiness and Deploy
+**Success:** the five layers have deployed state and their outputs are readable.
+No role assignments or application deployments are performed by this command.
+An authorized operator then follows the runbook's
+[resource role-assignment task](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#resource-role-assignments)
+before application deployment.
 
-Complete the [operational readiness checklist](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/operational-readiness-checklist.md),
-then follow the [deploy runbook](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md). The runbook owns routine
-apply, application deployment, verification, and re-provisioning procedures.
+## Service Connections and Pipelines
+
+A DevOps administrator configures an Azure Resource Manager service connection
+using workload identity federation, authorizes only the intended pipeline
+definitions, and applies required approval/branch checks. Select its alias in
+`pipelines/templates/service-connection.yml`.
+
+| Task | Definition |
+| --- | --- |
+| Chatbot infrastructure/application deployment | `deployment/pipelines/orchestrators/qa-bot-deploy.yml` |
+| Backend and knowledge-sync/wiki/feedback WebJobs | `azure-sdk-qa-bot-agent/pipelines/server-cd.yml` |
+| Standalone hosted-agent deployment | `azure-sdk-qa-bot-agent/pipelines/agent-cd.yml` |
+| Channel mirroring | `azure-sdk-qa-bot-agent/pipelines/logicapp-mirror-cd.yml` |
+| Wiki package CI | `azure-sdk-qa-bot-wiki-index/ci.yml` |
+
+Candidate-dev access for the evolution agent is a runtime/operator permission
+requirement, not a second service connection used by the deployment pipeline.
+
+## Interactive and External Prerequisites
+
+- **Teams/Office 365 Groups connections:** authorize both managed connections
+  with the intended Microsoft 365 account. Pipeline consent jobs provide portal
+  links and verify `Connected`; local provisioning requires portal consent and
+  another Logic App apply to enable workflows:
+
+  ```bash
+  azd provision logic-app --environment dev --cwd "$PROJECT_ROOT" --no-prompt
+  ```
+
+- **Teams package:** publish the approved frontend manifest to the tenant
+  catalog and install it in the configured teams using an authorized account.
+  Pipeline deployments skip interactive Teams packaging by default.
+- **GitHub signing key:** the configured external vault/key must exist. Grant
+  the consuming runtime identity `Sign`/`Verify` through the vault's access
+  policy or appropriate crypto role. Role-assignment scripts do not create
+  legacy access policies.
+- **Data jobs:** knowledge-sync/wiki/feedback packaging, credentials, schedules,
+  and writer roles belong to the backend CD and package workflows.
+- **Recovery:** establish the required Blob and Cosmos backup/recovery
+  procedures before production use.
+
+## Deploy and Accept the Environment
+
+1. Complete the **pre-deployment** portion of the
+   [readiness checklist](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/operational-readiness-checklist.md).
+2. Follow [routine deployment](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/deployment/docs/runbook-deploy.md#routine-deployment),
+   including any new hosted-agent identity handoff.
+3. Complete **post-deployment acceptance** before promotion.
+
+Working endpoints, active agent versions, and a successful Teams message are
+acceptance results, not prerequisites for creating their first deployment.

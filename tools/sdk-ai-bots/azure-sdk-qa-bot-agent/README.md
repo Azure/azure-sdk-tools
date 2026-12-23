@@ -25,7 +25,7 @@ The project includes these independently runnable components:
 |-----------|-------------|------------|------|
 | **Chat Agent** | AI chat agent (Microsoft Agent Framework, Responses protocol) | `agents/chat_agent/init.py` | 8088 |
 | **Chatbot Evolution Agent** | KB-quality analyst that diagnoses negative-feedback turns and files KB-gap GitHub issues | `agents/chatbot_evolution_agent/init.py` | 8088 |
-| [**Chatbot Super Agent pilot**](agents/chatbot_super_agent/README.md) | Teams Group Autopilot using native Activity and a separate Python environment | `agents/chatbot_super_agent/main.py` | 8088 |
+| [**Chatbot Super Agent**](../docs/chatbot-super-agent-design.md) | Direct Teams triage over native Activity | `agents/chatbot_super_agent/init.py` | 8088 |
 | **Server** | Backend API that the Teams App communicates with (FastAPI) | `server.py` | 8089 |
 
 > Hosted agents bind port `8088`. Run **one at a time** locally. The Super Agent pilot uses its own setup and deployment instructions.
@@ -248,7 +248,7 @@ DEPLOYMENT_ENVIRONMENT=prod python scripts/deploy_hosted_agent.py chatbot_evolut
 DEPLOYMENT_ENVIRONMENT=dev python scripts/deploy_hosted_agent.py chatbot_super_agent --tag <image-tag>
 ```
 
-`chatbot_evolution_agent` is production-only. `chatbot_super_agent` is a development-only Activity pilot. The Super Agent uses its own runtime dependencies and requires the pilot settings documented in its [README](agents/chatbot_super_agent/README.md).
+`chatbot_evolution_agent` is production-only. `chatbot_super_agent` runs only in development and uses the [Chatbot Super Agent configuration](DEVELOP.md#chatbot-super-agent).
 
 ### Server Deploy
 

@@ -8,13 +8,12 @@ ENV OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT=false
 RUN tdnf install -y ca-certificates \
     && tdnf clean all
 
-ARG AGENT_DIR=agents/chatbot_super_agent
-COPY ${AGENT_DIR}/requirements.txt .
+COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
-COPY ${AGENT_DIR}/instruction.md .
-COPY ${AGENT_DIR}/main.py .
+ARG AGENT_DIR=agents/chatbot_super_agent
+COPY ${AGENT_DIR}/instruction.md ${AGENT_DIR}/init.py ./
 
 EXPOSE 8088
 
-CMD ["python3", "-u", "main.py"]
+CMD ["python3", "-u", "init.py"]

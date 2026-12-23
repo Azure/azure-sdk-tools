@@ -33,7 +33,7 @@ def _make_message_item(should_reply: bool | None = None) -> ConversationMessageI
         id="msg-1",
         sender_role=Role.User,
         sender_id="user-1",
-        sender_name="Asker",
+        sender_name="Mira Harper",
         content="Why does my TypeSpec build fail?",
         created_at=datetime.now(timezone.utc),
         conversation_id="conv-1",
@@ -75,10 +75,33 @@ async def test_save_and_update_preserve_pseudonym(monkeypatch: pytest.MonkeyPatc
     assert container.upserted is not None
     assert saved.sender_id == container.upserted["sender_id"] == hash_user_id("user-1")
     assert saved.sender_id != message.sender_id
-    assert saved.sender_name == message.sender_name
+    assert saved.sender_name == container.upserted["sender_name"] == "M** H**"
+    assert message.sender_name == "Mira Harper"
     container._item = container.upserted
     await service.record_should_reply("msg-1", "conv-1", ConversationType.teams_channel, True)
     assert container.upserted["sender_id"] == saved.sender_id
+    assert container.upserted["sender_name"] == "M** H**"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("role", [Role.Assistant, Role.System])
+async def test_save_preserves_bot_identity(
+    monkeypatch: pytest.MonkeyPatch, role: Role,
+) -> None:
+    container = _ContainerStub(None)
+    monkeypatch.setattr(
+        conversation_service_module, "get_conversation_message_container",
+        AsyncMock(return_value=container),
+    )
+    message = ConversationMessage.model_validate(
+        _make_message_item().model_dump()
+    ).model_copy(update={"sender_role": role, "sender_id": "bot-id", "sender_name": "SDK Bot"})
+
+    await ConversationService().save_conversation(message)
+
+    assert container.upserted is not None
+    assert container.upserted["sender_id"] == "bot-id"
+    assert container.upserted["sender_name"] == "SDK Bot"
 
 
 @pytest.mark.asyncio

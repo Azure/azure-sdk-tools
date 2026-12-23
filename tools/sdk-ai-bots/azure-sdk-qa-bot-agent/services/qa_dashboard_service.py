@@ -31,6 +31,7 @@ from utils.azure_cosmosdb import (
     read_qa_record,
 )
 from utils.text_util import preprocess_html_content
+from utils.user_identity import mask_display_name
 
 _PAGE_SIZE = 50
 _TITLE_LIMIT = 140
@@ -372,7 +373,11 @@ def _dashboard_messages(
         DashboardConversationMessage(
             id=message.id,
             role=message.sender_role,
-            sender_name=message.sender_name,
+            sender_name=(
+                mask_display_name(message.sender_name)
+                if message.sender_role == Role.User
+                else message.sender_name
+            ),
             content=preprocess_html_content(message.content),
             created_at=message.created_at,
             message_link=(

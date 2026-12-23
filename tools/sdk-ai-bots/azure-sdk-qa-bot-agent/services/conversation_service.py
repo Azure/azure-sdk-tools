@@ -28,7 +28,7 @@ from utils.azure_cosmosdb import (
     get_conversation_mapping_container,
     get_conversation_message_container,
 )
-from utils.user_identity import hash_user_id
+from utils.user_identity import hash_user_id, mask_display_name
 
 
 class ConversationService:
@@ -184,6 +184,7 @@ class ConversationService:
         )
         if message_item.sender_role == Role.User:
             message_item.sender_id = hash_user_id(message.sender_id)
+            message_item.sender_name = mask_display_name(message.sender_name)
         result = await container.upsert_item(message_item.model_dump(mode="json"))
         logger.info("Saved conversation message: %s", result["id"])
         return message_item

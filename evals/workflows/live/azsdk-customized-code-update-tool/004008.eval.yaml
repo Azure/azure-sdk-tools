@@ -48,7 +48,8 @@ stimuli:
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
           pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?VirtualMachineSizeTypes\.Standard_A2m_v2\s*,\s*"STANDARD_A2_M_V2"\s*,\s*"python"\s*\)'
-      - type: run-command
+      - &compile-typespec
+        type: run-command
         config:
           command: >-
             tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
@@ -81,11 +82,7 @@ stimuli:
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
           pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?VirtualMachineSizeTypes\.Standard_A2m_v2\s*,\s*"STANDARD_A2_M_V2"\s*,\s*"csharp"\s*\)'
-      - type: run-command
-        config:
-          command: >-
-            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
-          expected_exit_code: 0
+      - *compile-typespec
 
   - name: 004008-enum-value-renamed-breaking-change-SpecInputs-go
     tags:
@@ -114,11 +111,7 @@ stimuli:
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
           pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?VirtualMachineSizeTypes\.Standard_A2m_v2\s*,\s*"STANDARD_A2_M_V2"\s*,\s*"go"\s*\)'
-      - type: run-command
-        config:
-          command: >-
-            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
-          expected_exit_code: 0
+      - *compile-typespec
 
   - name: 004008-enum-value-renamed-breaking-change-SpecInputs-java
     tags:
@@ -147,11 +140,7 @@ stimuli:
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
           pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?VirtualMachineSizeTypes\.Standard_A2m_v2\s*,\s*"STANDARD_A2_M_V2"\s*,\s*"java"\s*\)'
-      - type: run-command
-        config:
-          command: >-
-            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
-          expected_exit_code: 0
+      - *compile-typespec
 
   - name: 004008-enum-value-renamed-breaking-change-SpecInputs-javascript
     tags:
@@ -180,8 +169,4 @@ stimuli:
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
           pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?VirtualMachineSizeTypes\.Standard_A2m_v2\s*,\s*"STANDARD_A2_M_V2"\s*,\s*"javascript"\s*\)'
-      - type: run-command
-        config:
-          command: >-
-            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
-          expected_exit_code: 0
+      - *compile-typespec

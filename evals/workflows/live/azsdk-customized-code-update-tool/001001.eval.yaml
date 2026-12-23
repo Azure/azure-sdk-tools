@@ -63,6 +63,12 @@ stimuli:
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
           pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employee\s*,\s*"Staff"\s*,\s*"go"\s*\)'
+      - &compile-typespec
+        type: run-command
+        config:
+          command: >-
+            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
+          expected_exit_code: 0
   
   - name: 001001-rename-model-customization-request-ALL
     tags:
@@ -117,3 +123,4 @@ stimuli:
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
           pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employee\s*,\s*"Staff"\s*,\s*"java"\s*\)'
+      - *compile-typespec

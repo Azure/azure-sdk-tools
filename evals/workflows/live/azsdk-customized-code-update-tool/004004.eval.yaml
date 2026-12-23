@@ -84,7 +84,8 @@ stimuli:
             \"\\$top\"\\s*,?\\s*\
             \\]\\s*,?\\s*\\)\\s*,\\s*\"go\"\\s*,?\\s*\\)\\s*;?\
             )"
-      - type: run-command
+      - &compile-typespec
+        type: run-command
         config:
           command: >-
             tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
@@ -153,11 +154,7 @@ stimuli:
             \"\\$top\"\\s*,?\\s*\
             \\]\\s*,?\\s*\\)\\s*,\\s*\"csharp\"\\s*,?\\s*\\)\\s*;?\
             )"
-      - type: run-command
-        config:
-          command: >-
-            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
-          expected_exit_code: 0
+      - *compile-typespec
 
   - name: 004004-operation-param-order-breaking-change-SpecInputs-python
     tags:
@@ -222,11 +219,7 @@ stimuli:
             \"\\$top\"\\s*,?\\s*\
             \\]\\s*,?\\s*\\)\\s*,\\s*\"python\"\\s*,?\\s*\\)\\s*;?\
             )"
-      - type: run-command
-        config:
-          command: >-
-            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
-          expected_exit_code: 0
+      - *compile-typespec
 
   - name: 004004-operation-param-order-breaking-change-SpecInputs-java
     tags:
@@ -291,11 +284,7 @@ stimuli:
             \"\\$top\"\\s*,?\\s*\
             \\]\\s*,?\\s*\\)\\s*,\\s*\"java\"\\s*,?\\s*\\)\\s*;?\
             )"
-      - type: run-command
-        config:
-          command: >-
-            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
-          expected_exit_code: 0
+      - *compile-typespec
 
   - name: 004004-operation-param-order-breaking-change-SpecInputs-javascript
     tags:
@@ -360,8 +349,4 @@ stimuli:
             \"\\$top\"\\s*,?\\s*\
             \\]\\s*,?\\s*\\)\\s*,\\s*\"javascript\"\\s*,?\\s*\\)\\s*;?\
             )"
-      - type: run-command
-        config:
-          command: >-
-            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
-          expected_exit_code: 0
+      - *compile-typespec

@@ -48,7 +48,8 @@ stimuli:
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
           pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\s*,\s*"WidgetEmployees"\s*,\s*"go"\s*\)'
-      - type: run-command
+      - &compile-typespec
+        type: run-command
         config:
           command: >-
             tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
@@ -81,11 +82,7 @@ stimuli:
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
           pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\s*,\s*"WidgetEmployees"\s*,\s*"csharp"\s*\)'
-      - type: run-command
-        config:
-          command: >-
-            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
-          expected_exit_code: 0
+      - *compile-typespec
 
   - name: 004005-client-renamed-breaking-change-SpecInputs-python
     tags:
@@ -114,11 +111,7 @@ stimuli:
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
           pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\s*,\s*"WidgetEmployees"\s*,\s*"python"\s*\)'
-      - type: run-command
-        config:
-          command: >-
-            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
-          expected_exit_code: 0
+      - *compile-typespec
 
   - name: 004005-client-renamed-breaking-change-SpecInputs-java
     tags:
@@ -147,11 +140,7 @@ stimuli:
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
           pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\s*,\s*"WidgetEmployees"\s*,\s*"java"\s*\)'
-      - type: run-command
-        config:
-          command: >-
-            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
-          expected_exit_code: 0
+      - *compile-typespec
 
   - name: 004005-client-renamed-breaking-change-SpecInputs-javascript
     tags:
@@ -180,8 +169,4 @@ stimuli:
         config:
           path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
           pattern: '@@clientName\s*\(\s*(?:Microsoft\.Widget\.)?Employees\s*,\s*"WidgetEmployees"\s*,\s*"javascript"\s*\)'
-      - type: run-command
-        config:
-          command: >-
-            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
-          expected_exit_code: 0
+      - *compile-typespec

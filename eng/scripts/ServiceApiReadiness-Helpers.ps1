@@ -152,7 +152,7 @@ function Format-MetadataFileLinks([string[]]$Paths, [string]$Repository, [string
 function Format-ServiceApiReadinessErrorComment([string]$HeadSha, [string]$PipelineRunUrl) {
   $lines = Format-CommentHeader $HeadSha 'Unknown'
   $lines += @(
-    "The azsdk readiness command did not complete. See the [pipeline run]($PipelineRunUrl), then remove and re-add ``$ServiceApiReadinessRequestedLabel`` to retry."
+    "The azsdk readiness command did not complete. See the [pipeline run]($PipelineRunUrl), then add ``$ServiceApiReadinessRequestedLabel`` again to retry."
     ''
     "PR head: ``$HeadSha``"
   )

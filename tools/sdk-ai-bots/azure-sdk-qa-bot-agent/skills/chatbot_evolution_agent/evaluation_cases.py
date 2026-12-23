@@ -1,4 +1,4 @@
-"""Ground and compare two independent assessments for one failed case."""
+"""Read-only execution for the Evolution Agent's evaluation-cases skill."""
 
 import asyncio
 import json
@@ -8,6 +8,7 @@ from datetime import date, datetime
 from urllib.parse import unquote, urlsplit
 
 import httpx
+from openai import AsyncOpenAI
 
 from models.evaluation import (
     AnswerAssessment,
@@ -22,6 +23,42 @@ from models.knowledge_retrieve import KnowledgeRetrieveRequest, KnowledgeRetriev
 Retrieve = Callable[[KnowledgeRetrieveRequest], Awaitable[KnowledgeRetrieveResponse]]
 Complete = Callable[[str], Awaitable[str]]
 History = Callable[[str, date], Awaitable[DocumentHistory]]
+
+
+class EvaluationCasesSkill:
+    """Run the fixed adjudication flow without model-controlled tools."""
+
+    def __init__(self, retrieve: Retrieve, complete: Complete, history: History) -> None:
+        self._retrieve = retrieve
+        self._complete = complete
+        self._history = history
+
+    async def evaluate_case(self, case: EvaluationCase) -> EvaluationResult:
+        """Judge one failed pipeline case within the hosted request budget."""
+        async with asyncio.timeout(210):
+            return await adjudicate(case, self._retrieve, self._complete, self._history)
+
+
+def create_judge(client: AsyncOpenAI, model: str, instruction: str) -> Complete:
+    """Create a stateless judge that receives only one answer at a time."""
+    async def complete(payload: str) -> str:
+        response = await client.chat.completions.create(
+            model=model,
+            messages=[
+                {"role": "system", "content": instruction},
+                {"role": "user", "content": payload},
+            ],
+            response_format={"type": "json_object"},
+            timeout=60.0,
+        )
+        if (
+            not response.choices or response.choices[0].finish_reason != "stop"
+            or not response.choices[0].message.content
+        ):
+            raise ValueError("The judge did not return a complete assessment")
+        return response.choices[0].message.content
+
+    return complete
 
 
 async def check_github_history(
@@ -169,6 +206,11 @@ async def adjudicate(
     result.actual_answer_invalid = actual.invalid
     if actual.deficient:
         result.case_outcome = "failure"
+        if expected.deficient:
+            result.case_update_recommendation = (
+                "Correct the expected answer as well as the chatbot answer; "
+                "both are deficient under current evidence."
+            )
     elif actual.sound:
         result.case_outcome = "false_positive"
         if expected.deficient:

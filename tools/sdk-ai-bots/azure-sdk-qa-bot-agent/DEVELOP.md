@@ -21,6 +21,8 @@ instructions and tools. You can change and test either component independently.
    to use branch routing.
 4. Test the deployed version using an evaluation pipeline or a dev channel message.
 
+The Chatbot Super Agent pilot uses the same pipeline with `agentName=chatbot_super_agent`, but it does not use backend branch routing. Confirm that the hosted Activity version becomes active. Real Teams delivery requires the separate Microsoft 365 publication and hiring workflow described in the [pilot README](agents/chatbot_super_agent/README.md).
+
 ## Develop the server
 
 Commit and push your server changes, then run

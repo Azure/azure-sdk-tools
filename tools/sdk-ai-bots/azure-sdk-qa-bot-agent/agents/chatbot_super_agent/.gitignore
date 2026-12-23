@@ -1,8 +1,4 @@
-.azure/
 .env*
-.foundry/
 .venv/
 __pycache__/
 .pytest_cache/
-azure.yaml
-TEAMS_APP_SETUP.md

@@ -233,6 +233,7 @@ def main() -> None:
         and not candidate_appconfig_endpoint
     ):
         sys.exit("ERROR: CANDIDATE_APPCONFIG_ENDPOINT not set in the environment")
+
     print(f"Deployment config:")
     print(f"  Registry: {registry}")
 
@@ -240,14 +241,6 @@ def main() -> None:
     if not agent_metadata.exists():
         sys.exit(f"ERROR: {agent_metadata} not found")
     agent_config = _load_agent_config(agent_metadata)
-    deployment_environment = os.environ.get("DEPLOYMENT_ENVIRONMENT")
-    allowed_environments = agent_config.get("environments", [])
-    if allowed_environments and deployment_environment not in allowed_environments:
-        allowed = ", ".join(allowed_environments)
-        sys.exit(
-            f"ERROR: {agent_config['name']} can only deploy to: {allowed}. "
-            "Set DEPLOYMENT_ENVIRONMENT to the selected pipeline environment."
-        )
     image_name = agent_config["name"]
 
     tag = args.tag or _git_short_sha()
@@ -320,18 +313,14 @@ def main() -> None:
         }
         if candidate_appconfig_endpoint:
             env_vars["CANDIDATE_APPCONFIG_ENDPOINT"] = candidate_appconfig_endpoint
-        if not agent_config.get("includeCandidateAppConfigEndpoint", True):
-            env_vars.pop("CANDIDATE_APPCONFIG_ENDPOINT", None)
 
         appconfig_environment = agent_config.get("appConfigEnvironment", {})
-        environment = agent_config.get("environmentVariables", {})
-        if not isinstance(appconfig_environment, dict) or not isinstance(environment, dict):
-            raise ValueError("Agent environment values must be mappings.")
+        if not isinstance(appconfig_environment, dict):
+            raise ValueError("appConfigEnvironment must be a mapping.")
         for environment_name, config_key in appconfig_environment.items():
             if not isinstance(environment_name, str) or not isinstance(config_key, str):
                 raise ValueError("appConfigEnvironment must map strings to strings.")
             env_vars[environment_name] = _required_config(config_key)
-        env_vars.update(environment)
 
         # Ensure Content-safety guardrail.
         rai_policy_id = os.environ.get("AI_FOUNDRY_RAI_POLICY_ID", "")

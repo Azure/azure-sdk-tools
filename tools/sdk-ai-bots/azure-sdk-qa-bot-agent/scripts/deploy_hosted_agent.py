@@ -134,55 +134,6 @@ def _load_agent_config(path: Path) -> dict:
     return raw
 
 
-def _build_runtime_environment(
-    config: dict,
-    appconfig_endpoint: str,
-    candidate_appconfig_endpoint: str | None,
-    app_version: str,
-) -> dict[str, str]:
-    environment = config.get("environmentVariables", {})
-    appconfig_environment = config.get("appConfigEnvironment", {})
-    if not isinstance(environment, dict) or not isinstance(appconfig_environment, dict):
-        raise ValueError("Agent environment values must be mappings.")
-
-    env_vars = {
-        "AZURE_APPCONFIG_ENDPOINT": appconfig_endpoint,
-        "ENABLE_INSTRUMENTATION": "true",
-        "APP_VERSION": app_version,
-        **environment,
-    }
-    if config.get("requireCandidateAppConfigEndpoint") and not candidate_appconfig_endpoint:
-        raise RuntimeError("CANDIDATE_APPCONFIG_ENDPOINT is required.")
-    if config.get("includeCandidateAppConfigEndpoint", True) and candidate_appconfig_endpoint:
-        env_vars["CANDIDATE_APPCONFIG_ENDPOINT"] = candidate_appconfig_endpoint
-    for environment_name, config_key in appconfig_environment.items():
-        if not isinstance(environment_name, str) or not isinstance(config_key, str):
-            raise ValueError("appConfigEnvironment must map strings to strings.")
-        env_vars[environment_name] = _required_config(config_key)
-    return env_vars
-
-
-def _build_agent_definition(
-    config: dict,
-    image: str,
-    env_vars: dict[str, str],
-    rai_config: RaiConfig,
-) -> HostedAgentDefinition:
-    return HostedAgentDefinition(
-        cpu="1",
-        memory="2Gi",
-        container_configuration=ContainerConfiguration(image=image),
-        protocol_versions=[
-            ProtocolVersionRecord(
-                protocol=config.get("protocol", AgentProtocol.RESPONSES),
-                version=config.get("protocolVersion", "1.0.0"),
-            )
-        ],
-        environment_variables=env_vars,
-        rai_config=rai_config,
-    )
-
-
 def _enable_digital_worker_preview(request: PipelineRequest) -> None:
     header_name = "Foundry-Features"
     feature = "DigitalWorker=V1Preview"
@@ -277,6 +228,11 @@ def main() -> None:
         sys.exit(
             "ERROR: AZURE_APPCONFIG_ENDPOINT not set in .env or --appconfig-endpoint"
         )
+    if (
+        args.agent_name == "chatbot_evolution_agent"
+        and not candidate_appconfig_endpoint
+    ):
+        sys.exit("ERROR: CANDIDATE_APPCONFIG_ENDPOINT not set in the environment")
     print(f"Deployment config:")
     print(f"  Registry: {registry}")
 
@@ -357,12 +313,25 @@ def main() -> None:
             latest_version = 0
         next_version = str(latest_version + 1)
 
-        env_vars = _build_runtime_environment(
-            agent_config,
-            appconfig_endpoint,
-            candidate_appconfig_endpoint,
-            next_version,
-        )
+        env_vars = {
+            "AZURE_APPCONFIG_ENDPOINT": appconfig_endpoint,
+            "ENABLE_INSTRUMENTATION": "true",
+            "APP_VERSION": next_version,
+        }
+        if candidate_appconfig_endpoint:
+            env_vars["CANDIDATE_APPCONFIG_ENDPOINT"] = candidate_appconfig_endpoint
+        if not agent_config.get("includeCandidateAppConfigEndpoint", True):
+            env_vars.pop("CANDIDATE_APPCONFIG_ENDPOINT", None)
+
+        appconfig_environment = agent_config.get("appConfigEnvironment", {})
+        environment = agent_config.get("environmentVariables", {})
+        if not isinstance(appconfig_environment, dict) or not isinstance(environment, dict):
+            raise ValueError("Agent environment values must be mappings.")
+        for environment_name, config_key in appconfig_environment.items():
+            if not isinstance(environment_name, str) or not isinstance(config_key, str):
+                raise ValueError("appConfigEnvironment must map strings to strings.")
+            env_vars[environment_name] = _required_config(config_key)
+        env_vars.update(environment)
 
         # Ensure Content-safety guardrail.
         rai_policy_id = os.environ.get("AI_FOUNDRY_RAI_POLICY_ID", "")
@@ -377,11 +346,20 @@ def main() -> None:
         if branch is not None:
             metadata["branchname"] = branch
 
-        definition = _build_agent_definition(
-            agent_config,
-            image,
-            env_vars,
-            rai_config,
+        definition = HostedAgentDefinition(
+            cpu="1",
+            memory="2Gi",
+            container_configuration=ContainerConfiguration(image=image),
+            protocol_versions=[
+                ProtocolVersionRecord(
+                    protocol=agent_config.get(
+                        "protocol", AgentProtocol.RESPONSES
+                    ),
+                    version=agent_config.get("protocolVersion", "1.0.0"),
+                )
+            ],
+            environment_variables=env_vars,
+            rai_config=rai_config,
         )
         agent = _create_agent_version(
             project,

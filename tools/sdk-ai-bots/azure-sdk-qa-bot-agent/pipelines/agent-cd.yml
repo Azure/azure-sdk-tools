@@ -69,6 +69,11 @@ extends:
                   inlineScript: |
                     set -euo pipefail
 
+                    if [ "${{ parameters.agentName }}" = "chatbot_evolution_agent" ] && [ "${{ parameters.environment }}" != "prod" ]; then
+                      echo "chatbot_evolution_agent is production-only."
+                      exit 1
+                    fi
+
                     # Suppress Azure CLI welcome banner on fresh CI agents.
                     export AZURE_CORE_WELCOME_MESSAGE=false
                     az version > /dev/null 2>&1 || true

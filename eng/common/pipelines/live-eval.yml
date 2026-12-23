@@ -44,6 +44,6 @@ extends:
     shardTimeoutInMinutes: 45
     # Default gate for live evals; the customization shard sets its own threshold in a separate step.
     threshold: 0.8
-    # Configure the threshold and install dependencies for the customization shard.
-    preEvalTemplate: ${{ variables.EvalPreTemplate }}
+    # Use repo-specific setup when configured; otherwise use the shared live preparation.
+    preEvalTemplate: ${{ coalesce(variables.EvalPreTemplate, '/eng/common/pipelines/templates/steps/eval-live-prepare.yml') }}
     postEvalTemplate: /eng/common/pipelines/templates/steps/eval-live-cleanup.yml

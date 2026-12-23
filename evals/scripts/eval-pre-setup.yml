@@ -1,4 +1,6 @@
 steps:
+  - template: /eng/common/pipelines/templates/steps/eval-live-prepare.yml
+
   - script: bash "$(Build.SourcesDirectory)/evals/scripts/setup-typespec-dependencies.sh"
     displayName: 'Install TypeSpec fixture dependencies and Copilot CLI for customization evals'
     condition: and(succeeded(), eq(variables['shardName'], 'area_customization'))

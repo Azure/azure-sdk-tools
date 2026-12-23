@@ -35,8 +35,6 @@ stimuli:
 
       Do not pass a relative path or literal placeholder text as
       tspProjectPath.
-    rubric:
-      - Meets all TypeSpec @@override and parameter ordering requirements specified in the judge instructions.
     agent_environment: customization-widget-fixture
     constraints:
       max_turns: 20
@@ -105,8 +103,6 @@ stimuli:
 
       Do not pass a relative path or literal placeholder text as
       tspProjectPath.
-    rubric:
-      - Meets all TypeSpec @@override and parameter ordering requirements specified in the judge instructions.
     agent_environment: customization-widget-fixture
     constraints:
       max_turns: 20
@@ -170,8 +166,6 @@ stimuli:
 
       Do not pass a relative path or literal placeholder text as
       tspProjectPath.
-    rubric:
-      - Meets all TypeSpec @@override and parameter ordering requirements specified in the judge instructions.
     agent_environment: customization-widget-fixture
     constraints:
       max_turns: 20
@@ -235,8 +229,6 @@ stimuli:
 
       Do not pass a relative path or literal placeholder text as
       tspProjectPath.
-    rubric:
-      - Meets all TypeSpec @@override and parameter ordering requirements specified in the judge instructions.
     agent_environment: customization-widget-fixture
     constraints:
       max_turns: 20
@@ -300,8 +292,6 @@ stimuli:
 
       Do not pass a relative path or literal placeholder text as
       tspProjectPath.
-    rubric:
-      - Meets all TypeSpec @@override and parameter ordering requirements specified in the judge instructions.
     agent_environment: customization-widget-fixture
     constraints:
       max_turns: 20

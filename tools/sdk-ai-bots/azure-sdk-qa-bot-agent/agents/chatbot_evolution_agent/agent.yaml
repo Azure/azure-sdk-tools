@@ -1,5 +1,4 @@
 name: azure-sdk-chatbot-evolution-agent
 environments:
   - prod
-runtime:
-  requireCandidateAppConfigEndpoint: true
+requireCandidateAppConfigEndpoint: true

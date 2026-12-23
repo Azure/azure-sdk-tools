@@ -1,17 +1,13 @@
 name: chatbot-super-agent
 environments:
   - dev
-protocols:
-  - protocol: activity
-    version: 2.0.0
-activity:
-  digitalWorkerType: m365
-runtime:
-  includeAppConfigEndpoint: false
-  includeCandidateAppConfigEndpoint: false
-  appConfigEnvironment:
-    AZURE_AI_MODEL_DEPLOYMENT_NAME: AI_FOUNDRY_AGENT_COMPLETION_MODEL
-    TEAMS_TENANT_ID: TEAMS_TENANT_ID
-    TEAMS_PILOT_USER_IDS: CHATBOT_SUPER_AGENT_PILOT_USER_IDS
-  environment:
-    OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: "false"
+protocol: activity
+protocolVersion: 2.0.0
+digitalWorkerType: m365
+includeCandidateAppConfigEndpoint: false
+appConfigEnvironment:
+  AZURE_AI_MODEL_DEPLOYMENT_NAME: AI_FOUNDRY_AGENT_COMPLETION_MODEL
+  TEAMS_TENANT_ID: TEAMS_TENANT_ID
+  TEAMS_PILOT_USER_IDS: CHATBOT_SUPER_AGENT_PILOT_USER_IDS
+environmentVariables:
+  OTEL_INSTRUMENTATION_GENAI_CAPTURE_MESSAGE_CONTENT: "false"

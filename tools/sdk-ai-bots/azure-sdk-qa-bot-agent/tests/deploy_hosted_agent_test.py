@@ -44,6 +44,7 @@ def test_super_agent_uses_activity_digital_worker_contract(monkeypatch: pytest.M
     )
 
     assert environment == {
+        "AZURE_APPCONFIG_ENDPOINT": "https://config.example",
         "ENABLE_INSTRUMENTATION": "true",
         "APP_VERSION": "2",
         "AZURE_AI_MODEL_DEPLOYMENT_NAME": "gpt-5.4",
@@ -134,8 +135,8 @@ def test_evolution_agent_declares_prod_and_candidate_requirements() -> None:
         _AGENTS / "chatbot_evolution_agent" / "agent.yaml"
     )
 
-    assert config.environments == ("prod",)
-    assert config.require_candidate_appconfig_endpoint is True
+    assert config["environments"] == ["prod"]
+    assert config["requireCandidateAppConfigEndpoint"] is True
     with pytest.raises(RuntimeError, match="CANDIDATE_APPCONFIG_ENDPOINT is required"):
         deploy_hosted_agent._build_runtime_environment(
             config,

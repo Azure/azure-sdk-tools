@@ -49,7 +49,9 @@ the prior active page and leaves it marked for retry.
 
 The first run against an empty manifest is a full build.
 
-The build only writes blobs; `azure-sdk-knowledge-wiki-indexer` projects them into the search index on its own daily schedule, so a fresh build is not queryable until the indexer runs.
+The build writes blobs and requests a run of `azure-sdk-knowledge-wiki-indexer`.
+New output becomes queryable after indexing succeeds; the daily schedule is a
+fallback.
 
 ### Full rebuild
 
@@ -87,9 +89,17 @@ Settings are read from the environment first and then from Azure App Configurati
 | `WIKI_SYNTHESIS_DEPLOYMENT` | `gpt-5.6-sol` | chat deployment |
 | `WIKI_MIN_DOCS` | `2` | min source docs for an entity/concept page |
 | `STORAGE_ACCOUNT_RESOURCE_ID` | — | storage account the indexer reads (setup only) |
-| `SEARCH_USER_ASSIGNED_IDENTITY_RESOURCE_ID` | — | identity the indexer runs as (setup only) |
 
-Authentication uses `DefaultAzureCredential`; `AZURE_OPENAI_API_KEY` is used for Azure OpenAI when set. The skillset always embeds with `text-embedding-ada-002` to match the vectors already in the shared index.
+Authentication uses `DefaultAzureCredential`; `AZURE_OPENAI_API_KEY` is used for
+Azure OpenAI when set. An authorized operator grants Blob read access to the
+datasource identity and Cognitive Services OpenAI User to the Search identity
+used for embeddings. Provisioning does not assign these roles.
+Source and wiki skillsets must use the same embedding deployment.
+`AI_SEARCH_EMBEDDING_MODEL` selects the deployment for new definitions (default
+`text-embedding-3-small`); changing an existing embedding model requires a
+reviewed reindexing plan. The deployment hook bootstraps missing Search
+resources and preserves existing definitions. Use `setup_indexer.py` only for
+an explicitly reviewed repair.
 
 ## Index fields
 

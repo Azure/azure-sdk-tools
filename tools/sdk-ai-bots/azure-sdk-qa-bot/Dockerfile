@@ -1,3 +1,19 @@
+FROM mcr.microsoft.com/azurelinux/base/nodejs:24 AS build
+
+ENV LANG=C.UTF-8
+ENV LC_ALL=C.UTF-8
+
+WORKDIR /app
+
+COPY package*.json ./
+
+ARG NPM_REGISTRY=https://registry.npmjs.org/
+RUN npm ci --registry="$NPM_REGISTRY"
+
+COPY . .
+
+RUN npm run build
+
 FROM mcr.microsoft.com/azurelinux/base/nodejs:24
 
 ENV LANG=C.UTF-8
@@ -13,6 +29,7 @@ WORKDIR /app
 RUN chown appuser:appuser /app
 
 COPY --chown=appuser:appuser . .
+COPY --from=build --chown=appuser:appuser /app/lib ./lib
 
 USER appuser
 

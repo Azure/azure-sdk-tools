@@ -309,6 +309,8 @@ In the isolated dev environment, the Agent reads the full target document struct
 2. Call `validate_agent_response` with `target="candidate"` and the original bad case.
 3. If validation fails, refine genuine ambiguity without adding Q&A-specific steering bloat; if a clean edit in the owning document still fails, re-evaluate whether the bottleneck is `retrieval_mismatch` or `reasoning_gap`. When validation passes, create the goal-oriented issue with candidate validation reference proof.
 
+The feedback WebJob does not trigger knowledge sync after candidate mutation. Operators must use the existing knowledge-sync process when candidate content needs to be restored from authoritative sources.
+
 ### 2.6 Issue creation
 
 The Evolution Agent may prepare issue content during analysis, but it must complete the KB validation loop before creating an item. After `validate_agent_response(target="candidate")` shows that the original bad case passes, the Agent calls `resolve_kb_source` and routes the defect through the source's optional `issueTracker`: a GitHub issue for a GitHub target or an Azure Boards `Issue` work item for an ADO target. GitHub wiki sources configure their parent GitHub repository. Known non-writable sources omit `issueTracker`; missing configuration or a permanent provider capability/permission failure uses the existing `Azure/azure-sdk-pr` fallback. Timeouts, provider 5xx responses, and ambiguous create responses remain retryable failures rather than fallback triggers.

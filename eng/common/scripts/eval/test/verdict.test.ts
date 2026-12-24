@@ -305,6 +305,26 @@ describe("supplementary Vally arguments", () => {
     assert.throws(() => runShard({ evalArgs: "-e x", shardName: "x", outputDir: "unused" },
       { spawn: () => ({ error: new Error("failed to launch") }) }), /failed to launch/);
   });
+
+  it("anchors relative executor plugins to the shard directory, not nested eval files", () => {
+    const relative = "./plugins/executor with spaces.js";
+    const absolute = path.resolve("absolute-executor.js");
+    const args = ["--executor-plugin", relative, "--executor-plugin", absolute,
+      "--executor-plugin", "@example/executor", "--tag", "label=./literal"];
+    const expected = [...args];
+    expected[1] = path.resolve(relative);
+    for (const evalFile of ["top.eval.yaml", "nested/deeper/test.eval.yaml"]) {
+      assert.throws(() => runShard({
+        evalArgs: `-e ${evalFile}`, shardName: "plugins", outputDir: "unused", vallyArguments: args,
+      }, {
+        spawn(_command, actual) {
+          assert.deepEqual(actual.slice(4, -5), expected);
+          return { error: new Error("plugin paths checked") };
+        },
+      }), /plugin paths checked/);
+    }
+    assert.equal(args[1], relative);
+  });
 });
 
 describe("getVallyShardVerdict", () => {

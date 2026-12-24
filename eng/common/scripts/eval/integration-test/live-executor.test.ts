@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, relative, resolve } from "node:path";
 import { it } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { createLiveExecutor } from "../lib/live-executor.js";
@@ -35,7 +35,8 @@ it("loads the configured plugin and resolves the live scenario executor without 
     assert.deepEqual(config.plugins?.executor ?? [], []);
     const [option, plugin] = pipeline.extends.parameters.vallyArguments;
     assert.equal(option, "--executor-plugin");
-    await loadExecutorPlugin(plugin, registry, { cwd: fileURLToPath(new URL(".", specPath)) });
+    const pluginPath = resolve(fileURLToPath(new URL("../../../../../evals/", import.meta.url)), plugin);
+    await loadExecutorPlugin(pluginPath, registry);
     for (const key of ["GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_TOKEN", "GH_TOKEN", "SDK_TOKEN_ALIAS"]) {
       assert.equal(process.env[key], undefined);
     }
@@ -104,12 +105,14 @@ it("masks inherited repository credentials in the actual Vally runtime environme
   }
 });
 
-it("removes the parent credential before actual Vally worker setup commands run",
+it("loads the plugin for nested evals before actual Vally worker setup commands run",
   { skip: !present }, () => {
   const root = mkdtempSync(join(tmpdir(), "live-credential-order-"));
   try {
     const marker = join(root, "setup-checked.txt");
-    const spec = join(root, "credential-order.eval.yaml");
+    const nested = join(root, "nested", "deeper");
+    mkdirSync(nested, { recursive: true });
+    const spec = join(nested, "credential-order.eval.yaml");
     mkdirSync(join(root, "skills"));
     writeFileSync(join(root, ".vally.yaml"), JSON.stringify({
       plugins: {},
@@ -133,10 +136,9 @@ it("removes the parent credential before actual Vally worker setup commands run"
       })),
     }));
     const result = spawnSync(process.execPath, [
-      fileURLToPath(new URL("../node_modules/@microsoft/vally-cli/dist/index.js", import.meta.url)),
-      "eval", "-e", spec, "--skill-dir", join(root, "skills"),
-      "--workers", "2", "--output-dir", join(root, "results"), "--require-pass",
-      "--executor-plugin", fileURLToPath(new URL("../live-executor.js", import.meta.url)),
+      "--experimental-strip-types", fileURLToPath(new URL("../invoke-eval-shard.ts", import.meta.url)),
+      "--eval-args", `-e ${relative(root, spec)}`, "--shard-name", "credential-order",
+      "--output-dir", join(root, "results"),
     ], {
       cwd: root,
       env: {
@@ -148,6 +150,10 @@ it("removes the parent credential before actual Vally worker setup commands run"
         COPILOT_GITHUB_TOKEN: "dummy-copilot-credential",
         GITHUB_COPILOT_API_TOKEN: "dummy-judge-credential",
         VALLY_TELEMETRY_OPTOUT: "1",
+        VALLY_ARGUMENTS_JSON: JSON.stringify([
+          "--skill-dir", join(root, "skills"), "--workers", "2",
+          "--executor-plugin", relative(root, fileURLToPath(new URL("../live-executor.js", import.meta.url))),
+        ]),
       },
       encoding: "utf8",
       timeout: 30000,

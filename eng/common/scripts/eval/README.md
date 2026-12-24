@@ -44,6 +44,9 @@ Aliases, `--flag=value` and positional paths/globs are not supported.
 Values must be nonempty strings without null characters and must not start with `-`;
 `--runs` and `--workers` also accept positive safe integer numbers.
 Arguments are passed literally, without a shell or whitespace splitting.
+Relative `--executor-plugin` paths starting with `./` or `../` are resolved
+from `vallyRoot`, so nested eval files use the same plugin. Absolute paths and
+package names are unchanged.
 
 For example, replace `<tag-key>` and `<tag-value>` with a tag defined in your eval stimuli:
 

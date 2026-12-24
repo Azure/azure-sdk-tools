@@ -36,10 +36,10 @@ extends:
     vallyRoot: evals
     evalGlobs:
       - 'workflows/live/*.eval.yaml'
-    # CLI plugin paths resolve relative to the selected eval file.
+    # The shard runner anchors relative executor plugins to vallyRoot.
     vallyArguments:
       - '--executor-plugin'
-      - '../../../eng/common/scripts/eval/live-executor.js'
+      - '../eng/common/scripts/eval/live-executor.js'
     # Run each shard under AzureCLI@2 so the real MCP's DevOps calls are authenticated.
     UseAzSdkAuthentication: true
     azureSubscription: ${{ variables.EvalAzureSubscription }}

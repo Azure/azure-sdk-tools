@@ -9,7 +9,7 @@ using TypeSpec.Http;
 using TypeSpec.Rest;
 using TypeSpec.Versioning;
 
-@service(#{
+@service({
   title: "Azure SDK QA Bot Agent Service",
 })
 @server("http://localhost:8089", "Local development server")

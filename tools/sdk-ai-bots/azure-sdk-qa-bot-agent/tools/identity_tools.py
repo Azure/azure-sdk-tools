@@ -101,8 +101,9 @@ class IdentityTools:
             list[str],
             "1 to 10 Microsoft identifiers: Entra AAD object IDs, UPN/email addresses "
             "(including <at>upn</at> from bot replies), or Microsoft aliases. "
-            "For Teams transcripts, use UPNs or aliases. Do not pass stored sender_id "
-            "values, display names, or <at id=\"...\">Display Name</at> tags. "
+            "For Teams transcripts, use only explicit UPNs or Microsoft aliases from the "
+            "message body. Do not use the sender_id or sender_name fields returned by "
+            "fetch_conversation, or display-name mentions such as <at id=\"...\">Display Name</at>. "
             "Any invalid identifier fails the batch.",
         ],
     ) -> ResolveMicrosoftUsersResult:

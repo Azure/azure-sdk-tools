@@ -492,8 +492,8 @@ Describe 'Tools publisher CI integration' -Tag 'UnitTest' {
         $ci | Should -Match 'if \(\$result.FailedCount -gt 0\) \{ throw'
         $ci | Should -Match 'node --experimental-strip-types --test test/\*\.test\.ts publisher/test/\*\.test\.ts'
         $ci | Should -Match 'version: 24\.x'
-        $ci | Should -Match 'npm install --prefix.*pnpm@12\.6\.0'
-        $ci | Should -Match 'pnpm/bin/pnpm\.mjs.*--dir publisher --ignore-workspace install --pm-on-fail=ignore --frozen-lockfile --prod --ignore-scripts'
+        $ci | Should -Match 'npm run install-pnpm'
+        $ci | Should -Match 'pnpm --dir publisher --ignore-workspace install --pm-on-fail=ignore --frozen-lockfile --prod --ignore-scripts'
         $ci | Should -Match 'NPM_CONFIG_USERCONFIG: \$\(Agent.TempDirectory\)/eval-unit-tests\.npmrc'
         $ci | Should -Not -Match 'vally eval|azureSubscription:|npm ci'
         $suite = Get-Content -LiteralPath (Join-Path $eng 'common-tests/eval/Publish-EvalResults.Tests.ps1') -Raw

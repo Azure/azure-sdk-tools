@@ -6,7 +6,7 @@
 
 - Remove user memory scopes and participant IDs from chat and episode extraction logs.
 - Pseudonymize human sender IDs in Cosmos DB with SHA-256.
-- Mask human display names on conversation writes and dashboard reads.
+- Mask human display names on conversation and feedback writes.
 - Return first-reply metadata by querying persisted bot messages so the frontend can send the contact card without Table Storage or an additional state API.
 
 ## 0.2.12 (2026-12-22)

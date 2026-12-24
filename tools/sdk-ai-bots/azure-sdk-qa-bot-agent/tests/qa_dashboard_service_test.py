@@ -452,12 +452,12 @@ def test_validation_passed_filter_includes_legacy_done_with_issue() -> None:
 
 
 @pytest.mark.asyncio
-async def test_get_record_detail_builds_masked_timeline() -> None:
+async def test_get_record_detail_builds_timeline() -> None:
     messages = [
         _message(
             message_id="user-1",
             role=Role.User,
-            sender_name="Mira Harper",
+            sender_name="User",
             content="<p>How do I fix this?</p>",
             minute=0,
         ),
@@ -467,13 +467,6 @@ async def test_get_record_detail_builds_masked_timeline() -> None:
             sender_name="Bot",
             content="Use the old guidance.",
             minute=1,
-        ),
-        _message(
-            message_id="follow-up",
-            role=Role.User,
-            sender_name="M** H**",
-            content="Thanks.",
-            minute=2,
         ),
     ]
     conversation_service = SimpleNamespace(
@@ -497,8 +490,7 @@ async def test_get_record_detail_builds_masked_timeline() -> None:
         )
 
     assert detail is not None
-    assert [message.sender_name for message in detail.messages] == ["M** H**", "Bot", "M** H**"]
-    assert messages[0].sender_name == "Mira Harper"
+    assert [message.sender_name for message in detail.messages] == ["User", "Bot"]
     assert detail.record.conversation_title == "How do I fix this?"
     assert detail.record.channel_name == "Channel A"
     assert detail.record.feedback is not None

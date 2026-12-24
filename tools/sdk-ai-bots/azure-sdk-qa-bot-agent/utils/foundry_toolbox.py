@@ -23,7 +23,7 @@ _DEFAULT_TOOLBOX_NAME = "azure-sdk-qa-bot-tools"
 
 def get_toolbox_name() -> str:
     """Return the configured Toolbox resource name or the shared default."""
-    return cfg(TOOLBOX_NAME_ENV, _DEFAULT_TOOLBOX_NAME)
+    return (cfg(TOOLBOX_NAME_ENV, "") or "").strip() or _DEFAULT_TOOLBOX_NAME
 
 
 def create_toolbox(

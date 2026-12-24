@@ -197,7 +197,9 @@ def test_deploy_creates_then_checks_toolbox():
     ("configured_name", "expected_name"),
     [
         (None, "azure-sdk-qa-bot-tools"),
+        ("  ", "azure-sdk-qa-bot-tools"),
         ("custom-toolbox", "custom-toolbox"),
+        (" custom-toolbox ", "custom-toolbox"),
     ],
 )
 def test_toolbox_name_uses_configured_value_or_default(
@@ -354,6 +356,7 @@ async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
             answer = await run(search_query=f"TypeSpec {private}")
             assert "<untrusted_tool_output>" in answer and "TypeSpec docs" in answer
             assert "<untrusted_tool_output>" in await run("other_tool", topic=f"TypeSpec {private}")
+            await run(search_query="Compare Response<T> and Pageable<T>")
             assert "blocked" in await run(search_query="  ")
             assert "blocked" in await run(search_query=private)
             assert "blocked" in await run(search_query="TypeSpec", previous_response_id="private")
@@ -363,4 +366,5 @@ async def test_agent_only_sends_sanitized_search_terms(monkeypatch):
                 {"search_query": "TypeSpec docs"},
                 {"search_query": "TypeSpec"},
                 {"topic": "TypeSpec"},
+                {"search_query": "Compare Response<T> and Pageable<T>"},
             ]

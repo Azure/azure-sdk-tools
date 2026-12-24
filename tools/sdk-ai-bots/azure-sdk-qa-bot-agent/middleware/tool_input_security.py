@@ -13,17 +13,19 @@ from agent_framework import (
     MCPStreamableHTTPTool,
 )
 
-from utils.content_sanitization import SanitizationPolicy, sanitize_text
+from utils.content_sanitization import (
+    PUBLIC_REDACTION_PLACEHOLDERS,
+    SanitizationPolicy,
+    is_private_github_repo,
+    sanitize_text,
+)
 
 logger = logging.getLogger(__name__)
-_PRIVATE_GITHUB_REPOS = frozenset({"azure/azure-sdk-pr"})
 
 
 def is_target_private_github_repo(owner: str | None, repo: str | None) -> bool:
-    """Return True when the target owner/repo is in the known private GitHub repository set."""
-    if not owner or not repo:
-        return False
-    return f"{owner.strip()}/{repo.strip()}".casefold() in _PRIVATE_GITHUB_REPOS
+    """Return True for Azure's private mirror repositories."""
+    return is_private_github_repo(owner, repo)
 
 
 class ToolInputSecurityMiddleware(FunctionMiddleware):
@@ -156,7 +158,9 @@ class ToolInputSecurityMiddleware(FunctionMiddleware):
                         sanitize_text, value, policy=SanitizationPolicy.PUBLIC
                     )
                     # Presidio emits placeholders even when all text was sensitive.
-                    cleaned[key] = re.sub(r"<[A-Z_]+>", " ", redacted).strip()
+                    for placeholder in PUBLIC_REDACTION_PLACEHOLDERS:
+                        redacted = redacted.replace(placeholder, " ")
+                    cleaned[key] = re.sub(r" {2,}", " ", redacted).strip()
                     if not cleaned[key]:
                         context.result = "Toolbox call blocked: no public text remains."
                         return False

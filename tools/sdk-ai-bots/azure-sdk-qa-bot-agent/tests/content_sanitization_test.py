@@ -133,8 +133,24 @@ def test_sanitize_text_public_and_internal_policies():
     [
         "https://contoso.visualstudio.com/PrivateProject/_build/results?buildId=42",
         "https://contoso.visualstudio.com:443/PrivateProject/_git/PrivateRepo",
+        "https://user@contoso.visualstudio.com/PrivateProject/_git/PrivateRepo",
+        "contoso.visualstudio.com/PrivateProject/_git/PrivateRepo",
+        "https://azure-sdk@dev.azure.com/azure-sdk/internal/_git/PrivateRepo",
+        "dev.azure.com/azure-sdk/internal/_git/PrivateRepo",
+        "git@ssh.dev.azure.com:v3/azure-sdk/internal/PrivateRepo",
         "https://github.com/Azure/azure-sdk-pr/issues/3483",
         "https://github.com:443/Azure/azure-sdk-pr/issues/3483",
+        "github.com/Azure/azure-sdk-pr/issues/3483",
+        "www.github.com/Azure/azure-sdk-pr/issues/3483",
+        "api.github.com/repos/Azure/azure-sdk-pr/issues/3483",
+        "raw.githubusercontent.com/Azure/azure-sdk-pr/main/README.md",
+        "git@github.com:Azure/azure-sdk-pr.git",
+        "https://github.com/Azure/azure-sdk-pr.git",
+        "github.com/Azure/typespec-azure-pr/pull/1",
+        "github.com/Azure/azure-rest-api-specs-pr/pull/1",
+        "github.com/Azure/future-private-service-pr/pull/1",
+        "github.com/microsoft/example-pr/pull/1",
+        "https://teams.microsoft.com./l/meetup-join/secret",
     ],
 )
 def test_sanitize_text_public_redacts_known_private_service_urls(url):
@@ -142,12 +158,57 @@ def test_sanitize_text_public_redacts_known_private_service_urls(url):
 
 
 @pytest.mark.parametrize(
+    ("text", "placeholder"),
+    [
+        (
+            "https%3A%2F%2Fteams.microsoft.com%2Fl%2Fmeetup-join%2Fsecret",
+            "<INTERNAL_URL>",
+        ),
+        (
+            "https%253A%252F%252Fteams.microsoft.com%252Fl%252Fmeetup-join%252Fsecret",
+            "<INTERNAL_URL>",
+        ),
+        (
+            "https%25253A%25252F%25252Fteams.microsoft.com%25252Fl%25252Fmeetup-join%25252Fsecret",
+            "<INTERNAL_URL>",
+        ),
+        ("alice%40microsoft.com", "<EMAIL_ADDRESS>"),
+        ("alice%252540microsoft.com", "<EMAIL_ADDRESS>"),
+        ("alice%252525252540microsoft.com", "<CREDENTIAL_OR_SECRET>"),
+        (
+            "https://dev.azure.com/azure-sdk/%69nternal/_git/PrivateRepo",
+            "<INTERNAL_URL>",
+        ),
+    ],
+)
+def test_sanitize_text_public_redacts_percent_encoded_sensitive_content(
+    text, placeholder
+):
+    assert sanitize_text(text, policy=SanitizationPolicy.PUBLIC) == placeholder
+
+
+def test_sanitize_text_public_redacts_scheme_less_search_operators():
+    sanitized = sanitize_text("site:eng.ms", policy=SanitizationPolicy.PUBLIC)
+    assert "eng.ms" not in sanitized
+    assert "<INTERNAL_URL>" in sanitized
+
+
+def test_sanitize_text_public_keeps_harmless_percent_encoding():
+    text = "https://example.com/search?q=a%26b Response%3CT%3E"
+    assert sanitize_text(text, policy=SanitizationPolicy.PUBLIC) == text
+
+
+@pytest.mark.parametrize(
     "url",
     [
         "https://marketplace.visualstudio.com/items?itemName=ms-python.python",
         "https://marketplace.visualstudio.com:443/items?itemName=ms-python.python",
+        "https://code.visualstudio.com/docs",
+        "https://www.visualstudio.com/",
+        "https://docs.visualstudio.com/",
         "https://github.com/Azure/azure-sdk-for-python/issues/123",
         "https://github.com:443/Azure/azure-sdk-for-python/issues/123",
+        "https://github.com/Azure/azure-sdk-for-python.git",
     ],
 )
 def test_sanitize_text_public_keeps_public_service_urls(url):
@@ -156,7 +217,10 @@ def test_sanitize_text_public_keeps_public_service_urls(url):
 
 def test_repo_visibility_helper():
     assert is_target_private_github_repo("Azure", "azure-sdk-pr") is True
+    assert is_target_private_github_repo("Azure", "typespec-azure-pr") is True
+    assert is_target_private_github_repo("microsoft", "example-pr") is True
     assert is_target_private_github_repo("Azure", "azure-sdk-for-net") is False
+    assert is_target_private_github_repo("Other", "private-pr") is True
 
 
 @pytest.mark.asyncio

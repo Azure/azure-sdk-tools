@@ -47,6 +47,7 @@ from utils.content_sanitization import install_log_sanitization
 from utils.azure_memory_store import ensure_user_memory_store
 from utils.memory_context_provider import MemoryContextProvider
 from utils.foundry_toolbox import connect_toolbox
+from utils.hosted_agent_input import parse_chat_service_input
 
 logger = logging.getLogger(__name__)
 
@@ -157,7 +158,7 @@ async def main() -> None:
         },
     )
 
-    server = ResponsesHostServer(agent)
+    server = ResponsesHostServer(agent, parse_input=parse_chat_service_input)
     await server.run_async()
 
 

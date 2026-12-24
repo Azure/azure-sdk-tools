@@ -6,8 +6,8 @@ from agent_framework_foundry_hosting_responses import ResponsesRequest
 from utils.azure_ai_foundry import AgentOptions
 
 _ALLOWED_INPUT_ROLES = frozenset({"assistant", "system", "user"})
-_ALLOWED_CONTENT_TYPES = frozenset({"data", "text", "uri"})
-_ALLOWED_URI_SCHEMES = frozenset({"data", "https"})
+_ALLOWED_CONTENT_TYPES = frozenset({"data", "text"})
+_ALLOWED_URI_SCHEMES = frozenset({"data"})
 
 
 def parse_chat_service_input(

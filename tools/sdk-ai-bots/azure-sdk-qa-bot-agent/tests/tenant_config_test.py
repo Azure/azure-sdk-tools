@@ -827,3 +827,4 @@ def test_azure_mcp_server_agent_registers_wiki_search() -> None:
 
     assert "knowledge_tools.search_knowledge_base" in agent_source
     assert "knowledge_tools.wiki_search" in agent_source
+    assert "parse_input=parse_chat_service_input" in agent_source

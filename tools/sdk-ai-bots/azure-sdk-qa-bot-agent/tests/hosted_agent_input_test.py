@@ -104,3 +104,23 @@ def test_parser_rejects_unexpected_message_roles() -> None:
                 ]
             )
         )
+
+
+def test_parser_rejects_remote_image_urls() -> None:
+    with pytest.raises(InvalidHostedRequest):
+        parse_chat_service_input(
+            _request(
+                [
+                    {
+                        "type": "message",
+                        "role": "user",
+                        "content": [
+                            {
+                                "type": "input_image",
+                                "image_url": "https://example.com/image.png",
+                            }
+                        ],
+                    }
+                ]
+            )
+        )

@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import logging
+import re
 import threading
 from enum import Enum
 from functools import lru_cache
+from urllib.parse import unquote
 
 import spacy
 from presidio_analyzer import AnalyzerEngine, Pattern, PatternRecognizer, RecognizerRegistry
@@ -25,8 +27,10 @@ from presidio_anonymizer.entities import (
 __all__ = [
     "ContentSanitizer",
     "LogSanitizationFilter",
+    "PUBLIC_REDACTION_PLACEHOLDERS",
     "SanitizationPolicy",
     "get_sanitizer",
+    "is_private_github_repo",
     "install_log_sanitization",
     "sanitize_text",
 ]
@@ -77,17 +81,40 @@ _CREDENTIAL_PATTERNS: tuple[Pattern, ...] = (
     ),
 )
 
+_PRIVATE_GITHUB_REPO = re.compile(
+    r"[a-z0-9._-]+/[a-z0-9._-]+-pr",
+    re.IGNORECASE,
+)
+
+_PERCENT_ENCODED_TOKEN = re.compile(
+    r"""[^\s<>()\[\]{}"'`]*%[0-9a-f]{2}[^\s<>()\[\]{}"'`]*""",
+    re.IGNORECASE,
+)
+
 _INTERNAL_URL_PATTERNS: tuple[Pattern, ...] = (
     Pattern(
         name="internal_url",
-        regex=(
-            r"(?i)https?://(?:"
-            r"(?:teams\.microsoft\.com|eng\.ms|ms\.portal\.azure\.com|"
-            r"(?!marketplace\.)[a-z0-9-]+\.visualstudio\.com)(?::\d{1,5})?|"
-            r"dev\.azure\.com(?::\d{1,5})?/azure-sdk/internal|"
-            r"github\.com(?::\d{1,5})?/Azure/azure-sdk-pr)"
-            r"(?:[/?#](?:[^\s)\]>\"']*[^\s)\]>\"'.,;:!?])?)?(?=$|[\s)\]>\"',;:!?]|\.(?![A-Za-z0-9-]))"
-        ),
+        regex=rf"""(?ix)
+            (?<![a-z0-9.-])
+            (?:
+                (?:https?://)?(?:[^\s/@]+@)?
+                (?:
+                    (?:teams\.microsoft\.com|eng\.ms|ms\.portal\.azure\.com)\.?(?::\d{{1,5}})?
+                    | (?!(?:marketplace|code|www|docs)\.)[a-z0-9-]+\.visualstudio\.com\.?(?::\d{{1,5}})?
+                    | dev\.azure\.com\.?(?::\d{{1,5}})?/azure-sdk/internal
+                    | (?:www\.)?github\.com\.?(?::\d{{1,5}})?/{_PRIVATE_GITHUB_REPO.pattern}(?:\.git)?
+                    | api\.github\.com\.?(?::\d{{1,5}})?/repos/{_PRIVATE_GITHUB_REPO.pattern}
+                    | raw\.githubusercontent\.com\.?(?::\d{{1,5}})?/{_PRIVATE_GITHUB_REPO.pattern}
+                )
+                | (?:ssh://)?
+                (?:
+                    (?:[^\s/@]+@)?ssh\.dev\.azure\.com\.?(?::\d{{1,5}})?(?::|/)v3/azure-sdk/internal
+                    | git@github\.com(?::|/){_PRIVATE_GITHUB_REPO.pattern}(?:\.git)?
+                )
+            )
+            (?:[/?#](?:[^\s)\]>\"']*[^\s)\]>\"'.,;:!?])?)?
+            (?=$|[\s)\]>\"',;:!?]|\.(?![a-z0-9-]))
+        """,
         score=0.95,
     ),
 )
@@ -109,7 +136,18 @@ _POLICY_ENTITIES: dict[SanitizationPolicy, list[str]] = {
     ],
 }
 
+PUBLIC_REDACTION_PLACEHOLDERS = frozenset(
+    f"<{entity}>" for entity in _POLICY_ENTITIES[SanitizationPolicy.PUBLIC]
+)
+
 _DEFAULT_LOG_SANITIZATION_LOGGERS = ("uvicorn", "uvicorn.error", "uvicorn.access")
+
+
+def is_private_github_repo(owner: str | None, repo: str | None) -> bool:
+    """Return whether a GitHub repository uses the private mirror suffix."""
+    if not owner or not repo:
+        return False
+    return _PRIVATE_GITHUB_REPO.fullmatch(f"{owner.strip()}/{repo.strip()}") is not None
 
 
 class _BlankSpacyNlpEngine(SpacyNlpEngine):
@@ -152,6 +190,33 @@ class ContentSanitizer:
         )
         self._anonymizer = AnonymizerEngine()
 
+    def _redact_percent_encoded_tokens(
+        self,
+        text: str,
+        policy: SanitizationPolicy,
+    ) -> str:
+        def replace(match: re.Match[str]) -> str:
+            token = match.group()
+            decoded = token
+            for _ in range(5):
+                next_value = unquote(decoded)
+                if next_value == decoded:
+                    break
+                decoded = next_value
+            if _PERCENT_ENCODED_TOKEN.search(decoded):
+                return "<CREDENTIAL_OR_SECRET>"
+            results = self._analyzer.analyze(
+                text=decoded,
+                language="en",
+                entities=_POLICY_ENTITIES[policy],
+            )
+            if not results:
+                return token
+            result = max(results, key=lambda item: (item.end - item.start, item.score))
+            return f"<{result.entity_type}>"
+
+        return _PERCENT_ENCODED_TOKEN.sub(replace, text)
+
     def sanitize(
         self,
         text: str,
@@ -162,6 +227,7 @@ class ContentSanitizer:
         if not text:
             return text
 
+        text = self._redact_percent_encoded_tokens(text, policy)
         results = self._analyzer.analyze(
             text=text,
             language="en",

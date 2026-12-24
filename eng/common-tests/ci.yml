@@ -62,11 +62,13 @@ extends:
           npmrcPath: $(Agent.TempDirectory)/eval-unit-tests.npmrc
       # Shared eval tests use Node built-ins; only the archive's locked fflate is needed.
       # No Vally CLI install, evaluation, model call, or publishing service connection.
+      - script: npm run install-pnpm
+        displayName: Install pnpm
+        env:
+          NPM_CONFIG_USERCONFIG: $(Agent.TempDirectory)/eval-unit-tests.npmrc
       - pwsh: |
           $ErrorActionPreference = 'Stop'
-          npm install --prefix "$(Agent.TempDirectory)/eval-pnpm" --no-save --no-package-lock --ignore-scripts --no-audit --no-fund pnpm@12.6.0
-          if ($LASTEXITCODE -ne 0) { throw 'Pinned pnpm bootstrap failed.' }
-          node "$(Agent.TempDirectory)/eval-pnpm/node_modules/pnpm/bin/pnpm.mjs" --dir publisher --ignore-workspace install --pm-on-fail=ignore --frozen-lockfile --prod --ignore-scripts
+          pnpm --dir publisher --ignore-workspace install --pm-on-fail=ignore --frozen-lockfile --prod --ignore-scripts
           if ($LASTEXITCODE -ne 0) { throw 'Archive dependency restore failed.' }
           node --experimental-strip-types --test test/*.test.ts publisher/test/*.test.ts
           if ($LASTEXITCODE -ne 0) { throw 'Eval result unit tests failed.' }

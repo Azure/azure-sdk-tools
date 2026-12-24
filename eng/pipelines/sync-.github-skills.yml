@@ -70,6 +70,7 @@ extends:
       - .github/package.json
       - .github/.prettierignore
       - package.json
+      - eng/scripts/install-pnpm.ts
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
     PreSyncValidationSteps:
@@ -78,10 +79,13 @@ extends:
           versionSpec: '22.x'
         displayName: Use Node 22
 
-      - script: corepack pnpm install --filter azure-sdk-tools-github --frozen-lockfile
+      - script: npm run install-pnpm
+        displayName: Install pnpm
+
+      - script: pnpm install --filter azure-sdk-tools-github --frozen-lockfile
         displayName: Install Prettier workspace dependencies
 
-      - script: corepack pnpm --filter azure-sdk-tools-github exec prettier --check "skills/azsdk-common-*/**"
+      - script: pnpm --filter azure-sdk-tools-github exec prettier --check "skills/azsdk-common-*/**"
         displayName: Check shared .github/skills formatting with Prettier
     Repos: ${{ parameters.Repos }}
     PRValidationPipelines: ${{ parameters.PRValidationPipelines }}

@@ -79,8 +79,8 @@ configuration:
                 Hi @${issueAuthor}.
                 This PR has been closed because there has been no activity for 14 days
                 after it was marked as stale.
-                If this change is still needed, please leave a comment containing `/reopen`
-                or reopen the PR and remove the `no-recent-activity` label.
+                If this change is still needed, please reopen the PR
+                and remove the `no-recent-activity` label.
 
       - description: Close draft PRs with no activity for 14 days after being marked stale
         frequencies:

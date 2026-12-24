@@ -63,5 +63,4 @@ deploy:
         TEAMSFX_NOTIFICATION_STORE_FILENAME: ${{TEAMSFX_NOTIFICATION_STORE_FILENAME}}
         # Test in local
         IS_LOCAL: true
-        # Azure Table
 

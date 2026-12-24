@@ -24,7 +24,7 @@ logger = logging.getLogger(__name__)
 
 
 def is_target_private_github_repo(owner: str | None, repo: str | None) -> bool:
-    """Return True for Azure's private mirror repositories."""
+    """Return True for private GitHub repositories with the -pr suffix."""
     return is_private_github_repo(owner, repo)
 
 

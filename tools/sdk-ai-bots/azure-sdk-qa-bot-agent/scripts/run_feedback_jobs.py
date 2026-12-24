@@ -188,6 +188,17 @@ async def _run(args: argparse.Namespace) -> None:
         elif result.outcome == ChatbotEvolutionAgentOutcome.validation_skipped:
             counts["validation_skipped"] += 1
             logger.info("Validation skipped for %s (%s)", record.id, issue_url)
+        elif result.outcome in (
+            ChatbotEvolutionAgentOutcome.issue_created,
+            ChatbotEvolutionAgentOutcome.issue_reused,
+        ):
+            counts["issues"] += 1
+            logger.info(
+                "Replacement remediation issue registered for %s (%s -> %s)",
+                record.id,
+                issue_url,
+                result.issue_url,
+            )
         else:
             counts["validation_failed"] += 1
             if (

@@ -6,7 +6,7 @@
 
 - Route hosted-agent web search through an immutable Microsoft Foundry Toolbox version with configured domain restrictions, deterministic outbound sanitization, blocking safety checks, citation preservation, and untrusted-output spotlighting.
 - Upgrade hosted agents to the Responses 2.0 runtime with trusted caller identities and an explicit Chat Service input parser for tenant context, conversation replay, text, and inline images.
-- Use the official MCP 2 and `httpx2.Auth` integrations for read-only GitHub and Azure DevOps tools with exact destination validation and disabled redirects.
+- Use the official MCP 2 integrations for read-only GitHub and Azure DevOps tools, with `httpx2.Auth` destination validation and disabled redirects for GitHub HTTP connections.
 
 ## 0.2.12 (2026-12-22)
 

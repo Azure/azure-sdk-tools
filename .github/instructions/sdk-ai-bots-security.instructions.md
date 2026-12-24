@@ -23,6 +23,7 @@ Apply these requirements to the system layer you are designing, modifying, or re
 ## 3. Tools, Data Stores, and External Actions (MCP, DB/Search, Storage, HTTP/Git)
 
 - **Cross-boundary writes:** Sanitize and enforce destination allowlists, sandbox isolation, AI provenance notices, kill switches, and human review before internal data or agent actions reach external or less-restricted systems (reusing `ToolInputSanitizationMiddleware` and `EvolutionWritePolicyMiddleware`).
+- **Sensitive data storage:** Never persist sensitive data in plaintext. Sanitize or pseudonymize it before every write.
 - **Injection and storage safety:** Parameterize or validate queries across AI Search OData filters, Cosmos DB, and Application Insights KQL; enforce path and key containment on local files, frontmatter permalinks, and Blob keys; run external commands shell-free with argument arrays.
 - **Outbound network and SSRF:** Prefer platform-hosted search over container HTTP fetches; enforce HTTPS host allowlists, resource/message ownership checks, disabled redirects, and byte/timeout limits on outbound calls.
 

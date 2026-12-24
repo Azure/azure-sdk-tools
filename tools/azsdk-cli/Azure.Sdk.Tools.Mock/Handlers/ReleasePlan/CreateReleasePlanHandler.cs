@@ -46,7 +46,7 @@ public class CreateReleasePlanHandler : IMockToolHandler
                 Title = "Release Plan - Contoso.WidgetManager",
                 Status = "Active",
                 Owner = "testuser@microsoft.com",
-                SDKReleaseMonth = arguments?.GetValueOrDefault("targetReleaseMonthYear")?.ToString() ?? "06/2026",
+                SDKReleaseMonth = NormalizeTargetMonth(arguments?.GetValueOrDefault("targetReleaseMonthYear")?.ToString()),
                 ReleasePlanId = 50001,
                 IsDataPlane = true,
                 SpecType = "TypeSpec",
@@ -65,4 +65,9 @@ public class CreateReleasePlanHandler : IMockToolHandler
             }
         };
     }
+
+    private static string NormalizeTargetMonth(string? targetMonth) =>
+        string.IsNullOrWhiteSpace(targetMonth) || ReleasePlanWorkItem.IsAutoSDKReleaseMonth(targetMonth)
+            ? ReleasePlanWorkItem.AutoSDKReleaseMonth
+            : targetMonth;
 }

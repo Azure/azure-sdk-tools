@@ -45,7 +45,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
     {
         private const int ScheduleRiskWarningWindowDays = 7;
         private const int DefaultInactivityDays = 30;
-        private const string TargetReleaseMonthDescription = "SDK release target month in 'Month YYYY' format (full English month name and four-digit year). Must be the current month or later (UTC).";
+        private const string TargetReleaseMonthDescription = "SDK release target month in 'Month YYYY' format (full English month name and four-digit year). Must be the current month or later (UTC). Leave blank or use 'auto' when there is no fixed target month; the plan is stored with 'auto'.";
         private readonly TimeProvider _timeProvider = timeProvider ?? TimeProvider.System;
 
         public override CommandGroup[] CommandHierarchy { get; set; } = [SharedCommandGroups.ReleasePlan];
@@ -110,7 +110,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
         private readonly Option<string> targetReleaseOpt = new("--release-month")
         {
             Description = TargetReleaseMonthDescription,
-            Required = true,
+            Required = false,
         };
 
         private readonly Option<string> serviceTreeIdOpt = new("--service-tree")
@@ -348,7 +348,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             new McpCommand(checkApiReadinessCommandName, "Check if API spec is ready to generate SDK", CheckApiSpecReadyToolName) { typeSpecProjectPathOpt, pullRequestNumberOpt, workItemIdOpt, },
             new McpCommand(linkSdkPrCommandName, LinkSdkPullRequestDescription, LinkSdkPullRequestToolName) { languageOpt, pullRequestOpt, workItemIdOpt, releasePlanNumberOpt, isProvisioningOpt,},
             new McpCommand(listOverdueReleasePlansCommandName, "List in-progress release plans that are past their SDK release deadline") { notifyOwnersOpt, azureSDKEmailerUriOpt, },
-            new McpCommand(abandonOverdueReleasePlansCommandName, "Abandon inactive release plans after one full overdue calendar month") { dryRunOpt, inactivityDaysOpt },
+            new McpCommand(abandonOverdueReleasePlansCommandName, $"Abandon inactive release plans after one full overdue calendar month, or {ReleasePlanWorkItem.AutoTargetMonthAbandonDays} days after creation for plans without a target month") { dryRunOpt, inactivityDaysOpt },
             new McpCommand(updateApiSpecPullRequestCommandName, "Update TypeSpec pull request URL in a release plan", UpdateApiSpecPullRequestToolName) { pullRequestOpt, workItemIdOpt, releasePlanNumberOpt, },
             new McpCommand(getServiceDetailsCommandName, "Get service and product details (service tree ID, service ID, package display name) in service tree for TypeSpec project", GetServiceDetailsToolName) { typeSpecProjectOpt, },
             new McpCommand(abandonReleasePlanCommandName, "Abandon a release plan by Release Plan ID", AbandonReleasePlanToolName) { releasePlanNumberOpt, },
@@ -589,13 +589,26 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             try
             {
                 var activeReleasePlans = await devOpsService.GetActiveReleasePlansByTypeSpecProjectPathAsync(typeSpecProjectPath, ct: ct);
+                var now = _timeProvider.GetUtcNow();
                 var today = _timeProvider.GetLocalNow().Date;
                 var warningCutoff = today.AddDays(ScheduleRiskWarningWindowDays);
                 var hasPastDuePlan = false;
                 var hasDueSoonPlan = false;
+                var hasAutoPlanAtRisk = false;
 
                 foreach (var releasePlan in activeReleasePlans)
                 {
+                    if (ReleasePlanWorkItem.IsAutoSDKReleaseMonth(releasePlan.SDKReleaseMonth))
+                    {
+                        var autoWarning = await GetAutoTargetMonthAbandonmentWarningAsync(releasePlan, now, ct);
+                        if (autoWarning != null)
+                        {
+                            hasAutoPlanAtRisk = true;
+                            (response.Warnings ??= []).Add(autoWarning);
+                        }
+                        continue;
+                    }
+
                     if (!DateTime.TryParseExact(releasePlan.SDKReleaseMonth, "MMMM yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var targetReleaseMonth))
                     {
                         continue;
@@ -630,6 +643,10 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 {
                     (response.NextSteps ??= []).Add("Review release plans nearing their deadline and update their target month before they become past due if the release will not complete this month.");
                 }
+                if (hasAutoPlanAtRisk)
+                {
+                    (response.NextSteps ??= []).Add("For each release plan without a target month that is at risk of abandonment, set a target release month using azsdk agent and azsdk_update_release_plan_target tool, finish the SDK release, or abandon it after confirming it is no longer needed.");
+                }
             }
             catch (OperationCanceledException)
             {
@@ -649,6 +666,67 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                 await AddReleasePlanScheduleRiskGuidanceAsync(response, ct);
             }
             return response;
+        }
+
+        /// <summary>
+        /// Returns true when any SDK is recorded as released or any linked SDK pull request has merged.
+        /// Throws when a linked pull request cannot be verified.
+        /// </summary>
+        private async Task<bool> HasSdkReleaseOrMergedPullRequestAsync(ReleasePlanWorkItem plan, CancellationToken ct)
+        {
+            if (plan.SDKInfo?.Any(sdk => string.Equals(sdk?.ReleaseStatus, "Released", StringComparison.OrdinalIgnoreCase)) == true)
+            {
+                return true;
+            }
+            if (plan.SDKInfo == null)
+            {
+                return false;
+            }
+            foreach (var (repoName, number) in GetSdkPullRequests(plan))
+            {
+                ct.ThrowIfCancellationRequested();
+                var pr = await githubService.GetPullRequestAsync("Azure", repoName, number, ct).WaitAsync(ct)
+                    ?? throw new InvalidOperationException($"Could not verify the SDK pull request https://github.com/Azure/{repoName}/pull/{number}.");
+                if (pr.Merged)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+
+        /// <summary>
+        /// Returns the abandonment warning for an 'auto' plan old enough to be warned, or null when no warning applies.
+        /// </summary>
+        private async Task<string?> GetAutoTargetMonthAbandonmentWarningAsync(ReleasePlanWorkItem releasePlan, DateTimeOffset now, CancellationToken ct)
+        {
+            if (!releasePlan.IsAutoTargetMonthPastDays(now, ReleasePlanWorkItem.AutoTargetMonthWarningDays))
+            {
+                return null;
+            }
+
+            var releaseWork = "It has no SDK release and no merged SDK pull request.";
+            try
+            {
+                if (await HasSdkReleaseOrMergedPullRequestAsync(releasePlan, ct))
+                {
+                    return null;
+                }
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                logger.LogWarning(ex, "Could not check SDK release work for release plan {WorkItemId}", releasePlan.WorkItemId);
+                releaseWork = "Could not confirm whether it has an SDK release or a merged SDK pull request.";
+            }
+
+            var releasePlanId = releasePlan.ReleasePlanId > 0 ? releasePlan.ReleasePlanId : releasePlan.WorkItemId;
+            var abandonDate = releasePlan.GetAutoTargetMonthAbandonDate();
+            var daysLeft = (int)Math.Ceiling((abandonDate - now.UtcDateTime).TotalDays);
+            var createdOn = releasePlan.CreatedDate.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture);
+            var abandonment = daysLeft > 0
+                ? $"It will be abandoned in {daysLeft} more days, on or after {abandonDate.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)}, if there is still no SDK release, no merged SDK pull request and no recent activity."
+                : "It can now be abandoned if there is still no SDK release, no merged SDK pull request and no recent activity.";
+            return $"Release plan {releasePlanId} ({releasePlan.ReleasePlanLink}) has no target release month and was created on {createdOn}. {releaseWork} {abandonment}";
         }
 
         /// <summary>
@@ -1194,11 +1272,13 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
             return userProfile?.Aad?.EmailAddress ?? string.Empty;
         }
 
-        private string? ValidateTargetReleaseMonth(string? targetReleaseMonthYear)
+        private string? ValidateTargetReleaseMonth(string? targetReleaseMonthYear, out string normalizedTargetReleaseMonth)
         {
-            if (string.IsNullOrWhiteSpace(targetReleaseMonthYear))
+            normalizedTargetReleaseMonth = targetReleaseMonthYear ?? string.Empty;
+            if (string.IsNullOrWhiteSpace(targetReleaseMonthYear) || ReleasePlanWorkItem.IsAutoSDKReleaseMonth(targetReleaseMonthYear))
             {
-                return "SDK release target month is required.";
+                normalizedTargetReleaseMonth = ReleasePlanWorkItem.AutoSDKReleaseMonth;
+                return null;
             }
 
             if (!DateTime.TryParseExact(targetReleaseMonthYear, "MMMM yyyy", CultureInfo.InvariantCulture, DateTimeStyles.None, out var targetMonth))
@@ -1293,7 +1373,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     return new ReleasePlanResponse { ResponseError = $"Invalid API release type '{apiReleaseType}'. Supported values are: Private Preview, Public Preview, GA" };
                 }
 
-                var targetMonthError = ValidateTargetReleaseMonth(targetReleaseMonthYear);
+                var targetMonthError = ValidateTargetReleaseMonth(targetReleaseMonthYear, out targetReleaseMonthYear);
                 if (targetMonthError != null)
                 {
                     return new ReleasePlanResponse { ResponseError = targetMonthError };
@@ -2338,10 +2418,30 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     return new ReleasePlanListResponse { ResponseError = "Emailer URI is required when notify owners is enabled." };
                 }
                 var releasePlans = await devOpsService.ListOverdueReleasePlansAsync(ct);
+                var now = _timeProvider.GetUtcNow();
+                var planWarnings = new Dictionary<int, string>();
+                var listedPlans = new List<ReleasePlanWorkItem>();
+                foreach (var releasePlan in releasePlans)
+                {
+                    if (!ReleasePlanWorkItem.IsAutoSDKReleaseMonth(releasePlan.SDKReleaseMonth))
+                    {
+                        listedPlans.Add(releasePlan);
+                        continue;
+                    }
+                    // 'auto' plans are listed only once they are old enough to warn and have no SDK release or merged SDK PR.
+                    var autoWarning = await GetAutoTargetMonthAbandonmentWarningAsync(releasePlan, now, ct);
+                    if (autoWarning != null)
+                    {
+                        listedPlans.Add(releasePlan);
+                        planWarnings[releasePlan.WorkItemId] = autoWarning;
+                    }
+                }
+                releasePlans = listedPlans;
                 var response = new ReleasePlanListResponse
                 {
                     Message = "List of overdue Release plans:",
-                    ReleasePlanDetailsList = releasePlans
+                    ReleasePlanDetailsList = releasePlans,
+                    PlanWarnings = planWarnings.Count > 0 ? planWarnings : null
                 };
                 if (notifyOwners)
                 {
@@ -2418,19 +2518,36 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     var planId = releasePlan.ReleasePlanId > 0 ? releasePlan.ReleasePlanId : releasePlan.WorkItemId;
                     try
                     {
+                        string dueReason;
+                        if (ReleasePlanWorkItem.IsAutoSDKReleaseMonth(releasePlan.SDKReleaseMonth))
+                        {
+                            if (releasePlan.CreatedDate == default)
+                            {
+                                throw new InvalidOperationException("Could not verify the release plan's creation date.");
+                            }
+                            if (!releasePlan.IsAutoTargetMonthPastDays(now, ReleasePlanWorkItem.AutoTargetMonthAbandonDays))
+                            {
+                                RecordSkippedPlan(releasePlan, "auto_target_month_not_due");
+                                continue;
+                            }
+                            dueReason = $"The release plan has no target month and was created on {releasePlan.CreatedDate.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture)}, at least {ReleasePlanWorkItem.AutoTargetMonthAbandonDays} days ago.";
+                        }
                         // September targets are warned in October and become eligible in November.
-                        if (!DateTime.TryParseExact(releasePlan.SDKReleaseMonth, ["MMMM yyyy", "MMM yyyy"],
+                        else if (!DateTime.TryParseExact(releasePlan.SDKReleaseMonth, ["MMMM yyyy", "MMM yyyy"],
                                 CultureInfo.InvariantCulture, DateTimeStyles.None, out var targetMonth))
                         {
                             RecordSkippedPlan(releasePlan, "invalid_target_month");
                             continue;
                         }
-
-                        var monthsPastTarget = (today.Year - targetMonth.Year) * 12 + today.Month - targetMonth.Month;
-                        if (monthsPastTarget <= 1)
+                        else
                         {
-                            RecordSkippedPlan(releasePlan, monthsPastTarget == 1 ? "grace_period" : "not_overdue");
-                            continue;
+                            var monthsPastTarget = (today.Year - targetMonth.Year) * 12 + today.Month - targetMonth.Month;
+                            if (monthsPastTarget <= 1)
+                            {
+                                RecordSkippedPlan(releasePlan, monthsPastTarget == 1 ? "grace_period" : "not_overdue");
+                                continue;
+                            }
+                            dueReason = $"Target month {releasePlan.SDKReleaseMonth} is past the one-full-month grace period.";
                         }
 
                         if (releasePlan.ChangedDate >= recentActivityCutoff.UtcDateTime)
@@ -2461,7 +2578,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                         }
 
                         ct.ThrowIfCancellationRequested();
-                        var reason = $"Target month {releasePlan.SDKReleaseMonth} is past the one-full-month grace period. {assessment.Reason}";
+                        var reason = $"{dueReason} {assessment.Reason}";
                         if (dryRun)
                         {
                             resultPlans.Add(releasePlan);
@@ -2912,7 +3029,7 @@ namespace Azure.Sdk.Tools.Cli.Tools.ReleasePlan
                     return new ReleasePlanResponse { ResponseError = "A valid work item ID must be provided." };
                 }
 
-                var targetMonthError = ValidateTargetReleaseMonth(targetReleaseMonthYear);
+                var targetMonthError = ValidateTargetReleaseMonth(targetReleaseMonthYear, out targetReleaseMonthYear);
                 if (targetMonthError != null)
                 {
                     return new ReleasePlanResponse { ResponseError = targetMonthError };

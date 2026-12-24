@@ -28,7 +28,7 @@ namespace Azure.Sdk.Tools.Cli.Models.Responses.ReleasePlan
                 result.AppendLine($"Title: {ReleasePlanDetails.Title}");
                 result.AppendLine($"Status: {ReleasePlanDetails.Status}");
                 result.AppendLine($"Owner: {ReleasePlanDetails.Owner}");
-                result.AppendLine($"SDK Release Month: {ReleasePlanDetails.SDKReleaseMonth}");
+                result.AppendLine($"SDK Release Month: {ReleasePlanWorkItem.FormatSDKReleaseMonth(ReleasePlanDetails.SDKReleaseMonth)}");
                 result.AppendLine($"Release Plan Link: {ReleasePlanLink}");
                 result.AppendLine($"Is API spec approved: {ReleasePlanDetails.IsSpecApproved}");
             }

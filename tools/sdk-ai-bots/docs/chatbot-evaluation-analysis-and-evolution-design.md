@@ -1,4 +1,4 @@
-# CChatbot Evolution Agent: Evaluation Case analysis and evolution Workflow
+# Chatbot Evolution Agent: Evaluation Case analysis and evolution Workflow
 
 ## Context and scope
 

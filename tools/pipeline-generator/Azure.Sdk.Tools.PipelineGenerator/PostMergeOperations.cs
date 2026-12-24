@@ -84,14 +84,14 @@ namespace PipelineGenerator
             return definitions;
         }
 
-        public async Task<Build> FindBuildAsync(int definitionId, string repository, string sha, string branch, CancellationToken cancellationToken)
+        public async Task<Build> FindBuildAsync(int definitionId, string sha, string branch, CancellationToken cancellationToken)
         {
             var client = await _context.GetBuildHttpClientAsync(cancellationToken);
-            return await FindBuildAsync(client, definitionId, repository, sha, branch, cancellationToken);
+            return await FindBuildAsync(client, definitionId, sha, branch, cancellationToken);
         }
 
         public static async Task<Build> FindBuildAsync(BuildHttpClient client, int definitionId,
-            string repository, string sha, string branch, CancellationToken cancellationToken)
+            string sha, string branch, CancellationToken cancellationToken)
         {
             string continuation = null;
             Build match = null;
@@ -101,7 +101,7 @@ namespace PipelineGenerator
                     branchName: $"refs/heads/{branch}", reasonFilter: BuildReason.IndividualCI,
                     queryOrder: BuildQueryOrder.QueueTimeDescending, top: 100, continuationToken: continuation,
                     cancellationToken: cancellationToken);
-                foreach (var build in page.Where(b => PostMergePreparation.Matches(b, definitionId, repository, sha, branch)))
+                foreach (var build in page.Where(b => PostMergePreparation.Matches(b, definitionId, sha)))
                 {
                     if (match != null)
                     {

@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterAll } from 'vitest';
 import { ConfigurationLoader } from '../src/services/ConfigurationLoader';
+import { shouldPreserveBlob } from '../src/DailySyncKnowledge';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -252,6 +253,16 @@ describe('ConfigurationLoader', () => {
       undefined,
       undefined
     ]);
+  });
+
+  it('omits SSH repositories and preserves frozen azure_resource_manager_rpc blobs', () => {
+    const config = ConfigurationLoader.loadConfig();
+    expect(config.sources.some(source => (source.repository.authType as string) === 'ssh')).toBe(false);
+    expect(config.sources.some(source => source.repository.url.includes('resource-provider-contract'))).toBe(false);
+
+    expect(shouldPreserveBlob('static_curated/doc.md')).toBe(true);
+    expect(shouldPreserveBlob('azure_resource_manager_rpc/v1.0/async-api-reference.md')).toBe(true);
+    expect(shouldPreserveBlob('azure_rest_api_specs_docs/README.md')).toBe(false);
   });
 
   afterAll(() => {

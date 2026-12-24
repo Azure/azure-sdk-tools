@@ -1,0 +1,15 @@
+diff --git a/sdk/widget/azure-resourcemanager-widget/customization/src/main/java/WidgetCustomizations.java b/sdk/widget/azure-resourcemanager-widget/customization/src/main/java/WidgetCustomizations.java
+index 398f0cb8..d90e6842 100644
+--- a/sdk/widget/azure-resourcemanager-widget/customization/src/main/java/WidgetCustomizations.java
++++ b/sdk/widget/azure-resourcemanager-widget/customization/src/main/java/WidgetCustomizations.java
+@@ -3,2 +2,0 @@ import com.azure.autorest.customization.LibraryCustomization;
+-import com.github.javaparser.ast.Modifier;
+-import com.github.javaparser.ast.body.ClassOrInterfaceDeclaration;
+@@ -10,7 +7,0 @@ public class WidgetCustomizations extends Customization {
+-        customization.getClass("com.azure.resourcemanager.widget.models", "EmployeeProperties")
+-            .customizeAst(ast ->
+-                ast.getClassByName("EmployeeProperties").ifPresent(WidgetCustomizations::addOperationId));
+-    }
+-
+-    private static void addOperationId(ClassOrInterfaceDeclaration model) {
+-        model.addField("String", "operationId", Modifier.Keyword.PRIVATE);

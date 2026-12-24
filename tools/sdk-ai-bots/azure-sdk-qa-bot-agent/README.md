@@ -152,7 +152,7 @@ The agent derives `tenant_id` from `fetch_conversation`, then calls `fetch_chat_
 
 `ChatbotEvolutionAgentService` runs the hosted chatbot evolution agent synchronously against the *deployed* Foundry agent, using the chat agent's shared streaming response client with a 600-second job limit and a 40-tool-call budget. For explicit HTTP 424 `session_not_ready` rejections, the wrapper allows up to three readiness attempts with 10- and 20-second backoffs. These additional retries apply only before stream acceptance; the OpenAI SDK's default HTTP retry policy is unchanged. Its settings (`AI_FOUNDRY_CHATBOT_EVOLUTION_AGENT_NAME`, `AI_FOUNDRY_CHATBOT_EVOLUTION_AGENT_VERSION`, `CHATBOT_EVOLUTION_AGENT_ENABLED`, `AGENT_APPLICATIONINSIGHTS_RESOURCE_ID`) are read from Azure App Configuration and are already provisioned per environment — you do not need to set them locally.
 
-The daily poller treats the global `ADO_ISSUE_CLOSED_STATE` App Configuration value as terminal, defaulting to `Closed`.
+The daily poller treats the global `ADO_ISSUE_CLOSED_STATE` App Configuration value as terminal (defaulting to `Closed`) and uses `ADO_ISSUE_REOPEN_STATE` (defaulting to `Active`) when reopening Azure Boards work items. When validation returns `validation_failed`, the poller keeps `feedback.status = validation_failed` in Cosmos DB and automatically reopens the linked GitHub issue or ADO work item; `list_pending_validation()` polls `pending_validation`, `failed`, and `validation_failed` records so reopened items wait while `open` and re-validate automatically once `closed` again. When a maintainer closes an issue without fixing the original problem because it targeted the wrong root cause or needs a replacement issue, validation mode re-diagnoses the original conversation, links the replacement issue on the closed item, updates `feedback.issue_url` and `feedback.classification`, and returns the record to `pending_validation` without reopening the closed item.
 
 Trace lookup searches retained history rather than only the last 30 days. The WebJob logs retryable per-item failures without failing the batch.
 
@@ -260,22 +260,42 @@ Builds the backend API (FastAPI) container image and deploys to Azure App Servic
    - `feedback-jobs`: build and deploy only the feedback jobs WebJob in prod. Direct dev and preview deployments are rejected.
 - **What it does**:
    1. `DeployServer` resolves the image tag from `_version.py` (preview/prod) or git short SHA (dev), builds and pushes to ACR (except prod, which reuses the image), validates the image, updates App Service, and checks server health.
-   2. `DeployKnowledgeSync` builds, tests, packages and publishes the knowledge sync ZIP, and deploys the scheduled WebJob. With `all`, it runs after server success and provisions the SSH key; with `knowledge-sync`, it runs independently using existing settings. Preview omits this job.
+   2. `DeployKnowledgeSync` builds, tests, packages and publishes the knowledge sync ZIP, and deploys the scheduled WebJob. With `all`, it runs after server success; with `knowledge-sync`, it runs independently using existing settings. Preview omits this job.
    3. `DeployWikiIndex` packages and publishes the Wiki Index ZIP and deploys the scheduled WebJob. With `all`, it waits for knowledge sync deployment to succeed; with `wiki-index`, it deploys independently. Preview omits this job.
    4. `DeployFeedbackJobs` deploys the production Feedback WebJob, which runs daily at 00:00 UTC. With `all`, deployment waits for Wiki Index; with `feedback-jobs`, it runs independently.
 
 WebJob deployment may restart the backend when applying App Service prerequisites,
 even when its container image is unchanged. See the [knowledge sync deployment guide](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-knowledge-sync/README.md).
 
+WebJob deployments require Entra-authenticated SCM access from CorpNet or the deployment pools' allowlisted NAT addresses (including failover); see [Shared Controls](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/SECURITY.md#5-shared-controls).
+
 ### Logic App Deploy
 
-Deploys the Logic App ARM template for Teams channel message mirroring.
+Deploys the Chat Logic App ARM template. This pipeline does not deploy the
+separate Teams History Collection Logic App.
 
 - **Pipeline**: [logicapp-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-cd.yml) | [Run in ADO](https://dev.azure.com/azure-sdk/internal/_build?definitionId=8177)
-- **Parameters**: `team` (azure_sdk/azure_mcp_server), `environment` (dev/test/prod)
+- **Parameters**: `team` (azure_sdk/azure_mcp_server/api_stewardship_board), `environment` (dev/test/prod)
 - **What it does**:
    1. Runs `az deployment group create` with environment-specific ARM template parameters
    2. Idempotent — safe to re-run
+
+### Teams History Collection Logic App Deploy
+
+Deploys the standalone Teams History Collection Logic App to production. It uses
+the production parameter file and variable group; the chat deployment pipeline
+cannot target this workflow.
+
+- **Pipeline**: [logicapp-teams-collection-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-teams-collection-cd.yml)
+- **Environment**: production only
+- **What it does**: Runs `az deployment group create` with the collection ARM template and production parameters.
+
+### Channel Mirror Logic App Deploy
+
+Deploys the ARM template for the workflow that copies Teams channel posts and replies to configured target channels.
+
+- **Pipeline**: [logicapp-mirror-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-mirror-cd.yml)
+- **Parameter**: `team` (`azure_sdk` or `azure_mcp_server`). Each manual run deploys only the selected team's Mirror Logic App to production.
 
 ### CI Pipeline
 

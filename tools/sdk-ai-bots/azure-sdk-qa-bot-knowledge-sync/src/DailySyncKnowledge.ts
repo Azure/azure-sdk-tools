@@ -1,7 +1,7 @@
 import * as os from 'os';
 import * as fs from 'fs';
 import * as path from 'path';
-import { execSync } from 'child_process';
+import { execFileSync } from 'child_process';
 import { AzureCliCredential, ChainedTokenCredential, ManagedIdentityCredential } from '@azure/identity';
 import { BlobService } from './services/StorageService';
 import { SpectorCaseProcessor } from './services/SpectorCaseProcessor';
@@ -48,12 +48,196 @@ interface ProcessSourceDirectoryResult {
 }
 
 /**
+ * Resolve the canonical path for an existing or not-yet-created filesystem path,
+ * rejecting dangling symlinks along the path.
+ */
+function resolveCanonicalPath(targetPath: string): string {
+    const resolved = path.resolve(targetPath);
+    const missingSegments: string[] = [];
+    let current = resolved;
+
+    while (true) {
+        try {
+            const stat = fs.lstatSync(current);
+            if (stat.isSymbolicLink() && !fs.existsSync(current)) {
+                throw new Error(`Dangling symbolic link in path: ${current}`);
+            }
+            const canonicalBase = fs.realpathSync(current);
+            return missingSegments.length > 0
+                ? path.join(canonicalBase, ...missingSegments)
+                : canonicalBase;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+                throw error;
+            }
+            const parent = path.dirname(current);
+            if (parent === current) {
+                return resolved;
+            }
+            missingSegments.unshift(path.basename(current));
+            current = parent;
+        }
+    }
+}
+
+function isWithinDirectory(canonicalRoot: string, canonicalTarget: string): boolean {
+    const relative = path.relative(canonicalRoot, canonicalTarget);
+    return Boolean(relative)
+        && relative !== '..'
+        && !relative.startsWith(`..${path.sep}`)
+        && !path.isAbsolute(relative);
+}
+
+function validateNamespaceFolder(folder: string): string {
+    if (
+        !folder
+        || !folder.trim()
+        || folder.includes('\0')
+        || folder === '.'
+        || folder === '..'
+        || /[/\\]/.test(folder)
+        || /^[a-zA-Z]:/.test(folder)
+    ) {
+        throw new Error(`Invalid documentation folder namespace: ${folder}`);
+    }
+    return folder;
+}
+
+function validateRelativePath(relativePath: string, label: string, allowBackslash = false): string {
+    if (
+        !relativePath
+        || !relativePath.trim()
+        || relativePath.includes('\0')
+        || path.isAbsolute(relativePath)
+        || relativePath.startsWith('/')
+        || (allowBackslash ? relativePath.startsWith('\\') : relativePath.includes('\\'))
+        || /^[a-zA-Z]:/.test(relativePath)
+    ) {
+        throw new Error(`Invalid ${label}: ${relativePath}`);
+    }
+
+    const segments = relativePath.split(allowBackslash ? /[/\\]/ : '/');
+    if (segments.some(segment => segment === '' || segment === '.' || segment === '..')) {
+        throw new Error(`Invalid ${label}: ${relativePath}`);
+    }
+
+    return relativePath;
+}
+
+function resolveContainedPath(
+    canonicalRoot: string,
+    relativePath: string,
+    label: string,
+    allowBackslash = false
+): string {
+    const safeRelativePath = validateRelativePath(relativePath, label, allowBackslash);
+    const canonicalCandidatePath = resolveCanonicalPath(path.resolve(canonicalRoot, safeRelativePath));
+
+    if (!isWithinDirectory(canonicalRoot, canonicalCandidatePath)) {
+        throw new Error(`Path escapes target directory (${label}): ${relativePath}`);
+    }
+
+    return canonicalCandidatePath;
+}
+
+function assertNoSymlinkComponents(
+    trustedBaseDir: string | undefined,
+    targetPath: string,
+    label: string
+): void {
+    const resolvedTarget = path.resolve(targetPath);
+
+    if (trustedBaseDir) {
+        const resolvedBase = path.resolve(trustedBaseDir);
+        let walkBase = resolvedBase;
+        let relative = path.relative(resolvedBase, resolvedTarget);
+
+        if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+            const canonicalBase = resolveCanonicalPath(resolvedBase);
+            const canonicalRelative = path.relative(canonicalBase, resolvedTarget);
+            if (
+                canonicalRelative !== '..'
+                && !canonicalRelative.startsWith(`..${path.sep}`)
+                && !path.isAbsolute(canonicalRelative)
+            ) {
+                walkBase = canonicalBase;
+                relative = canonicalRelative;
+            } else {
+                const tail: string[] = [];
+                let ancestor = resolvedTarget;
+                while (true) {
+                    if (resolveCanonicalPath(ancestor) === canonicalBase) {
+                        const ancestorStat = fs.lstatSync(ancestor, { throwIfNoEntry: false });
+                        if (ancestorStat?.isSymbolicLink()) {
+                            throw new Error(`Symbolic link not allowed in ${label}: ${ancestor}`);
+                        }
+                        walkBase = ancestor;
+                        relative = tail.join(path.sep);
+                        break;
+                    }
+                    const parent = path.dirname(ancestor);
+                    if (parent === ancestor) {
+                        break;
+                    }
+                    tail.unshift(path.basename(ancestor));
+                    ancestor = parent;
+                }
+            }
+        }
+
+        if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+            if (!relative) {
+                const stat = fs.lstatSync(resolvedTarget, { throwIfNoEntry: false });
+                if (stat?.isSymbolicLink()) {
+                    throw new Error(`Symbolic link not allowed in ${label}: ${resolvedTarget}`);
+                }
+                return;
+            }
+
+            let current = walkBase;
+            for (const segment of relative.split(path.sep)) {
+                current = path.join(current, segment);
+                const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+                if (stat?.isSymbolicLink()) {
+                    throw new Error(`Symbolic link not allowed in ${label}: ${current}`);
+                }
+            }
+            return;
+        }
+    }
+
+    const stat = fs.lstatSync(resolvedTarget, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) {
+        throw new Error(`Symbolic link not allowed in ${label}: ${resolvedTarget}`);
+    }
+}
+
+export function resolveContainedSourcePath(
+    workingDir: string,
+    sourcePath: string
+): string {
+    const canonicalWorkingDir = resolveCanonicalPath(workingDir);
+    const safeSourcePath = validateRelativePath(sourcePath, 'source path', true);
+    const lexicalSourcePath = path.resolve(canonicalWorkingDir, safeSourcePath);
+    assertNoSymlinkComponents(canonicalWorkingDir, lexicalSourcePath, 'source path');
+    resolveContainedPath(canonicalWorkingDir, safeSourcePath, 'source path', true);
+    return lexicalSourcePath;
+}
+
+function resolveContainedBlobPath(folder: string, fileName: string): string {
+    const safeFolder = validateNamespaceFolder(folder);
+    const safeFileName = validateRelativePath(fileName, 'blob file name');
+    return `${safeFolder}/${safeFileName}`;
+}
+
+/**
  * Core processing logic for daily sync knowledge
  */
 export async function processDailySyncKnowledge(): Promise<void> {
     const workingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-'));
-    const docsDir = path.join(workingDir, 'docs');
-    const tempDocsDir = path.join(workingDir, 'temp_docs');
+    const canonicalWorkingDir = resolveCanonicalPath(workingDir);
+    const docsDir = path.join(canonicalWorkingDir, 'docs');
+    const tempDocsDir = path.join(canonicalWorkingDir, 'temp_docs');
     
     // Initialize services
     try {
@@ -100,11 +284,12 @@ export async function processDailySyncKnowledge(): Promise<void> {
         
         // Process each documentation source
         for (const source of documentationSources) {
-            const sourceDir = path.join(workingDir, source.path);
+            const safeFolder = validateNamespaceFolder(source.folder);
+            const sourceDir = resolveContainedSourcePath(canonicalWorkingDir, source.path);
             const citationRoot = source.citationRoot
-                ? path.join(workingDir, source.citationRoot)
+                ? resolveContainedPath(canonicalWorkingDir, source.citationRoot, 'citation root', true)
                 : undefined;
-            const targetDir = path.join(tempDocsDir, source.folder);
+            const targetDir = resolveContainedPath(tempDocsDir, safeFolder, 'target folder');
             
             if (!fs.existsSync(sourceDir)) {
                 console.warn(`Source directory not found: ${sourceDir}`);
@@ -198,117 +383,33 @@ function getAuthenticatedUrl(repo: RepositoryConfig): string {
         return repo.url;
     }
     
-    if (repo.authType === 'ssh') {
-        // SSH URLs should be used as-is, assuming SSH keys are configured
-        console.log(`Using SSH authentication for ${repo.name} with host ${repo.sshHost || 'default'}`);
-        return repo.url;
-    }
-    
     return repo.url;
-}
-
-/**
- * Setup SSH configuration for git operations (Windows and Linux compatible)
- */
-async function setupSSHConfig(sshDir: string): Promise<void> {
-    const sshPrivateKey = process.env.SSH_PRIVATE_KEY;
-    
-    if (!sshPrivateKey) {
-        console.warn('SSH_PRIVATE_KEY environment variable not found');
-        return;
-    }
-    
-    try {
-        // Create .ssh directory if it doesn't exist
-        if (!fs.existsSync(sshDir)) {
-            fs.mkdirSync(sshDir, { recursive: true });
-        }
-        
-        // Set correct permissions on .ssh directory (700 = owner read/write/execute only)
-        fs.chmodSync(sshDir, 0o700);
-        
-        // Decode and write the private key
-        const privateKeyPath = path.join(sshDir, 'id_ed25519');
-        const decodedKey = Buffer.from(sshPrivateKey, 'base64').toString('utf-8');
-        
-        fs.writeFileSync(privateKeyPath, decodedKey);
-        
-        // Set correct permissions on the private key file (600 = owner read/write only)
-        fs.chmodSync(privateKeyPath, 0o600);
-    
-        // Create SSH config for github-microsoft
-        const sshConfigPath = path.join(sshDir, 'config');
-        const sshConfig = `# For cloud-and-ai-microsoft repositories
-Host github-microsoft
-    HostName github.com
-    User git
-    IdentityFile ${privateKeyPath.replace(/\\/g, '/')}
-    IdentitiesOnly yes
-    StrictHostKeyChecking no
-    UserKnownHostsFile /dev/null
-
-# For general GitHub repositories  
-Host github.com
-    HostName github.com
-    User git
-    StrictHostKeyChecking no
-    UserKnownHostsFile /dev/null
-`;
-        
-        fs.writeFileSync(sshConfigPath, sshConfig);
-        
-        // Set correct permissions on SSH config file (644 = owner read/write, group/others read only)
-        fs.chmodSync(sshConfigPath, 0o644);
-
-        console.log(`SSH configuration setup completed`);
-        console.log(`SSH directory: ${sshDir}`);
-        console.log(`Private key path: ${privateKeyPath}`);
-        console.log(`SSH config path: ${sshConfigPath}`);
-
-        // Set GIT_SSH_COMMAND environment variable to use the custom SSH config
-        process.env.GIT_SSH_COMMAND = `ssh -F "${sshConfigPath}" -o StrictHostKeyChecking=no`;
-        
-        // Test SSH connection
-        console.log('Testing SSH connection to github-microsoft...');
-        try {
-            const { execSync } = require('child_process');
-            const testResult = execSync(`ssh -F "${sshConfigPath}" -T git@github-microsoft -o ConnectTimeout=10`, {
-                stdio: 'pipe',
-                timeout: 15000
-            }).toString();
-            console.log('SSH test result:', testResult);
-        } catch (testError) {
-            console.warn('SSH test failed (this might be normal):', testError.message);
-        }
-        
-    } catch (error) {
-        console.error('Error setting up SSH configuration:', error);
-        throw error;
-    }
 }
 
 /**
  * Setup documentation repositories by cloning or updating them
  */
-async function setupDocumentationRepositories(docsDir: string): Promise<void> {
+export async function setupDocumentationRepositories(docsDir: string): Promise<void> {
     // Configure git to use HTTP/1.1 globally to avoid HTTP/2 stream issues
     try {
-        execSync('git config --global http.version HTTP/1.1', { stdio: 'pipe' });
+        execFileSync('git', ['config', '--global', 'http.version', 'HTTP/1.1'], { stdio: 'pipe', shell: false });
         console.log('Configured git to use HTTP/1.1 globally');
     } catch (error) {
         console.warn('Failed to configure git HTTP version, continuing anyway:', error);
     }
     
-    // Setup SSH configuration first
-    await setupSSHConfig(path.join(path.dirname(docsDir), '.ssh'));
-    
     // Load repository configurations from the config file
     const repositories = ConfigurationLoader.getRepositoryConfigs();
+    const resolvedDocsDir = path.resolve(docsDir);
     
     for (const repo of repositories) {
         try {
             console.log(`Setting up ${repo.name}...`);
-            const repoPath = path.join(docsDir, repo.path);
+            const repoPath = path.resolve(resolvedDocsDir, repo.path);
+            const relativeRepoPath = path.relative(resolvedDocsDir, repoPath);
+            if (!relativeRepoPath || relativeRepoPath === '..' || relativeRepoPath.startsWith(`..${path.sep}`) || path.isAbsolute(relativeRepoPath)) {
+                throw new Error(`Invalid repository path: ${repo.path}`);
+            }
             
             // Get authenticated URL if required
             const cloneUrl = getAuthenticatedUrl(repo);
@@ -334,21 +435,41 @@ async function setupDocumentationRepositories(docsDir: string): Promise<void> {
                 };
             }
 
-            // Clone from remote URL
-            process.chdir(docsDir);
-
             if (repo.sparseCheckout) {
+                if (!repo.branch || repo.branch.startsWith('-')) {
+                    throw new Error(`Invalid repository branch: ${repo.branch}`);
+                }
+
                 // Use sparse checkout for large repositories
-                execSync(`git clone --filter=blob:none --sparse ${cloneUrl} ${repo.path}`, { stdio: 'pipe', env });
-                process.chdir(repoPath);
-                execSync('git config core.sparseCheckout true', { stdio: 'pipe', env });
+                execFileSync('git', ['clone', '--filter=blob:none', '--sparse', '--', cloneUrl, repo.path], {
+                    cwd: resolvedDocsDir,
+                    stdio: 'pipe',
+                    env,
+                    shell: false
+                });
+                execFileSync('git', ['config', 'core.sparseCheckout', 'true'], {
+                    cwd: repoPath,
+                    stdio: 'pipe',
+                    env,
+                    shell: false
+                });
                 
                 const sparseCheckoutFile = path.join(repoPath, '.git/info/sparse-checkout');
                 fs.writeFileSync(sparseCheckoutFile, repo.sparseCheckout.join('\n'));
 
-                execSync(`git checkout ${repo.branch}`, { stdio: 'pipe', env });
+                execFileSync('git', ['checkout', repo.branch], {
+                    cwd: repoPath,
+                    stdio: 'pipe',
+                    env,
+                    shell: false
+                });
             } else {
-                execSync(`git clone ${cloneUrl} ${repo.path}`, { stdio: 'pipe', env });
+                execFileSync('git', ['clone', '--', cloneUrl, repo.path], {
+                    cwd: resolvedDocsDir,
+                    stdio: 'pipe',
+                    env,
+                    shell: false
+                });
             }
             console.log(`${repo.name} setup completed`);
         } catch {
@@ -371,7 +492,9 @@ export async function processSourceDirectory(
     blobService: BlobService,
     citationRoot?: string
 ): Promise<ProcessSourceDirectoryResult> {
-    
+    validateNamespaceFolder(source.folder);
+    const canonicalTargetDir = resolveCanonicalPath(targetDir);
+
     let totalProcessed = 0;
     let changedDocuments = 0;
     let unchangedDocuments = 0;
@@ -380,11 +503,11 @@ export async function processSourceDirectory(
     const unchangedFiles: ProcessedMarkdownFile[] = [];
     
     // Helper function to process a single file
-    const processSingleFile = (fullPath: string, fileSourceDir: string): void => {
+    const processSingleFile = (fullPath: string, fileSourceDir: string, scanRoot?: string): void => {
         totalProcessed++;
         
         try {
-            const processed = processMarkdownFile(fullPath, source, fileSourceDir);
+            const processed = processMarkdownFile(fullPath, source, fileSourceDir, scanRoot);
             
             if (!processed.isValid) {
                 return;
@@ -410,7 +533,8 @@ export async function processSourceDirectory(
                     changedDocuments++;
                     changedFiles.push(processed);
                     
-                    const targetFilePath = path.join(targetDir, processed.filename);
+                    const targetFilePath = resolveContainedPath(canonicalTargetDir, processed.filename, 'output filename');
+                    fs.mkdirSync(path.dirname(targetFilePath), { recursive: true });
                     fs.writeFileSync(targetFilePath, processed.content);
                 } else {
                     console.log(`Metadata changed for: ${processed.blobPath}`);
@@ -428,10 +552,12 @@ export async function processSourceDirectory(
     };
     
     // Check if sourceDir is actually a file on the filesystem
+    assertNoSymlinkComponents(citationRoot, sourceDir, 'source directory');
     const isFile = fs.existsSync(sourceDir) && fs.statSync(sourceDir).isFile();
+    const scanRoot = isFile ? path.dirname(sourceDir) : sourceDir;
     
     if (isFile) {
-        processSingleFile(sourceDir, citationRoot ?? path.dirname(sourceDir));
+        processSingleFile(sourceDir, citationRoot ?? scanRoot, scanRoot);
         
         return { totalProcessed, changedDocuments, unchangedDocuments, changedFiles, metadataChangedFiles, unchangedFiles };
     }
@@ -464,7 +590,7 @@ export async function processSourceDirectory(
                     continue;
                 }
                 
-                processSingleFile(fullPath, citationRoot ?? sourceDir);
+                processSingleFile(fullPath, citationRoot ?? scanRoot, scanRoot);
             }
         }
     }
@@ -636,16 +762,31 @@ export function extractReleaseInfo(content: string): { title: string; releaseDat
 export function processMarkdownFile(
     filePath: string,
     source: DocumentationSource,
-    sourceDir: string
+    sourceDir: string,
+    scanRoot?: string
 ): ProcessedMarkdownFile {
-    const content = fs.readFileSync(filePath, 'utf-8');
+    const safeFolder = validateNamespaceFolder(source.folder);
+    const canonicalSourceDir = fs.realpathSync(sourceDir);
+    const canonicalFilePath = fs.realpathSync(filePath);
+    if (!isWithinDirectory(canonicalSourceDir, canonicalFilePath)) {
+        throw new Error(`File path escapes source directory: ${filePath}`);
+    }
+    if (scanRoot) {
+        assertNoSymlinkComponents(sourceDir, scanRoot, 'scan directory');
+        const canonicalScanRoot = fs.realpathSync(scanRoot);
+        if (canonicalScanRoot !== canonicalSourceDir && !isWithinDirectory(canonicalScanRoot, canonicalFilePath)) {
+            throw new Error(`File path escapes scan directory: ${filePath}`);
+        }
+    }
+
+    const content = fs.readFileSync(canonicalFilePath, 'utf-8');
     
     // Process file content
     const processed = convertMarkdown(content);
 
     if (!processed.filename) {
         // If no filename was found in frontmatter, generate one from file path
-        const relativePath = path.relative(sourceDir, filePath);
+        const relativePath = path.relative(canonicalSourceDir, canonicalFilePath);
         processed.filename = relativePath.replace(/[/\\]/g, '#');
         if (source.folder === 'azure-sdk-guidelines') {
             // Skip processing empty filename case for azure-sdk-guidelines
@@ -662,17 +803,19 @@ export function processMarkdownFile(
         }
     }
 
+    const safeFilename = validateRelativePath(processed.filename, 'output filename');
+
     // Create blob path based on source folder and file name
-    let fileName = processed.filename;
+    let fileName = safeFilename;
     if (source.fileNameLowerCase) {
         fileName = fileName.toLowerCase().replace(/\s+/g, '-');
     }
-    const blobPath = path.join(source.folder, fileName).replace(/\\/g, '/');
+    const blobPath = resolveContainedBlobPath(safeFolder, fileName);
     
     // Resolve metadata if source has metadata configuration
     let metadata: Metadata;
     if (source.metadata) {
-        const relativePath = path.relative(sourceDir, filePath);
+        const relativePath = path.relative(canonicalSourceDir, canonicalFilePath);
         metadata = MetadataResolver.resolveMetadata(
             relativePath,
             source.metadata,
@@ -681,7 +824,7 @@ export function processMarkdownFile(
     }
     
     return {
-        filename: processed.filename,
+        filename: safeFilename,
         content: processed.content,
         blobPath: blobPath,
         isValid: true,
@@ -827,6 +970,14 @@ async function uploadFilesToBlobStorage(
     }
 }
 
+// Blob prefixes retained across daily syncs: static curated assets and the frozen snapshot of
+// the archived cloud-and-ai-microsoft/resource-provider-contract repository.
+export const PRESERVED_BLOB_PREFIXES = ['static_', 'azure_resource_manager_rpc/'] as const;
+
+export function shouldPreserveBlob(blobPath: string): boolean {
+    return PRESERVED_BLOB_PREFIXES.some(prefix => blobPath.startsWith(prefix));
+}
+
 /**
  * Clean up expired blobs
  */
@@ -850,8 +1001,8 @@ async function cleanupExpiredBlobs(currentFiles: ProcessedMarkdownFile[]): Promi
 
         for (const blob of blobs) {
             const blobPath = blob[0];
-            // Skip static files
-            if (blobPath.startsWith('static_')) {
+            // Skip static files and frozen archived-repo snapshots
+            if (shouldPreserveBlob(blobPath)) {
                 continue;
             }
             

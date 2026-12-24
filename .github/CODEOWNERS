@@ -80,8 +80,14 @@
 ###########
 # Stress
 ###########
-/eng/common/scripts/stress-testing/     @richardpark-msft
-/tools/stress-cluster/                  @richardpark-msft
+
+###########
+# Docs
+###########
+# Microsoft Learn docs scripts
+/eng/common/scripts/docs/               @XiaofeiCao @live1206 @azure/azure-sdk-eng
+# GitHub.io docs scripts and assets
+/eng/common/docgeneration/              @XiaofeiCao @live1206 @azure/azure-sdk-eng
 
 ###########
 # .NET Client Tools
@@ -101,7 +107,6 @@
 /src/swift/                                         @tjprescott
 /src/java/apiview-java-processor/                   @JonathanGiles @alzimmermsft
 /packages/java-packages/codesnippet-maven-plugin/   @alzimmermsft
-/packages/python-packages/apiview-copilot/          @tjprescott
 /packages/python-packages/*stub*/                   @l0lawrence
 /src/go/                                            @jhendrixMSFT @RickWinter
 
@@ -113,10 +118,15 @@
 ###########
 # Azure SDK Q&A Bot
 ###########
+# PRLabel: %Teams Chatbot
 /tools/sdk-ai-bots/                                 @lirenhe @chunyu3 @JiaqiZhang-Dev @tadelesh @JialinHuang803
+# PRLabel: %Teams Chatbot
 /tools/sdk-ai-bots/azure-sdk-qa-bot-agent           @JiaqiZhang-Dev @tadelesh @JialinHuang803
+# PRLabel: %Teams Chatbot
 /tools/sdk-ai-bots/azure-sdk-qa-bot                 @chunyu3 @JiaqiZhang-Dev @JialinHuang803
+# PRLabel: %Teams Chatbot
 /tools/sdk-ai-bots/azure-sdk-qa-bot-evaluation      @chunyu3 @tadelesh
+# PRLabel: %Teams Chatbot
 /tools/sdk-ai-bots/azure-sdk-qa-bot-wiki-index      @lirenhe @chunyu3 @JiaqiZhang-Dev @tadelesh
 
 # Add owners for notifications for specific pipelines

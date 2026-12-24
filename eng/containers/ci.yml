@@ -5,33 +5,11 @@ parameters:
 - name: DockerDeployments
   type: object
   default:
-  - name: mock_attestation
-    dockerRepo: 'keyvault-mock-attestation'
-    configPath: 'tools/keyvault-mock-attestation'
-    prune: false
-    stableTags:
-    - 'latest'
-  - name: stress_watcher
-    dockerRepo: 'stress/watcher'
-    configPath: 'tools/stress-cluster/services/Stress.Watcher'
-    stableTags:
-    - 'latest'
-  - name: stress_deploy_test_resources
-    dockerRepo: 'stress/deploy-test-resources'
-    prepareScript: tools/stress-cluster/cluster/kubernetes/stress-test-addons/images/test-resource-deployer/prepare.ps1
-    configPath: 'tools/stress-cluster/cluster/kubernetes/stress-test-addons/images/test-resource-deployer'
-    stableTags:
-    - 'latest'
   - name: http_fault_injector
     dockerRepo: 'stress/httpfaultinjector'
     configPath: 'tools/http-fault-injector'
     stableTags:
     - 'latest'
-  - name: otel_collector
-    dockerRepo: 'stress/otelcollector'
-    configPath: 'tools/stress-cluster/services/otelcollector'
-    stableTags:
-    - '0.94.0'
 
 trigger:
   branches:
@@ -40,10 +18,6 @@ trigger:
   paths:
     include:
     - eng/containers/
-    - tools/keyvault-mock-attestation/Dockerfile
-    - tools/stress-cluster/services/Stress.Watcher/
-    - tools/stress-cluster/services/otelcollector/
-    - tools/stress-cluster/cluster/kubernetes/stress-test-addons/images/test-resource-deployer/
     - tools/http-fault-injector/Dockerfile
 
 pr:
@@ -53,10 +27,6 @@ pr:
   paths:
     include:
     - eng/containers/
-    - tools/keyvault-mock-attestation/Dockerfile
-    - tools/stress-cluster/services/Stress.Watcher/
-    - tools/stress-cluster/services/otelcollector/
-    - tools/stress-cluster/cluster/kubernetes/stress-test-addons/images/test-resource-deployer/
     - tools/http-fault-injector/Dockerfile
 
 variables:

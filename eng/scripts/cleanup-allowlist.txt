@@ -4,6 +4,9 @@ cleanupservice
 NetworkWatcherRG
 AzSecPackAutoConfigRG
 
+# Secure PaaS policy manages the network security perimeter in this group.
+securePaaSNspRg-global
+
 # Exclude static groups used for testing. These groups should already be 
 # excluded via owners tags, but add a second exclusion just in case
 

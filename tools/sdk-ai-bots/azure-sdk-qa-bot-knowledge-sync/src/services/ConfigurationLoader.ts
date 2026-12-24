@@ -38,8 +38,7 @@ export interface Repository {
     url: string;
     path?: string;
     branch: string;
-    authType: 'public' | 'ssh' | 'token' | 'local' | 'azure-devops';
-    sshHost?: string;
+    authType: 'public' | 'token' | 'local' | 'azure-devops';
     tokenEnvVar?: string;
     localPathEnv?: string;
     issueTracker?: GitHubIssueTracker | AzureDevOpsIssueTracker;
@@ -89,8 +88,7 @@ export interface RepositoryConfig {
     path: string;
     branch: string;
     sparseCheckout?: string[];
-    authType?: 'public' | 'token' | 'ssh' | 'local' | 'azure-devops';
-    sshHost?: string;
+    authType?: 'public' | 'token' | 'local' | 'azure-devops';
     token?: string;
 }
 
@@ -182,7 +180,6 @@ export class ConfigurationLoader {
                 branch: repo.branch,
                 sparseCheckout: sparseCheckout.length > 0 ? sparseCheckout : undefined,
                 authType: repo.authType,
-                sshHost: repo.sshHost,
                 token: repo.tokenEnvVar ? process.env[repo.tokenEnvVar] : undefined
             });
         }

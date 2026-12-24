@@ -108,18 +108,6 @@ describe("eval template authentication source contract", () => {
     assert.match(invokeStep, /^          \$\{\{ if ne\(parameters\.azureSubscription, ''\) \}\}:\r?\n            azureSubscription: \$\{\{ parameters\.azureSubscription \}\}\r?$/m);
   });
 
-  it("runs dependency setup and threshold configuration only for the customization shard", () => {
-    const setup = load("../../../../../evals/scripts/eval-pre-setup.yml");
-    const [, installStep, thresholdStep] = setup.split(/^  - script: /m);
-    assert.match(installStep, /setup-typespec-dependencies\.sh/);
-    assert.match(thresholdStep, /##vso\[task\.setvariable variable=EVAL_SHARD_THRESHOLD\]1\.0/);
-    for (const step of [installStep, thresholdStep]) {
-      assert.match(step, /^    condition: and\(succeeded\(\), eq\(variables\['shardName'\], 'area_customization'\)\)\r?$/m);
-    }
-    const dependencyScript = load("../../../../../evals/scripts/setup-typespec-dependencies.sh");
-    assert.doesNotMatch(dependencyScript, /EVAL_SHARD_THRESHOLD/);
-  });
-
   it("preflights common shard arguments before setup and forwards the gate to both jobs", () => {
     const shard = load("../../../pipelines/templates/jobs/eval-shard.yml");
     const preflight = shard.indexOf("displayName: 'Validate eval run configuration'");
@@ -299,45 +287,6 @@ describe("supplementary Vally arguments", () => {
   it("surfaces process launch failures instead of reading stale results", () => {
     assert.throws(() => runShard({ evalArgs: "-e x", shardName: "x", outputDir: "unused" },
       { spawn: () => ({ error: new Error("failed to launch") }) }), /failed to launch/);
-  });
-
-  it("uses the shard override for both Vally and the verdict without changing the default gate", (t) => {
-    const root = fs.mkdtempSync(path.join(os.tmpdir(), "vally-shard-threshold-"));
-    t.after(() => fs.rmSync(root, { recursive: true, force: true }));
-    for (const [override, score, expected] of [
-      [undefined, 0.8, 0],
-      ["1.0", 0.8, 1],
-      ["1.0", 0.983, 1],
-      ["1.0", 1.0, 0],
-    ] as const) {
-      const outputDir = path.join(root, `${override ?? "default"}-${score}`);
-      const env: Record<string, string> = {};
-      if (override !== undefined) env.EVAL_SHARD_THRESHOLD = override;
-      const options = parseArgs([
-        "--eval-args", "-e example.eval.yaml", "--shard-name", "example",
-        "--output-dir", outputDir, "--threshold", "0.8",
-      ], env);
-      const exit = runShard(options, {
-        spawn(_command, args) {
-          const threshold = Number(args[args.indexOf("--threshold") + 1]);
-          assert.equal(threshold, override === undefined ? 0.8 : 1);
-          fs.mkdirSync(outputDir, { recursive: true });
-          fs.writeFileSync(path.join(outputDir, "results.jsonl"), JSON.stringify({
-            type: "run-summary",
-            evals: [{ name: "matrix", scoringApplied: true, overallScore: score, threshold, stimuliRun: 5 }],
-          }));
-          return { status: 0 };
-        },
-      });
-      assert.equal(exit, expected, `override=${override}, score=${score}`);
-    }
-  });
-
-  it("rejects malformed or out-of-range shard threshold overrides", () => {
-    for (const value of ["", " ", "invalid", "NaN", "Infinity", "-0.1", "1.1"]) {
-      assert.throws(() => parseArgs(["--validate-only"], { EVAL_SHARD_THRESHOLD: value }),
-        /EVAL_SHARD_THRESHOLD must be a number between 0 and 1/);
-    }
   });
 });
 

@@ -1,5 +1,36 @@
 # Release History
 
+## 0.2.12 (2026-12-22)
+
+### Features Added
+
+- Support re-remediation during Chatbot Evolution Agent validation mode when a maintainer closes an issue because it targeted the wrong root cause or needs a replacement issue: allow `issue_created`, `issue_reused`, and `remediation_failed` in validation mode, reject returning the same closed issue (comparing GitHub `owner/repo#number` and ADO `organization#work_item_id` case-insensitively), update the QA record to `pending_validation` on the replacement issue and classification, persist validation-mode `remediation_failed` as retryable `failed` with `agent_validation_remediation_failed`, and avoid reopening the closed original issue in `scripts/run_feedback_jobs.py`.
+
+## 0.2.11 (2026-12-15)
+
+### Features Added
+
+- Move forwarded message/title resolution (`POST /message/resolve`) and downloaded Teams image embedding (`POST /activity/convert`) to the backend, and remove `JavaScriptCode` actions and `integrationAccount` dependencies from `pipelines/logicapp/template.json`.
+
+## 0.2.10 (2026-12-15)
+
+### Bugs Fixed
+
+- Prevent user memory scope collisions by deriving per-user scopes with SHA-256 (`build_user_memory_scope`) and appending a deterministic SHA-256 suffix in `sanitize_scope` whenever disallowed characters or length limits require normalization.
+
+## 0.2.9 (2026-12-14)
+
+### Features Added
+
+- Validate OTel `trace_id` format (`^[0-9a-fA-F]{32}$`) before App Insights KQL queries in `utils/azure_monitor.py` and `tools/monitor_tools.py`, and recursively redact sensitive span attributes, URLs, and JSON credentials via `utils/content_sanitization.py`.
+- Minimize backend operational logging in `server.py` so `handle_chat`, `handle_feedback`, `handle_intention`, `save_conversation`, and `retrieve_knowledge` log lengths and metadata instead of raw user prompts, bot answers, or Teams links.
+
+## 0.2.8 (2026-12-10)
+
+### Features Added
+
+- Enforce route-level caller authorization in `server.py` via `utils/route_auth.py` on top of Azure App Service EasyAuth: service routes require an allowlisted app-only Entra ID principal (`idtyp=app`), dashboard routes require a verified user identity (with optional role/group allowlists), and local runs without `WEBSITE_SITE_NAME` bypass enforcement unless `AUTH_ENFORCE_ROUTE_AUTH` or `x-ms-client-principal` is present.
+
 ## 0.2.7 (2026-12-09)
 
 ### Features Added

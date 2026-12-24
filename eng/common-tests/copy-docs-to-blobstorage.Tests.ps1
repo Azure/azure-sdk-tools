@@ -2,7 +2,7 @@ Import-Module Pester
 
 BeforeAll {
     $ExitOnError = 0
-    . $PSScriptRoot/../common/scripts/copy-docs-to-blobstorage.ps1 -DocLocation "/tmp" -ExitOnError 0
+    . $PSScriptRoot/../common/docgeneration/copy-docs-to-blobstorage.ps1 -DocLocation "/tmp" -ExitOnError 0
     # common.ps1 sets $Language = "Unknown" in this scope. Override it to "python"
     # so AzureEngSemanticVersion uses the Python regex (with post-release support).
     $Language = "python"

@@ -50,6 +50,259 @@ from _evals_runner import (  # noqa: E402
 from eval.criteria import build_testing_criteria, BUILTIN_EVALUATORS  # noqa: E402
 
 
+def test_resolve_bot_token_uses_resolved_cli_without_shell() -> None:
+    from types import SimpleNamespace
+    from unittest.mock import patch
+
+    from _evals_runner import resolve_bot_token
+
+    resource = "https://resource.example/a;echo ignored"
+    for executable in ("/usr/bin/az", r"C:\Program Files\Azure CLI\az.cmd"):
+        for stdout in (" cli-value\n", ""):
+            with (
+                patch.dict(os.environ, {
+                    "BOT_AGENT_TOKEN_RESOURCE": resource,
+                    "BOT_AGENT_ACCESS_TOKEN": "env-value",
+                }, clear=True),
+                patch("_evals_runner.shutil.which", return_value=executable) as which,
+                patch("_evals_runner.subprocess.run", return_value=SimpleNamespace(stdout=stdout)) as run,
+            ):
+                assert resolve_bot_token() == stdout.strip()
+            which.assert_called_once_with("az")
+            run.assert_called_once_with(
+                [executable, "account", "get-access-token", "--resource", resource,
+                 "--query", "accessToken", "-o", "tsv"],
+                capture_output=True, text=True, check=True, shell=False, timeout=30,
+            )
+
+
+def test_resolve_bot_token_without_resource_uses_environment() -> None:
+    from unittest.mock import patch
+
+    from _evals_runner import resolve_bot_token
+
+    for resource in (None, ""):
+        for fallback in (None, "env-value"):
+            environment = {}
+            if resource is not None:
+                environment["BOT_AGENT_TOKEN_RESOURCE"] = resource
+            if fallback is not None:
+                environment["BOT_AGENT_ACCESS_TOKEN"] = fallback
+            with (
+                patch.dict(os.environ, environment, clear=True),
+                patch("_evals_runner.shutil.which") as which,
+                patch("_evals_runner.subprocess.run") as run,
+            ):
+                assert resolve_bot_token() == fallback
+            which.assert_not_called()
+            run.assert_not_called()
+
+
+def test_resolve_bot_token_executes_posix_cli_arguments_literally() -> None:
+    import tempfile
+    from unittest.mock import patch
+
+    from _evals_runner import resolve_bot_token
+
+    if os.name != "posix":
+        return
+    with tempfile.TemporaryDirectory(prefix="az cli ") as tmp:
+        executable = Path(tmp) / "az"
+        executable.write_text(
+            f"#!{sys.executable}\nimport json, sys\nprint(json.dumps(sys.argv[1:]))\n",
+            encoding="utf-8",
+        )
+        executable.chmod(0o700)
+        resource = "https://resource.example/a;echo ignored"
+        with patch.dict(os.environ, {
+            "PATH": tmp,
+            "BOT_AGENT_TOKEN_RESOURCE": resource,
+        }, clear=True):
+            assert json.loads(resolve_bot_token() or "null") == [
+                "account", "get-access-token", "--resource", resource,
+                "--query", "accessToken", "-o", "tsv",
+            ]
+
+
+def test_resolve_bot_token_cli_failures_preserve_fallback() -> None:
+    import subprocess
+    from unittest.mock import patch
+
+    from _evals_runner import resolve_bot_token
+
+    for error in (
+        None,
+        OSError("launch failed"),
+        subprocess.CalledProcessError(1, ["az"]),
+        subprocess.TimeoutExpired(["az"], 30),
+    ):
+        for fallback in (None, "env-value"):
+            environment = {"BOT_AGENT_TOKEN_RESOURCE": "https://resource.example"}
+            if fallback is not None:
+                environment["BOT_AGENT_ACCESS_TOKEN"] = fallback
+            with (
+                patch.dict(os.environ, environment, clear=True),
+                patch("_evals_runner.shutil.which", return_value=None if error is None else "/usr/bin/az"),
+                patch("_evals_runner.subprocess.run", side_effect=error) as run,
+            ):
+                assert resolve_bot_token() == fallback
+            if error is None:
+                run.assert_not_called()
+            else:
+                run.assert_called_once()
+
+
+def test_retrieve_channel_tenant_map_closes_blob_service() -> None:
+    from unittest import TestCase
+    from unittest.mock import MagicMock, patch
+
+    from _evals_runner import retrieve_channel_tenant_map
+
+    for fails in (False, True):
+        credential = MagicMock()
+        service = MagicMock()
+        service.__enter__.return_value = service
+        readall = service.get_container_client.return_value.get_blob_client.return_value.download_blob.return_value.readall
+        readall.return_value = b"default:\n  tenant: default-tenant\nchannels:\n  - name: Python\n    tenant: python-tenant\n"
+        if fails:
+            readall.side_effect = RuntimeError("download failed")
+        with (
+            patch.dict(os.environ, {
+                "STORAGE_BLOB_ACCOUNT": "storage",
+                "BOT_CONFIG_CONTAINER": "config",
+                "BOT_CONFIG_CHANNEL_BLOB": "channels.yaml",
+            }),
+            patch("azure.storage.blob.BlobServiceClient", return_value=service) as service_type,
+        ):
+            if fails:
+                with TestCase().assertRaisesRegex(RuntimeError, "download failed"):
+                    retrieve_channel_tenant_map(credential)
+            else:
+                assert retrieve_channel_tenant_map(credential) == {
+                    "default": "default-tenant", "Python": "python-tenant",
+                }
+        service_type.assert_called_once_with(
+            account_url="https://storage.blob.core.windows.net", credential=credential,
+        )
+        service.get_container_client.assert_called_once_with("config")
+        service.get_container_client.return_value.get_blob_client.assert_called_once_with("channels.yaml")
+        service.__exit__.assert_called_once()
+        credential.close.assert_not_called()
+        credential.__exit__.assert_not_called()
+
+
+def test_download_md_blobs_closes_service_after_download() -> None:
+    import tempfile
+    from datetime import datetime
+    from types import SimpleNamespace
+    from unittest import TestCase
+    from unittest.mock import MagicMock, patch
+
+    from dataset._storage import download_md_blobs
+
+    for fails in (False, True):
+        credential = MagicMock()
+        service = MagicMock()
+        service.__enter__.return_value = service
+        container = service.get_container_client.return_value
+        container.list_blobs.return_value = [
+            SimpleNamespace(name=name) for name in (
+                "notes.txt", "old_20260101.md", "undated.md", "folder/current_20261217.md",
+            )
+        ]
+
+        def readall() -> bytes:
+            service.__exit__.assert_not_called()
+            if fails:
+                raise RuntimeError("download failed")
+            return b"markdown"
+
+        container.get_blob_client.return_value.download_blob.return_value.readall.side_effect = readall
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {
+                "STORAGE_BLOB_ACCOUNT": "storage",
+                "AI_ONLINE_PERFORMANCE_EVALUATION_STORAGE_CONTAINER": "markdown",
+            }),
+            patch("azure.storage.blob.BlobServiceClient", return_value=service),
+        ):
+            dest = Path(tmp) / "download"
+            if fails:
+                with TestCase().assertRaisesRegex(RuntimeError, "download failed"):
+                    download_md_blobs(dest, credential, since=datetime(2026, 12, 1))
+            else:
+                assert download_md_blobs(dest, credential, since=datetime(2026, 12, 1)) == 1
+                assert (dest / "current_20261217.md").read_bytes() == b"markdown"
+        container.get_blob_client.assert_called_once_with("folder/current_20261217.md")
+        service.__exit__.assert_called_once()
+        credential.close.assert_not_called()
+        credential.__exit__.assert_not_called()
+
+
+def test_curate_download_closes_credential() -> None:
+    from unittest import TestCase
+    from unittest.mock import MagicMock, patch
+
+    from dataset.curate import download_all_blobs
+
+    for fails in (False, True):
+        credential = MagicMock()
+        credential.__enter__.return_value = credential
+        with (
+            patch("dataset.curate.credential_for", return_value=credential) as credential_for,
+            patch("dataset.curate.download_md_blobs", side_effect=RuntimeError("download failed") if fails else None) as download,
+        ):
+            if fails:
+                with TestCase().assertRaisesRegex(RuntimeError, "download failed"):
+                    download_all_blobs(Path("unused"))
+            else:
+                download_all_blobs(Path("unused"))
+        credential_for.assert_called_once_with(False)
+        download.assert_called_once_with(Path("unused"), credential)
+        credential.__exit__.assert_called_once()
+
+
+def test_upload_closes_credential_and_project() -> None:
+    import tempfile
+    from types import SimpleNamespace
+    from unittest import TestCase
+    from unittest.mock import MagicMock, patch
+
+    from dataset.upload import upload
+
+    for failure in (None, "project", "upload"):
+        credential = MagicMock()
+        credential.__enter__.return_value = credential
+        project = MagicMock()
+        project.__enter__.return_value = project
+        project.datasets.upload_file.return_value = SimpleNamespace(id="asset-id")
+        if failure == "upload":
+            project.datasets.upload_file.side_effect = RuntimeError("upload failed")
+        with (
+            tempfile.TemporaryDirectory() as tmp,
+            patch.dict(os.environ, {"AZURE_AI_PROJECT_ENDPOINT": "https://project.example"}),
+            patch("dataset.upload._credential", return_value=credential),
+            patch("dataset.upload.validate_file", return_value=1),
+            patch("azure.ai.projects.AIProjectClient", return_value=project) as project_type,
+        ):
+            target = Path(tmp)
+            (target / "typespec.jsonl").write_text("{}\n", encoding="utf-8")
+            registry = target / "registry.json"
+            if failure == "project":
+                project_type.side_effect = RuntimeError("project failed")
+            if failure:
+                with TestCase().assertRaisesRegex(RuntimeError, f"{failure} failed"):
+                    upload(target, "typespec", registry)
+                assert not registry.exists()
+            else:
+                assert upload(target, "typespec", registry) == {"qa-bot-typespec": "asset-id"}
+                assert json.loads(registry.read_text(encoding="utf-8"))["qa-bot-typespec"]["id"] == "asset-id"
+        project_type.assert_called_once_with(endpoint="https://project.example", credential=credential)
+        credential.__exit__.assert_called_once()
+        if failure != "project":
+            project.__exit__.assert_called_once()
+
+
 def test_validate_case_ok():
     validate_case(
         {
@@ -1137,7 +1390,7 @@ def _run_completion_cli(*, scenario="apistewardshipboard", tenant_map=None, stat
         stack.enter_context(patch("azure.ai.projects.AIProjectClient", return_value=project))
         stack.enter_context(patch("aiohttp.ClientSession", Session))
         stack.enter_context(patch.object(evals_run, "load_dotenv"))
-        stack.enter_context(patch.object(evals_run, "credential_for", return_value=object()))
+        credential_for = stack.enter_context(patch.object(evals_run, "credential_for"))
         stack.enter_context(patch.object(evals_run, "resolve_bot_token", return_value=None))
         stack.enter_context(patch.object(evals_run, "resolve_completion_url", return_value="http://unused.invalid/completion"))
         stack.enter_context(patch.object(evals_run, "resolve_records", return_value=(records, scenario)))
@@ -1151,6 +1404,10 @@ def _run_completion_cli(*, scenario="apistewardshipboard", tenant_map=None, stat
         ))
         exit_code = evals_run.main(argv)
         assert lookup.call_count == 1
+        lookup.assert_called_once_with(credential_for.return_value)
+        credential_for.return_value.__exit__.assert_called_once()
+        project.__exit__.assert_called_once()
+        project.get_openai_client.return_value.__exit__.assert_called_once()
 
     return exit_code, posts
 
@@ -1217,7 +1474,7 @@ def test_cli_warn_only_turns_eval_fail_into_warning_exit_zero(capsys):
             }))
             stack.enter_context(patch("azure.ai.projects.AIProjectClient", return_value=project))
             stack.enter_context(patch.object(evals_run, "load_dotenv"))
-            stack.enter_context(patch.object(evals_run, "credential_for", return_value=object()))
+            stack.enter_context(patch.object(evals_run, "credential_for"))
             stack.enter_context(patch.object(evals_run, "resolve_bot_token", return_value=None))
             stack.enter_context(patch.object(evals_run, "resolve_completion_url", return_value="http://unused.invalid/completion"))
             stack.enter_context(patch.object(evals_run, "resolve_records", return_value=(records, "typespec")))
@@ -1651,7 +1908,7 @@ def test_output_items_to_rows_grades_route_channel():
                 "query": "q1",
                 "ground_truth": "gt1",
                 "response": "answered",
-                "expected_route_channel": None,
+                "expected_route_channel": "",
                 "route_channel_name": None,
             },
             "results": [],
@@ -1662,7 +1919,7 @@ def test_output_items_to_rows_grades_route_channel():
                 "query": "q2",
                 "ground_truth": "gt2",
                 "response": "answered",
-                "expected_route_channel": None,
+                "expected_route_channel": "",
                 "route_channel_name": "Azure API Stewardship Board - General",
             },
             "results": [],
@@ -1688,15 +1945,26 @@ def test_output_items_to_rows_grades_route_channel():
             },
             "results": [],
         },
+        {
+            "datasource_item": {
+                "testcase": "null-route-skipped",
+                "query": "q5",
+                "ground_truth": "gt5",
+                "response": "answered",
+                "expected_route_channel": None,
+                "route_channel_name": "TypeSpec Discussion",
+            },
+            "results": [],
+        },
     ]
     rows = output_items_to_rows(output_items, ["route_channel"])["rows"]
-    assert [r.get("outputs.route_channel.route_channel_result") for r in rows] == ["pass", "fail", "pass", None]
-    assert [r.get("outputs.route_channel.route_channel") for r in rows] == [1.0, 0.0, 1.0, None]
+    assert [r.get("outputs.route_channel.route_channel_result") for r in rows] == ["pass", "fail", "pass", None, None]
+    assert [r.get("outputs.route_channel.route_channel") for r in rows] == [1.0, 0.0, 1.0, None, None]
 
     er = EvalsResult(metrics={"route_channel": ["route_channel", "route_channel_result"]}, suppressions=None)
     recorded = er.record_run_result({"rows": rows})
     summary = recorded[-1]
-    assert summary["total_evals"] == 4
+    assert summary["total_evals"] == 5
     assert summary["route_channel_pass_rate"] == 2
     assert summary["route_channel_fail_rate"] == 1
 
@@ -1724,6 +1992,7 @@ def test_route_channel_verdict_allows_skipped_and_fails_on_errors():
                 "query": "q2",
                 "ground_truth": "gt2",
                 "response": "answered",
+                "expected_route_channel": None,
                 "route_channel_name": "TypeSpec Discussion",
             },
             "results": [],
@@ -1752,7 +2021,7 @@ def test_route_channel_verdict_allows_skipped_and_fails_on_errors():
 
 def test_validate_case_expected_route_channel():
     validate_case({
-        "testcase": "001001-routing-no-expected-channel",
+        "testcase": "001001-routing-skipped-channel",
         "query": "q",
         "ground_truth": "a",
         "scenario": "apispec",
@@ -1760,7 +2029,15 @@ def test_validate_case_expected_route_channel():
         "expected_route_channel": None,
     })
     validate_case({
-        "testcase": "001002-routing-expected-channel",
+        "testcase": "001002-routing-empty-channel",
+        "query": "q",
+        "ground_truth": "a",
+        "scenario": "typespec",
+        "reviewed": "pass",
+        "expected_route_channel": "",
+    })
+    validate_case({
+        "testcase": "001003-routing-expected-channel",
         "query": "q",
         "ground_truth": "a",
         "scenario": "general",
@@ -1769,17 +2046,70 @@ def test_validate_case_expected_route_channel():
     })
     try:
         validate_case({
-            "testcase": "001003-routing-blank-expected-channel",
+            "testcase": "001004-routing-invalid-type-expected-channel",
             "query": "q",
             "ground_truth": "a",
             "scenario": "general",
             "reviewed": "pass",
-            "expected_route_channel": "  ",
+            "expected_route_channel": 123,
         })
     except ValidationError as exc:
         assert "expected_route_channel" in str(exc)
     else:
-        raise AssertionError("expected ValidationError for blank expected_route_channel")
+        raise AssertionError("expected ValidationError for non-string expected_route_channel")
+
+
+def test_record_run_result_preserves_route_channel_fields():
+    from _evals_result import EvalsResult
+
+    er = EvalsResult(metrics={"route_channel": ["route_channel", "route_channel_result"]}, suppressions=None)
+    rows = output_items_to_rows([
+        {
+            "datasource_item": {
+                "testcase": "routed",
+                "query": "q",
+                "ground_truth": "gt",
+                "response": "ans",
+                "expected_route_channel": "TypeSpec Discussion",
+                "route_channel_name": "TypeSpec Discussion",
+                "route_channel_link": "https://teams.microsoft.com/l/channel/example",
+            },
+            "results": [],
+        },
+        {
+            "datasource_item": {
+                "testcase": "empty-expected",
+                "query": "q2",
+                "ground_truth": "gt2",
+                "response": "ans2",
+                "expected_route_channel": "",
+                "route_channel_name": None,
+            },
+            "results": [],
+        },
+        {
+            "datasource_item": {
+                "testcase": "skipped",
+                "query": "q3",
+                "ground_truth": "gt3",
+                "response": "ans3",
+                "expected_route_channel": None,
+                "route_channel_name": "TypeSpec Discussion",
+                "route_channel_link": "https://teams.microsoft.com/l/channel/example",
+            },
+            "results": [],
+        },
+    ], ["route_channel"])["rows"]
+    recorded = er.record_run_result({"rows": rows})
+
+    assert recorded[0]["expected"]["route_channel"] == "TypeSpec Discussion"
+    assert recorded[0]["actual"]["route_channel_name"] == "TypeSpec Discussion"
+    assert recorded[0]["actual"]["route_channel_link"] == "https://teams.microsoft.com/l/channel/example"
+    assert recorded[1]["expected"]["route_channel"] == ""
+    assert recorded[1]["route_channel_result"] == "pass"
+    assert "route_channel" not in recorded[2]["expected"]
+    assert "route_channel_result" not in recorded[2]
+    assert recorded[2]["actual"]["route_channel_name"] == "TypeSpec Discussion"
 
 
 def _run_all() -> int:

@@ -196,7 +196,7 @@ The project uses these Prettier settings (see `.prettierrc.json`):
 ### Local Development
 
 1. Build the project: `npm run build`
-2. Use the built executable: `npx tsx src/index.js [command] [options]`
+2. Or run directly with Node.js: `node src/index.ts [command] [options]`
 
 ### Using Debugger
 
@@ -204,9 +204,9 @@ For VS Code debugging:
 
 1. Set breakpoints in TypeScript source files
 2. Select the "Javascript Debug Terminal" from the VS Code terminal options
-3. Run with tsx for direct TypeScript debugging:
+3. Run directly with Node.js for TypeScript debugging:
    ```bash
-   npx tsx src/index.ts [command] [options]
+   node src/index.ts [command] [options]
    ```
 
 ### Logging

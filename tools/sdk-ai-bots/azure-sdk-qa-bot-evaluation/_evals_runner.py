@@ -20,6 +20,7 @@ import json
 import logging
 import os
 import re
+import shutil
 import subprocess
 import time
 from contextlib import ExitStack
@@ -116,7 +117,7 @@ def _strip_image_tags(text: str) -> str:
 
 def _completion_item(it: dict[str, Any]) -> dict[str, Any]:
     """Project a collected record into the eval ``item`` payload (JSON-safe)."""
-    item = {
+    return {
         "testcase": it.get("testcase", "unknown"),
         "query": _strip_image_tags(it.get("query", "") or ""),
         "ground_truth": _strip_image_tags(it.get("ground_truth", "") or ""),
@@ -127,12 +128,10 @@ def _completion_item(it: dict[str, Any]) -> dict[str, Any]:
         "expected_knowledges": it.get("expected_knowledges", []),
         "references": it.get("references", []),
         "knowledges": it.get("knowledges", []),
+        "expected_route_channel": it.get("expected_route_channel"),
         "route_channel_name": it.get("route_channel_name"),
         "route_channel_link": it.get("route_channel_link"),
     }
-    if "expected_route_channel" in it:
-        item["expected_route_channel"] = it["expected_route_channel"]
-    return item
 
 
 def _retry_foundry_call(
@@ -400,10 +399,13 @@ def resolve_bot_token() -> str | None:
     resource = os.environ.get("BOT_AGENT_TOKEN_RESOURCE")
     if resource:
         try:
+            az_path = shutil.which("az")
+            if az_path is None:
+                raise FileNotFoundError("Azure CLI executable 'az' not found")
             out = subprocess.run(
-                ["az", "account", "get-access-token", "--resource", resource,
+                [az_path, "account", "get-access-token", "--resource", resource,
                  "--query", "accessToken", "-o", "tsv"],
-                capture_output=True, text=True, check=True, shell=True,
+                capture_output=True, text=True, check=True, shell=False, timeout=30,
             )
             return out.stdout.strip()
         except Exception as exc:  # noqa: BLE001
@@ -418,11 +420,11 @@ def retrieve_channel_tenant_map(credential: Any) -> dict[str, str]:
     account = os.environ["STORAGE_BLOB_ACCOUNT"]
     container = os.environ["BOT_CONFIG_CONTAINER"]
     blob_name = os.environ["BOT_CONFIG_CHANNEL_BLOB"]
-    service = BlobServiceClient(account_url=f"https://{account}.blob.core.windows.net", credential=credential)
-    blob = service.get_container_client(container).get_blob_client(blob_name)
     import yaml
 
-    data = yaml.safe_load(blob.download_blob().readall())
+    with BlobServiceClient(account_url=f"https://{account}.blob.core.windows.net", credential=credential) as service:
+        blob = service.get_container_client(container).get_blob_client(blob_name)
+        data = yaml.safe_load(blob.download_blob().readall())
     mapping: dict[str, str] = {"default": data["default"]["tenant"]}
     for item in data.get("channels") or []:
         mapping[item["name"]] = item["tenant"]
@@ -537,6 +539,7 @@ def output_items_to_rows(
         results = _get(oi, "results", []) or []
         context = item.get("context", "") or ""
         response_id = item.get("response_id", "") or ""
+        expected_route = item.get("expected_route_channel")
 
         row: dict[str, Any] = {
             "inputs.testcase": item.get("testcase", item.get("query", "unknown")),
@@ -544,7 +547,7 @@ def output_items_to_rows(
             "inputs.ground_truth": item.get("ground_truth", ""),
             "inputs.expected_references": item.get("expected_references", []),
             "inputs.expected_knowledges": item.get("expected_knowledges", []),
-            "inputs.expected_route_channel": item.get("expected_route_channel"),
+            "inputs.expected_route_channel": expected_route,
             "inputs.response": item.get("response", ""),
             "inputs.context": context,
             "inputs.execution": {
@@ -620,16 +623,11 @@ def output_items_to_rows(
             else:
                 row["outputs.bot_evals.bot_evals_result"] = "pass" if composite >= threshold else "fail"
 
-        if want_route_channel and "expected_route_channel" in item:
-            expected_channel = (item.get("expected_route_channel") or "").strip() or None
-            actual_channel = (item.get("route_channel_name") or "").strip() or None
-            if expected_channel is None:
-                route_passed = actual_channel is None
-            else:
-                route_passed = (
-                    actual_channel is not None
-                    and actual_channel.casefold() == expected_channel.casefold()
-                )
+        # None skips route_channel; "" expects no route channel; non-empty expects that channel.
+        if want_route_channel and expected_route is not None:
+            expected_channel = expected_route.strip()
+            actual_channel = (item.get("route_channel_name") or "").strip()
+            route_passed = actual_channel.casefold() == expected_channel.casefold()
             row["outputs.route_channel.route_channel"] = 1.0 if route_passed else 0.0
             row["outputs.route_channel.route_channel_result"] = "pass" if route_passed else "fail"
 

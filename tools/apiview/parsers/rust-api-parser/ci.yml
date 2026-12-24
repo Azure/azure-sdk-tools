@@ -9,6 +9,9 @@ trigger:
   paths:
     include:
       - tools/apiview/parsers/rust-api-parser
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
 
 pr:
   branches:
@@ -20,6 +23,9 @@ pr:
   paths:
     include:
       - tools/apiview/parsers/rust-api-parser
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
 
 extends:
   template: /eng/pipelines/templates/stages/1es-redirect.yml
@@ -49,18 +55,10 @@ extends:
 
               - template: /eng/common/pipelines/templates/steps/create-authenticated-npmrc.yml
 
-              - script: |
-                  npm install -g npm@latest
-                displayName: "Install latest npm"
+              - script: corepack pnpm install --filter @azure-tools/rust-genapi --frozen-lockfile
+                displayName: "Install Rust generator workspace dependencies"
 
-              - script: |
-                  npm install
-                workingDirectory: $(RustGeneratorDirectory)
-                displayName: "Install npm packages Rust generator"
-
-              - script: |
-                  npm run-script build
-                workingDirectory: $(RustGeneratorDirectory)
+              - script: corepack pnpm --filter @azure-tools/rust-genapi run build
                 displayName: "Build Rust generator"
 
               - pwsh: |

@@ -49,7 +49,7 @@ Keep using this parser for any older input that is missing `ParserVersion` or ha
 
 ```sh
 # Development mode
-ts-node src/main.ts <input_file_path> <output_file_path>
+corepack pnpm exec ts-node src/main.ts <input_file_path> <output_file_path>
 
 # Production mode
 node ./dist/src/main.js <input_file_path> <output_file_path>
@@ -79,9 +79,12 @@ implementation is the source of truth and produces APIView-ready output directly
 
 ## Local development
 
+From this directory, use Node.js 22 with Corepack to run the repository-pinned pnpm:
+
 ```sh
-npm install
-npm run build
+corepack pnpm install --filter @azure-tools/rust-genapi --frozen-lockfile
+corepack pnpm run build
+corepack pnpm test --run
 ```
 
 Helpful project areas:

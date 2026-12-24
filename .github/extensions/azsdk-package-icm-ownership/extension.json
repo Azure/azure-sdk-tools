@@ -1,0 +1,35 @@
+{
+  "version": 1,
+  "initialization": "module",
+  "canvases": [
+    {
+      "id": "azsdk-package-icm-ownership",
+      "displayName": "SDK IcM ownership",
+      "description": "Find a package's Release Plan by language and add or update its IcM ownership in the canvas.",
+      "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "anyOf": [{ "maxProperties": 0 }, { "required": ["language", "packageName"] }],
+        "properties": {
+          "language": { "enum": ["net", "python", "js", "java", "go", "net-provisioning", "js-provisioning"] },
+          "packageName": { "type": "string", "minLength": 1, "maxLength": 200 }
+        }
+      },
+      "actions": [
+        {
+          "name": "lookup",
+          "description": "Read the newest Release Plan for an exact package name and language without making changes. When no exact match exists, returns up to 25 packages whose names contain the text, each with its newest Release Plan.",
+          "inputSchema": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["language", "packageName"],
+            "properties": {
+              "language": { "enum": ["net", "python", "js", "java", "go", "net-provisioning", "js-provisioning"] },
+              "packageName": { "type": "string", "minLength": 1, "maxLength": 200 }
+            }
+          }
+        }
+      ]
+    }
+  ]
+}

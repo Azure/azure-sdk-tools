@@ -30,7 +30,7 @@ for input_file in ./inputs/*.rust.json; do
     total_packages=$((total_packages + 1))
     
     # Run the parser with ts-node
-    if ts-node src/main.ts "$input_file" "$output_file"; then
+    if corepack pnpm exec ts-node src/main.ts "$input_file" "$output_file"; then
         echo "   ✅ SUCCESS: Generated $output_file"
         successful_packages=$((successful_packages + 1))
     else

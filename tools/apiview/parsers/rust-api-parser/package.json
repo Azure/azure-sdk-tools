@@ -25,12 +25,12 @@
     "vitest": "^4.1.12"
   },
   "scripts": {
-    "build": "npm run clean && tsc -p .",
+    "build": "corepack pnpm run clean && tsc -p .",
     "watch": "tsc -p . -watch",
     "clean": "rimraf dist/",
     "format": "prettier --write ./src ./*.{js,mjs,json} ./test/",
     "lint": "eslint src",
-    "pretest": "npm run build",
+    "pretest": "corepack pnpm run build",
     "test": "vitest"
   },
   "keywords": [],

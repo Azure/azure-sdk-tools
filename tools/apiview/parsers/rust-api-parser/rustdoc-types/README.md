@@ -64,7 +64,7 @@ This project uses vendored dependencies to ensure consistent rustdoc-types. The 
 4. **Post Processing**: 
     Handle the typeshare shortcomings with a post-processing script.
     ```sh
-    ts-node post-processing.ts
+    corepack pnpm exec ts-node post-processing.ts
     ```
 
 ## Version Compatibility

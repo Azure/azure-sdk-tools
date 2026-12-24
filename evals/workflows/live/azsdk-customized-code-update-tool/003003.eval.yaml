@@ -25,12 +25,17 @@ stimuli:
       editScope: CustomCode
       language: java
     prompt: |
-      First, use the shell to resolve
-      azure-sdk-for-java/sdk/widget/azure-resourcemanager-widget against your
-      current working directory and obtain its absolute directory path.
+      First, get these two parameters:
+      - packagePath: use the shell to resolve azure-sdk-for-java/sdk/widget/azure-resourcemanager-widget 
+        against current working directory and obtain its absolute directory path.
+      - tspProjectPath: use the shell to resolve
+        specification/widget/resource-manager/Microsoft.Widget/Widget against
+        current working directory and obtain its absolute directory path.
+
       Then call azsdk_customized_code_update with parameters:
       - customizationRequest: TypeSpec now generates operationId, conflicting with existing addField("operationId") in WidgetCustomizations.java
-      - packagePath: use the exact absolute path returned by the shell
+      - tspProjectPath
+      - packagePath
       - editScope: "CustomCode"
 
       Do not pass a relative path or literal placeholder text as

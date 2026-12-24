@@ -61,8 +61,7 @@ stimuli:
               |\
               ProviderNamespace\\s*<\\s*Employee\\s*>\
             ))\
-            (?=[^)]*\\$filter\\?\\s*:\\s*string\\b)\
-            (?=[^)]*\\$top\\?\\s*:\\s*int32\\b)\
+            (?=(?:[^)]*,)?\\s*\\$filter\\?\\s*:\\s*string\\s*,\\s*\\$top\\?\\s*:\\s*int32\\b)\
             [^)]*\\)\\s*:\\s*(?:\
               ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\\s*\\|\\s*ErrorResponse\
               |\
@@ -129,8 +128,7 @@ stimuli:
               |\
               ProviderNamespace\\s*<\\s*Employee\\s*>\
             ))\
-            (?=[^)]*\\$filter\\?\\s*:\\s*string\\b)\
-            (?=[^)]*\\$top\\?\\s*:\\s*int32\\b)\
+            (?=(?:[^)]*,)?\\s*\\$filter\\?\\s*:\\s*string\\s*,\\s*\\$top\\?\\s*:\\s*int32\\b)\
             [^)]*\\)\\s*:\\s*(?:\
               ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\\s*\\|\\s*ErrorResponse\
               |\
@@ -192,8 +190,7 @@ stimuli:
               |\
               ProviderNamespace\\s*<\\s*Employee\\s*>\
             ))\
-            (?=[^)]*\\$filter\\?\\s*:\\s*string\\b)\
-            (?=[^)]*\\$top\\?\\s*:\\s*int32\\b)\
+            (?=(?:[^)]*,)?\\s*\\$filter\\?\\s*:\\s*string\\s*,\\s*\\$top\\?\\s*:\\s*int32\\b)\
             [^)]*\\)\\s*:\\s*(?:\
               ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\\s*\\|\\s*ErrorResponse\
               |\
@@ -255,8 +252,7 @@ stimuli:
               |\
               ProviderNamespace\\s*<\\s*Employee\\s*>\
             ))\
-            (?=[^)]*\\$filter\\?\\s*:\\s*string\\b)\
-            (?=[^)]*\\$top\\?\\s*:\\s*int32\\b)\
+            (?=(?:[^)]*,)?\\s*\\$filter\\?\\s*:\\s*string\\s*,\\s*\\$top\\?\\s*:\\s*int32\\b)\
             [^)]*\\)\\s*:\\s*(?:\
               ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\\s*\\|\\s*ErrorResponse\
               |\
@@ -318,8 +314,7 @@ stimuli:
               |\
               ProviderNamespace\\s*<\\s*Employee\\s*>\
             ))\
-            (?=[^)]*\\$filter\\?\\s*:\\s*string\\b)\
-            (?=[^)]*\\$top\\?\\s*:\\s*int32\\b)\
+            (?=(?:[^)]*,)?\\s*\\$filter\\?\\s*:\\s*string\\s*,\\s*\\$top\\?\\s*:\\s*int32\\b)\
             [^)]*\\)\\s*:\\s*(?:\
               ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\\s*\\|\\s*ErrorResponse\
               |\

@@ -4,9 +4,12 @@ This application tokenises a Javascript project into a format useful for JavaScr
 
 ## Building
 
-1. Go to project directory `<repo root>/tools/apiview/parsers/js-api-parser` and Install npm packages.
-    `npm install
-2. Run `npm run-script build`
+From the repository root, using Node.js 22 and Corepack:
+
+```sh
+corepack pnpm install --filter @azure-tools/ts-genapi --frozen-lockfile
+corepack pnpm --filter @azure-tools/ts-genapi run build
+```
 
 ## How To Use
 

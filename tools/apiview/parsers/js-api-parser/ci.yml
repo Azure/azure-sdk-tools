@@ -9,6 +9,9 @@ trigger:
   paths:
     include:
       - tools/apiview/parsers/js-api-parser
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
 
 pr:
   branches:
@@ -20,6 +23,9 @@ pr:
   paths:
     include:
       - tools/apiview/parsers/js-api-parser
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
 
 extends:
   template: /eng/pipelines/templates/stages/1es-redirect.yml
@@ -51,18 +57,17 @@ extends:
                 displayName: 'Use NodeJS $(NodeVersion)'
 
               - script: |
-                  npm ci
-                workingDirectory: $(TypeScriptGeneratorDirectory)
-                displayName: "Install npm packages typescript generator"
+                  corepack pnpm install --filter @azure-tools/ts-genapi --frozen-lockfile
+                displayName: "Install TypeScript generator workspace dependencies"
 
               - script: |
-                  npm run-script build
+                  corepack pnpm run build
                 workingDirectory: $(TypeScriptGeneratorDirectory)
                 displayName: "Build typescript generator"
 
-              - pwsh: |
-                  npm pack $(TypeScriptGeneratorDirectory)
-                  Copy-Item ./*.tgz $(Build.ArtifactStagingDirectory)
+              - script: |
+                  corepack pnpm pack --pack-destination "$(Build.ArtifactStagingDirectory)"
+                workingDirectory: $(TypeScriptGeneratorDirectory)
                 displayName: "Pack typescript generator"
 
               - task: 1ES.PublishPipelineArtifact@1

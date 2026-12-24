@@ -32,7 +32,7 @@
     "vitest": "^4.1.0"
   },
   "scripts": {
-    "build": "npm run clean && tsc -p .",
+    "build": "corepack pnpm run clean && tsc -p .",
     "watch": "tsc -p . -watch",
     "clean": "rimraf dist/",
     "format": "prettier --write ./src ./*.{js,mjs,json} ./bin/*.*js ./test/",

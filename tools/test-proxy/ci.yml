@@ -9,6 +9,10 @@ trigger:
   paths:
     include:
       - tools/test-proxy
+      - eng/scripts/install-pnpm.ts
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
 
 pr:
   branches:
@@ -20,6 +24,10 @@ pr:
   paths:
     include:
       - tools/test-proxy
+      - eng/scripts/install-pnpm.ts
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
 
 extends:
   template: /eng/pipelines/templates/stages/archetype-sdk-tool-dotnet.yml
@@ -63,8 +71,14 @@ extends:
           version: ">=24"
         displayName: "Use Node"
 
-      - pwsh: |
-          npm ci
-          npm exec --no -- tsp compile .
+      - script: npm run install-pnpm
+        displayName: Install pnpm
+        workingDirectory: $(Build.SourcesDirectory)
+
+      - script: pnpm --filter ./tools/test-proxy/typespec install --frozen-lockfile
+        displayName: Install Test Proxy TypeSpec dependencies
+        workingDirectory: $(Build.SourcesDirectory)
+
+      - script: pnpm --filter ./tools/test-proxy/typespec exec tsp compile .
         displayName: TSP Compile
-        workingDirectory: tools/test-proxy/typespec
+        workingDirectory: $(Build.SourcesDirectory)

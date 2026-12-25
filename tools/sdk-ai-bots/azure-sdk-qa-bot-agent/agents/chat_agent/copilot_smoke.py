@@ -16,7 +16,7 @@ from agent_framework import (
     ResponseStream,
 )
 from azure.core.exceptions import AzureError
-from copilot import CopilotClient
+from copilot import CopilotClient, JsonRpcError
 from copilot.client import RuntimeConnection
 from copilot.session import PermissionNoResult
 from copilot.tools import Tool, ToolInvocation, ToolResult
@@ -57,6 +57,19 @@ class CopilotSmoke(AgentMiddleware):
                     async with CopilotClient(
                         mode="empty", runtime=runtime, github={"token": token, "use_logged_in_user": False}
                     ) as client:
+                        stage = "authentication"
+                        if not (await client.get_auth_status()).is_authenticated:
+                            raise RuntimeError("Copilot authentication failed")
+                        stage = "model discovery"
+                        models = [
+                            m.id
+                            for m in await client.list_models()
+                            if not m.policy or m.policy.state.value != "disabled"
+                        ]
+                        logger.info("Copilot Dev available models: %s", models)
+                        if not models:
+                            raise RuntimeError("No Copilot chat model available")
+                        model = next((m for m in ("gpt-5.4", "gpt-5-mini", "auto") if m in models), models[0])
                         stage = "session"
                         evidence = []
                         links = set()
@@ -106,7 +119,7 @@ class CopilotSmoke(AgentMiddleware):
                             parameters={"type": "object", "properties": {}, "additionalProperties": False},
                         )
                         session = await client.create_session(
-                            model="gpt-5.4-mini",
+                            model=model,
                             enable_config_discovery=False,
                             permissions={"on_request": lambda *_: PermissionNoResult()},
                             tools={"available_tools": [SEARCH], "definitions": [tool]},
@@ -130,8 +143,8 @@ class CopilotSmoke(AgentMiddleware):
                             raise ValueError("Missing or unmatched citation")
             for update in evidence:
                 yield update
-            answer.answer = f"Copilot SDK Dev: {answer.answer}"
-        except (AzureError, httpx.HTTPError, OSError, RuntimeError, ValueError) as exc:
+            answer.answer = f"Copilot SDK Dev: {model}: {answer.answer}"
+        except (AzureError, httpx.HTTPError, JsonRpcError, OSError, RuntimeError, ValueError) as exc:
             # Report the failed boundary without returning SDK error bodies or credentials.
             failure = f"Copilot SDK Dev failed: {stage} ({type(exc).__name__})"
             logger.error("%s", failure)

@@ -8,25 +8,21 @@ import { logger } from '../logging/logger.js';
 import { getTurnContextLogMeta } from '../logging/utils.js';
 import { ChannelConfigManager } from '../config/channel.js';
 import { TenantConfigManager } from '../config/tenant.js';
-import { ConversationHandler, ConversationMessage, Prompt } from '../input/ConversationHandler.js';
 import { parseConversationId } from '../common/shared.js';
 import { TokenCredential } from '@azure/identity';
 import { getAccessTokenByManagedIdentity } from '../backend/auth.js';
 
 export class RAGModel {
-  private readonly conversationHandler: ConversationHandler;
   private readonly promptGenerator = new PromptGenerator();
   private readonly channelConfigManager: ChannelConfigManager;
   private readonly tenantConfigManager: TenantConfigManager;
   private readonly credential: TokenCredential;
 
   constructor(
-    conversationHandler: ConversationHandler,
     channelConfigManager: ChannelConfigManager,
     tenantConfigManager: TenantConfigManager,
     credential: TokenCredential,
   ) {
-    this.conversationHandler = conversationHandler;
     this.channelConfigManager = channelConfigManager;
     this.tenantConfigManager = tenantConfigManager;
     this.credential = credential;
@@ -45,7 +41,6 @@ export class RAGModel {
       channelConfig.name && channelConfig.name !== 'default'
         ? channelConfig.name
         : context.activity.channelData?.channel?.name;
-    logger.info(`Processing request for channel ${channelId} (${channelName ?? 'default'}) on rag tenant: ${ragTenantId}, endpoint: ${ragEndpoint}`, { meta });
     const ragOptions: RAGOptions = {
       endpoint: ragEndpoint,
       accessToken: token ? token.token : undefined
@@ -56,25 +51,16 @@ export class RAGModel {
       meta,
     });
 
-    const replyHandler = new ReplyHandler(context, this.conversationHandler, this.tenantConfigManager);
-
-    const conversationId = context.activity.conversation.id;
-    const conversationMessages = await this.conversationHandler.getConversationMessages(conversationId, meta);
-
-    const replyStartTimestamp = new Date();
+    const replyHandler = new ReplyHandler(context, this.tenantConfigManager);
 
     const currentPrompt = this.promptGenerator.generateCurrentPrompt(context, meta);
-    const fullPrompt = await this.generateFullPrompt(currentPrompt, conversationMessages, meta);
+    const fullPrompt = await this.promptGenerator.generateFullPrompt(currentPrompt, meta);
     const completionPayload = this.convertFullPromptToCompletionRequestPayload(
       fullPrompt,
       ragTenantId,
       channelName
     );
 
-    logger.info('prompt to RAG', {
-      prompt: { ...fullPrompt, additionalInfo: { imageCount: fullPrompt.additionalInfo.images.length } },
-      meta,
-    });
     let ragReply = await getRAGReply(completionPayload, ragOptions, meta);
     if (!ragReply) {
       ragReply = {
@@ -84,7 +70,7 @@ export class RAGModel {
         references: undefined,
       };
     }
-    await replyHandler.sendReply(replyStartTimestamp, ragReply, currentPrompt, conversationMessages, ragTenantId);
+    await replyHandler.sendReply(ragReply, ragTenantId);
   }
 
   private convertFullPromptToCompletionRequestPayload(
@@ -114,15 +100,5 @@ export class RAGModel {
     };
 
     return payload;
-  }
-
-  private async generateFullPrompt(
-    prompt: Prompt,
-    messages: ConversationMessage[],
-    meta: object
-  ): Promise<MessageWithRemoteContent> {
-    logger.info(`Add conversation messages to prompt`, { meta, messages: messages });
-    const fullPrompt = await this.promptGenerator.generateFullPrompt(prompt, messages, meta);
-    return fullPrompt;
   }
 }

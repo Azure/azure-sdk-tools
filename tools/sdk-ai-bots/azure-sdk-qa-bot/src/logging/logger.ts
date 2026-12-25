@@ -24,3 +24,16 @@ export const logger = winston.createLogger({
     }),
   ],
 });
+
+// SDK diagnostics can include entire activities and HTTP errors, even at error level.
+export const teamsSdkLogger = {
+  child() { return this; },
+  trace() {},
+  debug() {},
+  info() {},
+  warn() { logger.warn('Teams SDK warning'); },
+  error() { logger.error('Teams SDK error'); },
+  log(level: string) {
+    if (level === 'error' || level === 'warn') this[level]();
+  },
+};

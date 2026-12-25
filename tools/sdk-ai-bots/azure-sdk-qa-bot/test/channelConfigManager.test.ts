@@ -4,7 +4,6 @@ import { ChannelConfigManager } from '../src/config/channel.js';
 // Mock config module
 vi.mock('../src/config/config.js', () => ({
   default: {
-    azureStorageUrl: 'https://teststorage.table.core.windows.net',
     azureBlobStorageUrl: 'https://teststorage.blob.core.windows.net',
     isLocal: false,
     channelConfigBlobName: 'channel.yaml',

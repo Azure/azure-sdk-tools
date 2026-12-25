@@ -114,6 +114,7 @@ export interface CompletionResponsePayload {
   id: string;
   answer: string;
   has_result: boolean;
+  is_first_reply?: boolean;
   references?: Reference[];
   full_context?: string;
   intension?: IntensionResult;
@@ -233,9 +234,7 @@ export async function getRAGReply(
     return response.data;
   } catch (error) {
     logger.warn('Failed to get reply from RAG:', {
-      error: axios.isAxiosError(error)
-        ? { name: error.name, message: error.message, status: error.response?.status }
-        : error,
+      status: axios.isAxiosError(error) ? error.response?.status : undefined,
       meta,
     });
     return undefined;
@@ -250,7 +249,6 @@ export async function sendFeedback(payload: FeedbackRequestPayload, options: RAG
     {
       tenantId: payload.tenant_id,
       conversationId: payload.conversation_id,
-      reaction: payload.reaction,
       hasComment: Boolean(payload.comment),
       reasonCount: payload.reasons?.length ?? 0,
       meta,
@@ -273,9 +271,7 @@ export async function sendFeedback(payload: FeedbackRequestPayload, options: RAG
     return;
   } catch (error) {
     logger.warn('Failed to send feedback:', {
-      error: axios.isAxiosError(error)
-        ? { name: error.name, message: error.message, status: error.response?.status }
-        : error,
+      status: axios.isAxiosError(error) ? error.response?.status : undefined,
       meta,
     });
     return;

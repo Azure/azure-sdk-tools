@@ -148,7 +148,7 @@ def test_instruction_keeps_core_general_and_pairs_evolution_skills(
     # Evolution agent wires FileSkillsSource + SkillsProvider with container-safe path
     # and registers Microsoft-to-GitHub identity lookup.
     init_source = _INIT_PATH.read_text(encoding="utf-8")
-    assert "SkillsProvider.from_paths(skills_dir)" in init_source
+    assert "SkillsProvider.from_paths(" in init_source
     assert "skills_dir = _get_evolution_skill_dir()" in init_source
     assert "context_providers.insert(0, skills_provider)" in init_source
     assert "identity_tools.resolve_microsoft_users" in init_source

@@ -12,6 +12,8 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timezone
 
+from azure.cosmos.exceptions import CosmosResourceNotFoundError
+
 logger = logging.getLogger(__name__)
 
 from models.conversation import (
@@ -26,6 +28,7 @@ from utils.azure_cosmosdb import (
     get_conversation_mapping_container,
     get_conversation_message_container,
 )
+from utils.user_identity import hash_user_id, mask_display_name
 
 
 class ConversationService:
@@ -83,10 +86,8 @@ class ConversationService:
                 item=customer_conversation_id,
                 partition_key=mapping_key,
             )
-        except Exception as exc:
-            if getattr(exc, "status_code", None) == 404:
-                return None
-            raise
+        except CosmosResourceNotFoundError:
+            return None
 
         return ConversationMappingItem.model_validate(raw).agent_conversation_id
 
@@ -112,7 +113,6 @@ class ConversationService:
             return None
 
         container = await get_conversation_mapping_container()
-        conversation_type_value = self._to_conversation_type_value(conversation_type)
         mapping_key = self._build_mapping_key(
             customer_conversation_id,
             conversation_type,
@@ -135,7 +135,38 @@ class ConversationService:
         )
         return agent_conversation_id
 
-    async def save_conversation(self, message: ConversationMessage) -> None:
+    async def has_bot_reply(
+        self,
+        conversation_id: str,
+        conversation_type: ConversationType,
+    ) -> bool:
+        """Return whether the conversation already contains a bot reply."""
+        partition_key = self._build_mapping_key(conversation_id, conversation_type)
+        container = await get_conversation_message_container()
+        query = (
+            "SELECT TOP 1 VALUE 1 FROM c "
+            "WHERE c.conversation_partition = @partition "
+            "AND c.document_type = @dtype "
+            "AND ARRAY_CONTAINS(@bot_roles, c.sender_role)"
+        )
+        parameters: list[dict[str, object]] = [
+            {"name": "@partition", "value": partition_key},
+            {"name": "@dtype", "value": ConversationDocumentType.message.value},
+            {
+                "name": "@bot_roles",
+                "value": [Role.System.value, Role.Assistant.value],
+            },
+        ]
+        async for _ in container.query_items(
+            query=query,
+            parameters=parameters,
+            partition_key=partition_key,
+            max_item_count=1,
+        ):
+            return True
+        return False
+
+    async def save_conversation(self, message: ConversationMessage) -> ConversationMessageItem:
         """Save a conversation message to the backing store."""
         if not message.conversation_id or not message.conversation_type:
             raise ValueError("conversation_id and conversation_type are required")
@@ -151,9 +182,12 @@ class ConversationService:
             **message.model_dump(mode="json"),
             conversation_partition=self._build_message_partition_key(message),
         )
+        if message_item.sender_role == Role.User:
+            message_item.sender_id = hash_user_id(message.sender_id)
+            message_item.sender_name = mask_display_name(message.sender_name)
         result = await container.upsert_item(message_item.model_dump(mode="json"))
         logger.info("Saved conversation message: %s", result["id"])
-        return
+        return message_item
 
     async def record_should_reply(
         self,
@@ -218,7 +252,7 @@ class ConversationService:
         )
         parameters: list[dict[str, object]] = [
             {"name": "@partition", "value": partition_key},
-            {"name": "@user_id", "value": user_id},
+            {"name": "@user_id", "value": hash_user_id(user_id)},
         ]
 
         async for _ in container.query_items(

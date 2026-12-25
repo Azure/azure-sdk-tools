@@ -133,8 +133,8 @@ export function createEntraCallerMiddleware(
     let verifiedPayload: DecodedJwtPayload | null;
     try {
       verifiedPayload = await validator.validateAccessToken(rawToken);
-    } catch (err) {
-      logger.error('Entra caller JWT validation failed', { error: err instanceof Error ? err.message : String(err) });
+    } catch {
+      logger.error('Entra caller JWT validation failed');
       res.status(401).json({ error: 'JWT validation failed' });
       return;
     }
@@ -169,18 +169,7 @@ export function createEntraCallerMiddleware(
     const serviceUrl = req.body?.serviceUrl;
     const serviceUrlError = validateTrustedServiceUrl(serviceUrl);
     if (serviceUrlError) {
-      let safeServiceUrl: string | undefined;
-      if (typeof serviceUrl === 'string') {
-        try {
-          const parsed = new URL(serviceUrl);
-          parsed.username = '';
-          parsed.password = '';
-          safeServiceUrl = parsed.toString();
-        } catch {
-          safeServiceUrl = serviceUrl;
-        }
-      }
-      logger.error(`Entra caller request rejected: ${serviceUrlError}`, { serviceUrl: safeServiceUrl });
+      logger.error(`Entra caller request rejected: ${serviceUrlError}`);
       res.status(403).json({ error: serviceUrlError });
       return;
     }
@@ -196,10 +185,8 @@ export function createEntraCallerMiddleware(
     try {
       const response = await app.server.onRequest({ body: req.body, token });
       res.status(response.status || 200).send(response.body);
-    } catch (err) {
-      logger.error('Error processing Entra caller activity', {
-        error: err instanceof Error ? err.message : String(err),
-      });
+    } catch {
+      logger.error('Error processing Entra caller activity');
       res.status(500).json({ error: 'Internal server error' });
     }
   };

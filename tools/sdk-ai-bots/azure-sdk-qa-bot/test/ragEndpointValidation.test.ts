@@ -192,7 +192,7 @@ describe('RAGModel token acquisition guard', () => {
       })),
     } as any;
 
-    const model = new RAGModel({} as any, channelConfigManager, {} as any, {} as any);
+    const model = new RAGModel(channelConfigManager, {} as any, {} as any);
     const context = {
       activity: {
         id: 'act-1',

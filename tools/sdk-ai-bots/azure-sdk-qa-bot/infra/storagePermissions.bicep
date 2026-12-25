@@ -21,15 +21,4 @@ resource storageBlobDataReaderRoleAssignment 'Microsoft.Authorization/roleAssign
   }
 }
 
-// Grant Storage Table Data Contributor role
-resource storageTableDataContributorRoleAssignment 'Microsoft.Authorization/roleAssignments@2022-04-01' = {
-  name: guid(storageAccount.id, principalId, 'StorageTableDataContributor')
-  scope: storageAccount
-  properties: {
-    roleDefinitionId: subscriptionResourceId('Microsoft.Authorization/roleDefinitions', '0a9a7e1f-b9d0-4cc4-a60d-0319b160aaa3') // Storage Table Data Contributor
-    principalId: principalId
-    principalType: principalType
-  }
-}
-
 output storageAccountId string = storageAccount.id

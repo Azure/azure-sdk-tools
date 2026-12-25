@@ -68,20 +68,24 @@ extends:
     FilePatterns: ${{ parameters.FilePatterns }}
     AdditionalCheckoutPaths:
       - .github/package.json
-      - .github/package-lock.json
       - .github/.prettierignore
+      - package.json
+      - eng/scripts/install-pnpm.ts
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
     PreSyncValidationSteps:
       - task: NodeTool@0
         inputs:
           versionSpec: '22.x'
         displayName: Use Node 22
 
-      - script: npm ci
-        workingDirectory: .github
-        displayName: Install Prettier
+      - script: npm run install-pnpm
+        displayName: Install pnpm
 
-      - script: npm exec -- prettier --check "skills/azsdk-common-*/**"
-        workingDirectory: .github
+      - script: pnpm install --filter azure-sdk-tools-github --frozen-lockfile
+        displayName: Install Prettier workspace dependencies
+
+      - script: pnpm --filter azure-sdk-tools-github exec prettier --check "skills/azsdk-common-*/**"
         displayName: Check shared .github/skills formatting with Prettier
     Repos: ${{ parameters.Repos }}
     PRValidationPipelines: ${{ parameters.PRValidationPipelines }}

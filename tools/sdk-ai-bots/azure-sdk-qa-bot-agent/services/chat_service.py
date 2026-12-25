@@ -175,9 +175,18 @@ class ChatService:
         stateless = not req.conversation_id
         if stateless:
             agent_conversation_id, is_new = None, True
+            has_bot_reply = False
             agent_session_id = self._get_stateless_session_id(agent.name, agent.version)
             logger.info("Stateless request: reusing warm session=%s", agent_session_id)
         else:
+            assert req.conversation_id is not None
+            if req.conversation_type is None:
+                has_bot_reply = None
+            else:
+                has_bot_reply = await self._conversation_service.has_bot_reply(
+                    req.conversation_id,
+                    req.conversation_type,
+                )
             agent_conversation_id, is_new = await self._resolve_conversation(
                 openai_client, req
             )
@@ -209,8 +218,7 @@ class ChatService:
                 )
             )
             logger.info(
-                "Memory scope injected into conversation: scope=%s, conversation=%s",
-                memory_scope,
+                "Memory scope injected into conversation: conversation=%s",
                 agent_conversation_id,
             )
         else:
@@ -318,6 +326,7 @@ class ChatService:
         )
         chat_response.agent_name = agent.name
         chat_response.trace_id = trace_id
+        chat_response.is_first_reply = has_bot_reply is False
         BackgroundTaskTracker.instance().track(
             asyncio.create_task(
                 self._save_bot_answer_to_conversation(
@@ -660,7 +669,6 @@ class ChatService:
         user_id = getattr(req.message, "user_id", None)
         if user_id and user_id.strip():
             scope = build_user_memory_scope(user_id)
-            logger.info("Memory scope resolved: scope=%s", scope)
             return scope
         logger.info("Memory scope not resolved: no user_id in request message")
         return None

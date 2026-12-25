@@ -28,7 +28,10 @@ from fastapi.responses import FileResponse
 from channel_mirror_routes import router as channel_mirror_router
 from models.bot_config import ChannelConfigResponse
 from models.chat import ChatRequest, ChatResponse
-from models.conversation import ConversationMessage, SaveConversationMessageResponse
+from models.conversation import (
+    ConversationMessage,
+    SaveConversationMessageResponse,
+)
 from models.feedback import FeedbackRequest, FeedbackResponse, RootCauseClassification
 from models.intention import IntentionRequest, IntentionResponse
 from models.knowledge_retrieve import KnowledgeRetrieveResponse, KnowledgeRetrieveRequest
@@ -422,12 +425,13 @@ async def save_conversation(req: ConversationMessage):
         req.conversation_id,
         len(req.content or ""),
     )
-    await _conversation_service.save_conversation(req)
+    saved = await _conversation_service.save_conversation(req)
     # Fire-and-forget background task to feed the thread to tenant memory
     BackgroundTaskTracker.instance().track(
-        asyncio.create_task(_update_thread_memory(req))
+        asyncio.create_task(_update_thread_memory(saved))
     )
     return SaveConversationMessageResponse()
+
 
 @app.post(
     "/knowledge/retrieve",

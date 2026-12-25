@@ -1,0 +1,9 @@
+packages:
+  - .github
+autoDedupe: true
+strictDepBuilds: true
+lockfile:
+  includeResolutionSettings: true
+allowBuilds:
+  '@vscode/deviceid': false
+  koffi: false

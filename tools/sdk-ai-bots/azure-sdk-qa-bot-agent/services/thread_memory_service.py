@@ -225,21 +225,16 @@ class ThreadMemoryService:
         is_poster = message.sender_id == author_id
         if is_bot or is_poster:
             logger.debug(
-                "Episode extraction skipped: latest message is from %s "
-                "(poster=%s, sender=%s, role=%s)",
+                "Episode extraction skipped: latest message is from %s",
                 "bot" if is_bot else "original poster",
-                author_id,
-                message.sender_id,
-                latest_role,
             )
             return False
 
         if not message.is_trusted_team_member:
             logger.debug(
                 "Episode extraction skipped: sender is not a verified trusted team member "
-                "(conversation=%s, sender=%s)",
+                "(conversation=%s)",
                 message.conversation_id,
-                message.sender_id,
             )
             return False
 

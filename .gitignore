@@ -465,7 +465,6 @@ healthchecksdb
 MigrationBackup/
 
 # management build tools related
-tools/LocalNugetFeed/Microsoft.Internal.NetSdkBuild.Mgmt.Tools.*.nupkg
 restoredPackages/
 src/dotnet/Mgmt.CI.BuildTools/NugetToolsPackage/CI.Tools.Package/build/tasks/net461/
 src/dotnet/Mgmt.CI.BuildTools/NugetToolsPackage/CI.Tools.Package/build/tasks/netstandard2.0
@@ -485,6 +484,7 @@ tools/test-proxy/docker/docker_build
 
 # pnpm lockfiles outside explicitly managed projects
 pnpm-lock.yaml
+!/pnpm-lock.yaml
 !eng/common/scripts/skill-eval-coverage/pnpm-lock.yaml
 
 # Visual Studio launch settings (frequently user-specific)

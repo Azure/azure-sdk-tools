@@ -15,6 +15,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import Literal, cast
 
 import yaml
 from dotenv import load_dotenv
@@ -30,10 +31,9 @@ os.environ.setdefault("ENABLE_SENSITIVE_DATA", "true")
 
 from agent_framework import Agent
 from agent_framework import CompactionProvider
-from agent_framework import FileSkillsSource
 from agent_framework import SkillsProvider
 from agent_framework import ToolResultCompactionStrategy
-from agent_framework_foundry_hosting import ResponsesHostServer
+from agent_framework_foundry_hosting_responses import ResponsesHostServer
 
 import config.app_config as app_config
 from config.app_config import get as cfg
@@ -48,16 +48,17 @@ from tools.monitor_tools import MonitorTools
 from services.chat_service import ChatService
 from utils.azure_ai_search import SearchClient
 from utils.azure_ai_foundry import (
+    AgentOptions,
     create_project_client,
-    create_web_search_tool,
     get_agent_client,
     get_project_client,
 )
 from middleware.evolution_write_policy import EvolutionWritePolicyMiddleware
-from middleware.tool_input_sanitization import ToolInputSanitizationMiddleware
+from middleware.tool_input_security import ToolInputSecurityMiddleware
+from middleware.tool_output_security import ToolOutputSecurityMiddleware
 from utils.azure_storage import create_blob_service_client
 from utils.content_sanitization import install_log_sanitization
-from utils.tool_security import ToolOutputSecurityMiddleware
+from utils.foundry_toolbox import connect_toolbox
 
 logger = logging.getLogger(__name__)
 
@@ -128,7 +129,7 @@ async def main() -> None:
         blob_client=create_blob_service_client(candidate_config.get),
     )
     identity_tools = IdentityTools()
-    web_search_tool = create_web_search_tool(agent_client)
+    toolbox = connect_toolbox()
 
     tools = [
         monitor_tools.fetch_chat_trace,
@@ -141,7 +142,7 @@ async def main() -> None:
         knowledge_tools.update_knowledge,
         chatagent_tools.chat,
         identity_tools.resolve_microsoft_users,
-        web_search_tool,
+        toolbox,
         create_ado_issue,
     ]
 
@@ -166,10 +167,15 @@ async def main() -> None:
 
     # Paired evolution skills for modular chatbot features.
     skills_dir = _get_evolution_skill_dir()
-    skills = (
-        await FileSkillsSource(skills_dir).get_skills()
+    # Auto-approve only repository-owned skill reads; script execution still requires approval.
+    skills_provider = (
+        SkillsProvider.from_paths(
+            skills_dir,
+            disable_load_skill_approval=True,
+            disable_read_skill_resource_approval=True,
+        )
         if skills_dir.exists()
-        else []
+        else None
     )
 
     # Compaction provider — compact history before and after each turn.
@@ -179,11 +185,10 @@ async def main() -> None:
     )
 
     context_providers: list = [compaction_provider]
-    if skills:
-        context_providers.insert(0, SkillsProvider(skills))
+    if skills_provider:
+        context_providers.insert(0, skills_provider)
 
-    reasoning_effort = cfg("AI_FOUNDRY_AGENT_REASONING_EFFORT")
-    agent = Agent(
+    agent = Agent[AgentOptions](
         agent_client,
         name=agent_name,
         id=agent_id,
@@ -191,14 +196,18 @@ async def main() -> None:
         tools=tools,
         context_providers=context_providers,
         middleware=[
-            ToolInputSanitizationMiddleware(),
+            ToolInputSecurityMiddleware(toolboxes=(toolbox,)),
             EvolutionWritePolicyMiddleware(),
             ToolOutputSecurityMiddleware(),
         ],
         default_options={
-            "reasoning": {"effort": reasoning_effort},
+            "reasoning": {
+                "effort": cast(
+                    Literal["none", "low", "medium", "high", "xhigh"],
+                    cfg("AI_FOUNDRY_AGENT_REASONING_EFFORT"),
+                )
+            },
             "max_tool_calls": MAX_TOOL_CALLS_PER_TURN,
-            "include": ["web_search_call.action.sources"],
         },
     )
 

@@ -4,12 +4,12 @@ from __future__ import annotations
 
 import ast
 import asyncio
-import inspect
 import re
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
-from agent_framework import FileSkillsSource
+from agent_framework import Agent, FileSkillsSource, SkillsSourceContext
 
 from tools.knowledge_tools import KnowledgeTools
 
@@ -148,9 +148,9 @@ def test_instruction_keeps_core_general_and_pairs_evolution_skills(
     # Evolution agent wires FileSkillsSource + SkillsProvider with container-safe path
     # and registers Microsoft-to-GitHub identity lookup.
     init_source = _INIT_PATH.read_text(encoding="utf-8")
-    assert "FileSkillsSource(skills_dir).get_skills()" in init_source
+    assert "SkillsProvider.from_paths(" in init_source
     assert "skills_dir = _get_evolution_skill_dir()" in init_source
-    assert "SkillsProvider(skills)" in init_source
+    assert "context_providers.insert(0, skills_provider)" in init_source
     assert "identity_tools.resolve_microsoft_users" in init_source
     assert "resolve_github_users" not in init_source
 
@@ -167,11 +167,9 @@ def test_instruction_keeps_core_general_and_pairs_evolution_skills(
 
     # Paired skills are discoverable via FileSkillsSource (skill-to-skill pairing).
     skills_source = FileSkillsSource(_ROOT / "skills" / "chatbot_evolution_agent")
-    get_skills_fn = skills_source.get_skills
-    if "context" in inspect.signature(get_skills_fn).parameters:
-        discovered = asyncio.run(get_skills_fn(None))  # type: ignore[arg-type]
-    else:
-        discovered = asyncio.run(get_skills_fn())
+    discovered = asyncio.run(
+        skills_source.get_skills(SkillsSourceContext(agent=Agent(MagicMock())))
+    )
     assert {skill.frontmatter.name for skill in discovered} == {
         "find-owner-remediation",
         "pr-review-remediation",

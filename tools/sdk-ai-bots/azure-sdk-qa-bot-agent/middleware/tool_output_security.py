@@ -19,7 +19,7 @@ import json
 import logging
 from collections.abc import Awaitable, Callable
 
-from agent_framework import FunctionInvocationContext, FunctionMiddleware
+from agent_framework import Content, FunctionInvocationContext, FunctionMiddleware
 
 from tools import TOOL_REGISTRY
 
@@ -62,3 +62,8 @@ class ToolOutputSecurityMiddleware(FunctionMiddleware):
         result = context.result
         if isinstance(result, str) and result:
             context.result = spotlight(result)
+        elif isinstance(result, list):
+            # FunctionTool normalizes MCP parser strings to text content before middleware runs.
+            for item in result:
+                if isinstance(item, Content) and item.type == "text" and item.text:
+                    item.text = spotlight(item.text)

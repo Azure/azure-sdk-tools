@@ -3,9 +3,10 @@
 import asyncio
 import json
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
-from agent_framework import FileSkillsSource
+from agent_framework import Agent, FileSkillsSource, SkillsSourceContext
 
 from config import tenant_config
 from config.tenant_config import (
@@ -32,6 +33,10 @@ from skills.tenant_skills import (
 )
 
 _AGENT_ROOT = Path(__file__).parents[1]
+
+
+def _skills_source_context() -> SkillsSourceContext:
+    return SkillsSourceContext(agent=Agent(MagicMock()))
 
 
 def _read_pr_review_skill() -> str:
@@ -667,7 +672,9 @@ def test_chat_agent_pr_review_skill_is_discoverable_and_registered(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     skills = asyncio.run(
-        FileSkillsSource(_AGENT_ROOT / "skills" / "chat_agent").get_skills()
+        FileSkillsSource(_AGENT_ROOT / "skills" / "chat_agent").get_skills(
+            _skills_source_context()
+        )
     )
     assert {skill.frontmatter.name for skill in skills} == {"find-owner", "pr-review"}
     assert "pr-review" not in get_skill_to_tenant_map()
@@ -676,7 +683,7 @@ def test_chat_agent_pr_review_skill_is_discoverable_and_registered(
     init = (
         _AGENT_ROOT / "agents" / "chat_agent" / "init.py"
     ).read_text(encoding="utf-8")
-    assert "FileSkillsSource(skills_dir).get_skills()" in init
+    assert "AggregatingSkillsSource" in init
     assert "skills_dir = _get_chat_skill_dir()" in init
 
     from agents.chat_agent import init as chat_agent_init
@@ -687,6 +694,22 @@ def test_chat_agent_pr_review_skill_is_discoverable_and_registered(
         str(Path("/app/skills/tenant_skills.py")),
     )
     assert chat_agent_init._get_chat_skill_dir() == Path("/app/skills/chat_agent")
+
+
+@pytest.mark.parametrize(
+    "agent_name",
+    ["chat_agent", "azure_mcp_server_agent", "chatbot_evolution_agent"],
+)
+def test_hosted_agents_auto_approve_only_trusted_skill_reads(
+    agent_name: str,
+) -> None:
+    init = (
+        _AGENT_ROOT / "agents" / agent_name / "init.py"
+    ).read_text(encoding="utf-8")
+
+    assert "disable_load_skill_approval=True" in init
+    assert "disable_read_skill_resource_approval=True" in init
+    assert "disable_run_skill_script_approval=True" not in init
 
 
 def test_azure_mcp_server_skill_contains_routing_metadata() -> None:
@@ -797,7 +820,9 @@ def test_api_spec_review_tenant_delegates_workflow_diagnosis_to_shared_guidance(
 def test_azure_mcp_server_pr_review_help_skill_is_discoverable() -> None:
     root = Path(__file__).parents[1]
     skills = asyncio.run(
-        FileSkillsSource(root / "skills" / "azure_mcp_server").get_skills()
+        FileSkillsSource(root / "skills" / "azure_mcp_server").get_skills(
+            _skills_source_context()
+        )
     )
     instruction = (
         root / "agents" / "azure_mcp_server_agent" / "instruction.md"
@@ -818,3 +843,4 @@ def test_azure_mcp_server_agent_registers_wiki_search() -> None:
 
     assert "knowledge_tools.search_knowledge_base" in agent_source
     assert "knowledge_tools.wiki_search" in agent_source
+    assert "parse_input=parse_chat_service_input" in agent_source

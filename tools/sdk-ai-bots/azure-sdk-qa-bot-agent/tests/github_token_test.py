@@ -3,7 +3,6 @@
 from datetime import datetime, timedelta, timezone
 from unittest.mock import AsyncMock, patch
 
-import httpx
 import pytest
 
 from tools import github_mcp_tools as github
@@ -106,6 +105,7 @@ async def test_tool_preserves_installation_on_refresh(owner: str, monkeypatch) -
         patch.object(
             github, "_validate_mcp_endpoint", new=AsyncMock(return_value=True)
         ),
+        patch.object(github.httpx2, "AsyncClient") as client_factory,
         patch.object(github, "MCPStreamableHTTPTool") as tool_factory,
         patch.object(
             github,
@@ -117,15 +117,23 @@ async def test_tool_preserves_installation_on_refresh(owner: str, monkeypatch) -
             await github.create_github_mcp_tool()
         else:
             await github.create_github_mcp_tool(installation_owner=owner)
-        client = tool_factory.call_args.kwargs["http_client"]
-        try:
-            request = httpx.Request("POST", github._GITHUB_MCP_URL)
-            for hook in client.event_hooks["request"]:
-                await hook(request)
+        auth = client_factory.call_args.kwargs["auth"]
+
+        async def authenticate(url: str):
+            flow = auth.async_auth_flow(github.httpx2.Request("POST", url))
+            try:
+                return await anext(flow)
+            finally:
+                await flow.aclose()
+
+        for _ in range(2):
+            request = await authenticate(github._GITHUB_MCP_URL)
             assert request.headers["Authorization"] == "Bearer new"
-            for hook in client.event_hooks["request"]:
-                await hook(request)
-            initial.assert_awaited_once_with(owner)
-            refresh.assert_awaited_once_with(owner)
-        finally:
-            await client.aclose()
+            assert request.headers["X-MCP-Readonly"] == "true"
+            assert request.headers["X-MCP-Toolsets"] == github._GITHUB_TOOLSETS
+        with pytest.raises(ValueError, match="Unexpected GitHub MCP destination"):
+            await authenticate("https://example.test/mcp")
+
+        assert tool_factory.call_args.kwargs["http_client"] is client_factory.return_value
+        initial.assert_awaited_once_with(owner)
+        refresh.assert_awaited_once_with(owner)

@@ -5,6 +5,7 @@ import logging
 import os
 import sys
 from pathlib import Path
+from typing import Literal, cast
 
 import yaml
 from dotenv import load_dotenv
@@ -17,14 +18,20 @@ load_dotenv(override=False)
 os.environ.setdefault("ENABLE_SENSITIVE_DATA", "true")
 
 from agent_framework import Agent
+from agent_framework import AggregatingSkillsSource
+from agent_framework import CachingSkillsSource
 from agent_framework import CompactionProvider
+from agent_framework import DeduplicatingSkillsSource
 from agent_framework import FileSkillsSource
+from agent_framework import InMemorySkillsSource
 from agent_framework import SkillsProvider
 from agent_framework import ToolResultCompactionStrategy
-from agent_framework_foundry_hosting import ResponsesHostServer
+from agent_framework_foundry_hosting_responses import ResponsesHostServer
 
 import config.app_config as app_config
 from config.app_config import get as cfg
+from middleware.tool_input_security import ToolInputSecurityMiddleware
+from middleware.tool_output_security import ToolOutputSecurityMiddleware
 from models.chat import ChatAgentOutput
 from skills import tenant_skills
 from skills.tenant_skills import create_tenant_skills
@@ -32,14 +39,15 @@ from tools.github_mcp_tools import create_github_mcp_tool
 from tools.knowledge_tools import KnowledgeTools
 from tools.mslearn_mcp_tools import create_mslearn_mcp_tool
 from utils.azure_ai_foundry import (
-    create_web_search_tool,
+    AgentOptions,
     get_agent_client,
     get_project_client,
 )
 from utils.content_sanitization import install_log_sanitization
 from utils.azure_memory_store import ensure_user_memory_store
 from utils.memory_context_provider import MemoryContextProvider
-from utils.tool_security import ToolOutputSecurityMiddleware
+from utils.foundry_toolbox import connect_toolbox
+from utils.hosted_agent_input import parse_chat_service_input
 
 logger = logging.getLogger(__name__)
 
@@ -74,11 +82,11 @@ async def main() -> None:
 
     project_client = get_project_client()
     knowledge_tools = KnowledgeTools()
-    web_search_tool = create_web_search_tool(agent_client)
+    toolbox = connect_toolbox()
     tools = [
         knowledge_tools.search_knowledge_base,
         knowledge_tools.wiki_search,
-        web_search_tool,
+        toolbox,
     ]
 
     async def _init_memory() -> None:
@@ -110,7 +118,15 @@ async def main() -> None:
     if not skills:
         raise RuntimeError(f"No tenant skills configured for agent {agent_name!r}")
     skills_dir = Path(tenant_skills.__file__).parent / "azure_mcp_server"
-    skills.extend(await FileSkillsSource(skills_dir).get_skills())
+    skills_source = AggregatingSkillsSource(
+        [InMemorySkillsSource(skills), FileSkillsSource(skills_dir)]
+    )
+    # Auto-approve only repository-owned skill reads; script execution still requires approval.
+    skills_provider = SkillsProvider(
+        DeduplicatingSkillsSource(CachingSkillsSource(skills_source)),
+        disable_load_skill_approval=True,
+        disable_read_skill_resource_approval=True,
+    )
 
     memory_provider = MemoryContextProvider(project_client)
     compaction_provider = CompactionProvider(
@@ -118,27 +134,34 @@ async def main() -> None:
         after_strategy=ToolResultCompactionStrategy(keep_last_tool_call_groups=1),
     )
 
-    agent = Agent(
+    agent = Agent[AgentOptions](
         agent_client,
         name=agent_name,
         id=agent_id,
         instructions=instructions,
         tools=tools,
         context_providers=[
-            SkillsProvider(skills),
+            skills_provider,
             memory_provider,
             compaction_provider,
         ],
-        middleware=[ToolOutputSecurityMiddleware()],
+        middleware=[
+            ToolInputSecurityMiddleware(toolboxes=(toolbox,)),
+            ToolOutputSecurityMiddleware(),
+        ],
         default_options={
-            "reasoning": {"effort": cfg("AI_FOUNDRY_AGENT_REASONING_EFFORT")},
+            "reasoning": {
+                "effort": cast(
+                    Literal["none", "low", "medium", "high", "xhigh"],
+                    cfg("AI_FOUNDRY_AGENT_REASONING_EFFORT"),
+                )
+            },
             "max_tool_calls": MAX_TOOL_CALLS_PER_TURN,
-            "include": ["web_search_call.action.sources"],
             "response_format": ChatAgentOutput,
         },
     )
 
-    server = ResponsesHostServer(agent)
+    server = ResponsesHostServer(agent, parse_input=parse_chat_service_input)
     await server.run_async()
 
 

@@ -16,7 +16,7 @@ pyyaml>=6.0.3
 httpx[http2]>=0.27.0,<1.0.dev1
 agent-framework-core==1.7.0
 agent-framework-foundry==1.7.0
-microsoft-copilot-sdk==2.0.16
+microsoft-copilot-sdk==2.0.15
 # Transitive dep of agent-framework-foundry==1.7.0; only beta releases exist, so pin explicitly instead of pip --pre.
 azure-ai-inference==1.0.0b9
 mcp==1.28.1

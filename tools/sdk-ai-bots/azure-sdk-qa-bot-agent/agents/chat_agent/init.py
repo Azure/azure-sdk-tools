@@ -158,7 +158,6 @@ async def main() -> None:
     skills_provider = SkillsProvider(skills)
 
     reasoning_effort = cfg("AI_FOUNDRY_AGENT_REASONING_EFFORT")
-
     agent = Agent(
         agent_client,
         name=agent_name,

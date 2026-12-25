@@ -761,24 +761,44 @@ def test_internal_mcp_docs_resolve_to_eng_ms_paths() -> None:
 
 
 
-def test_tenant_skills_do_not_route_permission_help_to_onboarding() -> None:
-    for skill in create_tenant_skills("azure-sdk-chat-agent"):
-        if skill.frontmatter.name in ("api-spec-review", "sdk-onboarding"):
-            description = skill.frontmatter.description.lower()
-            assert "repository access" not in description
-            assert "permission" not in description
-    for tenant_id in (
-        TenantID.API_SPEC_REVIEW_BOT,
-        TenantID.AZURE_SDK_ONBOARDING,
-    ):
-        config = get_tenant_config(tenant_id)
-        assert config is not None
-        assert not any(
-            ("access" in exclusion.lower() or "permission" in exclusion.lower())
-            and "onboarding" in exclusion.lower()
-            for exclusion in config.exclusions
-        )
-        assert not any("permission" in topic.lower() for topic in config.topics)
+def test_tenant_config_routes_only_protected_label_authorization_to_onboarding() -> None:
+    onboarding = get_tenant_config(TenantID.AZURE_SDK_ONBOARDING)
+    review = get_tenant_config(TenantID.API_SPEC_REVIEW_BOT)
+
+    assert onboarding is not None
+    assert review is not None
+    protected_label_topic = next(
+        topic for topic in onboarding.topics if "protected ARM labels" in topic
+    )
+    assert "who can apply" in protected_label_topic
+    assert "ARMSignedOff" in protected_label_topic
+    assert "suppression-approval labels" in protected_label_topic
+    assert "PR or merge blocker" in protected_label_topic
+    assert any(
+        "except protected ARM label authorization" in exclusion
+        and "api_spec_review_bot" in exclusion
+        for exclusion in onboarding.exclusions
+    )
+    assert any(
+        "Protected ARM label authorization" in exclusion
+        and "azure_sdk_onboarding" in exclusion
+        and "PR or merge blocker" in exclusion
+        for exclusion in review.exclusions
+    )
+    assert any("Specification PR review process" in topic for topic in review.topics)
+    assert any("merge process" in topic for topic in review.topics)
+    routing_terms = [
+        *onboarding.topics,
+        *onboarding.exclusions,
+        *review.topics,
+        *review.exclusions,
+    ]
+    assert not any("repository access" in term.lower() for term in routing_terms)
+    instruction = (
+        _AGENT_ROOT / "agents" / "chat_agent" / "instruction.md"
+    ).read_text(encoding="utf-8")
+    assert "**Authoring tenant lock (overrides rules below)**" in instruction
+    assert "When the primary intent is who can apply" not in instruction
 
 
 

@@ -20,9 +20,10 @@ from copilot import CopilotClient, JsonRpcError
 from copilot.client import RuntimeConnection
 from copilot.session import PermissionNoResult
 from copilot.tools import Tool, ToolInvocation, ToolResult
+from pydantic import BaseModel
 
 from config.tenant_config import SRC_TYPESPEC_DOCS, TenantID
-from models.chat import ChatAgentOutput
+from models.chat import ChatAgentReference
 from tools.github_mcp_tools import _acquire_github_app_token
 from tools.knowledge_tools import KnowledgeTools
 
@@ -30,6 +31,16 @@ PROBE = "copilot-sdk-dev-smoke-3476-51c28a"
 QUESTION = "How do I declare an optional model property in TypeSpec?"
 SEARCH = "search_knowledge_base"
 logger = logging.getLogger(__name__)
+
+
+# Copilot strict output requires closed objects at every level.
+class CopilotReference(ChatAgentReference, extra="forbid"):
+    pass
+
+
+class CopilotOutput(BaseModel, extra="forbid"):
+    answer: str
+    references: list[CopilotReference]
 
 
 class CopilotSmoke(AgentMiddleware):
@@ -69,7 +80,9 @@ class CopilotSmoke(AgentMiddleware):
                         logger.info("Copilot Dev available models: %s", models)
                         if not models:
                             raise RuntimeError("No Copilot chat model available")
-                        model = next((m for m in ("gpt-5.4", "gpt-5-mini", "auto") if m in models), models[0])
+                        model = "auto"
+                        if model not in models:
+                            raise RuntimeError("Auto routing unavailable")
                         stage = "session"
                         evidence = []
                         links = set()
@@ -134,7 +147,7 @@ class CopilotSmoke(AgentMiddleware):
                         stage = "inference"
                         try:
                             answer = await session.send_and_wait_typed(
-                                QUESTION, ChatAgentOutput, timeout=75, max_tool_turns=3
+                                QUESTION, CopilotOutput, timeout=75, max_tool_turns=3
                             )
                         finally:
                             await session.disconnect()
@@ -148,5 +161,5 @@ class CopilotSmoke(AgentMiddleware):
             # Report the failed boundary without returning SDK error bodies or credentials.
             failure = f"Copilot SDK Dev failed: {stage} ({type(exc).__name__})"
             logger.error("%s", failure)
-            answer = ChatAgentOutput(answer=failure, references=[])
+            answer = CopilotOutput(answer=failure, references=[])
         yield AgentResponseUpdate(role="assistant", contents=[Content.from_text(answer.model_dump_json())])

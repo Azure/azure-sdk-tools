@@ -137,6 +137,11 @@ agent starts; only `SKILL.md` and references remain.
 CI uses the common shard runner and the pinned Vally version in
 `eng/common/scripts/eval/package.json`. Forced, trigger and no-skill selection
 is passed through a Vally argument array (`--tag mode=...`, `--runs N`).
+The CI-only benchmark compiler package at `eng/pipelines/azure-typespec-author-eval`
+uses the root pnpm workspace and shared `pnpm-lock.yaml`. The generated Widget
+fixture is installed separately using the pnpm version and dependency versions
+from the azure-rest-api-specs checkout.
+
 The local pre-eval hook prepares the disposable CI checkout's `.vally.yaml` before
 Vally reloads it from each selected eval's directory. It mounts absolute paths to
 staged definitions and references, without evaluator content or installed fixture

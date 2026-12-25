@@ -48,12 +48,20 @@ steps:
     env:
       SKILL_BRANCH: $(SkillBranch)
 
+  - script: npm run install-pnpm
+    displayName: "Install pnpm"
+    workingDirectory: $(Build.SourcesDirectory)
+    env:
+      NPM_CONFIG_USERCONFIG: $(Build.SourcesDirectory)/.npmrc
+
   - script: |
       set -e
-      npm ci --legacy-peer-deps --userconfig $(Build.SourcesDirectory)/.npmrc
+      pnpm --filter azure-typespec-author-benchmark install --frozen-lockfile
       echo "##vso[task.prependpath]$(Build.SourcesDirectory)/eng/pipelines/azure-typespec-author-eval/node_modules/.bin"
     displayName: "Install TypeSpec toolchain (pinned)"
-    workingDirectory: $(Build.SourcesDirectory)/eng/pipelines/azure-typespec-author-eval
+    workingDirectory: $(Build.SourcesDirectory)
+    env:
+      NPM_CONFIG_USERCONFIG: $(Build.SourcesDirectory)/.npmrc
 
   - script: |
       node --experimental-strip-types .github/skills/azure-typespec-author/evaluate/pipeline/typespec-author-prepare.ts \

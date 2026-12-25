@@ -165,8 +165,11 @@ async def main() -> None:
     skills_source = AggregatingSkillsSource(
         [InMemorySkillsSource(skills), FileSkillsSource(skills_dir)]
     )
+    # Auto-approve only repository-owned skill reads; script execution still requires approval.
     skills_provider = SkillsProvider(
-        DeduplicatingSkillsSource(CachingSkillsSource(skills_source))
+        DeduplicatingSkillsSource(CachingSkillsSource(skills_source)),
+        disable_load_skill_approval=True,
+        disable_read_skill_resource_approval=True,
     )
 
     agent = Agent[AgentOptions](

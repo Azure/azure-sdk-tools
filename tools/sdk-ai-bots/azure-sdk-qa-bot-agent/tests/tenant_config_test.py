@@ -696,6 +696,19 @@ def test_chat_agent_pr_review_skill_is_discoverable_and_registered(
     assert chat_agent_init._get_chat_skill_dir() == Path("/app/skills/chat_agent")
 
 
+@pytest.mark.parametrize("agent_name", ["chat_agent", "azure_mcp_server_agent"])
+def test_hosted_agents_auto_approve_only_trusted_skill_reads(
+    agent_name: str,
+) -> None:
+    init = (
+        _AGENT_ROOT / "agents" / agent_name / "init.py"
+    ).read_text(encoding="utf-8")
+
+    assert "disable_load_skill_approval=True" in init
+    assert "disable_read_skill_resource_approval=True" in init
+    assert "disable_run_skill_script_approval=True" not in init
+
+
 def test_azure_mcp_server_skill_contains_routing_metadata() -> None:
     content = build_skill_content(TenantID.AZURE_MCP_SERVER)
 

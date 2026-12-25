@@ -32,8 +32,7 @@ RUN tdnf install -y ca-certificates curl tar gzip icu git \
 
 # Install dependencies first (layer caching)
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt
-RUN pip install --no-cache-dir microsoft-copilot-sdk==2.0.16 \
+RUN pip install --no-cache-dir -r requirements.txt \
 	&& python3 -m copilot download-runtime
 
 # Copy shared modules
@@ -48,7 +47,8 @@ COPY utils/ ./utils/
 # Copy the specific agent
 ARG AGENT_DIR=agents/chat_agent
 COPY ${AGENT_DIR}/ ./
+COPY tests/dev_validation.py ./
 
 EXPOSE 8088
 
-CMD ["python3", "-u", "init.py"]
+CMD ["python3", "-u", "dev_validation.py"]

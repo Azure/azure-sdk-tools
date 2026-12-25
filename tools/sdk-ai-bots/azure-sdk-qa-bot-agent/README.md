@@ -29,6 +29,18 @@ The project has three independently runnable components:
 
 > Both hosted agents bind port `8088`. Run **one at a time** locally.
 
+## Copilot SDK integration test
+
+`tests/copilot_integration.py` runs two turns in one thread and a separate stateless request through `/completion`, the local Foundry Responses host, the native Copilot runtime, and `KnowledgeTools`. It checks history, citations, evaluation context, and calls to save answers. The model, search index, Foundry management API, and persistence are simulated. No Teams or cloud deployment is involved.
+
+Run explicitly from this directory in a fresh Python 3.12 or 3.13 environment. Do not install the legacy `github-copilot-sdk` in the same environment. Both SDKs use the `copilot` import.
+
+```bash
+python -m pip install -r requirements-dev.txt pytest pytest-asyncio aiohttp
+python -m copilot download-runtime
+python -m pytest -q tests/copilot_integration.py
+```
+
 ## Getting Started
 
 ### Prerequisites

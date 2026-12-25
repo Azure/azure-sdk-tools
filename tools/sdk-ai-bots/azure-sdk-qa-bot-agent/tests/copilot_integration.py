@@ -1,0 +1,217 @@
+"""Opt-in native Copilot integration. The model only listens on loopback."""
+
+import asyncio
+import json
+import re
+from contextlib import asynccontextmanager
+from types import SimpleNamespace
+from unittest.mock import AsyncMock, MagicMock
+
+import httpx
+import pytest
+from aiohttp import web
+from openai import AsyncOpenAI
+from opentelemetry.sdk.trace import TracerProvider
+from opentelemetry.sdk.trace.export import SimpleSpanProcessor
+from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+import server
+from config.app_config import AppConfigSnapshot
+from config.tenant_config import TenantID
+from models.chat import ChatResponse
+from models.knowledge import KnowledgeChunk
+from services.chat_service import ChatService
+from services.copilot_chat import SEARCH, create_chat_host
+from tools.knowledge_tools import KnowledgeTools
+from utils import copilot_tracing
+from utils.azure_ai_search import SearchClient
+from utils.background_tasks import BackgroundTaskTracker
+from utils.copilot_runtime import copilot_client
+
+
+@pytest.mark.asyncio
+async def test_copilot_completion(monkeypatch: pytest.MonkeyPatch):
+    requests = []
+
+    async def model(request: web.Request) -> web.Response:
+        body = await request.json()
+        requests.append(body)
+        last = body["messages"][-1]
+        if last["role"] == "tool":
+            ref = json.loads(last["content"])["results"][0]
+            reply = {"answer": ref["content"], "references": [{"title": ref["title"], "link": ref["link"]}]}
+            message = {"role": "assistant", "content": json.dumps(reply)}
+            reason = "stop"
+        else:
+            # The runtime may append a clock message after the user's question.
+            text = "\n".join(m["content"] for m in body["messages"] if m["role"] == "user")
+            question = re.findall("Question [1-3]", text)[-1]
+            message = {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": f"call-{len(requests)}",
+                        "type": "function",
+                        "function": {"name": SEARCH, "arguments": json.dumps({"query": question})},
+                    }
+                ],
+            }
+            reason = "tool_calls"
+        return web.json_response(
+            {
+                "id": f"chatcmpl-{len(requests)}",
+                "object": "chat.completion",
+                "created": 1700000000,
+                "model": body["model"],
+                "choices": [{"index": 0, "message": message, "finish_reason": reason}],
+                "usage": {"prompt_tokens": 37, "completion_tokens": 11, "total_tokens": 48},
+            }
+        )
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", model)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    try:
+        await web.TCPSite(runner, "127.0.0.1", 0).start()
+        await exercise_chat(f"http://127.0.0.1:{runner.addresses[0][1]}/v1", monkeypatch)
+    finally:
+        await runner.cleanup()
+
+    assert len(requests) == 6
+    assert all([t["function"]["name"] for t in r["tools"]] == [SEARCH] for r in requests)
+    schema = requests[0]["response_format"]["json_schema"]["schema"]
+    assert schema["additionalProperties"] is False
+    assert all(m["additionalProperties"] is False for m in schema["$defs"].values())
+    follow_up = requests[2]["messages"]
+    assert sum("Question 1" in m["content"] for m in follow_up if m["role"] == "user") == 1
+    assert any(m["role"] == "tool" and "Evidence 1" in m["content"] for m in follow_up)
+    assert any(m["role"] == "assistant" and "Evidence 1" in (m["content"] or "") for m in follow_up)
+    independent = json.dumps(requests[4]["messages"])
+    assert "Evidence 1" not in independent and "Question 2" not in independent
+
+
+async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
+    tenant = TenantID.TYPESPEC_CHANNEL_QA_BOT
+    search = MagicMock(spec=SearchClient)
+    search.top_k = 1
+    search.deduplicate_chunks = SearchClient.deduplicate_chunks
+    search.expand_by_hierarchy = AsyncMock(side_effect=lambda chunk: chunk)
+    search.fused_search = AsyncMock(
+        side_effect=[
+            [
+                KnowledgeChunk(
+                    chunk_id=str(n),
+                    source="typespec_docs",
+                    title=f"Guide {n}",
+                    link=f"https://example.test/{n}",
+                    content=f"Evidence {n}",
+                )
+            ]
+            for n in (1, 2, 3)
+        ]
+    )
+    knowledge = KnowledgeTools(search_client=search)
+
+    async def lookup(query: str):
+        return await knowledge.search_knowledge_base(queries=[query], tenant_id=tenant.value)
+
+    exporter = InMemorySpanExporter()
+    monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
+    provider = TracerProvider()
+    monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
+    provider.add_span_processor(SimpleSpanProcessor(exporter))
+    tracer = provider.get_tracer("integration")
+    monkeypatch.setattr(copilot_tracing, "tracer", tracer)
+
+    @asynccontextmanager
+    async def client_factory():
+        with tracer.start_as_current_span("host"):
+            async with copilot_client(None) as client:
+                yield client
+
+    host = create_chat_host(
+        client_factory,
+        lookup,
+        model="local/test",
+        instructions="Use the knowledge base.",
+        allowed_questions=frozenset(f"Question {n}" for n in (1, 2, 3)),
+        allow_history=True,
+        inference={
+            "providers": [
+                {
+                    "type": "openai",
+                    "name": "local",
+                    "wire_api": "completions",
+                    "base_url": url,
+                    "api_key": "synthetic",
+                }
+            ],
+            "models": [
+                {"id": "test", "provider": "local", "wire_model": "gpt-4o", "max_prompt_tokens": 32000}
+            ],
+        },
+    )
+    project = MagicMock()
+    project.agents.get_version = AsyncMock(
+        return_value=SimpleNamespace(name="azure-sdk-chat-agent", version="1", status="active")
+    )
+    tasks = []
+    monkeypatch.setattr(BackgroundTaskTracker.instance(), "track", tasks.append)
+    async with (
+        AsyncOpenAI(
+            api_key="offline",
+            base_url="http://host.test",
+            max_retries=0,
+            http_client=httpx.AsyncClient(transport=httpx.ASGITransport(app=host)),
+        ) as client,
+        httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://bot.test") as bot,
+    ):
+        settings = AppConfigSnapshot(
+            endpoint="https://test.azconfig.io", settings={"AI_FOUNDRY_AGENT_VERSION": "1"}
+        )
+        service = ChatService(project_client=project, openai_client=client, settings=settings.get)
+        monkeypatch.setattr(server, "_chat_service", service)
+        monkeypatch.setattr(
+            service,
+            "_resolve_conversation",
+            AsyncMock(side_effect=[("conv_test", True), ("conv_test", False)]),
+        )
+        save = AsyncMock()
+        monkeypatch.setattr(service, "_conversation_service", AsyncMock(save_conversation=save))
+        for n in (1, 2, 3):
+            response = await bot.post(
+                "/completion",
+                json={
+                    "tenant_id": tenant.value,
+                    "conversation_id": "thread" if n < 3 else None,
+                    "conversation_type": "teams_channel",
+                    "with_full_context": True,
+                    "message": {"role": "user", "content": f"Question {n}"},
+                },
+            )
+            response.raise_for_status()
+            result = ChatResponse.model_validate(response.json())
+            assert result.answer == f"Evidence {n}"
+            assert result.references and result.references[0].content == result.answer
+            assert result.references[0].link == f"https://example.test/{n}"
+            assert (
+                result.full_context
+                and json.loads(result.full_context)[0]["document_content"] == result.answer
+            )
+        await asyncio.gather(*tasks)
+        assert [call.args[0].content for call in save.await_args_list] == ["Evidence 1", "Evidence 2"]
+        assert [call.args[0] for call in search.fused_search.await_args_list] == [
+            [f"Question {n}"] for n in (1, 2, 3)
+        ]
+
+    spans = exporter.get_finished_spans()
+    assert len([s for s in spans if s.name == "host"]) == 3
+    for root in (s for s in spans if s.name == "host"):
+        assert root.context
+        trace_id = root.context.trace_id
+        children = [s for s in spans if s.context and s.context.trace_id == trace_id and s.parent]
+        assert len([s for s in children if s.name.startswith("chat ")]) == 2
+        assert any(s.name.startswith("execute_tool ") for s in children)
+        assert any((s.attributes or {}).get("gen_ai.usage.input_tokens") == 37 for s in children)
+        assert not any("Evidence" in str(s.attributes) or "Question" in str(s.attributes) for s in children)

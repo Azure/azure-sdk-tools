@@ -158,7 +158,6 @@ async def main() -> None:
     skills_provider = SkillsProvider(skills)
 
     reasoning_effort = cfg("AI_FOUNDRY_AGENT_REASONING_EFFORT")
-    from copilot_smoke import CopilotSmoke
 
     agent = Agent(
         agent_client,
@@ -167,7 +166,7 @@ async def main() -> None:
         instructions=instructions,
         tools=tools,
         context_providers=[skills_provider, memory_provider, compaction_provider],
-        middleware=[CopilotSmoke(knowledge_tools), ToolOutputSecurityMiddleware()],
+        middleware=[ToolOutputSecurityMiddleware()],
         default_options={
             "reasoning": {"effort": reasoning_effort},
             "max_tool_calls": MAX_TOOL_CALLS_PER_TURN,

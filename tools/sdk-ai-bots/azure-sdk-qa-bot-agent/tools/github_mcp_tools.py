@@ -332,7 +332,9 @@ async def _create_app_jwt(vault_url: str, key_name: str, app_id: str) -> str:
     return f"{unsigned}.{_b64url(sig)}"
 
 
-async def _get_installation_token(jwt: str, owner: str) -> tuple[str, datetime]:
+async def _get_installation_token(
+    jwt: str, owner: str, *, copilot_only: bool = False
+) -> tuple[str, datetime]:
     """Exchange a GitHub App JWT for an installation access token.
 
     Returns ``(token, expires_at)`` where *expires_at* is a timezone-aware
@@ -358,7 +360,10 @@ async def _get_installation_token(jwt: str, owner: str) -> tuple[str, datetime]:
         resp = await client.post(
             f"{_GITHUB_API}/app/installations/{inst_id}/access_tokens",
             headers=headers,
-            json={},
+            json={
+                "repositories": ["azure-sdk-tools"],
+                "permissions": {"organization_copilot_requests": "read", "metadata": "read"},
+            } if copilot_only else {},
         )
         resp.raise_for_status()
         body = resp.json()
@@ -375,6 +380,8 @@ async def _get_installation_token(jwt: str, owner: str) -> tuple[str, datetime]:
 
 async def _acquire_github_app_token(
     installation_owner: str | None = None,
+    *,
+    copilot_only: bool = False,
 ) -> tuple[str, datetime]:
     """Acquire a new GitHub App installation token (no endpoint validation).
 
@@ -397,6 +404,8 @@ async def _acquire_github_app_token(
         )
 
     jwt = await _create_app_jwt(vault_url, key_name, app_id)
+    if copilot_only:
+        return await _get_installation_token(jwt, owner, copilot_only=True)
     return await _get_installation_token(jwt, owner)
 
 

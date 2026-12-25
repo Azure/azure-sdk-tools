@@ -33,6 +33,8 @@ RUN tdnf install -y ca-certificates curl tar gzip icu git \
 # Install dependencies first (layer caching)
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
+RUN pip install --no-cache-dir microsoft-copilot-sdk==2.0.16 \
+	&& python3 -m copilot download-runtime
 
 # Copy shared modules
 COPY config/ ./config/

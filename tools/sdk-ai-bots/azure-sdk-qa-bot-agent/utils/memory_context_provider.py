@@ -54,14 +54,13 @@ _TENANT_CONTEXT_RE = re.compile(
 )
 
 
-class MemoryContextProvider(ContextProvider):
-    """Agent context provider that owns memory retrieval and memory updates."""
+class ChatMemory:
+    """Shared Foundry user memory and tenant episode operations."""
 
     def __init__(
         self,
         project_client: AIProjectClient,
     ) -> None:
-        super().__init__(source_id="memory_store")
         self._project_client = project_client
 
         # User store (None if not configured — memory features disabled)
@@ -104,9 +103,24 @@ class MemoryContextProvider(ContextProvider):
             self._episode_similarity_threshold,
         )
 
-    # ------------------------------------------------------------------
-    # before_run — search both stores and inject memories
-    # ------------------------------------------------------------------
+    async def recall(self, question: str, scope: str, tenant: str, request_id: str) -> str | None:
+        memories = []
+        if scope and self._user_store_name and self._enable_user_memory_search:
+            memories = list(await self._fetch_static_from_store(self._user_store_name, scope, request_id))
+            memories.extend(await self._search_contextual(
+                self._user_store_name, scope, [{"type": "message", "role": "user", "content": question}],
+                {}, "previous_search_id",
+            ))
+        episodes = await self._find_episodes(question, tenant) if tenant and self._enable_tenant_memory_search else []
+        return self._format_all_memories(memories, episodes)
+
+    async def remember(self, question: str, answer: str, scope: str) -> None:
+        if scope and self._user_store_name and self._enable_user_memory_search:
+            items = [
+                {"type": "message", "role": role, "content": sanitize_text(text, policy=SanitizationPolicy.INTERNAL)}
+                for role, text in (("user", question), ("assistant", answer))
+            ]
+            await self._update_store(self._user_store_name, scope, items, {}, "previous_update_id")
 
     async def before_run(
         self, *, agent, session, context, state: dict[str, Any]
@@ -265,9 +279,9 @@ class MemoryContextProvider(ContextProvider):
         """Search Cosmos DB for expert episodes similar to the user's question."""
         # Extract the latest user message for embedding
         user_text = self._get_latest_user_text(context.input_messages)
-        logger.info(
-            "Episode search: tenant_id=%s, latest_user_text=%s", tenant_id, user_text
-        )
+        return await self._find_episodes(user_text, tenant_id)
+
+    async def _find_episodes(self, user_text: str | None, tenant_id: str) -> list[dict]:
         if not user_text:
             return []
 
@@ -370,7 +384,6 @@ class MemoryContextProvider(ContextProvider):
             items,
             user_state,
             "previous_update_id",
-            session,
         )
 
     async def _update_store(
@@ -380,7 +393,6 @@ class MemoryContextProvider(ContextProvider):
         items: list[dict],
         state: dict[str, Any],
         prev_id_key: str,
-        session,
     ) -> None:
         """Submit a memory update to a single store."""
         logger.info(
@@ -435,7 +447,7 @@ class MemoryContextProvider(ContextProvider):
             state["user_static_memories"] = await self._fetch_static_from_store(
                 self._user_store_name,
                 user_scope,
-                session,
+                session.session_id,
             )
         else:
             state["user_static_memories"] = []
@@ -444,7 +456,7 @@ class MemoryContextProvider(ContextProvider):
         self,
         store_name: str,
         scope: str,
-        session,
+        request_id: str,
     ) -> list:
         """Fetch static memories from a single store."""
         try:
@@ -459,7 +471,7 @@ class MemoryContextProvider(ContextProvider):
                 len(mems),
                 store_name,
                 scope,
-                session.session_id,
+                request_id,
             )
             return list(mems)
         except Exception:
@@ -467,7 +479,7 @@ class MemoryContextProvider(ContextProvider):
                 "Static memory retrieval failed for store=%s scope=%s session=%s",
                 store_name,
                 scope,
-                session.session_id,
+                request_id,
                 exc_info=True,
             )
             return []
@@ -654,3 +666,11 @@ class MemoryContextProvider(ContextProvider):
             lines.append(f"**Key insight:** {ep.get('key_insight', 'N/A')}")
 
         return "\n".join(lines)
+
+
+class MemoryContextProvider(ChatMemory, ContextProvider):
+    """Bind shared memory operations to Agent Framework sessions."""
+
+    def __init__(self, project_client: AIProjectClient) -> None:
+        ContextProvider.__init__(self, source_id="memory_store")
+        ChatMemory.__init__(self, project_client)

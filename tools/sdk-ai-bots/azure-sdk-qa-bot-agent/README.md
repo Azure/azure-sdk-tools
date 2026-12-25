@@ -1,6 +1,6 @@
 # Azure SDK Chat Agent
 
-The Azure SDK Chat Agent helps developers with Azure SDK questions. It is built on the [Microsoft Agent Framework](https://learn.microsoft.com/agent-framework/overview/agent-framework-overview) with Azure AI Foundry. It leverages Azure AI Search for knowledge retrieval and Foundry Memory for conversation context.
+The Azure SDK Chat Agent uses the [Copilot SDK](https://github.com/microsoft/copilot-sdk) for chat inference and tool calls. Microsoft Foundry hosts the Responses endpoint and provides conversation history, user memory, and domain-filtered web search. Azure AI Search supplies knowledge and wiki results.
 
 > **Note:** This project is currently in draft / active development.
 
@@ -23,13 +23,21 @@ The project has three independently runnable components:
 
 | Component | Description | Entrypoint | Port |
 |-----------|-------------|------------|------|
-| **Chat Agent** | AI chat agent (Microsoft Agent Framework, Responses protocol) | `agents/chat_agent/init.py` | 8088 |
+| **Chat Agent** | Copilot SDK, Foundry Responses protocol | `agents/chat_agent/init.py` | 8088 |
 | **Chatbot Evolution Agent** | KB-quality analyst that diagnoses negative-feedback turns and files KB-gap GitHub issues | `agents/chatbot_evolution_agent/init.py` | 8088 |
 | **Server** | Backend API that the Teams App communicates with (FastAPI) | `server.py` | 8089 |
 
 > Both hosted agents bind port `8088`. Run **one at a time** locally.
 
-## Copilot SDK integration test
+## Chat runtime
+
+Run `python -m copilot download-runtime` after installing the shared requirements. The container runs this step at build time. Start `python agents/chat_agent/init.py` from this directory. Set `COPILOT_MODEL` in App Configuration to select a model available to the GitHub App installation. The default is `auto`.
+
+The configured GitHub App needs organization Copilot request access. The agent uses a separate installation token for inference, not the MCP token or a local CLI login. Each request starts an isolated session and imports its Foundry history. Only the hosted web search tool uses `AI_FOUNDRY_AGENT_COMPLETION_MODEL` in the chat loop.
+
+Application Insights receives agent and tool spans plus model usage reported by Copilot `assistant.usage` events. These spans exclude prompts and tool results. They do not represent every internal runtime operation.
+
+### Copilot SDK integration test
 
 `tests/copilot_integration.py` runs two turns in one thread and a separate stateless request through `/completion`, the local Foundry Responses host, the native Copilot runtime, and `KnowledgeTools`. It checks history, citations, evaluation context, and calls to save answers. The model, search index, Foundry management API, and persistence are simulated. No Teams or cloud deployment is involved.
 

@@ -10,6 +10,27 @@ from tools import github_mcp_tools as github
 
 
 @pytest.mark.asyncio
+async def test_copilot_token_does_not_inherit_mcp_permissions(monkeypatch) -> None:
+    monkeypatch.setenv("GITHUB_TOKEN", "not-for-inference")
+    monkeypatch.setattr(github, "cfg", lambda key, default=None: default or "configured")
+    monkeypatch.setattr(github, "_create_app_jwt", AsyncMock(return_value="jwt"))
+    client = AsyncMock()
+    client.__aenter__.return_value = client
+    client.get.return_value = httpx.Response(
+        200, request=httpx.Request("GET", github._GITHUB_API), json=[{"account": {"login": "Azure"}, "id": 1}]
+    )
+    client.post.return_value = httpx.Response(
+        201, request=httpx.Request("POST", github._GITHUB_API), json={"token": "scoped"}
+    )
+    with patch.object(httpx, "AsyncClient", return_value=client):
+        assert await github.get_copilot_token() == "scoped"
+    assert client.post.call_args.kwargs["json"] == {
+        "repositories": ["azure-sdk-tools"],
+        "permissions": {"organization_copilot_requests": "read", "metadata": "read"},
+    }
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize(
     ("owner", "configured_owner", "expected_owner"),
     [

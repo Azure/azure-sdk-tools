@@ -83,12 +83,12 @@ The system consists of two deployable services and a set of offline pipelines:
 | Component | Description |
 | --- | --- |
 | **Backend Server** (`azure-sdk-qa-bot-agent/server.py`) | A FastAPI service that the Teams App communicates with. Handles chat requests by calling the hosted Chat Agent via the Azure AI Foundry SDK, manages conversations, feedback, and memory episode extraction. |
-| **Chat Agent** (`azure-sdk-qa-bot-agent/agents/chat_agent/`) | A hosted container agent deployed to Microsoft Foundry. Binds a model, instructions, tools, skills, and memory context providers into a single `Agent` instance, exposed via the Responses protocol. |
+| **Chat Agent** (`azure-sdk-qa-bot-agent/agents/chat_agent/`) | A Foundry Responses host that runs a Copilot SDK session for each turn. |
 | **Knowledge Sync** (`azure-sdk-qa-bot-knowledge-sync/`) | A scheduled App Service WebJob that syncs documents from sources daily, detects changes, updates Azure Storage, and triggers Azure AI Search reindexing. |
 
 ### 2.2 Agent Design
 
-The Chat Agent is the core intelligence of the system. It is built on the `agent_framework` library and deployed as a Foundry hosted agent.
+`ResponsesAgentServerHost` reads the current input and conversation history. The host resolves the tenant from system messages and takes the user memory scope only from the current request. Copilot SDK runs the tool loop and returns a typed `ChatAgentOutput`. The host emits matching knowledge calls and results so the backend can resolve citations and evaluation context.
 
 #### 2.2.1 Agent Configuration
 
@@ -99,7 +99,7 @@ The agent is configured with the following components:
 | **Instruction** | System prompt defining the agent's role, behavior, and response format. |
 | **Tools** | `KnowledgeTools.search_knowledge_base` and `KnowledgeTools.wiki_search` (AI Search), `web_search` (Foundry hosted Bing grounding with `config/web-search-domains.yaml` allowlist), ADO MCP tool, Azure SDK MCP tool, GitHub MCP tool. |
 | **Skills** | Tenant-specific skills auto-generated from tenant config. Each tenant becomes a `Skill` with a description (for routing) and content (QA guideline + knowledge source names). The agent self-routes to the correct tenant. |
-| **Context Providers** | `SkillsProvider` (injects active skill context), `MemoryContextProvider` (injects user + expert memories), `CompactionProvider` (compacts tool-call history to manage context size). |
+| **Context** | The server supplies the tenant skill. `ChatMemory` retrieves user and expert memories. The Copilot session manages context compaction. |
 
 #### 2.2.2 Tools
 

@@ -103,14 +103,14 @@ class ChatResponse(BaseModel):
     agent_name: str | None = None
 
 
-class ChatAgentReference(BaseModel):
+class ChatAgentReference(BaseModel, extra="forbid"):
     """Reference item in the hosted chat agent's structured output."""
 
     title: str
     link: str
 
 
-class ChatAgentOutput(BaseModel):
+class ChatAgentOutput(BaseModel, extra="forbid"):
     """Structured output returned by the hosted chat agent."""
 
     answer: str

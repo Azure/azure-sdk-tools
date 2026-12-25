@@ -333,7 +333,7 @@ async def _create_app_jwt(vault_url: str, key_name: str, app_id: str) -> str:
 
 
 async def _get_installation_token(
-    jwt: str, owner: str, *, copilot_only: bool = False
+    jwt: str, owner: str, *, scope: dict[str, object] | None = None
 ) -> tuple[str, datetime]:
     """Exchange a GitHub App JWT for an installation access token.
 
@@ -360,10 +360,7 @@ async def _get_installation_token(
         resp = await client.post(
             f"{_GITHUB_API}/app/installations/{inst_id}/access_tokens",
             headers=headers,
-            json={
-                "repositories": ["azure-sdk-tools"],
-                "permissions": {"organization_copilot_requests": "read", "metadata": "read"},
-            } if copilot_only else {},
+            json=scope if scope is not None else {},
         )
         resp.raise_for_status()
         body = resp.json()
@@ -378,35 +375,42 @@ async def _get_installation_token(
         return token, expires_at
 
 
-async def _acquire_github_app_token(
-    installation_owner: str | None = None,
-    *,
-    copilot_only: bool = False,
-) -> tuple[str, datetime]:
-    """Acquire a new GitHub App installation token (no endpoint validation).
-
-    Use this for background token refresh where we only need a fresh token
-    from GitHub — endpoint validation is skipped so that a temporarily
-    unreachable MCP server does not block token renewal.
-    """
+async def _configured_app_jwt() -> str:
     app_id = cfg("GITHUB_APP_ID")
     key_name = cfg("GITHUB_APP_KEY_NAME")
     vault_url = cfg("GITHUB_APP_KEYVAULT_URL")
-    owner = (
-        installation_owner
-        if installation_owner is not None
-        else cfg("GITHUB_APP_INSTALLATION_OWNER", _DEFAULT_INSTALLATION_OWNER)
-    )
     if not app_id or not key_name or not vault_url:
         raise RuntimeError(
             "Missing GitHub App config. Need GITHUB_APP_ID, "
             "GITHUB_APP_KEY_NAME, and GITHUB_APP_KEYVAULT_URL."
         )
 
-    jwt = await _create_app_jwt(vault_url, key_name, app_id)
-    if copilot_only:
-        return await _get_installation_token(jwt, owner, copilot_only=True)
-    return await _get_installation_token(jwt, owner)
+    return await _create_app_jwt(vault_url, key_name, app_id)
+
+
+async def _acquire_github_app_token(
+    installation_owner: str | None = None,
+) -> tuple[str, datetime]:
+    """Acquire the MCP installation token without probing the endpoint during refresh."""
+    owner = (
+        installation_owner
+        if installation_owner is not None
+        else cfg("GITHUB_APP_INSTALLATION_OWNER", _DEFAULT_INSTALLATION_OWNER)
+    )
+    return await _get_installation_token(await _configured_app_jwt(), owner)
+
+
+async def get_copilot_token() -> str:
+    """Mint a separate installation token without GitHub MCP repository permissions."""
+    token, _ = await _get_installation_token(
+        await _configured_app_jwt(),
+        cfg("GITHUB_APP_INSTALLATION_OWNER", _DEFAULT_INSTALLATION_OWNER),
+        scope={
+            "repositories": ["azure-sdk-tools"],
+            "permissions": {"organization_copilot_requests": "read", "metadata": "read"},
+        },
+    )
+    return token
 
 
 async def _get_github_app_token(
@@ -1237,23 +1241,7 @@ async def create_github_mcp_tool(
     allowed_tools = list(_GITHUB_READONLY_TOOLS) + list(extra_allowed_tools)
     token_mgr = _GitHubTokenManager(token, expires_at, mcp_headers, owner)
 
-    # Build a custom httpx client with an event hook that injects auth +
-    # toolset headers on *every* outbound request.  This is necessary
-    # because ``header_provider`` only fires during ``call_tool()`` — the
-    # initial MCP handshake (``initialize``, ``tools/list``) does NOT go
-    # through ``call_tool`` and would otherwise lack the Authorization
-    # header, causing a 401.
-    async def _inject_auth(request: httpx.Request) -> None:  # noqa: RUF029
-        for key, value in (await token_mgr.get_headers()).items():
-            request.headers[key] = value
-
-    http_client = httpx.AsyncClient(
-        follow_redirects=True,
-        timeout=httpx.Timeout(
-            _MCP_REQUEST_TIMEOUT_SECS, read=_MCP_REQUEST_TIMEOUT_SECS
-        ),
-        event_hooks={"request": [_inject_auth]},
-    )
+    http_client = _mcp_http_client(token_mgr)
 
     mcp_tool = MCPStreamableHTTPTool(
         name="github",
@@ -1289,3 +1277,21 @@ async def create_github_mcp_tool(
         )
 
     return mcp_tool
+
+
+def _mcp_http_client(token_mgr: _GitHubTokenManager) -> httpx.AsyncClient:
+    # The handshake and tools/list need the same refreshed credentials as call_tool.
+    async def _inject_auth(request: httpx.Request) -> None:
+        request.headers.update(await token_mgr.get_headers())
+
+    return httpx.AsyncClient(
+        follow_redirects=True,
+        timeout=httpx.Timeout(_MCP_REQUEST_TIMEOUT_SECS),
+        event_hooks={"request": [_inject_auth]},
+    )
+
+
+async def readonly_github_client() -> httpx.AsyncClient:
+    owner = cfg("GITHUB_APP_INSTALLATION_OWNER", _DEFAULT_INSTALLATION_OWNER)
+    token, expires_at = await _get_github_token(owner)
+    return _mcp_http_client(_GitHubTokenManager(token, expires_at, _build_mcp_headers(True), owner))

@@ -11,7 +11,9 @@ from __future__ import annotations
 
 import logging
 from functools import lru_cache
+from pathlib import Path
 
+import yaml
 from agent_framework import InlineSkill, Skill, SkillFrontmatter
 
 from config.tenant_config import (
@@ -20,6 +22,7 @@ from config.tenant_config import (
     get_tenant_skill_map,
     load_tenant_qa_guideline,
 )
+from skills.support_channels import support_channels_content
 
 logger = logging.getLogger(__name__)
 
@@ -137,9 +140,9 @@ def build_skill_content(tenant_id: TenantID) -> str:
     return "\n".join(parts)
 
 
-def create_tenant_skills(agent_name: str) -> list[Skill]:
-    """Create skills assigned to a hosted agent."""
-    skills: list[Skill] = []
+def tenant_skill_catalog(agent_name: str) -> dict[str, tuple[str, str]]:
+    """Map each assigned skill name to its description and instructions."""
+    skills = {}
     for tenant_id, skill_name in _TENANT_SKILL_MAP.items():
         config = get_tenant_config(tenant_id)
         if config is None or config.agent.name != agent_name:
@@ -148,21 +151,37 @@ def create_tenant_skills(agent_name: str) -> list[Skill]:
         if not content:
             logger.warning("Skipping tenant skill: tenant=%s", tenant_id.value)
             continue
-        skills.append(
-            InlineSkill(
-                frontmatter=SkillFrontmatter(
-                    name=skill_name,
-                    description=_SKILL_DESCRIPTIONS.get(tenant_id, ""),
-                ),
-                instructions=content,
-            )
-        )
+        skills[skill_name] = (_SKILL_DESCRIPTIONS.get(tenant_id, ""), content)
         logger.info(
             "Created skill: %s (tenant=%s)",
             skill_name,
             tenant_id.value,
         )
     return skills
+
+
+def chat_skills(agent_name: str) -> dict[str, tuple[str, str]]:
+    catalog = tenant_skill_catalog(agent_name)
+    if channels := support_channels_content():
+        catalog["support-channels"] = ("Look up Teams support channels for handoffs.", channels)
+    # Package references with their skill rather than granting the runtime filesystem access.
+    root = Path(__file__).parent / "chat_agent"
+    for path in root.glob("*/SKILL.md"):
+        _, header, body = path.read_text(encoding="utf-8").split("---", 2)
+        metadata = yaml.safe_load(header)
+        for ref in sorted((path.parent / "references").glob("*")):
+            if ref.is_file():
+                body += f"\n\n## references/{ref.name}\n{ref.read_text(encoding='utf-8')}"
+        catalog[metadata["name"]] = (metadata["description"], body)
+    return catalog
+
+
+def create_tenant_skills(agent_name: str) -> list[Skill]:
+    """Create skills for agents hosted with Agent Framework."""
+    return [
+        InlineSkill(frontmatter=SkillFrontmatter(name=name, description=description), instructions=content)
+        for name, (description, content) in tenant_skill_catalog(agent_name).items()
+    ]
 
 
 def get_skill_to_tenant_map() -> dict[str, TenantID]:

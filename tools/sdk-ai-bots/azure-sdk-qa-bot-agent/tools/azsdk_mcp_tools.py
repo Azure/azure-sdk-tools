@@ -17,6 +17,12 @@ from utils.runtime_env import build_mcp_subprocess_env
 logger = logging.getLogger(__name__)
 
 _DEFAULT_AZSDK_ORG = "azure-sdk"
+AZSDK_READONLY_TOOLS = (
+    "azsdk_analyze_pipeline",
+    "azsdk_get_pipeline_status",
+    "azsdk_get_pipeline_llm_artifacts",
+    "azsdk_get_release_plan",
+)
 
 # Additional .NET / azsdk CLI runtime variables forwarded alongside the shared
 # base MCP subprocess allowlist in ``utils.runtime_env``.
@@ -46,20 +52,13 @@ async def create_azsdk_mcp_tool() -> MCPStdioTool:
 
     logger.info("Azure SDK MCP tool configured (org=%s)", org)
 
-    allowed_tools = [
-        "azsdk_analyze_pipeline",
-        "azsdk_get_pipeline_status",
-        "azsdk_get_pipeline_llm_artifacts",
-        "azsdk_get_release_plan",
-    ]
-
     return MCPStdioTool(
         name="azsdk-mcp-tools",
         command="azsdk",
         args=["mcp"],
         env=env,
         load_prompts=False,
-        allowed_tools=allowed_tools,
+        allowed_tools=list(AZSDK_READONLY_TOOLS),
         parse_tool_results=truncating_mcp_parser,
         description=(
             "Read-only Azure SDK MCP server tools. Use to analyze Azure Pipelines "

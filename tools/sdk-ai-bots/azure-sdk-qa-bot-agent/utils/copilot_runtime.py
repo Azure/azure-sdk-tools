@@ -7,26 +7,15 @@ from contextlib import asynccontextmanager
 from tempfile import TemporaryDirectory
 
 from copilot import CopilotClient, SessionEvent, rpc
-from copilot.client import RuntimeConnection, SessionInferenceOptions
-from copilot.session import PermissionNoResult
+from copilot.client import RuntimeConnection
+from copilot.session import Attachment, PermissionNoResult
 from copilot.session_events import AssistantUsageData
 from copilot.tools import Tool
 from opentelemetry import context, trace
-from pydantic import BaseModel
 
-from models.chat import ChatAgentReference
+from models.chat import ChatAgentOutput
 
 tracer = trace.get_tracer(__name__)
-
-
-# Strict structured output requires closed objects at every level.
-class CopilotReference(ChatAgentReference, extra="forbid"):
-    pass
-
-
-class CopilotOutput(BaseModel, extra="forbid"):
-    answer: str
-    references: list[CopilotReference]
 
 
 @asynccontextmanager
@@ -55,16 +44,15 @@ async def run_turn(
     tools: list[Tool],
     model: str,
     history: list[dict] | None = None,
-    inference: SessionInferenceOptions | None = None,
-) -> CopilotOutput:
+    attachments: list[Attachment] | None = None,
+) -> ChatAgentOutput:
     session = await client.create_session(
         model=model,
         enable_config_discovery=False,
         system_message={"mode": "replace", "content": instructions},
-        github={"capi": {"enabled": False}} if inference and inference.get("providers") else None,
         permissions={"on_request": lambda *_: PermissionNoResult()},
         tools={"available_tools": [tool.name for tool in tools], "definitions": tools},
-        inference=inference,
+        state={"infinite_sessions": {"enabled": True}},
     )
     try:
         if history:
@@ -95,7 +83,9 @@ async def run_turn(
 
         unsubscribe = session.on(record_usage)
         try:
-            return await session.send_and_wait_typed(question, CopilotOutput, timeout=75, max_tool_turns=3)
+            return await session.send_and_wait_typed(
+                question, ChatAgentOutput, attachments=attachments, timeout=240, max_tool_turns=8
+            )
         finally:
             unsubscribe()
     except (TimeoutError, asyncio.CancelledError):

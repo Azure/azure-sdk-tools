@@ -4,12 +4,14 @@ import asyncio
 import json
 import re
 from contextlib import asynccontextmanager
+from functools import partial
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
 import pytest
 from aiohttp import web
+from copilot.client import SessionInferenceOptions
 from openai import AsyncOpenAI
 from opentelemetry import trace
 from opentelemetry.propagate import extract
@@ -23,7 +25,7 @@ from config.tenant_config import TenantID
 from models.chat import ChatResponse
 from models.knowledge import KnowledgeChunk
 from services.chat_service import ChatService
-from services.copilot_chat import SEARCH, create_chat_host
+from services.copilot_chat import SEARCH, WIKI, create_chat_host
 from tools.knowledge_tools import KnowledgeTools
 from utils import copilot_runtime
 from utils.azure_ai_search import SearchClient
@@ -41,7 +43,10 @@ async def test_copilot_completion(monkeypatch: pytest.MonkeyPatch):
         last = body["messages"][-1]
         if last["role"] == "tool":
             ref = json.loads(last["content"])["results"][0]
-            reply = {"answer": ref["content"], "references": [{"title": ref["title"], "link": ref["link"]}]}
+            reply = {
+                "answer": ref["content"],
+                "references": [{"title": ref["title"], "link": ref["link"]}],
+            }
             message = {"role": "assistant", "content": json.dumps(reply)}
             reason = "stop"
         else:
@@ -54,7 +59,15 @@ async def test_copilot_completion(monkeypatch: pytest.MonkeyPatch):
                     {
                         "id": f"call-{len(requests)}",
                         "type": "function",
-                        "function": {"name": SEARCH, "arguments": json.dumps({"query": question})},
+                        "function": {
+                            "name": SEARCH,
+                            "arguments": json.dumps(
+                                {
+                                    "queries": [question],
+                                    "tenant_id": TenantID.TYPESPEC_CHANNEL_QA_BOT.value,
+                                }
+                            ),
+                        },
                     }
                 ],
             }
@@ -81,7 +94,13 @@ async def test_copilot_completion(monkeypatch: pytest.MonkeyPatch):
         await runner.cleanup()
 
     assert len(requests) == 6
-    assert all([t["function"]["name"] for t in r["tools"]] == [SEARCH] for r in requests)
+    assert all(
+        {t["function"]["name"] for t in r["tools"]} == {SEARCH, WIKI, "load_skill"} for r in requests
+    )
+    assert all(
+        f"original_tenant_id={TenantID.TYPESPEC_CHANNEL_QA_BOT.value}" in json.dumps(r["messages"])
+        for r in requests
+    )
     schema = requests[0]["response_format"]["json_schema"]["schema"]
     assert schema["additionalProperties"] is False
     assert all(m["additionalProperties"] is False for m in schema["$defs"].values())
@@ -115,9 +134,6 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     )
     knowledge = KnowledgeTools(search_client=search)
 
-    async def lookup(query: str):
-        return await knowledge.search_knowledge_base(queries=[query], tenant_id=tenant.value)
-
     exporter = InMemorySpanExporter()
     monkeypatch.delenv("OTEL_SDK_DISABLED", raising=False)
     provider = TracerProvider()
@@ -136,29 +152,38 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
         assert remote.get_span_context().is_remote and not remote.is_recording()
         with trace.use_span(remote):
             async with copilot_client(None) as client:
+                monkeypatch.setattr(
+                    client,
+                    "create_session",
+                    partial(
+                        client.create_session, inference=inference, github={"capi": {"enabled": False}}
+                    ),
+                )
                 yield client
 
+    inference: SessionInferenceOptions = {
+        "providers": [
+            {
+                "type": "openai",
+                "name": "local",
+                "wire_api": "completions",
+                "base_url": url,
+                "api_key": "synthetic",
+            }
+        ],
+        "models": [
+            {"id": "test", "provider": "local", "wire_model": "gpt-4o", "max_prompt_tokens": 32000}
+        ],
+    }
     host = create_chat_host(
         client_factory,
-        lookup,
+        knowledge,
         model="local/test",
         instructions="Use the knowledge base.",
-        allowed_questions=frozenset(f"Question {n}" for n in (1, 2, 3)),
-        allow_history=True,
-        inference={
-            "providers": [
-                {
-                    "type": "openai",
-                    "name": "local",
-                    "wire_api": "completions",
-                    "base_url": url,
-                    "api_key": "synthetic",
-                }
-            ],
-            "models": [
-                {"id": "test", "provider": "local", "wire_model": "gpt-4o", "max_prompt_tokens": 32000}
-            ],
-        },
+        agent_name="azure-sdk-chat-agent",
+        skills={},
+        tools=[],
+        memory=AsyncMock(recall=AsyncMock(return_value=None)),
     )
     project = MagicMock()
     project.agents.get_version = AsyncMock(
@@ -173,7 +198,9 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
             max_retries=0,
             http_client=httpx.AsyncClient(transport=httpx.ASGITransport(app=host)),
         ) as client,
-        httpx.AsyncClient(transport=httpx.ASGITransport(app=server.app), base_url="http://bot.test") as bot,
+        httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=server.app), base_url="http://bot.test"
+        ) as bot,
     ):
         settings = AppConfigSnapshot(
             endpoint="https://test.azconfig.io", settings={"AI_FOUNDRY_AGENT_VERSION": "1"}
@@ -219,11 +246,17 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
         assert root.context
         trace_id = root.context.trace_id
         children = [s for s in spans if s.context and s.context.trace_id == trace_id and s.parent]
-        agent = next(s for s in children if s.name == "invoke_agent copilot")
+        agent = next(s for s in children if s.name == "invoke_agent azure-sdk-chat-agent")
         assert agent.parent and agent.parent.span_id == root.context.span_id
         assert agent.context
-        assert all(s.parent and s.parent.span_id == agent.context.span_id for s in children if s != agent)
+        assert all(
+            s.parent and s.parent.span_id == agent.context.span_id for s in children if s != agent
+        )
         assert len([s for s in children if s.name.startswith("chat ")]) == 2
-        assert [s.name for s in children if s.name.startswith("execute_tool ")] == [f"execute_tool {SEARCH}"]
+        assert [s.name for s in children if s.name.startswith("execute_tool ")] == [
+            f"execute_tool {SEARCH}"
+        ]
         assert any((s.attributes or {}).get("gen_ai.usage.input_tokens") == 37 for s in children)
-        assert not any("Evidence" in str(s.attributes) or "Question" in str(s.attributes) for s in children)
+        assert not any(
+            "Evidence" in str(s.attributes) or "Question" in str(s.attributes) for s in children
+        )

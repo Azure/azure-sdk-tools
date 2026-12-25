@@ -663,30 +663,15 @@ def test_tenant_skills_are_partitioned_by_agent() -> None:
     assert mcp_skills[0].frontmatter.name == "azure-mcp-server"
 
 
-def test_chat_agent_pr_review_skill_is_discoverable_and_registered(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    skills = asyncio.run(
-        FileSkillsSource(_AGENT_ROOT / "skills" / "chat_agent").get_skills()
-    )
-    assert {skill.frontmatter.name for skill in skills} == {"find-owner", "pr-review"}
+def test_chat_agent_pr_review_skill_is_discoverable_and_registered() -> None:
+    from skills.tenant_skills import chat_skills
+
+    skills = chat_skills("azure-sdk-chat-agent")
+    assert "pr-review" in skills
+    assert "## references/support-contact.yaml" in skills["find-owner"][1]
     assert "pr-review" not in get_skill_to_tenant_map()
     assert "support-channels" not in get_skill_to_tenant_map()
 
-    init = (
-        _AGENT_ROOT / "agents" / "chat_agent" / "init.py"
-    ).read_text(encoding="utf-8")
-    assert "FileSkillsSource(skills_dir).get_skills()" in init
-    assert "skills_dir = _get_chat_skill_dir()" in init
-
-    from agents.chat_agent import init as chat_agent_init
-
-    monkeypatch.setattr(
-        chat_agent_init.tenant_skills,
-        "__file__",
-        str(Path("/app/skills/tenant_skills.py")),
-    )
-    assert chat_agent_init._get_chat_skill_dir() == Path("/app/skills/chat_agent")
 
 
 def test_azure_mcp_server_skill_contains_routing_metadata() -> None:

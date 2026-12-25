@@ -47,8 +47,7 @@ COPY utils/ ./utils/
 # Copy the specific agent
 ARG AGENT_DIR=agents/chat_agent
 COPY ${AGENT_DIR}/ ./
-COPY tests/dev_validation.py ./
 
 EXPOSE 8088
 
-CMD ["python3", "-u", "dev_validation.py"]
+CMD ["python3", "-u", "init.py"]

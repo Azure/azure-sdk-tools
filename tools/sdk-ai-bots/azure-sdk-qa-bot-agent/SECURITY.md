@@ -4,7 +4,9 @@
 
 ## 1. Overview
 
-The agents run as Foundry hosted agents (custom containers, Responses protocol), built on the `agent_framework` SDK with an in-container tool loop. They share infrastructure and some security utilities, but **their tool permissions and risks differ**.
+The agents run as Foundry hosted agents (custom containers, Responses protocol). SDK Chat uses the Copilot SDK. The other agents use Agent Framework. They share infrastructure and some security utilities, but **their tool permissions and risks differ**.
+
+SDK Chat sends the question, inline images, conversation context, applicable memories, and tool results to GitHub Copilot for inference. Foundry hosting does not keep these inputs inside the Foundry model boundary. The agent mints a separate GitHub App installation token with organization Copilot request access and repository metadata read access. It disables interactive identity fallback and configuration discovery. The native process gets an isolated working directory, not the host environment or MCP credentials. Only registered read tools run without approval. The host enforces MCP allowlists, GitHub author redaction, and untrusted-output delimiters before returning results to Copilot.
 
 All knowledge sources are either **documents broadly available within the organization (internal-public documents)** or **publicly available documents**.
 
@@ -94,7 +96,7 @@ The three agents reuse the controls below where the corresponding tools are regi
 
 ### C2 — Hosted web search (no direct outbound web fetch)
 
-All three agents use Foundry's hosted `web_search` tool (`create_web_search_tool` in [azure_ai_foundry.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/utils/azure_ai_foundry.py)) for public web retrieval rather than issuing direct outbound HTTP fetches from the agent container:
+All three agents use Foundry's hosted `web_search` tool for public web retrieval rather than issuing direct outbound HTTP fetches from the agent container. SDK Chat sends only the search query through the Responses client with the same domain filters and `store=False`:
 
 - **No container SSRF surface**: With reasoning models, `web_search` performs `search`, `open_page`, and `find_in_page` on the Foundry/Web IQ backend, removing arbitrary-URL SSRF ([CWE-918](https://cwe.mitre.org/data/definitions/918.html)) from the agent container.
 - **Domain allowlist filtering**: Loads the curated allowlist from [web-search-domains.yaml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/config/web-search-domains.yaml) and passes it to `WebSearchToolFilters(allowed_domains=...)`.

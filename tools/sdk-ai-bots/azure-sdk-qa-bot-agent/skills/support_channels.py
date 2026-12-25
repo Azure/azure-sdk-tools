@@ -28,8 +28,7 @@ Load this skill when the user's question belongs to a different domain/channel t
 {channels}"""
 
 
-def create_support_channels_skill() -> InlineSkill | None:
-    """Build the ``support-channels`` ``InlineSkill`` from ``support-channel.yaml``."""
+def support_channels_content() -> str | None:
     catalog = get_support_channel_catalog()
     channels_markdown = (
         catalog.format_markdown() if catalog and catalog.support_channels else ""
@@ -38,10 +37,17 @@ def create_support_channels_skill() -> InlineSkill | None:
         logger.info("Skipping support-channels skill: catalog is empty or unavailable")
         return None
 
+    return _SUPPORT_CHANNELS_BODY.format(channels=channels_markdown)
+
+
+def create_support_channels_skill() -> InlineSkill | None:
+    content = support_channels_content()
+    if not content:
+        return None
     return InlineSkill(
         frontmatter=SkillFrontmatter(
             name=_SUPPORT_CHANNELS_SKILL_NAME,
             description=_SUPPORT_CHANNELS_DESCRIPTION,
         ),
-        instructions=_SUPPORT_CHANNELS_BODY.format(channels=channels_markdown),
+        instructions=content,
     )

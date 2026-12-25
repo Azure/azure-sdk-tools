@@ -15,7 +15,7 @@ if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
 import utils.memory_context_provider as memory_context_provider_module
-from utils.memory_context_provider import MemoryContextProvider
+from utils.memory_context_provider import ChatMemory, MemoryContextProvider
 
 
 def _make_memory(mid: str, content: str):
@@ -75,6 +75,19 @@ def _patch_stores(
         "cfg",
         lambda key, default="": overrides.get(key, default),
     )
+
+
+@pytest.mark.asyncio
+async def test_chat_memory_does_not_reuse_a_previous_participants_scope(monkeypatch) -> None:
+    _patch_stores(monkeypatch, cfg_overrides={"ENABLE_TENANT_MEMORY_SEARCH": "false"})
+    stores = _FakeMemoryStores(static_memories=[_make_memory("1", "Prefers Python")])
+    memory = ChatMemory(SimpleNamespace(beta=SimpleNamespace(memory_stores=stores)))
+    assert "Prefers Python" in await memory.recall("Question", "first", "tenant", "turn1")
+    await memory.remember("Question", "Answer", "first")
+    assert not await memory.recall("Follow-up", "", "tenant", "turn2")
+    await memory.remember("Follow-up", "Reply", "")
+    assert [call["scope"] for call in stores.search_calls] == ["first", "first"]
+    assert [call["scope"] for call in stores.update_calls] == ["first"]
 
 
 # ---------------------------------------------------------------------------

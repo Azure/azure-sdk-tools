@@ -1,5 +1,11 @@
 # Release History
 
+## 0.2.14 (2026-12-25)
+
+### Features Added
+
+- Run SDK Chat with the Copilot SDK and a scoped GitHub App token on the Foundry Responses endpoint. Keep tenant routing, memory, read-only tools, and citation handling in the host.
+
 ## 0.2.13 (2026-12-23)
 
 ### Other Changes

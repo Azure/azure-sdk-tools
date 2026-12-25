@@ -4,17 +4,19 @@ import asyncio
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
-from pathlib import Path
 from tempfile import TemporaryDirectory
 
-from copilot import CopilotClient, rpc
+from copilot import CopilotClient, SessionEvent, rpc
 from copilot.client import RuntimeConnection, SessionInferenceOptions
 from copilot.session import PermissionNoResult
+from copilot.session_events import AssistantUsageData
 from copilot.tools import Tool
+from opentelemetry import context, trace
 from pydantic import BaseModel
 
 from models.chat import ChatAgentReference
-from utils.copilot_tracing import export_runtime_spans
+
+tracer = trace.get_tracer(__name__)
 
 
 # Strict structured output requires closed objects at every level.
@@ -29,9 +31,8 @@ class CopilotOutput(BaseModel, extra="forbid"):
 
 @asynccontextmanager
 async def copilot_client(token: str | None) -> AsyncIterator[CopilotClient]:
-    """Isolate credentials, session files and native telemetry for this invocation."""
+    """Isolate credentials and session files for this invocation."""
     with TemporaryDirectory() as home:
-        path = Path(home) / "spans.jsonl"
         env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT") if key in os.environ}
         env.update(HOME=home, USERPROFILE=home, TEMP=home, TMP=home, COPILOT_DISABLE_TELEMETRY="1")
         runtime = RuntimeConnection.for_spawned_stdio(
@@ -40,19 +41,10 @@ async def copilot_client(token: str | None) -> AsyncIterator[CopilotClient]:
             base_directory=home,
             working_directory=home,
         )
-        try:
-            async with CopilotClient(
-                mode="empty",
-                runtime=runtime,
-                github={"token": token, "use_logged_in_user": False},
-                observability={
-                    "telemetry": {"file_path": str(path), "exporter_type": "file", "capture_content": False}
-                },
-            ) as client:
-                yield client
-        finally:
-            # The native exporter flushes when the client stops.
-            await asyncio.to_thread(export_runtime_spans, path)
+        async with CopilotClient(
+            mode="empty", runtime=runtime, github={"token": token, "use_logged_in_user": False}
+        ) as client:
+            yield client
 
 
 async def run_turn(
@@ -79,7 +71,33 @@ async def run_turn(
             await session.rpc.history.import_conversation(
                 rpc.SessionHistoryImportConversationRequest.from_dict({"events": history})  # pyright: ignore[reportPrivateImportUsage] -- public rpc re-export
             )
-        return await session.send_and_wait_typed(question, CopilotOutput, timeout=75, max_tool_turns=3)
+        # SDK callbacks run outside the request task. Keep the Foundry parent, not the callback context.
+        parent = context.get_current()
+
+        def record_usage(event: SessionEvent) -> None:
+            usage = event.data
+            if not isinstance(usage, AssistantUsageData):
+                return
+            end = int(event.timestamp.timestamp() * 1e9)
+            duration = int(usage.duration.total_seconds() * 1e9) if usage.duration else 0
+            span = tracer.start_span(
+                f"chat {usage.model}",
+                context=parent,
+                kind=trace.SpanKind.CLIENT,
+                start_time=end - duration,
+                attributes={"gen_ai.operation.name": "chat", "gen_ai.response.model": usage.model},
+            )
+            if usage.input_tokens is not None:
+                span.set_attribute("gen_ai.usage.input_tokens", usage.input_tokens)
+            if usage.output_tokens is not None:
+                span.set_attribute("gen_ai.usage.output_tokens", usage.output_tokens)
+            span.end(end_time=end)
+
+        unsubscribe = session.on(record_usage)
+        try:
+            return await session.send_and_wait_typed(question, CopilotOutput, timeout=75, max_tool_turns=3)
+        finally:
+            unsubscribe()
     except (TimeoutError, asyncio.CancelledError):
         await session.abort()
         raise

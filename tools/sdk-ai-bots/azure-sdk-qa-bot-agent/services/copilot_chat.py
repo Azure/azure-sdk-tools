@@ -17,13 +17,14 @@ from azure.ai.agentserver.responses.models import (
     ResponseStreamEvent,  # pyright: ignore[reportPrivateImportUsage] -- generated public re-export
 )
 from azure.core.exceptions import AzureError
-from copilot import CopilotClient, JsonRpcError
+from copilot import CopilotClient, JsonRpcError, define_tool
 from copilot.client import SessionInferenceOptions
-from copilot.tools import Tool, ToolInvocation, ToolResult
+from copilot.tools import ToolInvocation, ToolResult
+from opentelemetry import context as otel_context
 from pydantic import BaseModel
 
 from models.knowledge import SearchKnowledgeBaseResult
-from utils.copilot_runtime import run_turn
+from utils import copilot_runtime
 
 logger = logging.getLogger(__name__)
 SEARCH = "search_knowledge_base"
@@ -93,20 +94,20 @@ def create_chat_host(
         yield stream.emit_in_progress()
         evidence = []
 
-        async def retrieve(invocation: ToolInvocation) -> ToolResult:
-            args = SearchInput.model_validate(invocation.arguments)
-            docs = await search(args.query)
+        @define_tool(name=SEARCH, description="Search the knowledge base.", skip_permission=True)
+        async def retrieve(args: SearchInput, invocation: ToolInvocation) -> ToolResult:
+            with copilot_runtime.tracer.start_as_current_span(
+                f"execute_tool {SEARCH}",
+                context=parent,
+                attributes={"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": SEARCH},
+                record_exception=False,
+                set_status_on_exception=False,
+            ):
+                docs = await search(args.query)
             payload = docs.model_dump_json()
             evidence.append((invocation.tool_call_id, args.model_dump_json(), payload))
             return ToolResult(text_result_for_llm=payload)
 
-        tool = Tool(
-            SEARCH,
-            "Search the knowledge base.",
-            handler=retrieve,
-            parameters=SearchInput.model_json_schema(),
-            skip_permission=True,
-        )
         try:
             items = await context.get_input_items()
             current = items[-1].as_dict() if items else {}
@@ -120,15 +121,22 @@ def create_chat_host(
                 return
             previous = _history(history)
             async with client_factory() as client:
-                answer = await run_turn(
-                    client,
-                    parts[0]["text"],
-                    model=model,
-                    instructions=instructions,
-                    tools=[tool],
-                    history=previous,
-                    inference=inference,
-                )
+                with copilot_runtime.tracer.start_as_current_span(
+                    "invoke_agent copilot",
+                    attributes={"gen_ai.operation.name": "invoke_agent", "gen_ai.agent.name": "copilot"},
+                    record_exception=False,
+                    set_status_on_exception=False,
+                ):
+                    parent = otel_context.get_current()
+                    answer = await copilot_runtime.run_turn(
+                        client,
+                        parts[0]["text"],
+                        model=model,
+                        instructions=instructions,
+                        tools=[retrieve],
+                        history=previous,
+                        inference=inference,
+                    )
         except (AzureError, httpx.HTTPError, JsonRpcError, OSError, RuntimeError, ValueError) as exc:
             logger.error("Copilot turn failed: %s", type(exc).__name__)
             yield stream.emit_failed(message="Copilot turn failed.")

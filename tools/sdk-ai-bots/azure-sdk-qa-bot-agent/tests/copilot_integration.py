@@ -11,6 +11,8 @@ import httpx
 import pytest
 from aiohttp import web
 from openai import AsyncOpenAI
+from opentelemetry import trace
+from opentelemetry.propagate import extract
 from opentelemetry.sdk.trace import TracerProvider
 from opentelemetry.sdk.trace.export import SimpleSpanProcessor
 from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
@@ -23,7 +25,7 @@ from models.knowledge import KnowledgeChunk
 from services.chat_service import ChatService
 from services.copilot_chat import SEARCH, create_chat_host
 from tools.knowledge_tools import KnowledgeTools
-from utils import copilot_tracing
+from utils import copilot_runtime
 from utils.azure_ai_search import SearchClient
 from utils.background_tasks import BackgroundTaskTracker
 from utils.copilot_runtime import copilot_client
@@ -122,11 +124,17 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setenv("OTEL_SDK_DISABLED", "true")
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     tracer = provider.get_tracer("integration")
-    monkeypatch.setattr(copilot_tracing, "tracer", tracer)
+    monkeypatch.setattr(copilot_runtime, "tracer", tracer)
 
     @asynccontextmanager
     async def client_factory():
-        with tracer.start_as_current_span("host"):
+        # Foundry sends the parent over HTTP; the container does not own the root span.
+        with tracer.start_as_current_span("host") as root:
+            ctx = root.get_span_context()
+            carrier = {"traceparent": f"00-{ctx.trace_id:032x}-{ctx.span_id:016x}-01"}
+            remote = trace.get_current_span(extract(carrier))
+        assert remote.get_span_context().is_remote and not remote.is_recording()
+        with trace.use_span(remote):
             async with copilot_client(None) as client:
                 yield client
 
@@ -211,7 +219,11 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
         assert root.context
         trace_id = root.context.trace_id
         children = [s for s in spans if s.context and s.context.trace_id == trace_id and s.parent]
+        agent = next(s for s in children if s.name == "invoke_agent copilot")
+        assert agent.parent and agent.parent.span_id == root.context.span_id
+        assert agent.context
+        assert all(s.parent and s.parent.span_id == agent.context.span_id for s in children if s != agent)
         assert len([s for s in children if s.name.startswith("chat ")]) == 2
-        assert any(s.name.startswith("execute_tool ") for s in children)
+        assert [s.name for s in children if s.name.startswith("execute_tool ")] == [f"execute_tool {SEARCH}"]
         assert any((s.attributes or {}).get("gen_ai.usage.input_tokens") == 37 for s in children)
         assert not any("Evidence" in str(s.attributes) or "Question" in str(s.attributes) for s in children)

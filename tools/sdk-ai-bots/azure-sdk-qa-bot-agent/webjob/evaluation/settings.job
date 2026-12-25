@@ -1,5 +1,5 @@
 {
-  "schedule": "0 0 4 * * *",
+  "schedule": "0 0 4 * * 1,4",
   "is_singleton": true,
   "stopping_wait_time": 60
 }

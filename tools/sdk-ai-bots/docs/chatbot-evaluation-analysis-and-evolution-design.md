@@ -22,11 +22,11 @@ The evaluation analysis and evolution workflow has two purposes:
 1. **Analyze failed cases.** Assess the expected and actual answers independently against the same retrieved references. Leave the finding unresolved if the evidence cannot establish whether the chatbot failed.
    
    The analysis supports two goals:
-    - **Enhance evaluation quality and make it reliable to guard chatbot quality.** When a evaluation case fails because the expected answer is wrong or the criteria are too restrictive, recommend a case refinement to eliminate the false positive. or omits a required point.
-    - **Enhance chatbot quality.** When the chatbot gives incorrect guidance or omits required point, it case is a true failure, report the defect to chatbot to fix.
+    - **Enhance evaluation quality and make it reliable to guard chatbot quality.** When a evaluation case fails because the expected answer is wrong or the criteria are too restrictive, recommend a case refinement to correct the expected answer or omit un-required points.
+    - **Enhance chatbot quality.** When the chatbot gives incorrect guidance or omits required point, if the case is a true failure, report the defect to chatbot to fix.
 2. **Expand and maintain evaluation coverage.** Help the dataset keep pace with changes and reduce the effort of adding cases manually. After a fix from a production conversation passes verification, propose a regression case for review and inclusion in the evaluation dataset so future runs can catch the same problem.
 
-The hosted Evaluation Agent is read-only. It does not rerun the bot, change the pipeline's original results, update datasets or knowledge, or file issues. It reviews one failed case at a time and recommends changes for a reviewer to apply.
+The evaluation analysis workflow is read-only. It does not rerun the bot, change the pipeline's original results, update datasets or knowledge, or file issues. It reviews one failed case at a time and recommends changes for a reviewer to apply.
 
 
 ### Relationship to Evolution Agent
@@ -39,7 +39,7 @@ Both paths use evidence to decide what needs fixing, then verify the resolution 
 | Conversation analysis | Production QA thread with feedback or an expert correction | Diagnose a chatbot or knowledge defect; replay the original question in production after the fix is available. If verification passes, add a regression case to the evaluation dataset (proposed). |
 | Evaluation analysis | Failed chatbot test case in Azure DevOps | Recommend a chatbot fix or a case refinement. After resolution, verify chatbot fixes in production and case refinements by rerunning the affected pipeline test. |
 
-This design keeps the hosted agents and their records separate. Evaluation analysis uses the pipeline run, case ID, and evidence report; it does not create a conversation record or use the conversation-completion gate.
+Conversation analysis and evaluation analysis have distinct triggers and maintain separate records. Evaluation analysis uses the pipeline run, case ID, and evidence report; it does not create a conversation record or use the conversation-completion gate.
 
 ## Architecture
 
@@ -53,12 +53,12 @@ The top row summarizes the [Evolution Agent architecture](chatbot-evolution-agen
 The proposed enhancement adds **evaluation cases** as a second angle for improving the Azure SDK Chatbot, alongside production conversations. The bottom row follows the first four stages and works with cases already in the dataset:
 
 1. **Detect:** The Azure DevOps evaluation pipeline identifies failed cases.
-2. **Analyze and diagnose:** The Evaluation Agent compares the expected and actual answers with retrieved knowledge, distinguishing chatbot defects from invalid case expectations and unresolved findings.
-3. **Evolve and triage:** A reviewer uses the evidence-backed report to file a chatbot fix issue or an evaluation case refinement issue. Unresolved and routing-only cases remain report-only.
-4. **Verify after resolution:** Verify chatbot fixes in production and rerun the affected evaluation case for case refinements.
+2. **Analyze and diagnose:** The evolution Agent compares the expected and actual answers with retrieved knowledge, distinguishing chatbot defects from invalid case expectations and unresolved findings.
+3. **Evolve and triage:** The evolution agent uses the evidence-backed report to file a chatbot fix issue or an evaluation case refinement issue. 
+4. **Verify after resolution:** For a chatbot fix, verify it in production and rerun the affected evaluation case. For a case refinement, verify the change in the next evaluation pipeline run after the issue is resolved.
 
 
-### Proposed post-resolution verification
+### post-resolution verification
 
 After the linked issue is resolved, use the case ID and original run to recover the evidence and choose the verification path:
 
@@ -67,7 +67,7 @@ After the linked issue is resolved, use the case ID and original run to recover 
 
 Record the result and supporting trace or run link on the issue without replacing the original report. A pass verifies the resolution; a failure returns to triage. If verification cannot complete or does not exercise the linked case, leave it pending. The current WebJob does not monitor issues or trigger either verification path.
 
-### Proposed: Add evaluation cases
+### Add evaluation cases
 
 After a conversation fix passes production verification, turn the original question into a regression case for the matching scenario. Keep the details
 needed to reproduce the failure, remove private conversation details, and write an expected answer grounded in the verified fix and supporting references rather than copying the replay response.
@@ -81,7 +81,7 @@ Future Azure DevOps runs can then catch the same regression. Failed, skipped, or
 |---|---|
 | [QA Bot evaluation pipeline](../azure-sdk-qa-bot-evaluation/README.md) | Runs the existing graders and publishes failed-case JSON in evaluation artifacts. The initial evaluation remains authoritative for pipeline pass/fail. |
 | [Evaluation WebJob](../azure-sdk-qa-bot-agent/scripts/run_evaluation_jobs.py) | Discovers configured Azure DevOps builds, reads artifact rows, resolves the tenant, and submits one case per Foundry request. Saves each validated result to Blob Storage. |
-| [Hosted Evolution Agent](../azure-sdk-qa-bot-agent/agents/chatbot_evolution_agent/init.py) | Accepts one JSON case through the Foundry Responses API. Evolution agent will inoke 'failed-case-analyze' skill to analysis the failed cases (see [Case-analysis workflow](#case-analysis-workflow)).
+| [Hosted Evolution Agent](../azure-sdk-qa-bot-agent/agents/chatbot_evolution_agent/init.py) | Accepts one JSON case through the Foundry Responses API. Evolution agent will invoke 'evaluation-case-analysis' skill to analysis the failed cases (see [Case-analysis workflow](#case-analysis-workflow)).
 
 ### Case processing sequence
 
@@ -135,7 +135,7 @@ It uses the build start date in UTC as `evaluation_date`. For older artifacts, t
 
 1. **Retrieve shared evidence.** Search the case tenant's current knowledge using the question.
 2. **Check source history and assess the expected answer.** First, check whether any reference documents retrieved in step 1 have changed recently. If `expected_reference_doc` is supplied, check that document's history as well. If a reference document has changed, the expected answer may be outdated. Then compare the expected answer with the reference documents. If it conflicts with them, treat it as invalid; it may be outdated.
-3. **Assess the actual answer independently.** Check whether the actual answer conflicts with the reference documents retrieved in step 1. If the expected answer was found valid in step 2, also compare the actual answer with it. If the actual answer conflicts with refernce document or the expected answer, treat the actual answer as invalid.
+3. **Assess the actual answer independently.** Check whether the actual answer conflicts with the reference documents retrieved in step 1. If the expected answer was found valid in step 2, also compare the actual answer with it. If the actual answer conflicts with reference document or the expected answer, treat the actual answer as invalid.
 4. **Check completeness against the question.** Determine whether omitted information was actually requested or required. For example, a question asking how to install *and verify* dependencies requires both steps; a question asking only how to install them does not require verification. Accept equivalent answers. If the passages cannot establish a claim or requirement, mark that assessment dimension `unverified`.
 
 ## Verdicts and reports
@@ -154,9 +154,35 @@ The current Responses API returns `EvaluationResult`: case ID, evaluation date, 
 
 **Current completeness limitation:** When the actual answer is sound and a completeness evaluator failed, the runtime can flag `expected_answer_invalid` and recommend revising the criteria. It does not independently verify which optional point the grader penalized. The flag can therefore indicate a suspected problem with the case criteria, not a factual defect in the expected answer. Review the assessment and original grader evidence before editing a case.
 
-### Proposed compact case output
+## Verdicts and reports
 
-The [instruction's case format](../azure-sdk-qa-bot-agent/agents/chatbot_evaluation_agent/instruction.md#case-output-format) is intended for resolved cases whose answer validity is known. For the install-and-verify example, a confirmed required omission would be presented as:
+A **sound** answer is both `correct` and `complete`. A **deficient** answer is `incorrect`, `partially_correct`, or `incomplete`. If neither rule applies, the answer's validity is undetermined. Accuracy scores do not settle completeness failures.
+
+| `case_outcome` | When used |
+|---|---|
+| `failure` | The actual answer has a supported defect, even if the expected answer is also deficient or cannot be verified. |
+| `false_positive` | The actual answer is sound under current evidence. If the expected answer is deficient, recommend correcting it. |
+| `unresolved` | No usable reference was found, or the actual answer is neither proven sound nor proven deficient. |
+
+The detailed `verdict` distinguishes `true_failure` (expected sound, actual deficient), `false_failure_bad_reference` (expected deficient, actual sound), `both_deficient`, and `no_answer_defect` (both sound). It is `unresolved` when a comparison cannot establish one of these categories, even when the actual answer alone supports a `case_outcome`.
+
+The current Responses API returns `EvaluationResult`: case ID, evaluation date, failed evaluators, outcome and verdict, answer assessments and invalidity flags, document history, and any case-update recommendation. A deficient expected answer that cites a document with a later file commit can carry `reference_may_be_outdated`; this is not a finding of historical error.
+
+**Current completeness limitation:** When the actual answer is sound and a completeness evaluator failed, the runtime can flag `expected_answer_invalid` and recommend revising the criteria. It does not independently verify which optional point the grader penalized. The flag can therefore indicate a suspected problem with the case criteria, not a factual defect in the expected answer. Review the assessment and original grader evidence before editing a case.
+
+### Case analysis output
+
+The proposed analysis output is one JSON object per resolved answer-quality case.
+
+| Field | Type | Rule |
+|---|---|---|
+| `case_results` | String | Required. Use `failure` for a confirmed defect in the chatbot's answer or `false_positive` when the chatbot's answer is correct and complete despite the failed evaluation. |
+| `case` | String | Required. The original evaluation case ID. |
+| `question` | String | Required. The original evaluation question. |
+| `expected_answer` | Object | Required. Contains the evaluation case's reference `answer` and a `validity` of `valid` or `invalid`. If invalid, include a `reason` string; otherwise omit it. The optional `pointToOmit` field is an array of strings listing specific details in the expected answer that are not required to answer the question. Omit it or use `[]` when there are no supported entries. A failing completeness score alone does not justify listing a point. |
+| `actual_answer` | Object | Required. Contains the chatbot's original `answer` and a `validity` of `valid` or `invalid`. If invalid, include a `reason` string; otherwise omit it. |
+
+For example, when the chatbot omits a required verification step:
 
 ```json
 {
@@ -166,7 +192,7 @@ The [instruction's case format](../azure-sdk-qa-bot-agent/agents/chatbot_evaluat
   "expected_answer": {
     "answer": "Run pnpm ci, then pnpm test.",
     "validity": "valid",
-    "pointToOmit": [], // Optional: list specific points in the expected answer that are not required.
+    "pointToOmit": []
   },
   "actual_answer": {
     "answer": "Run pnpm ci.",
@@ -176,13 +202,10 @@ The [instruction's case format](../azure-sdk-qa-bot-agent/agents/chatbot_evaluat
 }
 ```
 
-Use `failure` or `false_positive` for `case_results`, and `valid` or `invalid` for answer validity. Include `reason` only for an invalid answer and
-`expected_answer.unnecessaryPoint` only when there is evidence of a specific unnecessary requirement. Preserve the detailed report for routing-only or unresolved cases, or when either answer's validity is unknown.
-
-The model sees the format in its prompt, but Python serializes the final report directly. Implement this format as a separate projection from the original case and validated result rather than asking either single-answer judge to generate it or replacing the existing report contract. Identifying a specific `unnecessaryPoint` requires evidence beyond the fact that a completeness evaluator failed.
+Use the detailed report instead for routing-only or unresolved cases, or when either answer's validity is unknown.
 
 ## Deployment
 
 Deploy the Foundry evolution agent first, then the `evaluation-jobs` App Service WebJob.
-The WebJob is singleton and scheduled daily at 04:00 UTC every Monday and Thurday under the default App Service time zone after the regular scheduled chatbot evaluation pipeline run.
+The WebJob is singleton and scheduled daily at 04:00 UTC every Monday and Thursday under the default App Service time zone after the regular scheduled chatbot evaluation pipeline run.
 

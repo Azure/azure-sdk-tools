@@ -696,7 +696,10 @@ def test_chat_agent_pr_review_skill_is_discoverable_and_registered(
     assert chat_agent_init._get_chat_skill_dir() == Path("/app/skills/chat_agent")
 
 
-@pytest.mark.parametrize("agent_name", ["chat_agent", "azure_mcp_server_agent"])
+@pytest.mark.parametrize(
+    "agent_name",
+    ["chat_agent", "azure_mcp_server_agent", "chatbot_evolution_agent"],
+)
 def test_hosted_agents_auto_approve_only_trusted_skill_reads(
     agent_name: str,
 ) -> None:

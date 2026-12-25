@@ -167,8 +167,15 @@ async def main() -> None:
 
     # Paired evolution skills for modular chatbot features.
     skills_dir = _get_evolution_skill_dir()
+    # Auto-approve only repository-owned skill reads; script execution still requires approval.
     skills_provider = (
-        SkillsProvider.from_paths(skills_dir) if skills_dir.exists() else None
+        SkillsProvider.from_paths(
+            skills_dir,
+            disable_load_skill_approval=True,
+            disable_read_skill_resource_approval=True,
+        )
+        if skills_dir.exists()
+        else None
     )
 
     # Compaction provider — compact history before and after each turn.

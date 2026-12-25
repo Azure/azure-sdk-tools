@@ -56,9 +56,10 @@ The proposed enhancement adds **evaluation cases** as a second angle for improvi
 2. **Analyze and diagnose:** The evolution Agent compares the expected and actual answers with retrieved knowledge, distinguishing chatbot defects from invalid case expectations and unresolved findings.
 3. **Evolve and triage:** The evolution agent uses the evidence-backed report to file a chatbot fix issue or an evaluation case refinement issue. 
 4. **Verify after resolution:** For a chatbot fix, verify it in production and rerun the affected evaluation case. For a case refinement, verify the change in the next evaluation pipeline run after the issue is resolved.
+5. **Add evaluation cases:** After an issue raised from a production conversation is resolved, add a new evaluation case using the original question and an expected answer based on the verified fix.
 
 
-### post-resolution verification
+### post-resolution verification for evaluation cases
 
 After the linked issue is resolved, use the case ID and original run to recover the evidence and choose the verification path:
 
@@ -123,13 +124,11 @@ The [input schema](../azure-sdk-qa-bot-agent/models/evaluation.py) accepts one u
   "evaluation_date": "2026-12-17",
   "question": "How do I install and verify the dependencies?",
   "expected": "Run pnpm ci, then pnpm test.",
+  "expected_reference_docs": [], //optional
   "actual": "Run pnpm ci.",
   "failed_evaluators": ["response_completeness"]
 }
 ```
-
-`expected_reference_doc` is an optional HTTP(S) URL. The WebJob forwards it when present as a top-level artifact field. Standard exports retain references in `expected.references`; the WebJob does not infer a single URL from that list.
-It uses the build start date in UTC as `evaluation_date`. For older artifacts, the job can recover failed evaluator names from `*_result` fields and resolve the tenant through a configured scenario mapping. If neither the row nor the mapping identifies a tenant, the row fails instead of using another tenant's knowledge.
 
 ## Case-analysis workflow
 

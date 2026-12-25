@@ -19,15 +19,16 @@ azure-sdk-qa-bot-agent/
 └── TROUBLESHOOTING.md
 ```
 
-The project has three independently runnable components:
+The project includes these independently runnable components:
 
 | Component | Description | Entrypoint | Port |
 |-----------|-------------|------------|------|
 | **Chat Agent** | AI chat agent (Microsoft Agent Framework, Responses protocol) | `agents/chat_agent/init.py` | 8088 |
 | **Chatbot Evolution Agent** | KB-quality analyst that diagnoses negative-feedback turns and files KB-gap GitHub issues | `agents/chatbot_evolution_agent/init.py` | 8088 |
+| [**Chatbot Super Agent**](../docs/chatbot-super-agent-design.md) | Direct Teams triage over native Activity | `agents/chatbot_super_agent/init.py` | 8088 |
 | **Server** | Backend API that the Teams App communicates with (FastAPI) | `server.py` | 8089 |
 
-> Both hosted agents bind port `8088`. Run **one at a time** locally.
+> Hosted agents bind port `8088`. Run **one at a time** locally. The Super Agent pilot uses its own setup and deployment instructions.
 
 ## Getting Started
 
@@ -233,7 +234,7 @@ Builds the agent container image, pushes to ACR, and deploys a new hosted agent 
 
 - **Pipeline**: [agent-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/agent-cd.yml) | [Run in ADO](https://dev.azure.com/azure-sdk/internal/_build?definitionId=8159)
 - **Deploy script**: [scripts/deploy_hosted_agent.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/scripts/deploy_hosted_agent.py)
-- **Parameters**: `environment` (dev/prod), `agentName` (`chat_agent` or `chatbot_evolution_agent`)
+- **Parameters**: `environment` (dev/prod), `agentName` (`chat_agent`, `azure_mcp_server_agent`, `chatbot_evolution_agent`, or `chatbot_super_agent`)
 - **What it does**:
   1. Builds the Docker image from `agents/<agentName>/Dockerfile`
   2. Pushes to `azuresdkqabotcontainer.azurecr.io`
@@ -243,8 +244,11 @@ Builds the agent container image, pushes to ACR, and deploys a new hosted agent 
 
 ```bash
 python scripts/deploy_hosted_agent.py chat_agent --tag <image-tag>
-python scripts/deploy_hosted_agent.py chatbot_evolution_agent --tag <image-tag>
+DEPLOYMENT_ENVIRONMENT=prod python scripts/deploy_hosted_agent.py chatbot_evolution_agent --tag <image-tag>
+DEPLOYMENT_ENVIRONMENT=dev python scripts/deploy_hosted_agent.py chatbot_super_agent --tag <image-tag>
 ```
+
+`chatbot_evolution_agent` is production-only. `chatbot_super_agent` runs only in development and uses the [Chatbot Super Agent configuration](DEVELOP.md#chatbot-super-agent).
 
 ### Server Deploy
 

@@ -4,7 +4,7 @@
 
 ## 1. Overview
 
-The agents run as Foundry hosted agents (custom containers, Responses protocol), built on the `agent_framework` SDK with an in-container tool loop. They share infrastructure and some security utilities, but **their tool permissions and risks differ**.
+The three agents below run as Foundry hosted agents (custom containers, Responses protocol), built on the `agent_framework` SDK with an in-container tool loop. They share infrastructure and some security utilities, but **their tool permissions and risks differ**.
 
 All knowledge sources are either **documents broadly available within the organization (internal-public documents)** or **publicly available documents**.
 
@@ -13,6 +13,14 @@ All knowledge sources are either **documents broadly available within the organi
 | [Azure SDK Chat QA agent](#2-azure-sdk-chat-agent) | Answer SDK development and release questions in Teams. | Read-only: internal knowledge, web, GitHub, Azure DevOps, and pipeline analysis. |
 | [Azure MCP Server QA agent](#3-azure-mcp-server-qa-agent) | Answer Azure MCP Server usage and troubleshooting questions. | Read-only: internal knowledge, web, GitHub, and Microsoft Learn. No Azure resource-management tools. |
 | [Chatbot evolution agent](#4-chatbot-evolution-agent) | Review past answers and test improvements. | **Read and write**: candidate KB edits and index refreshes, validation against candidate/production agents, and GitHub issue/comment publication. |
+
+### Chatbot Super Agent
+
+The [Chatbot Super Agent](../docs/chatbot-super-agent-design.md) uses a native Activity host. It relies on Foundry for authenticated channel ingress, not the existing Teams frontend or backend. Never expose the anonymous local listener or accept Activity payloads directly from the internet. Before calling the model or replying, the handler checks the Teams channel, tenant, direct chat type, sender's allowlisted Entra object ID, and HTTPS destination. It ignores groups and channels. The host disables SDK-managed traces and suppresses routine SDK ingress logs that include Teams identifiers.
+
+Only the current summary reaches the content-filtered model as untrusted input. The agent has no action tools, persistent state, conversation history, or attachment reader. The Activity SDK uses in-memory storage instead of the hosted Foundry store. Model requests use `store=False`. The agent returns only a direct Teams reply and does not return incomplete output or exception details. Use only non-sensitive test messages. Teams and platform retention policies still apply.
+
+Before tenant publication, review the Foundry ingress, agent identity, model call, and Teams reply boundaries in `Azure/azure-sdk-pr` (`Chatbot-Threat-Model.md` and `.tm7`). Restrict blueprint access to the pilot group.
 
 ## 2. Azure SDK Chat agent
 

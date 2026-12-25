@@ -21,6 +21,24 @@ instructions and tools. You can change and test either component independently.
    to use branch routing.
 4. Test the deployed version using an evaluation pipeline or a dev channel message.
 
+The [Chatbot Super Agent](#chatbot-super-agent) uses the same pipeline but does not use backend branch routing.
+
+### Chatbot Super Agent
+
+Use the shared `requirements-dev.txt` environment from the component root. Start the native Activity host with `python -m agents.chatbot_super_agent.init`. The host listens only on loopback outside Foundry; do not expose it through a tunnel.
+
+| Runtime environment variable | Development App Configuration key |
+|---|---|
+| `AZURE_AI_MODEL_DEPLOYMENT_NAME` | `AI_FOUNDRY_AGENT_COMPLETION_MODEL` |
+| `TEAMS_TENANT_ID` | `TEAMS_TENANT_ID` |
+| `TEAMS_PILOT_USER_IDS` | `CHATBOT_SUPER_AGENT_PILOT_USER_IDS` |
+
+Use a model deployment that supports the Foundry Responses API and comma-separated Entra object IDs for pilot users. For local inference, set `AZURE_AI_PROJECT_ENDPOINT` to the development project endpoint and use an authorized Azure identity.
+
+Run `python -m pytest tests/chatbot_super_agent_test.py -q` for the offline Activity tests. Deploy with Agent CD using `environment=dev` and `agentName=chatbot_super_agent`. Then [publish the Autopilot blueprint](https://learn.microsoft.com/azure/foundry/agents/how-to/agent-365) with `publishAsAutopilot: true`, `publishScope: Tenant`, and `canRespondWithoutMention: true` so the direct-chat test does not require a mention. Use the [Foundry Python Autopilot sample](https://github.com/microsoft-foundry/foundry-samples/tree/main/samples/python/foundry-autopilot-agent) as a publication reference. Limit the hiring scope to the pilot users during tenant approval and create one instance.
+
+Send synthetic messages at separate times in the instance's direct chat. Verify that an allowlisted user gets a reply without a mention. Do not add the instance to a group for this test. See the [design](../docs/chatbot-super-agent-design.md#mvp-scope) for scope.
+
 ## Develop the server
 
 Commit and push your server changes, then run

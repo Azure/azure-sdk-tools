@@ -1,0 +1,115 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="560" viewBox="0 0 960 560" role="img" aria-labelledby="title desc">
+  <title id="title">Chatbot Super Agent task lifecycle</title>
+  <desc id="desc">A task starts when the agent detects a possible chatbot problem in an onboarded channel or receives a request from the internal team. It investigates, routes the work, waits for the fix, verifies the result, and reports in the internal team group.</desc>
+  <defs>
+    <clipPath id="step-card"><rect width="228" height="64" rx="12"/></clipPath>
+    <clipPath id="route-card"><rect width="228" height="38" rx="9"/></clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f7faff"/><stop offset="1" stop-color="#eef3f8"/></linearGradient>
+    <radialGradient id="glow" cx="50%" cy="0%" r="75%"><stop stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <filter id="shadow" x="-12%" y="-14%" width="124%" height="140%"><feDropShadow dy="8" stdDeviation="12" flood-color="#1c3d66" flood-opacity=".07"/></filter>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto">
+      <path d="M1 1.2 7 4 1 6.8" fill="none" stroke="#8ea0b8" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+    </marker>
+    <style>
+      text{font-family:"Segoe UI",Arial,sans-serif;fill:#17304c}
+      .eyebrow{font-size:11px;font-weight:700;letter-spacing:1.1px;fill:#6a829c}
+      .title{font-size:26px;font-weight:700;letter-spacing:-.4px}
+      .subtitle{font-size:15px;fill:#5e7692}
+      .phase{font-size:13px;font-weight:700}
+      .index{font-size:12px;font-weight:700;fill:#fff}
+      .head{font-size:16px;font-weight:700}
+      .body{font-size:13.5px;fill:#536b87}
+      .route{font-size:12.5px;font-weight:700}
+      .route-detail{font-size:12.5px;fill:#536b87}
+      .footer{font-size:13.5px;font-weight:600;fill:#3e5670}
+      .flow{fill:none;stroke:#8ea0b8;stroke-width:1.5;stroke-linecap:round;marker-end:url(#arrow)}
+    </style>
+  </defs>
+
+  <rect width="960" height="560" fill="url(#bg)"/>
+  <rect width="960" height="560" fill="url(#glow)"/>
+  <rect x="28" y="24" width="6" height="16" rx="3" fill="#3e6fe5"/>
+  <text x="44" y="36" class="eyebrow">CHATBOT SUPER AGENT  ·  TASK LIFECYCLE</text>
+  <text x="28" y="72" class="title">From a detected case to a verified result</text>
+  <text x="28" y="100" class="subtitle">Understand the problem, route the work, and verify the outcome.</text>
+
+  <rect x="32" y="140" width="272" height="340" rx="18" fill="#fff" stroke="#e1eaf3" filter="url(#shadow)"/>
+  <circle cx="65" cy="172" r="11" fill="#3e6fe5"/>
+  <text x="65" y="176" text-anchor="middle" class="index">1</text>
+  <text x="85" y="177" class="phase">Understand the problem</text>
+
+  <rect x="54" y="214" width="228" height="64" rx="12" fill="#f8fbff" stroke="#d7e4f5"/>
+  <rect width="5" height="64" transform="translate(54 214)" clip-path="url(#step-card)" fill="#7293e0"/>
+  <text x="70" y="240" class="head">Start the case</text>
+  <text x="70" y="263" class="body">Detect or receive a case.</text>
+
+  <path d="M168 278 V290" class="flow"/>
+
+  <rect x="54" y="296" width="228" height="64" rx="12" fill="#f4fbf8" stroke="#cfe6dc"/>
+  <rect width="5" height="64" transform="translate(54 296)" clip-path="url(#step-card)" fill="#63a995"/>
+  <text x="70" y="322" class="head">Investigate</text>
+  <text x="70" y="346" class="body">Review the case and evidence.</text>
+
+  <rect x="54" y="382" width="228" height="64" rx="12" fill="#fffaf3" stroke="#f0dfc0"/>
+  <rect width="5" height="64" transform="translate(54 382)" clip-path="url(#step-card)" fill="#d4a052"/>
+  <text x="70" y="408" class="head">Need more context?</text>
+  <text x="70" y="432" class="body">Ask one question, then continue.</text>
+
+  <rect x="344" y="140" width="272" height="340" rx="18" fill="#f9fbfe" stroke="#d7e3f3" filter="url(#shadow)"/>
+  <circle cx="377" cy="172" r="11" fill="#1c8c74"/>
+  <text x="377" y="176" text-anchor="middle" class="index">2</text>
+  <text x="397" y="177" class="phase">Decide what happens next</text>
+
+  <rect x="366" y="214" width="228" height="64" rx="12" fill="#f4fbf8" stroke="#cfe6dc"/>
+  <rect width="5" height="64" transform="translate(366 214)" clip-path="url(#step-card)" fill="#63a995"/>
+  <text x="382" y="240" class="head">Summarize the findings</text>
+  <text x="382" y="263" class="body">Explain the problem and next step.</text>
+
+  <text x="366" y="309" class="body">Choose who should act:</text>
+
+  <rect x="366" y="326" width="228" height="38" rx="9" fill="#f8f6fd" stroke="#e0d7f3"/>
+  <rect width="5" height="38" transform="translate(366 326)" clip-path="url(#route-card)" fill="#a28adc"/>
+  <text x="380" y="350" class="route">Analysis only</text>
+  <text x="580" y="350" text-anchor="end" class="route-detail">Reply and finish</text>
+
+  <rect x="366" y="376" width="228" height="38" rx="9" fill="#f8f6fd" stroke="#e0d7f3"/>
+  <rect width="5" height="38" transform="translate(366 376)" clip-path="url(#route-card)" fill="#a28adc"/>
+  <text x="380" y="400" class="route">Answer quality</text>
+  <text x="580" y="400" text-anchor="end" class="route-detail">Evolution</text>
+
+  <rect x="366" y="426" width="228" height="38" rx="9" fill="#f8f6fd" stroke="#e0d7f3"/>
+  <rect width="5" height="38" transform="translate(366 426)" clip-path="url(#route-card)" fill="#a28adc"/>
+  <text x="380" y="450" class="route">Product or service defect</text>
+  <text x="580" y="450" text-anchor="end" class="route-detail">Engineer</text>
+
+  <rect x="656" y="140" width="272" height="340" rx="18" fill="#fff" stroke="#e1eaf3" filter="url(#shadow)"/>
+  <circle cx="689" cy="172" r="11" fill="#7a5bd0"/>
+  <text x="689" y="176" text-anchor="middle" class="index">3</text>
+  <text x="709" y="177" class="phase">Follow the work through</text>
+
+  <rect x="678" y="214" width="228" height="64" rx="12" fill="#fffaf3" stroke="#f0dfc0"/>
+  <rect width="5" height="64" transform="translate(678 214)" clip-path="url(#step-card)" fill="#d4a052"/>
+  <text x="694" y="240" class="head">Wait for the fix</text>
+  <text x="694" y="264" class="body">Evolution or an engineer fixes it.</text>
+
+  <path d="M792 278 V296" class="flow"/>
+
+  <rect x="678" y="298" width="228" height="64" rx="12" fill="#f8f6fd" stroke="#e0d7f3"/>
+  <rect width="5" height="64" transform="translate(678 298)" clip-path="url(#step-card)" fill="#a28adc"/>
+  <text x="694" y="324" class="head">Verify the result</text>
+  <text x="694" y="348" class="body">Test the chatbot after the change.</text>
+
+  <path d="M792 362 V380" class="flow"/>
+
+  <rect x="678" y="382" width="228" height="64" rx="12" fill="#f4fbf7" stroke="#cfe6da"/>
+  <rect width="5" height="64" transform="translate(678 382)" clip-path="url(#step-card)" fill="#64aa89"/>
+  <text x="694" y="408" class="head">Report back</text>
+  <text x="694" y="432" class="body">Share the result with the team.</text>
+
+  <path d="M304 310 H336" class="flow"/>
+  <path d="M616 310 H648" class="flow"/>
+
+  <rect x="32" y="502" width="896" height="38" rx="12" fill="#f3f7fc" stroke="#e1eaf3"/>
+  <circle cx="54" cy="521" r="3.5" fill="#3e6fe5"/>
+  <text x="480" y="526" text-anchor="middle" class="footer">The agent follows the same task until the result is verified and reported.</text>
+</svg>

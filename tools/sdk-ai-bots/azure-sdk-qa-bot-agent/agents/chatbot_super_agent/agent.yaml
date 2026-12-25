@@ -1,0 +1,8 @@
+name: chatbot-super-agent
+protocol: activity
+protocolVersion: 2.0.0
+digitalWorkerType: m365
+appConfigEnvironment:
+  AZURE_AI_MODEL_DEPLOYMENT_NAME: AI_FOUNDRY_AGENT_COMPLETION_MODEL
+  TEAMS_TENANT_ID: TEAMS_TENANT_ID
+  TEAMS_PILOT_USER_IDS: CHATBOT_SUPER_AGENT_PILOT_USER_IDS

@@ -1,0 +1,101 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="960" height="460" viewBox="0 0 960 460" role="img" aria-labelledby="title desc">
+  <title id="title">Chatbot Super Agent architecture</title>
+  <desc id="desc">The architecture separates three equal areas: Teams surfaces, the Chatbot Super Agent, and connected systems. Onboarded channels provide possible cases, while the internal team group assigns work and receives results. The agent investigates, coordinates, and verifies. It reads validation evidence and can reuse or create one GitHub issue.</desc>
+  <defs>
+    <clipPath id="surface-card"><rect width="244" height="72" rx="12"/></clipPath>
+    <clipPath id="agent-card"><rect width="244" height="56" rx="11"/></clipPath>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1"><stop stop-color="#f7faff"/><stop offset="1" stop-color="#eef3f8"/></linearGradient>
+    <radialGradient id="glow" cx="50%" cy="0%" r="75%"><stop stop-color="#fff" stop-opacity=".9"/><stop offset="1" stop-color="#fff" stop-opacity="0"/></radialGradient>
+    <filter id="shadow" x="-12%" y="-14%" width="124%" height="140%"><feDropShadow dy="8" stdDeviation="12" flood-color="#1c3d66" flood-opacity=".07"/></filter>
+    <marker id="arrow" markerUnits="userSpaceOnUse" markerWidth="8" markerHeight="8" refX="7" refY="4" orient="auto"><path d="M1 1.2 7 4 1 6.8" fill="none" stroke="#8ea0b8" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></marker>
+    <style>
+      :root{max-width:100%;height:auto}
+      text{font-family:"Segoe UI",Arial,sans-serif;fill:#17304c}
+      .eyebrow{font-size:11px;font-weight:700;letter-spacing:1.1px;fill:#6a829c}
+      .title{font-size:26px;font-weight:700;letter-spacing:-.4px}
+      .subtitle{font-size:15px;fill:#5e7692}
+      .panel-head{font-size:19px;font-weight:700}
+      .panel-sub{font-size:13.5px;fill:#5d7592}
+      .agent{font-size:24px;font-weight:700}
+      .card{font-size:15.5px;font-weight:700}
+      .body{font-size:13.5px;fill:#536b87}
+      .row-head{font-size:15px;font-weight:700}
+      .row-body{font-size:13px;fill:#536b87}
+      .link{fill:none;stroke:#8ea0b8;stroke-width:1.5;stroke-linecap:round;marker-end:url(#arrow)}
+    </style>
+  </defs>
+
+  <rect width="960" height="460" fill="url(#bg)"/>
+  <rect width="960" height="460" fill="url(#glow)"/>
+  <rect x="28" y="24" width="6" height="16" rx="3" fill="#3e6fe5"/>
+  <text x="44" y="36" class="eyebrow">CHATBOT SUPER AGENT  ·  ARCHITECTURE</text>
+  <text x="28" y="72" class="title">One coordinator connects the team, evidence, and outcome</text>
+  <text x="28" y="100" class="subtitle">Teams surfaces start the work. The agent follows it through connected systems.</text>
+
+  <g id="teams">
+    <rect x="32" y="138" width="280" height="286" rx="18" fill="#fff" stroke="#e1eaf3" filter="url(#shadow)"/>
+    <text x="50" y="176" class="panel-head">Teams surfaces</text>
+    <text x="50" y="200" class="panel-sub">Where work starts and ends</text>
+
+    <rect x="50" y="219" width="244" height="72" rx="12" fill="#f8fbff" stroke="#d7e4f5"/>
+    <rect width="5" height="72" transform="translate(50 219)" clip-path="url(#surface-card)" fill="#7293e0"/>
+    <circle cx="68" cy="241" r="10" fill="#eaf1ff"/>
+    <path d="M63 238h10v7h-5l-3 2v-2h-2z" fill="none" stroke="#4d7bf2" stroke-width="1.2" stroke-linejoin="round"/>
+    <text x="86" y="245" class="card">Onboarded channels</text>
+    <text x="66" y="276" class="body">Detect possible cases.</text>
+
+    <rect x="50" y="329" width="244" height="72" rx="12" fill="#f7f8ff" stroke="#dddff3"/>
+    <rect width="5" height="72" transform="translate(50 329)" clip-path="url(#surface-card)" fill="#8290d9"/>
+    <circle cx="68" cy="351" r="10" fill="#eceeff"/>
+    <path d="M63 348h10v7h-5l-3 2v-2h-2z" fill="none" stroke="#4c63d8" stroke-width="1.2" stroke-linejoin="round"/>
+    <text x="86" y="355" class="card">Internal team group</text>
+    <text x="66" y="386" class="body">Assign work. Receive results.</text>
+  </g>
+
+  <g id="super-agent">
+    <rect x="340" y="138" width="280" height="286" rx="18" fill="#f9fbfe" stroke="#d7e3f3" filter="url(#shadow)"/>
+    <text x="358" y="176" class="agent">Chatbot Super Agent</text>
+    <text x="358" y="201" class="panel-sub">Microsoft Foundry Hosted Agent</text>
+
+    <rect x="358" y="219" width="244" height="56" rx="11" fill="#f4fbf8" stroke="#cfe6dc"/>
+    <rect width="5" height="56" transform="translate(358 219)" clip-path="url(#agent-card)" fill="#63a995"/>
+    <text x="376" y="242" class="row-head">Investigate</text>
+    <text x="376" y="263" class="row-body">Read the case and evidence.</text>
+
+    <rect x="358" y="286" width="244" height="56" rx="11" fill="#f8f6fd" stroke="#e0d7f3"/>
+    <rect width="5" height="56" transform="translate(358 286)" clip-path="url(#agent-card)" fill="#a28adc"/>
+    <text x="376" y="309" class="row-head">Coordinate</text>
+    <text x="376" y="330" class="row-body">Route work and track the owner.</text>
+
+    <rect x="358" y="353" width="244" height="56" rx="11" fill="#f8f6fd" stroke="#e0d7f3"/>
+    <rect width="5" height="56" transform="translate(358 353)" clip-path="url(#agent-card)" fill="#a28adc"/>
+    <text x="376" y="376" class="row-head">Verify</text>
+    <text x="376" y="397" class="row-body">Confirm the outcome.</text>
+  </g>
+
+  <g id="systems">
+    <rect x="648" y="138" width="280" height="286" rx="18" fill="#fff" stroke="#e1eaf3" filter="url(#shadow)"/>
+    <text x="666" y="176" class="panel-head">Connected systems</text>
+    <text x="666" y="200" class="panel-sub">Evidence and tracked work</text>
+
+    <rect x="666" y="219" width="244" height="72" rx="12" fill="#f4fbf8" stroke="#cfe6dc"/>
+    <rect width="5" height="72" transform="translate(666 219)" clip-path="url(#surface-card)" fill="#63a995"/>
+    <circle cx="684" cy="241" r="10" fill="#e5f6f0"/>
+    <path d="M679 237h10v8h-10zM681 240h6M681 243h5" fill="none" stroke="#1c8c74" stroke-width="1.2" stroke-linecap="round"/>
+    <text x="702" y="245" class="card">Validation evidence</text>
+    <text x="682" y="276" class="body">Dev and testing results.</text>
+
+    <rect x="666" y="329" width="244" height="72" rx="12" fill="#f8f6fd" stroke="#e0d7f3"/>
+    <rect width="5" height="72" transform="translate(666 329)" clip-path="url(#surface-card)" fill="#a28adc"/>
+    <circle cx="684" cy="351" r="10" fill="#f1ebfb"/>
+    <path d="M679 351h10M684 346v10" stroke="#7a5bd0" stroke-width="1.3" stroke-linecap="round"/>
+    <text x="702" y="355" class="card">GitHub issues</text>
+    <text x="682" y="386" class="body">Reuse or create one issue.</text>
+  </g>
+
+  <path class="link" d="M312 255H333"/>
+  <path class="link" d="M312 355H333"/>
+  <path class="link" d="M340 375H319"/>
+  <path class="link" d="M648 255H627"/>
+  <path class="link" d="M620 365H641"/>
+</svg>

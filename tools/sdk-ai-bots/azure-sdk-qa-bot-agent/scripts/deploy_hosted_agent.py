@@ -22,6 +22,7 @@ from pathlib import Path
 
 os.environ.setdefault("AZURE_CORE_WELCOME_MESSAGE", "false")
 
+import yaml
 from dotenv import load_dotenv
 
 _PROJECT_DIR = Path(__file__).resolve().parent.parent
@@ -34,13 +35,15 @@ if str(_PROJECT_DIR) not in sys.path:
 from azure.ai.projects import AIProjectClient
 from azure.ai.projects.models import (
     AgentProtocol,
+    AgentVersionDetails,
     ContainerConfiguration,
     HostedAgentDefinition,
     ProtocolVersionRecord,
     RaiConfig,
 )
-from azure.identity import AzureCliCredential
 from azure.core.exceptions import ResourceNotFoundError
+from azure.core.pipeline import PipelineRequest
+from azure.identity import AzureCliCredential
 
 import config.app_config as app_config
 from config.app_config import get as cfg
@@ -113,6 +116,61 @@ def _wait_for_version_active(
     return False
 
 
+def _required_config(key: str) -> str:
+    value = cfg(key, "")
+    if not value:
+        raise RuntimeError(f"{key} is required.")
+    return value
+
+
+def _load_agent_config(path: Path) -> dict:
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if not isinstance(raw, dict):
+        raise ValueError(f"{path} must contain a YAML mapping.")
+
+    name = raw.get("name")
+    if not isinstance(name, str) or not name:
+        raise ValueError(f"{path} must define a nonempty name.")
+    return raw
+
+
+def _enable_digital_worker_preview(request: PipelineRequest) -> None:
+    header_name = "Foundry-Features"
+    feature = "DigitalWorker=V1Preview"
+    existing = request.http_request.headers.get(header_name, "")
+    features = {value.strip() for value in existing.split(",") if value.strip()}
+    features.add(feature)
+    request.http_request.headers[header_name] = ",".join(sorted(features))
+
+
+def _create_agent_version(
+    project: "AIProjectClient",
+    agent_name: str,
+    config: dict,
+    definition: HostedAgentDefinition,
+    metadata: dict[str, str],
+) -> AgentVersionDetails:
+    digital_worker_type = config.get("digitalWorkerType")
+    if digital_worker_type:
+        if not isinstance(digital_worker_type, str):
+            raise ValueError("digitalWorkerType must be a string.")
+        # Foundry keeps this classification immutable across agent versions.
+        return project.agents.create_version(
+            agent_name=agent_name,
+            body={
+                "definition": definition,
+                "metadata": metadata,
+                "digital_worker_type": digital_worker_type,
+            },
+            raw_request_hook=_enable_digital_worker_preview,
+        )
+    return project.agents.create_version(
+        agent_name=agent_name,
+        definition=definition,
+        metadata=metadata,
+    )
+
+
 def main() -> None:
     parser = argparse.ArgumentParser(
         description="Build, push, and deploy a hosted agent."
@@ -179,17 +237,11 @@ def main() -> None:
     print(f"Deployment config:")
     print(f"  Registry: {registry}")
 
-    # Read agent name from agent.yaml metadata
     agent_metadata = _PROJECT_DIR / "agents" / args.agent_name / "agent.yaml"
     if not agent_metadata.exists():
         sys.exit(f"ERROR: {agent_metadata} not found")
-    image_name = None
-    for line in agent_metadata.read_text().splitlines():
-        if line.startswith("name:"):
-            image_name = line.split(":", 1)[1].strip()
-            break
-    if not image_name:
-        sys.exit(f"ERROR: Could not read 'name' from {agent_metadata}")
+    agent_config = _load_agent_config(agent_metadata)
+    image_name = agent_config["name"]
 
     tag = args.tag or _git_short_sha()
     image = f"{registry}/{image_name}:{tag}"
@@ -262,6 +314,14 @@ def main() -> None:
         if candidate_appconfig_endpoint:
             env_vars["CANDIDATE_APPCONFIG_ENDPOINT"] = candidate_appconfig_endpoint
 
+        appconfig_environment = agent_config.get("appConfigEnvironment", {})
+        if not isinstance(appconfig_environment, dict):
+            raise ValueError("appConfigEnvironment must be a mapping.")
+        for environment_name, config_key in appconfig_environment.items():
+            if not isinstance(environment_name, str) or not isinstance(config_key, str):
+                raise ValueError("appConfigEnvironment must map strings to strings.")
+            env_vars[environment_name] = _required_config(config_key)
+
         # Ensure Content-safety guardrail.
         rai_policy_id = os.environ.get("AI_FOUNDRY_RAI_POLICY_ID", "")
         if not rai_policy_id:
@@ -275,21 +335,27 @@ def main() -> None:
         if branch is not None:
             metadata["branchname"] = branch
 
-        agent = project.agents.create_version(
-            agent_name=image_name,
-            definition=HostedAgentDefinition(
-                cpu="1",
-                memory="2Gi",
-                container_configuration=ContainerConfiguration(image=image),
-                protocol_versions=[
-                    ProtocolVersionRecord(
-                        protocol=AgentProtocol.RESPONSES, version="1.0.0"
-                    )
-                ],
-                environment_variables=env_vars,
-                rai_config=rai_config,
-            ),
-            metadata=metadata,
+        definition = HostedAgentDefinition(
+            cpu="1",
+            memory="2Gi",
+            container_configuration=ContainerConfiguration(image=image),
+            protocol_versions=[
+                ProtocolVersionRecord(
+                    protocol=agent_config.get(
+                        "protocol", AgentProtocol.RESPONSES
+                    ),
+                    version=agent_config.get("protocolVersion", "1.0.0"),
+                )
+            ],
+            environment_variables=env_vars,
+            rai_config=rai_config,
+        )
+        agent = _create_agent_version(
+            project,
+            image_name,
+            agent_config,
+            definition,
+            metadata,
         )
         print(f"Created — agent: {agent.name}, version: {agent.version}")
         if str(agent.version) != next_version:

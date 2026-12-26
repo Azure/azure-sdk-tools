@@ -45,6 +45,7 @@ public class APIViewReleaseStatusServiceTests
 
     [TestCase("go", "language=Go")]
     [TestCase("rust", "language=Rust")]
+    [TestCase("cpp", "language=C%2B%2B")]
     [TestCase("javascript", "language=JavaScript")]
     [TestCase("js", "language=JavaScript")]
     public async Task GetApprovalStatusAsync_MapsSupportedLanguages(string language, string expectedLanguageQuery)

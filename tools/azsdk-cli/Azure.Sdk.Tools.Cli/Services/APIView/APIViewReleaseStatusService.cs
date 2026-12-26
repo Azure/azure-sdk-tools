@@ -69,6 +69,7 @@ public class APIViewReleaseStatusService(
             "python" => "Python",
             "go" => "Go",
             "rust" => "Rust",
+            "cpp" or "c++" => "C++",
             _ => null
         };
     }

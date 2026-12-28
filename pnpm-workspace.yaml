@@ -1,5 +1,6 @@
 packages:
   - .github
+  - tools/apiview/parsers/rust-api-parser
 autoDedupe: true
 strictDepBuilds: true
 lockfile:

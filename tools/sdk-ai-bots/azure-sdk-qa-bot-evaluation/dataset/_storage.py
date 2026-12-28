@@ -9,6 +9,8 @@ from __future__ import annotations
 import logging
 import os
 import re
+from collections.abc import Iterator
+from contextlib import contextmanager
 from datetime import datetime
 from pathlib import Path
 from typing import Any
@@ -55,14 +57,15 @@ def credential_for(is_ci: bool) -> Any:
     return DefaultAzureCredential()
 
 
-def get_md_container_client(credential: Any) -> Any:
-    """Container client for the configured Q&A markdown storage container."""
+@contextmanager
+def get_md_container_client(credential: Any) -> Iterator[Any]:
+    """Yield the configured Q&A container while its blob service is open."""
     from azure.storage.blob import BlobServiceClient
 
     account = os.environ["STORAGE_BLOB_ACCOUNT"]
     container = os.environ["AI_ONLINE_PERFORMANCE_EVALUATION_STORAGE_CONTAINER"]
-    service = BlobServiceClient(account_url=f"https://{account}.blob.core.windows.net", credential=credential)
-    return service.get_container_client(container)
+    with BlobServiceClient(account_url=f"https://{account}.blob.core.windows.net", credential=credential) as service:
+        yield service.get_container_client(container)
 
 
 def download_md_blobs(dest: Path, credential: Any, *, since: datetime | None = None) -> int:
@@ -71,19 +74,19 @@ def download_md_blobs(dest: Path, credential: Any, *, since: datetime | None = N
     When ``since`` is given, only blobs whose filename-stamped date is on/after it are
     pulled (the online rolling window); otherwise every ``.md`` blob is downloaded.
     """
-    container_client = get_md_container_client(credential)
-    dest.mkdir(parents=True, exist_ok=True)
     count = 0
-    for item in container_client.list_blobs():
-        filename = re.split(r"[\\/]", item.name)[-1]
-        if not filename.endswith(".md"):
-            continue
-        if since is not None:
-            file_date = extract_date(filename)
-            if file_date is None or file_date < since:
+    with get_md_container_client(credential) as container_client:
+        dest.mkdir(parents=True, exist_ok=True)
+        for item in container_client.list_blobs():
+            filename = re.split(r"[\\/]", item.name)[-1]
+            if not filename.endswith(".md"):
                 continue
-        logging.info("download %s", item.name)
-        blob_client = container_client.get_blob_client(item.name)
-        (dest / filename).write_bytes(blob_client.download_blob().readall())
-        count += 1
+            if since is not None:
+                file_date = extract_date(filename)
+                if file_date is None or file_date < since:
+                    continue
+            logging.info("download %s", item.name)
+            blob_client = container_client.get_blob_client(item.name)
+            (dest / filename).write_bytes(blob_client.download_blob().readall())
+            count += 1
     return count

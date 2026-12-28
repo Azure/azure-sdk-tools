@@ -32,9 +32,6 @@ const config = {
   // Computer Vision
   azureComputerVisionEndpoint: process.env.AZURE_COMPUTER_VISION_ENDPOINT,
   azureComputerVisionApiKey: process.env.AZURE_COMPUTER_VISION_API_KEY,
-  // Azure Table Storage
-  azureStorageUrl: storageAccountName ? `https://${storageAccountName}.table.core.windows.net/` : undefined,
-  azureTableNameForConversation: process.env.AZURE_TABLE_NAME_FOR_CONVERSATION,
   // Azure Blob Storage
   azureBlobStorageUrl: storageAccountName ? `https://${storageAccountName}.blob.core.windows.net/` : undefined,
   blobContainerName: process.env.BLOB_CONTAINER_NAME,
@@ -71,7 +68,5 @@ export const ragApiPaths = {
   completion: '/completion',
   feedback: '/feedback',
 };
-
-export const contactCardVersion = `1.0.0`;
 
 export default config;

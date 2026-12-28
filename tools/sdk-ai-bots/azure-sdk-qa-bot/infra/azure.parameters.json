@@ -5,9 +5,6 @@
     "resourceBaseName": {
       "value": "${{RESOURCE_SUFFIX}}"
     },
-    "azureTableNameForConversation": {
-      "value": "${{AZURE_TABLE_NAME_FOR_CONVERSATION}}"
-    },
     "blobContainerName": {
       "value": "${{BLOB_CONTAINER_NAME}}"
     },

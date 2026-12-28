@@ -31,8 +31,7 @@
             BuildToolsPackageTarget
         </BuildToolsPackageDependsOn>
         <PublishNugetPackageDependsOn>
-            $(BuildToolsPackageDependsOn);
-            PublishNugetPackageLocally
+            $(BuildToolsPackageDependsOn)
         </PublishNugetPackageDependsOn>
     </PropertyGroup>
 
@@ -114,7 +113,6 @@
 
     <Target Name="CleanToolsPackage">
         <ItemGroup>
-            <LocalNugPkgs Include="$(RepoNugetFeedDir)\Microsoft.Internal.*.nupkg;$(RepoNugetFeedDir)\Microsoft.Internal.*.zip" />
             <LocalNugPkgs Include="$(PackageOutputPath)\**\Microsoft.Internal.*.nupkg;$(PackageOutputPath)\**\Microsoft.Internal.*.zip" />
         </ItemGroup>
         <Message Text="Files to delete ==== @(LocalNugPkgs)" />
@@ -161,19 +159,6 @@
 
     <Target Name="BuildToolsPackageTarget" DependsOnTargets="BuildCIPackageTarget">
         <Message Text="Done Building Package" />
-    </Target>
-
-    <Target Name="PublishNugetPackageLocally">
-        <PropertyGroup>
-            <CINugetPackageDeployDirPath>$(CINugPkgDeploySdkNetDirPath)\tools\LocalNugetFeed</CINugetPackageDeployDirPath>
-            <CINugetPkgSourceDirPath>$(RepoToolsDir)\LocalNugetFeed</CINugetPkgSourceDirPath>
-            <CINugetPkgSourceFilePath>$(CINugetPkgSourceDirPath)\Microsoft.Internal.NetSdkBuild.Mgmt.Tools.0.10.0.nupkg</CINugetPkgSourceFilePath>
-        </PropertyGroup>
-
-        <Copy
-            Condition=" Exists('$(CINugetPkgSourceFilePath)')  AND Exists('$(CINugetPackageDeployDirPath)') AND '$(Scope)' == 'ci' "
-            SourceFiles="$(CINugetPkgSourceFilePath)"
-            DestinationFolder="$(CINugetPkgSourceDirPath)" SkipUnchangedFiles="true" />
     </Target>
 
     <Target Name="PublishTasksProjects" DependsOnTargets="PublishNet461">

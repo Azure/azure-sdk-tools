@@ -31,7 +31,7 @@ def reopen_qa_record():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("reaction", list(Reaction))
-async def test_process_saves_all_fields_before_qa_reset(reaction, reopen_qa_record):
+async def test_process_saves_masked_feedback_before_qa_reset(reaction, reopen_qa_record):
     req = FeedbackRequest(
         tenant_id="typespec",
         channel_id="19:channel@thread.tacv2",
@@ -63,7 +63,10 @@ async def test_process_saves_all_fields_before_qa_reset(reaction, reopen_qa_reco
     created_at = datetime.fromisoformat(document["created_at"])
     assert created_at.utcoffset() == timedelta(0)
     assert before <= created_at <= after
-    assert {k: v for k, v in document.items() if k not in {"id", "created_at"}} == original
+    assert {k: v for k, v in document.items() if k not in {"id", "created_at"}} == {
+        **original,
+        "user_name": "T** U**",
+    }
     assert json.loads(json.dumps(document)) == document
     assert type(document["reaction"]) is str
     assert document["reasons"] == req.reasons

@@ -167,7 +167,8 @@ def download_all_blobs(dest: Path) -> None:
 
     Dataset preparation runs locally only and authenticates via ``az login``.
     """
-    download_md_blobs(dest, credential_for(False))
+    with credential_for(False) as credential:
+        download_md_blobs(dest, credential)
 
 
 def curate(source_md_dir: Path, paths: dict[str, Path]) -> dict[str, int]:

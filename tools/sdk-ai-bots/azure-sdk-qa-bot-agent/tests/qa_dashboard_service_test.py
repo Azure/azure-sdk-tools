@@ -490,6 +490,7 @@ async def test_get_record_detail_builds_timeline() -> None:
         )
 
     assert detail is not None
+    assert [message.sender_name for message in detail.messages] == ["User", "Bot"]
     assert detail.record.conversation_title == "How do I fix this?"
     assert detail.record.channel_name == "Channel A"
     assert detail.record.feedback is not None

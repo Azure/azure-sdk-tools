@@ -1,10 +1,33 @@
 # Release History
 
-## 0.2.12 (2026-12-17)
+## 0.2.15 (2026-12-28)
 
 ### Bugs Fixed
 
 - Replace raw user messages, search queries, stream payloads, and conversation-derived agent output in application and debug logs with metadata-only diagnostics.
+
+## 0.2.14 (2026-12-25)
+
+### Features Added
+
+- Route hosted-agent web search through an immutable Microsoft Foundry Toolbox version with configured domain restrictions, deterministic outbound sanitization, blocking safety checks, citation preservation, and untrusted-output spotlighting.
+- Upgrade hosted agents to the Responses 2.0 runtime with trusted caller identities and an explicit Chat Service input parser for tenant context, conversation replay, text, and inline images.
+- Use the official MCP 2 integrations for read-only GitHub and Azure DevOps tools, with `httpx2.Auth` destination validation and disabled redirects for GitHub HTTP connections.
+
+## 0.2.13 (2026-12-23)
+
+### Other Changes
+
+- Remove user memory scopes and participant IDs from chat and episode extraction logs.
+- Pseudonymize human sender IDs in Cosmos DB with SHA-256.
+- Mask human display names on conversation and feedback writes.
+- Return first-reply metadata by querying persisted bot messages so the frontend can send the contact card without Table Storage or an additional state API.
+
+## 0.2.12 (2026-12-22)
+
+### Features Added
+
+- Support re-remediation during Chatbot Evolution Agent validation mode when a maintainer closes an issue because it targeted the wrong root cause or needs a replacement issue: allow `issue_created`, `issue_reused`, and `remediation_failed` in validation mode, reject returning the same closed issue (comparing GitHub `owner/repo#number` and ADO `organization#work_item_id` case-insensitively), update the QA record to `pending_validation` on the replacement issue and classification, persist validation-mode `remediation_failed` as retryable `failed` with `agent_validation_remediation_failed`, and avoid reopening the closed original issue in `scripts/run_feedback_jobs.py`.
 
 ## 0.2.11 (2026-12-15)
 

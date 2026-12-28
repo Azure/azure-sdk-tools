@@ -20,6 +20,7 @@ from openai.types.chat import ChatCompletionMessageParam
 from openai.types.shared_params.reasoning_effort import ReasoningEffort
 from services.conversation_service import ConversationService
 from utils.azure_ai_foundry import get_project_client
+from utils.user_identity import hash_user_id
 
 logger = logging.getLogger(__name__)
 
@@ -134,6 +135,7 @@ class IntentionService:
     def _has_expert_reply(
         self, history: Sequence[ConversationMessageItem], user_id: str
     ) -> bool:
+        user_id = hash_user_id(user_id)
         return any(
             item.sender_role == Role.User and item.sender_id != user_id
             for item in history

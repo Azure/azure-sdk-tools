@@ -119,7 +119,8 @@ public class PackageReleaseCompletionNotificationTests
         Assert.That(_emails, Has.Count.EqualTo(1));
         using var email = JsonDocument.Parse(_emails[0]);
         Assert.That(email.RootElement.GetProperty("EmailTo").GetString(), Is.EqualTo("owner@microsoft.com"));
-        Assert.That(email.RootElement.GetProperty("CC").GetString(), Is.Empty);
+        Assert.That(email.RootElement.GetProperty("CC").GetString(),
+            Is.EqualTo(_plan.IsTestReleasePlan ? "" : "azsdkexp@microsoft.com"));
         var body = email.RootElement.GetProperty("Body").GetString()!;
         Assert.That(body, Does.Contain("<td>Python-package</td><td>2.0.0</td>"),
             "The final package version must not come from the stale pre-release snapshot.");
@@ -160,15 +161,25 @@ public class PackageReleaseCompletionNotificationTests
     }
 
     [Test]
-    public async Task MissingOwnerEmail_WarnsWithoutSendingToAnyoneElse()
+    public async Task MissingOwnerEmail_SendsToSupportAliasOrWarnsForTestPlans()
     {
         _plan.ReleasePlanSubmittedByEmail = "";
 
         var result = await UpdateAsync(legacy: false);
 
         Assert.That(result.ReleasePlanFinished, Is.True);
-        Assert.That(result.Warnings, Has.Some.Contains("No valid release plan owner email address"));
-        Assert.That(_emails, Is.Empty);
+        if (_plan.IsTestReleasePlan)
+        {
+            Assert.That(result.Warnings, Has.Some.Contains("No valid release plan owner email address"));
+            Assert.That(_emails, Is.Empty);
+            return;
+        }
+
+        Assert.That(result.Warnings, Is.Null.Or.Empty);
+        Assert.That(_emails, Has.Count.EqualTo(1));
+        using var email = JsonDocument.Parse(_emails[0]);
+        Assert.That(email.RootElement.GetProperty("EmailTo").GetString(), Is.EqualTo("azsdkexp@microsoft.com"));
+        Assert.That(email.RootElement.GetProperty("CC").GetString(), Is.Empty);
     }
 
     [Test]

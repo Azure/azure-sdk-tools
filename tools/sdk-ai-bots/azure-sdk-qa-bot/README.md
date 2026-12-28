@@ -95,17 +95,17 @@ This section describes how to update bot service logic in Azure web app
 
 > **Prerequisites**
 >
-> - Install either the [Teams Toolkit CLI](https://aka.ms/teamsfx-toolkit-cli) (`npm install -g @microsoft/teamsapp-cli`) and sign in with `teamsapp auth login azure` and `teamsapp auth login m365`, or optionally the [Teams Toolkit VS Code Extension](https://marketplace.visualstudio.com/items?itemName=TeamsDevApp.ms-teams-vscode-extension) (make sure accounts are signed in under the `ACCOUNTS` tab).
+> - Install either the [Microsoft 365 Agents Toolkit CLI](https://aka.ms/teamsfx-toolkit-cli) (`npm install -g @microsoft/m365agentstoolkit-cli`) and sign in with `atk auth login azure` and `atk auth login m365`, or optionally the [Teams Toolkit VS Code Extension](https://marketplace.visualstudio.com/items?itemName=TeamsDevApp.ms-teams-vscode-extension) (make sure accounts are signed in under the `ACCOUNTS` tab).
 > - acr-name-for-env: use the name of the ACR in the same resource group
 > - make sure the required azure resources are deployed:
 >   - resource group
->   - storage account: store the conversation and feedback
+>   - storage account: store channel and tenant configuration
 >   - ACR: Azure container register for docker image
 
 1. Run `az login`
 2. Run `./scripts/setup-docker-image.ps1 -Tag <env>-<version> -Push -AcrName <acr-name-for-env>` to build and push docker image
 3. Update `DOCKER_IMAGE_TAG` in `.env.<env>`
-4. Run `teamsapp provision --env <env>` (or click the `Provision` button in the Teams Toolkit VS Code extension) to update the Docker image tag.
+4. Run `atk provision --env <env>` (or click the `Provision` button in the Teams Toolkit VS Code extension) to update the Docker image tag.
 
 ## Troubleshooting
 
@@ -156,8 +156,7 @@ _Example: The `azure-sdk-qa-bot-prod-eastasia` resource group showing the App Se
 
 ![Log Result](./doc/images/troubleshooting/log-result.png)
 
-4. **Search logs by message content**: You can usually search logs directly using the message content.
-5. **Search by Teams Activity ID** (for duplicate messages): If messages are duplicated, you can get a unique identifier by:
+4. **Search by Teams Activity ID**: To find a message without searching its content:
    1. Right-clicking the message in Teams and selecting the three dots in the upper right corner
    1. Click **Copy link**
    1. The link follows this pattern: `https://teams.microsoft.com/l/message/<channel-id>/<activity-id>?<queries>`

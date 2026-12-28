@@ -48,12 +48,196 @@ interface ProcessSourceDirectoryResult {
 }
 
 /**
+ * Resolve the canonical path for an existing or not-yet-created filesystem path,
+ * rejecting dangling symlinks along the path.
+ */
+function resolveCanonicalPath(targetPath: string): string {
+    const resolved = path.resolve(targetPath);
+    const missingSegments: string[] = [];
+    let current = resolved;
+
+    while (true) {
+        try {
+            const stat = fs.lstatSync(current);
+            if (stat.isSymbolicLink() && !fs.existsSync(current)) {
+                throw new Error(`Dangling symbolic link in path: ${current}`);
+            }
+            const canonicalBase = fs.realpathSync(current);
+            return missingSegments.length > 0
+                ? path.join(canonicalBase, ...missingSegments)
+                : canonicalBase;
+        } catch (error) {
+            if ((error as NodeJS.ErrnoException).code !== 'ENOENT') {
+                throw error;
+            }
+            const parent = path.dirname(current);
+            if (parent === current) {
+                return resolved;
+            }
+            missingSegments.unshift(path.basename(current));
+            current = parent;
+        }
+    }
+}
+
+function isWithinDirectory(canonicalRoot: string, canonicalTarget: string): boolean {
+    const relative = path.relative(canonicalRoot, canonicalTarget);
+    return Boolean(relative)
+        && relative !== '..'
+        && !relative.startsWith(`..${path.sep}`)
+        && !path.isAbsolute(relative);
+}
+
+function validateNamespaceFolder(folder: string): string {
+    if (
+        !folder
+        || !folder.trim()
+        || folder.includes('\0')
+        || folder === '.'
+        || folder === '..'
+        || /[/\\]/.test(folder)
+        || /^[a-zA-Z]:/.test(folder)
+    ) {
+        throw new Error(`Invalid documentation folder namespace: ${folder}`);
+    }
+    return folder;
+}
+
+function validateRelativePath(relativePath: string, label: string, allowBackslash = false): string {
+    if (
+        !relativePath
+        || !relativePath.trim()
+        || relativePath.includes('\0')
+        || path.isAbsolute(relativePath)
+        || relativePath.startsWith('/')
+        || (allowBackslash ? relativePath.startsWith('\\') : relativePath.includes('\\'))
+        || /^[a-zA-Z]:/.test(relativePath)
+    ) {
+        throw new Error(`Invalid ${label}: ${relativePath}`);
+    }
+
+    const segments = relativePath.split(allowBackslash ? /[/\\]/ : '/');
+    if (segments.some(segment => segment === '' || segment === '.' || segment === '..')) {
+        throw new Error(`Invalid ${label}: ${relativePath}`);
+    }
+
+    return relativePath;
+}
+
+function resolveContainedPath(
+    canonicalRoot: string,
+    relativePath: string,
+    label: string,
+    allowBackslash = false
+): string {
+    const safeRelativePath = validateRelativePath(relativePath, label, allowBackslash);
+    const canonicalCandidatePath = resolveCanonicalPath(path.resolve(canonicalRoot, safeRelativePath));
+
+    if (!isWithinDirectory(canonicalRoot, canonicalCandidatePath)) {
+        throw new Error(`Path escapes target directory (${label}): ${relativePath}`);
+    }
+
+    return canonicalCandidatePath;
+}
+
+function assertNoSymlinkComponents(
+    trustedBaseDir: string | undefined,
+    targetPath: string,
+    label: string
+): void {
+    const resolvedTarget = path.resolve(targetPath);
+
+    if (trustedBaseDir) {
+        const resolvedBase = path.resolve(trustedBaseDir);
+        let walkBase = resolvedBase;
+        let relative = path.relative(resolvedBase, resolvedTarget);
+
+        if (relative === '..' || relative.startsWith(`..${path.sep}`) || path.isAbsolute(relative)) {
+            const canonicalBase = resolveCanonicalPath(resolvedBase);
+            const canonicalRelative = path.relative(canonicalBase, resolvedTarget);
+            if (
+                canonicalRelative !== '..'
+                && !canonicalRelative.startsWith(`..${path.sep}`)
+                && !path.isAbsolute(canonicalRelative)
+            ) {
+                walkBase = canonicalBase;
+                relative = canonicalRelative;
+            } else {
+                const tail: string[] = [];
+                let ancestor = resolvedTarget;
+                while (true) {
+                    if (resolveCanonicalPath(ancestor) === canonicalBase) {
+                        const ancestorStat = fs.lstatSync(ancestor, { throwIfNoEntry: false });
+                        if (ancestorStat?.isSymbolicLink()) {
+                            throw new Error(`Symbolic link not allowed in ${label}: ${ancestor}`);
+                        }
+                        walkBase = ancestor;
+                        relative = tail.join(path.sep);
+                        break;
+                    }
+                    const parent = path.dirname(ancestor);
+                    if (parent === ancestor) {
+                        break;
+                    }
+                    tail.unshift(path.basename(ancestor));
+                    ancestor = parent;
+                }
+            }
+        }
+
+        if (relative !== '..' && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative)) {
+            if (!relative) {
+                const stat = fs.lstatSync(resolvedTarget, { throwIfNoEntry: false });
+                if (stat?.isSymbolicLink()) {
+                    throw new Error(`Symbolic link not allowed in ${label}: ${resolvedTarget}`);
+                }
+                return;
+            }
+
+            let current = walkBase;
+            for (const segment of relative.split(path.sep)) {
+                current = path.join(current, segment);
+                const stat = fs.lstatSync(current, { throwIfNoEntry: false });
+                if (stat?.isSymbolicLink()) {
+                    throw new Error(`Symbolic link not allowed in ${label}: ${current}`);
+                }
+            }
+            return;
+        }
+    }
+
+    const stat = fs.lstatSync(resolvedTarget, { throwIfNoEntry: false });
+    if (stat?.isSymbolicLink()) {
+        throw new Error(`Symbolic link not allowed in ${label}: ${resolvedTarget}`);
+    }
+}
+
+export function resolveContainedSourcePath(
+    workingDir: string,
+    sourcePath: string
+): string {
+    const canonicalWorkingDir = resolveCanonicalPath(workingDir);
+    const safeSourcePath = validateRelativePath(sourcePath, 'source path', true);
+    const lexicalSourcePath = path.resolve(canonicalWorkingDir, safeSourcePath);
+    assertNoSymlinkComponents(canonicalWorkingDir, lexicalSourcePath, 'source path');
+    resolveContainedPath(canonicalWorkingDir, safeSourcePath, 'source path', true);
+    return lexicalSourcePath;
+}
+
+function resolveContainedBlobPath(folder: string, fileName: string): string {
+    const safeFolder = validateNamespaceFolder(folder);
+    const safeFileName = validateRelativePath(fileName, 'blob file name');
+    return `${safeFolder}/${safeFileName}`;
+}
+
+/**
  * Core processing logic for daily sync knowledge
  */
 export async function processDailySyncKnowledge(): Promise<void> {
     const workingDir = fs.mkdtempSync(path.join(os.tmpdir(), 'knowledge-sync-'));
-    const docsDir = path.join(workingDir, 'docs');
-    const tempDocsDir = path.join(workingDir, 'temp_docs');
+    const canonicalWorkingDir = resolveCanonicalPath(workingDir);
+    const docsDir = path.join(canonicalWorkingDir, 'docs');
+    const tempDocsDir = path.join(canonicalWorkingDir, 'temp_docs');
     
     // Initialize services
     try {
@@ -100,11 +284,12 @@ export async function processDailySyncKnowledge(): Promise<void> {
         
         // Process each documentation source
         for (const source of documentationSources) {
-            const sourceDir = path.join(workingDir, source.path);
+            const safeFolder = validateNamespaceFolder(source.folder);
+            const sourceDir = resolveContainedSourcePath(canonicalWorkingDir, source.path);
             const citationRoot = source.citationRoot
-                ? path.join(workingDir, source.citationRoot)
+                ? resolveContainedPath(canonicalWorkingDir, source.citationRoot, 'citation root', true)
                 : undefined;
-            const targetDir = path.join(tempDocsDir, source.folder);
+            const targetDir = resolveContainedPath(tempDocsDir, safeFolder, 'target folder');
             
             if (!fs.existsSync(sourceDir)) {
                 console.warn(`Source directory not found: ${sourceDir}`);
@@ -307,7 +492,9 @@ export async function processSourceDirectory(
     blobService: BlobService,
     citationRoot?: string
 ): Promise<ProcessSourceDirectoryResult> {
-    
+    validateNamespaceFolder(source.folder);
+    const canonicalTargetDir = resolveCanonicalPath(targetDir);
+
     let totalProcessed = 0;
     let changedDocuments = 0;
     let unchangedDocuments = 0;
@@ -316,11 +503,11 @@ export async function processSourceDirectory(
     const unchangedFiles: ProcessedMarkdownFile[] = [];
     
     // Helper function to process a single file
-    const processSingleFile = (fullPath: string, fileSourceDir: string): void => {
+    const processSingleFile = (fullPath: string, fileSourceDir: string, scanRoot?: string): void => {
         totalProcessed++;
         
         try {
-            const processed = processMarkdownFile(fullPath, source, fileSourceDir);
+            const processed = processMarkdownFile(fullPath, source, fileSourceDir, scanRoot);
             
             if (!processed.isValid) {
                 return;
@@ -346,7 +533,8 @@ export async function processSourceDirectory(
                     changedDocuments++;
                     changedFiles.push(processed);
                     
-                    const targetFilePath = path.join(targetDir, processed.filename);
+                    const targetFilePath = resolveContainedPath(canonicalTargetDir, processed.filename, 'output filename');
+                    fs.mkdirSync(path.dirname(targetFilePath), { recursive: true });
                     fs.writeFileSync(targetFilePath, processed.content);
                 } else {
                     console.log(`Metadata changed for: ${processed.blobPath}`);
@@ -364,10 +552,12 @@ export async function processSourceDirectory(
     };
     
     // Check if sourceDir is actually a file on the filesystem
+    assertNoSymlinkComponents(citationRoot, sourceDir, 'source directory');
     const isFile = fs.existsSync(sourceDir) && fs.statSync(sourceDir).isFile();
+    const scanRoot = isFile ? path.dirname(sourceDir) : sourceDir;
     
     if (isFile) {
-        processSingleFile(sourceDir, citationRoot ?? path.dirname(sourceDir));
+        processSingleFile(sourceDir, citationRoot ?? scanRoot, scanRoot);
         
         return { totalProcessed, changedDocuments, unchangedDocuments, changedFiles, metadataChangedFiles, unchangedFiles };
     }
@@ -400,7 +590,7 @@ export async function processSourceDirectory(
                     continue;
                 }
                 
-                processSingleFile(fullPath, citationRoot ?? sourceDir);
+                processSingleFile(fullPath, citationRoot ?? scanRoot, scanRoot);
             }
         }
     }
@@ -572,16 +762,31 @@ export function extractReleaseInfo(content: string): { title: string; releaseDat
 export function processMarkdownFile(
     filePath: string,
     source: DocumentationSource,
-    sourceDir: string
+    sourceDir: string,
+    scanRoot?: string
 ): ProcessedMarkdownFile {
-    const content = fs.readFileSync(filePath, 'utf-8');
+    const safeFolder = validateNamespaceFolder(source.folder);
+    const canonicalSourceDir = fs.realpathSync(sourceDir);
+    const canonicalFilePath = fs.realpathSync(filePath);
+    if (!isWithinDirectory(canonicalSourceDir, canonicalFilePath)) {
+        throw new Error(`File path escapes source directory: ${filePath}`);
+    }
+    if (scanRoot) {
+        assertNoSymlinkComponents(sourceDir, scanRoot, 'scan directory');
+        const canonicalScanRoot = fs.realpathSync(scanRoot);
+        if (canonicalScanRoot !== canonicalSourceDir && !isWithinDirectory(canonicalScanRoot, canonicalFilePath)) {
+            throw new Error(`File path escapes scan directory: ${filePath}`);
+        }
+    }
+
+    const content = fs.readFileSync(canonicalFilePath, 'utf-8');
     
     // Process file content
     const processed = convertMarkdown(content);
 
     if (!processed.filename) {
         // If no filename was found in frontmatter, generate one from file path
-        const relativePath = path.relative(sourceDir, filePath);
+        const relativePath = path.relative(canonicalSourceDir, canonicalFilePath);
         processed.filename = relativePath.replace(/[/\\]/g, '#');
         if (source.folder === 'azure-sdk-guidelines') {
             // Skip processing empty filename case for azure-sdk-guidelines
@@ -598,17 +803,19 @@ export function processMarkdownFile(
         }
     }
 
+    const safeFilename = validateRelativePath(processed.filename, 'output filename');
+
     // Create blob path based on source folder and file name
-    let fileName = processed.filename;
+    let fileName = safeFilename;
     if (source.fileNameLowerCase) {
         fileName = fileName.toLowerCase().replace(/\s+/g, '-');
     }
-    const blobPath = path.join(source.folder, fileName).replace(/\\/g, '/');
+    const blobPath = resolveContainedBlobPath(safeFolder, fileName);
     
     // Resolve metadata if source has metadata configuration
     let metadata: Metadata;
     if (source.metadata) {
-        const relativePath = path.relative(sourceDir, filePath);
+        const relativePath = path.relative(canonicalSourceDir, canonicalFilePath);
         metadata = MetadataResolver.resolveMetadata(
             relativePath,
             source.metadata,
@@ -617,7 +824,7 @@ export function processMarkdownFile(
     }
     
     return {
-        filename: processed.filename,
+        filename: safeFilename,
         content: processed.content,
         blobPath: blobPath,
         isValid: true,

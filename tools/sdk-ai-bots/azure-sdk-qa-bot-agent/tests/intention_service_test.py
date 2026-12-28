@@ -22,6 +22,7 @@ from models.conversation import (
 )
 from models.intention import IntentionRequest
 from services.intention_service import IntentionService
+from utils.user_identity import hash_user_id
 
 
 @pytest_asyncio.fixture(scope="module")
@@ -286,7 +287,7 @@ async def test_human_approval_request_should_not_respond(
     prior_user_msg = ConversationMessageItem(
         id="msg-1",
         sender_role=Role.User,
-        sender_id=user_id,
+        sender_id=hash_user_id(user_id),
         sender_name="Asker",
         content="How can I get a private signed .NET SDK from a PR against the public repo main?",
         created_at=datetime.now(timezone.utc),
@@ -423,7 +424,7 @@ async def test_bot_no_reply_nudge_should_not_respond(
     prior_user_msg = ConversationMessageItem(
         id="msg-1",
         sender_role=Role.User,
-        sender_id=user_id,
+        sender_id=hash_user_id(user_id),
         sender_name="Bob",
         content="Then who will review the suppression and add the label?",
         created_at=datetime.now(timezone.utc),
@@ -568,7 +569,7 @@ async def test_followup_to_bot_reply_respects_scope(
     prior_user_msg = ConversationMessageItem(
         id="msg-1",
         sender_role=Role.User,
-        sender_id=user_id,
+        sender_id=hash_user_id(user_id),
         sender_name="Dave",
         content=prior_question,
         created_at=datetime.now(timezone.utc),
@@ -634,7 +635,7 @@ async def test_pushback_on_bot_answer_should_respond(
     prior_user_msg = ConversationMessageItem(
         id="msg-1",
         sender_role=Role.User,
-        sender_id=user_id,
+        sender_id=hash_user_id(user_id),
         sender_name="Eve",
         content="Which branch should I target for a breaking change suppression PR?",
         created_at=datetime.now(timezone.utc),
@@ -751,7 +752,7 @@ async def test_pre_deployment_thread_reply_should_not_respond(
     reply = ConversationMessageItem(
         id="2000",
         sender_role=Role.User,
-        sender_id="user-222",
+        sender_id=hash_user_id("user-222"),
         sender_name="Asker",
         content="How do I generate a Python SDK from my TypeSpec definition?",
         created_at=datetime.now(timezone.utc),
@@ -801,7 +802,7 @@ async def test_human_assistance_plea_after_bot_reply_should_not_respond(
     prior_user_msg = ConversationMessageItem(
         id="msg-1",
         sender_role=Role.User,
-        sender_id=user_id,
+        sender_id=hash_user_id(user_id),
         sender_name="Frank",
         content="Why are my PRs stuck on the license/cla check and how do I unblock them?",
         created_at=datetime.now(timezone.utc),
@@ -869,7 +870,7 @@ async def test_cc_routing_addendum_should_not_respond(
     prior_user_msg = ConversationMessageItem(
         id="msg-1",
         sender_role=Role.User,
-        sender_id=user_id,
+        sender_id=hash_user_id(user_id),
         sender_name="Grace",
         content="How do I add a suppression for a breaking change in my spec PR?",
         created_at=datetime.now(timezone.utc),
@@ -939,7 +940,7 @@ async def test_assistance_plea_after_cc_ping_should_not_respond(
     prior_user_msg = ConversationMessageItem(
         id="msg-1",
         sender_role=Role.User,
-        sender_id=user_id,
+        sender_id=hash_user_id(user_id),
         sender_name="Heidi",
         content="Is this PR ready to merge, or is something still blocking it?",
         created_at=datetime.now(timezone.utc),
@@ -966,7 +967,7 @@ async def test_assistance_plea_after_cc_ping_should_not_respond(
     cc_ping_msg = ConversationMessageItem(
         id="msg-3",
         sender_role=Role.User,
-        sender_id=user_id,
+        sender_id=hash_user_id(user_id),
         sender_name="Heidi",
         content="cc <at>non-people-account-for-chatbot</at>",
         created_at=datetime.now(timezone.utc),

@@ -1,7 +1,11 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { ReplyContext, ReplyHandler } from '../src/turn/ReplyHandler.js';
-import { ConversationHandler, ConversationMessage, Prompt } from '../src/input/ConversationHandler.js';
-import { CompletionResponsePayload, RagApiError, ErrorCode, ErrorCategory } from '../src/backend/rag.js';
+import {
+  CompletionResponsePayload,
+  RagApiError,
+  ErrorCode,
+  ErrorCategory,
+} from '../src/backend/rag.js';
 import { TenantConfigManager } from '../src/config/tenant.js';
 
 // Mock dependencies
@@ -22,20 +26,20 @@ vi.mock('../src/cards/components/contact.js', () => ({
 }));
 
 vi.mock('../src/config/config.js', () => ({
-  contactCardVersion: '1.0',
+  default: {
+    isLocal: false,
+    allowedBackendHosts: ['backend.example'],
+  },
+  ragApiPaths: {
+    completion: '/completion',
+    feedback: '/feedback',
+  },
 }));
 
 describe('ReplyHandler', () => {
   let replyHandler: ReplyHandler;
   let mockContext: ReplyContext;
-  let mockConversationHandler: Partial<ConversationHandler>;
   let mockTenantConfigManager: Partial<TenantConfigManager>;
-  const existingConversationMessages: ConversationMessage[] = [{
-    conversationId: 'test-conversation',
-    activityId: 'existing-contact-card',
-    contactCard: { version: '1.0' },
-    timestamp: new Date(),
-  }];
 
   beforeEach(() => {
     vi.clearAllMocks();
@@ -47,17 +51,11 @@ describe('ReplyHandler', () => {
       send: vi.fn().mockResolvedValue({ id: 'test-resource' }),
     } as any;
 
-    // Mock ConversationHandler
-    mockConversationHandler = {
-      saveMessage: vi.fn().mockResolvedValue({}),
-    };
-
     // Mock TenantConfigManager
     mockTenantConfigManager = {};
 
     replyHandler = new ReplyHandler(
       mockContext,
-      mockConversationHandler as ConversationHandler,
       mockTenantConfigManager as TenantConfigManager
     );
   });
@@ -65,18 +63,12 @@ describe('ReplyHandler', () => {
   describe('contact card delivery', () => {
     it('sends the contact card only when delivering the first reply', async () => {
       expect(mockContext.send).not.toHaveBeenCalled();
-      const prompt: Prompt = {
-        textWithoutMention: 'Test prompt',
-        userName: 'TestUser',
-        userID: 'user-123',
-        timestamp: new Date(),
-        conversationID: 'test-conversation',
-      };
-      await replyHandler.sendReply(new Date(), {
+      await replyHandler.sendReply({
         id: 'reply',
         answer: 'Answer',
         has_result: true,
-      }, prompt, []);
+        is_first_reply: true,
+      });
 
       expect(mockContext.send).toHaveBeenCalledTimes(2);
       expect(mockContext.send).toHaveBeenNthCalledWith(
@@ -85,14 +77,22 @@ describe('ReplyHandler', () => {
       expect(mockContext.send).toHaveBeenNthCalledWith(
         2, expect.objectContaining({ text: 'Answer' })
       );
-      expect(mockConversationHandler.saveMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          activityId: 'test-resource',
-          contactCard: { version: '1.0' },
-        }),
-        expect.anything()
+    });
+
+    it('does not send the contact card for later replies', async () => {
+      await replyHandler.sendReply({
+        id: 'reply',
+        answer: 'Answer',
+        has_result: true,
+        is_first_reply: false,
+      });
+
+      expect(mockContext.send).toHaveBeenCalledTimes(1);
+      expect(mockContext.send).toHaveBeenCalledWith(
+        expect.objectContaining({ text: 'Answer' })
       );
     });
+
   });
 
   describe('generateAnswer', () => {
@@ -228,152 +228,6 @@ describe('ReplyHandler', () => {
     });
   });
 
-  describe('convertPayloadToReply', () => {
-    it('should convert validation error to RAGReply with error message', () => {
-      const ragError: RagApiError = {
-        code: 'MISSING_MESSAGE' as ErrorCode,
-        message: 'Message content is required',
-        category: 'validation' as ErrorCategory,
-      };
-
-      const result = (replyHandler as any).convertPayloadToReply(ragError);
-
-      expect(result).toEqual({
-        answer:
-          "🚫Sorry, I'm having some validation issues right now and can't answer your question. Error: Message content is required.",
-        has_result: false,
-        references: [],
-      });
-    });
-
-    it('should convert authorization error to RAGReply with error message', () => {
-      const ragError: RagApiError = {
-        code: 'INVALID_TENANT_ID' as ErrorCode,
-        message: 'Tenant ID is invalid',
-        category: 'authorization' as ErrorCategory,
-      };
-
-      const result = (replyHandler as any).convertPayloadToReply(ragError);
-
-      expect(result).toEqual({
-        answer:
-          "🚫Sorry, I'm having some authorization issues right now and can't answer your question. Error: Tenant ID is invalid.",
-        has_result: false,
-        references: [],
-      });
-    });
-
-    it('should convert dependency error to RAGReply with error message', () => {
-      const ragError: RagApiError = {
-        code: 'SEARCH_FAILURE' as ErrorCode,
-        message: 'Search service is not responding',
-        category: 'dependency' as ErrorCategory,
-      };
-
-      const result = (replyHandler as any).convertPayloadToReply(ragError);
-
-      expect(result).toEqual({
-        answer:
-          "🚫Sorry, I'm having some dependency issues right now and can't answer your question. Please try again later. Error: Search service is not responding.",
-        has_result: false,
-        references: [],
-      });
-    });
-
-    it('should convert rate limit error to RAGReply with error message', () => {
-      const ragError: RagApiError = {
-        code: 'SERVICE_INIT_FAILURE' as ErrorCode,
-        message: 'Service initialization failed',
-        category: 'rate_limit' as ErrorCategory,
-      };
-
-      const result = (replyHandler as any).convertPayloadToReply(ragError);
-
-      expect(result).toEqual({
-        answer:
-          "🚫Sorry, I'm having some rate_limit issues right now and can't answer your question. Error: Service initialization failed.",
-        has_result: false,
-        references: [],
-      });
-    });
-
-    it('should convert successful response to RAGReply', () => {
-      const successResponse: CompletionResponsePayload = {
-        id: 'test-id',
-        answer: 'This is a successful response',
-        has_result: true,
-        references: [
-          {
-            title: 'Reference 1',
-            source: 'source_1',
-            link: 'https://example.com/ref1',
-            content: 'Reference content 1',
-          },
-          {
-            title: 'Reference 2',
-            source: 'source_2',
-            link: 'https://example.com/ref2',
-            content: 'Reference content 2',
-          },
-        ],
-      };
-
-      const result = (replyHandler as any).convertPayloadToReply(successResponse);
-
-      expect(result).toEqual({
-        answer: 'This is a successful response',
-        has_result: true,
-        references: [
-          {
-            title: 'Reference 1',
-            source: 'source_1',
-            link: 'https://example.com/ref1',
-            content: 'Reference content 1',
-          },
-          {
-            title: 'Reference 2',
-            source: 'source_2',
-            link: 'https://example.com/ref2',
-            content: 'Reference content 2',
-          },
-        ],
-      });
-    });
-
-    it('should handle successful response with no references', () => {
-      const successResponse: CompletionResponsePayload = {
-        id: 'test-id',
-        answer: 'This is a response without references',
-        has_result: true,
-        references: [],
-      };
-
-      const result = (replyHandler as any).convertPayloadToReply(successResponse);
-
-      expect(result).toEqual({
-        answer: 'This is a response without references',
-        has_result: true,
-        references: [],
-      });
-    });
-
-    it('should handle successful response with undefined references', () => {
-      const successResponse: CompletionResponsePayload = {
-        id: 'test-id',
-        answer: 'This is a response with undefined references',
-        has_result: true,
-      };
-
-      const result = (replyHandler as any).convertPayloadToReply(successResponse);
-
-      expect(result).toEqual({
-        answer: 'This is a response with undefined references',
-        has_result: true,
-        references: [],
-      });
-    });
-  });
-
   describe('sendReply', () => {
     it('delivers verified mentions alongside the existing AI and trace entities', async () => {
       const reply: CompletionResponsePayload = {
@@ -389,15 +243,7 @@ describe('ReplyHandler', () => {
           },
         }],
       };
-      const prompt: Prompt = {
-        textWithoutMention: 'Who can review?',
-        userName: 'TestUser',
-        userID: 'user-123',
-        timestamp: new Date(),
-        conversationID: 'test-conversation',
-      };
-
-      await replyHandler.sendReply(new Date(), reply, prompt, existingConversationMessages);
+      await replyHandler.sendReply(reply);
 
       expect(mockContext.send).toHaveBeenCalledTimes(1);
       expect((vi.mocked(mockContext.send).mock.calls[0][0] as any).id).toBeUndefined();
@@ -412,14 +258,6 @@ describe('ReplyHandler', () => {
           },
         ],
       }));
-      // Stored history preserves the agent-authored answer.
-      expect(mockConversationHandler.saveMessage).toHaveBeenCalledWith(
-        expect.objectContaining({
-          activityId: 'test-resource',
-          reply: expect.objectContaining({ answer: reply.answer }),
-        }),
-        expect.anything()
-      );
     });
 
     it('should handle complete flow with validation error', async () => {
@@ -429,15 +267,7 @@ describe('ReplyHandler', () => {
         category: 'validation' as ErrorCategory,
       };
 
-      const mockPrompt: Prompt = {
-        textWithoutMention: 'Test prompt',
-        userName: 'TestUser',
-        userID: 'user-123',
-        timestamp: new Date(),
-        conversationID: 'test-conversation',
-      };
-
-      await replyHandler.sendReply(new Date(), ragError, mockPrompt, existingConversationMessages);
+      await replyHandler.sendReply(ragError);
 
       expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
         type: 'message',
@@ -461,15 +291,7 @@ describe('ReplyHandler', () => {
         category: 'service' as ErrorCategory,
       };
 
-      const mockPrompt: Prompt = {
-        textWithoutMention: 'Another test prompt',
-        userName: 'TestUser',
-        userID: 'user-123',
-        timestamp: new Date(),
-        conversationID: 'test-conversation',
-      };
-
-      await replyHandler.sendReply(new Date(), ragError, mockPrompt, existingConversationMessages);
+      await replyHandler.sendReply(ragError);
 
       expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
         type: 'message',
@@ -494,15 +316,7 @@ describe('ReplyHandler', () => {
         references: [],
         trace_id: 'test-trace-id',
       };
-      const mockPrompt: Prompt = {
-        textWithoutMention: 'Test prompt',
-        userName: 'TestUser',
-        userID: 'user-123',
-        timestamp: new Date(),
-        conversationID: 'test-conversation',
-      };
-
-      await replyHandler.sendReply(new Date(), successResponse, mockPrompt, existingConversationMessages);
+      await replyHandler.sendReply(successResponse);
 
       expect(mockContext.send).toHaveBeenCalledTimes(1);
       expect(mockContext.send).toHaveBeenCalledWith(expect.objectContaining({
@@ -529,31 +343,14 @@ describe('ReplyHandler', () => {
     it('propagates send failures without saving an undelivered reply', async () => {
       const error = new Error('Send failed');
       vi.mocked(mockContext.send).mockRejectedValueOnce(error);
-      const prompt: Prompt = {
-        textWithoutMention: 'Test prompt',
-        userName: 'TestUser',
-        userID: 'user-123',
-        timestamp: new Date(),
-        conversationID: 'test-conversation',
-      };
-
-      await expect(replyHandler.sendReply(new Date(), {
+      await expect(replyHandler.sendReply({
         id: 'reply',
         answer: 'Answer',
         has_result: true,
-      }, prompt, existingConversationMessages)).rejects.toBe(error);
-
-      expect(mockConversationHandler.saveMessage).not.toHaveBeenCalled();
+      })).rejects.toBe(error);
     });
 
     it('renders standardized footer from route_channel_name and route_channel_link', async () => {
-      const prompt: Prompt = {
-        textWithoutMention: 'Release help',
-        userName: 'TestUser',
-        userID: 'user-123',
-        timestamp: new Date(),
-        conversationID: 'test-conversation',
-      };
       const routedReply: CompletionResponsePayload = {
         id: 'reply-route',
         answer: 'Please check with release support.',
@@ -563,7 +360,7 @@ describe('ReplyHandler', () => {
           'https://teams.microsoft.com/l/channel/19%3A084875bb626242ed95f3ac8dddfaa12a%40thread.skype/SDK%20release%20support?groupId=g1&tenantId=t1',
       };
 
-      await replyHandler.sendReply(new Date(), routedReply, prompt, existingConversationMessages, 'azure_sdk_onboarding');
+      await replyHandler.sendReply(routedReply, 'azure_sdk_onboarding');
       expect(mockContext.send).toHaveBeenLastCalledWith(
         expect.objectContaining({
           text: expect.stringContaining(

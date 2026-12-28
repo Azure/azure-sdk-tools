@@ -1,0 +1,777 @@
+{
+  "$schema": "https://schema.management.azure.com/schemas/2019-04-01/deploymentTemplate.json#",
+  "contentVersion": "1.0.0.0",
+  "parameters": {
+    "logicAppName": {
+      "type": "string",
+      "metadata": {
+        "description": "Name of the Logic App"
+      }
+    },
+    "location": {
+      "type": "string",
+      "defaultValue": "[resourceGroup().location]"
+    },
+    "teamsGroupId": {
+      "type": "string",
+      "metadata": {
+        "description": "Teams team (group) ID to monitor"
+      }
+    },
+    "teamsChannelIds": {
+      "type": "array",
+      "metadata": {
+        "description": "List of Teams channel IDs to subscribe to"
+      }
+    },
+    "serverBaseUrl": {
+      "type": "string",
+      "metadata": {
+        "description": "Base URL of the agent server (e.g. https://azuresdkqabot-dev-server-xxx.azurewebsites.net)"
+      }
+    },
+    "serverAudience": {
+      "type": "string",
+      "metadata": {
+        "description": "Client ID (audience) for authenticating to the agent server"
+      }
+    },
+    "serverIdentityResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Full resource ID of the user-assigned managed identity for the agent server"
+      }
+    },
+    "botBaseUrl": {
+      "type": "string",
+      "metadata": {
+        "description": "Base URL of the old bot (e.g. https://azsdkqabotdev.azurewebsites.net)"
+      }
+    },
+    "botAudience": {
+      "type": "string",
+      "metadata": {
+        "description": "Client ID (audience) for authenticating to the bot"
+      }
+    },
+    "botIdentityResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Full resource ID of the user-assigned managed identity for the bot"
+      }
+    },
+    "teamsConnectionResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Full resource ID of the existing Teams API connection"
+      }
+    },
+    "office365GroupsConnectionResourceId": {
+      "type": "string",
+      "metadata": {
+        "description": "Full resource ID of the Office 365 Groups API connection used to verify trusted team membership"
+      }
+    },
+    "trustedTeamGroupId": {
+      "type": "string",
+      "metadata": {
+        "description": "Entra Group Object ID whose members are marked as is_trusted_team_member"
+      }
+    },
+    "userAssignedIdentities": {
+      "type": "object",
+      "metadata": {
+        "description": "User-assigned managed identities to attach to the Logic App"
+      }
+    }
+  },
+  "resources": [
+    {
+      "type": "Microsoft.Logic/workflows",
+      "apiVersion": "2019-05-01",
+      "name": "[parameters('logicAppName')]",
+      "location": "[parameters('location')]",
+      "identity": {
+        "type": "SystemAssigned, UserAssigned",
+        "userAssignedIdentities": "[parameters('userAssignedIdentities')]"
+      },
+      "properties": {
+        "state": "Enabled",
+        "definition": {
+          "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
+          "contentVersion": "1.0.0.0",
+          "metadata": {
+            "notes": {}
+          },
+          "parameters": {
+            "$connections": {
+              "defaultValue": {},
+              "type": "Object"
+            },
+            "maxImageBytes": {
+              "defaultValue": 5242880,
+              "type": "Int"
+            }
+          },
+          "triggers": {
+            "When_a_new_message_is_added_to_a_chat_or_channel": {
+              "type": "ApiConnectionWebhook",
+              "inputs": {
+                "body": {
+                  "channels": "[parameters('teamsChannelIds')]",
+                  "groupId": "[parameters('teamsGroupId')]",
+                  "notificationUrl": "@listCallbackUrl()"
+                },
+                "host": {
+                  "connection": {
+                    "name": "@parameters('$connections')['teams']['connectionId']"
+                  }
+                },
+                "path": "/beta/subscriptions/newmessagetrigger/threadType/@{encodeURIComponent('channel')}"
+              }
+            }
+          },
+          "outputs": {},
+          "actions": {
+            "Initialize_downloaded_images": {
+              "type": "InitializeVariable",
+              "inputs": {
+                "variables": [
+                  {
+                    "name": "downloadedImages",
+                    "type": "array",
+                    "value": []
+                  }
+                ]
+              },
+              "runAfter": {}
+            },
+            "For_each": {
+              "type": "Foreach",
+              "foreach": "@triggerBody()?['value']",
+              "operationOptions": "Sequential",
+              "runAfter": {
+                "Initialize_downloaded_images": [
+                  "Succeeded"
+                ]
+              },
+              "actions": {
+                "Get_and_resolve_message_details": {
+                  "type": "Scope",
+                  "actions": {
+                    "Get_message_details": {
+                      "type": "ApiConnection",
+                      "inputs": {
+                        "body": {
+                          "recipient": {
+                            "channelId": "@item()?['channelId']",
+                            "groupId": "[parameters('teamsGroupId')]",
+                            "parentMessageId": "@item()?['replyToMessageId']"
+                          }
+                        },
+                        "host": {
+                          "connection": {
+                            "name": "@parameters('$connections')['teams']['connectionId']"
+                          }
+                        },
+                        "method": "post",
+                        "path": "/beta/teams/messages/@{encodeURIComponent(item()?['messageId'])}/messageType/@{encodeURIComponent('channel')}"
+                      }
+                    },
+                    "Resolve_message_details": {
+                      "type": "Http",
+                      "inputs": {
+                        "authentication": {
+                          "audience": "[parameters('serverAudience')]",
+                          "identity": "[parameters('serverIdentityResourceId')]",
+                          "type": "ManagedServiceIdentity"
+                        },
+                        "body": "@body('Get_message_details')",
+                        "headers": {
+                          "Content-Type": "application/json"
+                        },
+                        "method": "POST",
+                        "uri": "[concat(parameters('serverBaseUrl'), '/message/resolve')]"
+                      },
+                      "runAfter": {
+                        "Get_message_details": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Resolved_message_details": {
+                      "type": "Compose",
+                      "inputs": "@body('Resolve_message_details')",
+                      "runAfter": {
+                        "Resolve_message_details": [
+                          "Succeeded"
+                        ]
+                      }
+                    }
+                  }
+                },
+                "Filter_messages_mentioned_bot": {
+                  "type": "Query",
+                  "inputs": {
+                    "from": "@outputs('Resolved_message_details')?['mentions']",
+                    "where": "@contains(coalesce(item()?['mentioned']?['application']?['displayName'], ''), 'Azure SDK Q&A Bot')"
+                  },
+                  "runAfter": {
+                    "Get_and_resolve_message_details": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Filter_announcement_messages": {
+                  "type": "Query",
+                  "inputs": {
+                    "from": "@outputs('Resolved_message_details')['attachments']",
+                    "where": "@equals(item()?['contentType'], 'application/vnd.microsoft.teams.messaging-announcementBanner')"
+                  },
+                  "runAfter": {
+                    "Filter_messages_mentioned_bot": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Filter_meeting_messages": {
+                  "type": "Query",
+                  "inputs": {
+                    "from": "@outputs('Resolved_message_details')['attachments']",
+                    "where": "@equals(item()?['contentType'], 'meetingReference')"
+                  },
+                  "runAfter": {
+                    "Filter_announcement_messages": [
+                      "Succeeded"
+                    ]
+                  }
+                },
+                "Thread_Message_From_User": {
+                  "type": "If",
+                  "expression": {
+                    "and": [
+                      {
+                        "not": {
+                          "equals": [
+                            "@trim(coalesce(outputs('Resolved_message_details')?['body']?['content'], ''))",
+                            ""
+                          ]
+                        }
+                      },
+                      {
+                        "not": {
+                          "equals": [
+                            "@outputs('Resolved_message_details')?['from']?['user']?['displayName']",
+                            "@null"
+                          ]
+                        }
+                      },
+                      {
+                        "not": {
+                          "startsWith": [
+                            "@outputs('Resolved_message_details')?['body']?['plainTextContent']",
+                            "Your feedback is received"
+                          ]
+                        }
+                      },
+                      {
+                        "equals": [
+                          "@length(body('Filter_announcement_messages'))",
+                          0
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@outputs('Resolved_message_details')?['messageType']",
+                          "message"
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@length(body('Filter_meeting_messages'))",
+                          0
+                        ]
+                      },
+                      {
+                        "equals": [
+                          "@outputs('Resolved_message_details')?['from']?['application']",
+                          "@null"
+                        ]
+                      }
+                    ]
+                  },
+                  "runAfter": {
+                    "Filter_meeting_messages": [
+                      "Succeeded"
+                    ]
+                  },
+                  "actions": {
+                    "Get_Channel_Config": {
+                      "type": "Http",
+                      "inputs": {
+                        "authentication": {
+                          "audience": "[parameters('serverAudience')]",
+                          "identity": "[parameters('serverIdentityResourceId')]",
+                          "type": "ManagedServiceIdentity"
+                        },
+                        "method": "get",
+                        "uri": "[concat(parameters('serverBaseUrl'), '/config/channel?channel_id=@{encodeURIComponent(item()?[''channelId''])}')]"
+                      },
+                      "runtimeConfiguration": {
+                        "contentTransfer": {
+                          "transferMode": "Chunked"
+                        }
+                      }
+                    },
+                    "Check_Trusted_Team_Member": {
+                      "type": "If",
+                      "expression": {
+                        "and": [
+                          {
+                            "not": {
+                              "equals": [
+                                "@coalesce(outputs('Resolved_message_details')?['from']?['user']?['id'], '')",
+                                ""
+                              ]
+                            }
+                          }
+                        ]
+                      },
+                      "actions": {
+                        "List_Trusted_Team_Members": {
+                          "type": "ApiConnection",
+                          "inputs": {
+                            "host": {
+                              "connection": {
+                                "name": "@parameters('$connections')['office365groups']['connectionId']"
+                              }
+                            },
+                            "method": "get",
+                            "path": "[concat('/v1.0/groups/', uriComponent(parameters('trustedTeamGroupId')), '/members')]",
+                            "queries": {
+                              "$top": 999
+                            }
+                          }
+                        },
+                        "Filter_Trusted_Team_Member": {
+                          "type": "Query",
+                          "inputs": {
+                            "from": "@coalesce(body('List_Trusted_Team_Members')?['value'], json('[]'))",
+                            "where": "@equals(toLower(coalesce(item()?['id'], '')), toLower(coalesce(outputs('Resolved_message_details')?['from']?['user']?['id'], '')))"
+                          },
+                          "runAfter": {
+                            "List_Trusted_Team_Members": [
+                              "Succeeded"
+                            ]
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {}
+                      },
+                      "runAfter": {
+                        "Get_Channel_Config": [
+                          "Succeeded"
+                        ]
+                      }
+                    },
+                    "Build_Conversation_Save_Request_Body": {
+                      "type": "Compose",
+                      "inputs": {
+                        "content": "@outputs('Resolved_message_details')?['body']?['content']",
+                        "conversation_id": "@concat(outputs('Resolved_message_details')?['channelId'], ';messageid=', outputs('Resolved_message_details')?['replyToId'])",
+                        "conversation_type": "teams_channel",
+                        "created_at": "@outputs('Resolved_message_details')?['createdDateTime']",
+                        "extra_info": {
+                          "attachments": "@outputs('Resolved_message_details')?['attachments']",
+                          "channel_id": "@item()?['channelId']",
+                          "message_link": "@outputs('Resolved_message_details')?['messageLink']"
+                        },
+                        "id": "@item()?['messageId']",
+                        "is_trusted_team_member": "@greater(length(coalesce(body('Filter_Trusted_Team_Member'), json('[]'))), 0)",
+                        "sender_id": "@if(not(equals(outputs('Resolved_message_details')?['from']?['application'], null)), outputs('Resolved_message_details')?['from']?['application']?['id'], outputs('Resolved_message_details')?['from']?['user']?['id'])",
+                        "sender_name": "@if(not(equals(outputs('Resolved_message_details')?['from']?['application'], null)), outputs('Resolved_message_details')?['from']?['application']?['displayName'], outputs('Resolved_message_details')?['from']?['user']?['displayName'])",
+                        "sender_role": "@if(not(equals(outputs('Resolved_message_details')?['from']?['application'], null)), 'system', 'user')",
+                        "tenant_id": "@body('Get_Channel_Config')?['tenant_id']"
+                      },
+                      "runAfter": {
+                        "Check_Trusted_Team_Member": [
+                          "Succeeded",
+                          "Failed",
+                          "Skipped"
+                        ]
+                      }
+                    },
+                    "Save_Conversation_Message": {
+                      "type": "Http",
+                      "inputs": {
+                        "authentication": {
+                          "audience": "[parameters('serverAudience')]",
+                          "identity": "[parameters('serverIdentityResourceId')]",
+                          "type": "ManagedServiceIdentity"
+                        },
+                        "body": "@outputs('Build_Conversation_Save_Request_Body')",
+                        "method": "POST",
+                        "uri": "[concat(parameters('serverBaseUrl'), '/conversation/save')]"
+                      },
+                      "runAfter": {
+                        "Build_Conversation_Save_Request_Body": [
+                          "Succeeded"
+                        ]
+                      },
+                      "runtimeConfiguration": {
+                        "contentTransfer": {
+                          "transferMode": "Chunked"
+                        }
+                      }
+                    },
+                    "Need_Reply": {
+                      "type": "If",
+                      "expression": {
+                        "and": [
+                          {
+                            "equals": [
+                              "@outputs('Resolved_message_details')?['from']?['application']",
+                              "@null"
+                            ]
+                          },
+                          {
+                            "equals": [
+                              "@length(body('Filter_messages_mentioned_bot'))",
+                              0
+                            ]
+                          }
+                        ]
+                      },
+                      "runAfter": {
+                        "Save_Conversation_Message": [
+                          "Succeeded"
+                        ]
+                      },
+                      "actions": {
+                        "Build_Intention_Request_Body": {
+                          "type": "Compose",
+                          "inputs": {
+                            "conversation_id": "@concat(outputs('Resolved_message_details')?['channelId'], ';messageid=', outputs('Resolved_message_details')?['replyToId'])",
+                            "conversation_type": "teams_channel",
+                            "message": {
+                              "content": "@outputs('Resolved_message_details')?['body']?['content']",
+                              "role": "user",
+                              "id": "@item()?['messageId']",
+                              "user_id": "@outputs('Resolved_message_details')?['from']?['user']?['id']",
+                              "user_name": "@outputs('Resolved_message_details')?['from']?['user']?['displayName']"
+                            }
+                          }
+                        },
+                        "Check_Intention": {
+                          "type": "Http",
+                          "inputs": {
+                            "authentication": {
+                              "audience": "[parameters('serverAudience')]",
+                              "identity": "[parameters('serverIdentityResourceId')]",
+                              "type": "ManagedServiceIdentity"
+                            },
+                            "body": "@outputs('Build_Intention_Request_Body')",
+                            "method": "POST",
+                            "uri": "[concat(parameters('serverBaseUrl'), '/message/intention')]"
+                          },
+                          "runAfter": {
+                            "Build_Intention_Request_Body": [
+                              "Succeeded"
+                            ]
+                          },
+                          "runtimeConfiguration": {
+                            "contentTransfer": {
+                              "transferMode": "Chunked"
+                            }
+                          }
+                        },
+                        "Should_Reply": {
+                          "type": "If",
+                          "expression": {
+                            "equals": [
+                              "@body('Check_Intention')['should_respond']",
+                              true
+                            ]
+                          },
+                          "runAfter": {
+                            "Check_Intention": [
+                              "Succeeded"
+                            ]
+                          },
+                          "actions": {
+                            "convertActivity": {
+                              "type": "Http",
+                              "inputs": {
+                                "authentication": {
+                                  "audience": "[parameters('serverAudience')]",
+                                  "identity": "[parameters('serverIdentityResourceId')]",
+                                  "type": "ManagedServiceIdentity"
+                                },
+                                "body": "@outputs('Resolved_message_details')",
+                                "headers": {
+                                  "Content-Type": "application/json"
+                                },
+                                "method": "POST",
+                                "uri": "[concat(parameters('serverBaseUrl'), '/activity/convert')]"
+                              }
+                            },
+                            "Filter_image_attachments": {
+                              "type": "Query",
+                              "inputs": {
+                                "from": "@coalesce(body('convertActivity')?['attachments'], json('[]'))",
+                                "where": "@startsWith(coalesce(item()?['contentType'], ''), 'image/')"
+                              },
+                              "runAfter": {
+                                "convertActivity": [
+                                  "Succeeded"
+                                ]
+                              }
+                            },
+                            "Has_image_attachments": {
+                              "type": "If",
+                              "expression": "@greater(length(body('Filter_image_attachments')), 0)",
+                              "runAfter": {
+                                "Filter_image_attachments": [
+                                  "Succeeded"
+                                ]
+                              },
+                              "actions": {
+                                "Resolve_image_bytes": {
+                                  "type": "Scope",
+                                  "runAfter": {},
+                                  "actions": {
+                                    "Reset_downloaded_images": {
+                                      "type": "SetVariable",
+                                      "inputs": {
+                                        "name": "downloadedImages",
+                                        "value": []
+                                      },
+                                      "runAfter": {}
+                                    },
+                                    "Filter_graph_hosted_images": {
+                                      "type": "Query",
+                                      "inputs": {
+                                        "from": "@take(body('Filter_image_attachments'), 4)",
+                                        "where": "@and(startsWith(coalesce(item()?['contentUrl'], ''), 'https://graph.microsoft.com/'), contains(coalesce(item()?['contentUrl'], ''), '/hostedContents/'), endsWith(coalesce(item()?['contentUrl'], ''), '/$value'))"
+                                      },
+                                      "runAfter": {
+                                        "Reset_downloaded_images": [
+                                          "Succeeded"
+                                        ]
+                                      }
+                                    },
+                                    "Download_graph_images": {
+                                      "type": "Foreach",
+                                      "foreach": "@body('Filter_graph_hosted_images')",
+                                      "operationOptions": "Sequential",
+                                      "actions": {
+                                        "Download_Graph_image": {
+                                          "type": "ApiConnection",
+                                          "inputs": {
+                                            "host": {
+                                              "connection": {
+                                                "name": "@parameters('$connections')['teams']['connectionId']"
+                                              }
+                                            },
+                                            "method": "post",
+                                            "path": "/httprequest",
+                                            "headers": {
+                                              "Uri": "@items('Download_graph_images')['contentUrl']",
+                                              "Method": "GET",
+                                              "Content-Type": "application/json"
+                                            },
+                                            "retryPolicy": {
+                                              "type": "none"
+                                            }
+                                          },
+                                          "runtimeConfiguration": {
+                                            "secureData": {
+                                              "properties": [
+                                                "outputs"
+                                              ]
+                                            }
+                                          }
+                                        },
+                                        "Append_downloaded_image": {
+                                          "type": "AppendToArrayVariable",
+                                          "inputs": {
+                                            "name": "downloadedImages",
+                                            "value": {
+                                              "url": "@items('Download_graph_images')['contentUrl']",
+                                              "body": "@if(lessOrEquals(length(coalesce(body('Download_Graph_image')?['$content'], '')), mul(4, div(add(parameters('maxImageBytes'), 2), 3))), body('Download_Graph_image'), null)"
+                                            }
+                                          },
+                                          "runAfter": {
+                                            "Download_Graph_image": [
+                                              "Succeeded"
+                                            ]
+                                          }
+                                        }
+                                      },
+                                      "runAfter": {
+                                        "Filter_graph_hosted_images": [
+                                          "Succeeded"
+                                        ]
+                                      }
+                                    },
+                                    "Image_download_results": {
+                                      "type": "Compose",
+                                      "inputs": "@variables('downloadedImages')",
+                                      "runAfter": {
+                                        "Download_graph_images": [
+                                          "Succeeded",
+                                          "Failed",
+                                          "TimedOut"
+                                        ]
+                                      },
+                                      "runtimeConfiguration": {
+                                        "secureData": {
+                                          "properties": [
+                                            "inputs"
+                                          ]
+                                        }
+                                      }
+                                    },
+                                    "Prepare_activity_images": {
+                                      "type": "Http",
+                                      "inputs": {
+                                        "authentication": {
+                                          "audience": "[parameters('serverAudience')]",
+                                          "identity": "[parameters('serverIdentityResourceId')]",
+                                          "type": "ManagedServiceIdentity"
+                                        },
+                                        "body": {
+                                          "activity": "@body('convertActivity')",
+                                          "images": "@outputs('Image_download_results')"
+                                        },
+                                        "headers": {
+                                          "Content-Type": "application/json"
+                                        },
+                                        "method": "POST",
+                                        "uri": "[concat(parameters('serverBaseUrl'), '/activity/convert')]"
+                                      },
+                                      "runAfter": {
+                                        "Image_download_results": [
+                                          "Succeeded"
+                                        ]
+                                      },
+                                      "runtimeConfiguration": {
+                                        "secureData": {
+                                          "properties": [
+                                            "inputs",
+                                            "outputs"
+                                          ]
+                                        }
+                                      }
+                                    }
+                                  }
+                                },
+                                "Invoke_QA_Bot": {
+                                  "type": "Http",
+                                  "inputs": {
+                                    "authentication": {
+                                      "audience": "[parameters('botAudience')]",
+                                      "identity": "[parameters('botIdentityResourceId')]",
+                                      "type": "ManagedServiceIdentity"
+                                    },
+                                    "body": "@if(equals(actions('Prepare_activity_images')?['status'], 'Succeeded'), body('Prepare_activity_images'), body('convertActivity'))",
+                                    "headers": {
+                                      "Content-Type": "application/json"
+                                    },
+                                    "method": "POST",
+                                    "retryPolicy": {
+                                      "type": "none"
+                                    },
+                                    "uri": "[concat(parameters('botBaseUrl'), '/api/messages')]"
+                                  },
+                                  "runAfter": {
+                                    "Resolve_image_bytes": [
+                                      "Succeeded",
+                                      "Failed",
+                                      "TimedOut",
+                                      "Skipped"
+                                    ]
+                                  },
+                                  "runtimeConfiguration": {
+                                    "secureData": {
+                                      "properties": [
+                                        "inputs"
+                                      ]
+                                    }
+                                  }
+                                }
+                              },
+                              "else": {
+                                "actions": {
+                                  "Invoke_QA_Bot_without_images": {
+                                    "type": "Http",
+                                    "inputs": {
+                                      "authentication": {
+                                        "audience": "[parameters('botAudience')]",
+                                        "identity": "[parameters('botIdentityResourceId')]",
+                                        "type": "ManagedServiceIdentity"
+                                      },
+                                      "body": "@body('convertActivity')",
+                                      "headers": {
+                                        "Content-Type": "application/json"
+                                      },
+                                      "method": "POST",
+                                      "retryPolicy": {
+                                        "type": "none"
+                                      },
+                                      "uri": "[concat(parameters('botBaseUrl'), '/api/messages')]"
+                                    },
+                                    "runAfter": {},
+                                    "runtimeConfiguration": {
+                                      "secureData": {
+                                        "properties": [
+                                          "inputs"
+                                        ]
+                                      }
+                                    }
+                                  }
+                                }
+                              }
+                            }
+                          },
+                          "else": {
+                            "actions": {}
+                          }
+                        }
+                      },
+                      "else": {
+                        "actions": {}
+                      }
+                    }
+                  },
+                  "else": {
+                    "actions": {}
+                  }
+                }
+              }
+            }
+          }
+        },
+        "parameters": {
+          "$connections": {
+            "value": {
+              "teams": {
+                "connectionId": "[parameters('teamsConnectionResourceId')]",
+                "connectionName": "teams",
+                "connectionProperties": {},
+                "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', parameters('location'), '/managedApis/teams')]"
+              },
+              "office365groups": {
+                "connectionId": "[parameters('office365GroupsConnectionResourceId')]",
+                "connectionName": "office365groups",
+                "connectionProperties": {},
+                "id": "[concat('/subscriptions/', subscription().subscriptionId, '/providers/Microsoft.Web/locations/', parameters('location'), '/managedApis/office365groups')]"
+              }
+            }
+          }
+        }
+      }
+    }
+  ]
+}

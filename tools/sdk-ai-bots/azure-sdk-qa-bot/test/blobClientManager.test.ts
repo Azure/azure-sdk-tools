@@ -64,7 +64,9 @@ describe('BlobClientManager', () => {
       getContainerClient: vi.fn().mockReturnValue(mockContainerClient),
     };
 
-    (BlobServiceClient as unknown as Mock).mockImplementation(() => mockBlobServiceClient);
+    (BlobServiceClient as unknown as Mock).mockImplementation(function () {
+      return mockBlobServiceClient;
+    });
     (getAzureCredential as Mock).mockResolvedValue({ token: 'test-token' });
   });
 

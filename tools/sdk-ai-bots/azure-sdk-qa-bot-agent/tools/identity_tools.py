@@ -99,7 +99,12 @@ class IdentityTools:
         *,
         identifiers: Annotated[
             list[str],
-            "1 to 10 Microsoft identifiers: Entra AAD object IDs (Teams sender_id), UPN/email addresses (including <at>upn</at> from bot replies), or Microsoft aliases. Do not pass display names or <at id=\"...\">Display Name</at> tags from human Teams messages—any invalid item fails the whole batch.",
+            "1 to 10 Microsoft identifiers: Entra AAD object IDs, UPN/email addresses "
+            "(including <at>upn</at> from bot replies), or Microsoft aliases. "
+            "For Teams transcripts, use only explicit UPNs or Microsoft aliases from the "
+            "message body. Do not use the sender_id or sender_name fields returned by "
+            "fetch_conversation, or display-name mentions such as <at id=\"...\">Display Name</at>. "
+            "Any invalid identifier fails the batch.",
         ],
     ) -> ResolveMicrosoftUsersResult:
         """Resolve verified GitHub usernames linked to Microsoft accounts."""

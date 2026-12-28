@@ -4,10 +4,9 @@ import {
   ApiPropertySignature,
   ExcerptTokenKind,
 } from "@microsoft/api-extractor-model";
-import { expect } from "chai";
 import { propertyTokenGenerator } from "../../src/tokenGenerators/property";
 import { TokenKind } from "../../src/models";
-import { describe, it } from "vitest";
+import { describe, expect, it } from "vitest";
 
 describe("Property Token Generator", () => {
   describe("isValid", () => {

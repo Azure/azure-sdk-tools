@@ -1,5 +1,6 @@
 packages:
   - .github
+  - tools/apiview/parsers/js-api-parser
 autoDedupe: true
 strictDepBuilds: true
 lockfile:

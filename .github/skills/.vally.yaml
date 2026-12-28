@@ -8,6 +8,7 @@ paths:
     - azsdk-common-sdk-release/evals/
     - azsdk-common-apiview-feedback-resolution/evals/
     - azsdk-common-prepare-release-plan/evals/
+    - azsdk-update-package-icm-ownership/evals/
     - eval-authoring-skill/evals/
     - eval-authoring-tool/evals/
     - eval-authoring-workflow/evals/

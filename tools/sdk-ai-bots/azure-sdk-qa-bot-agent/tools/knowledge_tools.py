@@ -273,7 +273,7 @@ class KnowledgeTools:
 
         logger.info(
             "Search completed: mode=%s, query_count=%d, raw_chunks=%d",
-            search_mode,
+            SearchMode.deep.value if use_deep else SearchMode.quick.value,
             len(capped_queries),
             len(raw_chunks),
         )

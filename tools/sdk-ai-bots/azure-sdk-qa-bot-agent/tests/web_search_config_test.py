@@ -257,7 +257,7 @@ async def test_agent_only_sends_sanitized_search_terms(monkeypatch, runtime):
     from azure.identity.aio import AzureCliCredential
     from copilot.tools import ToolInvocation
 
-    from tools.copilot import web_search_tool
+    from utils.foundry_toolbox import web_search_tool
 
     credential = MagicMock()
     credential.get_token = AsyncMock(return_value=MagicMock(token="test-token"))

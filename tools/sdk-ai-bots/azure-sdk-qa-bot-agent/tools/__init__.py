@@ -5,12 +5,19 @@ The response model is inferred from the method's return type annotation.
 """
 
 from __future__ import annotations
+
 import importlib
 import logging
 import pkgutil
 import sys
+from collections.abc import Callable
+from contextlib import AsyncExitStack
 from pathlib import Path
 from typing import get_type_hints
+
+from copilot.tools import Tool, ToolInvocation, ToolResult
+from mcp import Client, StdioServerParameters
+from mcp.types import CallToolResult
 
 logger = logging.getLogger(__name__)
 
@@ -62,6 +69,50 @@ def truncating_mcp_parser(result):
                 text = text[:_MCP_MAX_OUTPUT_CHARS] + "\n... [truncated]"
             parts.append(text)
     return "\n".join(parts) if parts else "null"
+
+
+async def readonly_mcp_tools(
+    session: Client,
+    allowed: tuple[str, ...],
+    parse: Callable[[CallToolResult], str] = truncating_mcp_parser,
+) -> list[Tool]:
+    """Expose allowlisted MCP tools to Copilot without passing it the client credentials."""
+    from middleware.tool_output_security import spotlight
+
+    catalog = await session.list_tools()
+
+    async def invoke(call: ToolInvocation) -> ToolResult:
+        if call.tool_name not in allowed:
+            raise ValueError("Tool is not enabled for chat")
+        result = await session.call_tool(call.tool_name, call.arguments, read_timeout_seconds=60)
+        return ToolResult(
+            text_result_for_llm=spotlight(parse(result)),
+            result_type="failure" if result.is_error else "success",
+        )
+
+    return [
+        Tool(
+            t.name,
+            t.description or t.name,
+            handler=invoke,
+            parameters=t.input_schema,
+            skip_permission=True,
+        )
+        for t in catalog.tools
+        if t.name in allowed
+    ]
+
+
+async def readonly_stdio_tools(
+    stack: AsyncExitStack, params: StdioServerParameters, allowed: tuple[str, ...]
+) -> list[Tool]:
+    """Keep chat available when an optional local MCP server cannot start."""
+    try:
+        session = await stack.enter_async_context(Client(params))
+        return await readonly_mcp_tools(session, allowed)
+    except (OSError, RuntimeError, ValueError) as exc:
+        logger.error("%s MCP initialization failed: %s", params.command, type(exc).__name__)
+        return []
 
 
 # Auto-import all *_tools modules to trigger @tool registration.

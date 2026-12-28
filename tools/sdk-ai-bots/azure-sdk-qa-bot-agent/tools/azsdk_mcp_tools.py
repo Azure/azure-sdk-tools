@@ -7,11 +7,13 @@ via stdio (``azsdk mcp``).
 from __future__ import annotations
 
 import logging
+from contextlib import AsyncExitStack
 
 from agent_framework import MCPStdioTool
+from copilot.tools import Tool
+from mcp import StdioServerParameters
 
-from config.app_config import get as cfg
-from tools import truncating_mcp_parser
+from tools import readonly_stdio_tools, truncating_mcp_parser
 from utils.runtime_env import build_mcp_subprocess_env
 
 logger = logging.getLogger(__name__)
@@ -41,6 +43,14 @@ def _build_azsdk_mcp_env(source: dict[str, str] | None = None) -> dict[str, str]
     return build_mcp_subprocess_env(_AZSDK_MCP_EXTRA_ENV_VARS, source)
 
 
+def _azsdk_mcp_parameters() -> StdioServerParameters:
+    return StdioServerParameters(command="azsdk", args=["mcp"], env=_build_azsdk_mcp_env())
+
+
+async def create_azsdk_mcp_tools(stack: AsyncExitStack) -> list[Tool]:
+    return await readonly_stdio_tools(stack, _azsdk_mcp_parameters(), AZSDK_READONLY_TOOLS)
+
+
 async def create_azsdk_mcp_tool() -> MCPStdioTool:
     """Create an MCPStdioTool that launches the Azure SDK MCP server.
 
@@ -48,15 +58,15 @@ async def create_azsdk_mcp_tool() -> MCPStdioTool:
     Only exposes read-only pipeline analysis and release plan tools.
     """
     org = _DEFAULT_AZSDK_ORG
-    env = _build_azsdk_mcp_env()
+    params = _azsdk_mcp_parameters()
 
     logger.info("Azure SDK MCP tool configured (org=%s)", org)
 
     return MCPStdioTool(
         name="azsdk-mcp-tools",
-        command="azsdk",
-        args=["mcp"],
-        env=env,
+        command=params.command,
+        args=params.args,
+        env=params.env,
         load_prompts=False,
         allowed_tools=list(AZSDK_READONLY_TOOLS),
         parse_tool_results=truncating_mcp_parser,

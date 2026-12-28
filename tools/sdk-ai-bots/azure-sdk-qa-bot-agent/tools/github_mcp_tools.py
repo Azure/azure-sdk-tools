@@ -25,6 +25,7 @@ import os
 import re
 import time as _time
 from collections.abc import AsyncGenerator, Iterator
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
@@ -33,14 +34,17 @@ from urllib.parse import urlparse
 
 import httpx
 import httpx2
-from pydantic import BaseModel
-from azure.keyvault.keys.crypto.aio import CryptographyClient
-from azure.keyvault.keys.crypto import SignatureAlgorithm
 from agent_framework import MCPStreamableHTTPTool
+from azure.keyvault.keys.crypto import SignatureAlgorithm
+from azure.keyvault.keys.crypto.aio import CryptographyClient
+from copilot.tools import Tool
+from mcp import Client
 from mcp import types as mcp_types
+from mcp.client.streamable_http import streamable_http_client
+from pydantic import BaseModel
 
 from config.app_config import get as cfg
-from tools import _MCP_MAX_OUTPUT_CHARS, truncating_mcp_parser
+from tools import _MCP_MAX_OUTPUT_CHARS, readonly_mcp_tools, truncating_mcp_parser
 from utils.azure_credential import get_credential
 from utils.runtime_env import is_static_github_token_allowed
 
@@ -1298,7 +1302,11 @@ def _mcp_http_client(token_mgr: _GitHubTokenManager) -> httpx2.AsyncClient:
     )
 
 
-async def readonly_github_client() -> httpx2.AsyncClient:
+async def create_github_mcp_tools(stack: AsyncExitStack) -> list[Tool]:
     owner = cfg("GITHUB_APP_INSTALLATION_OWNER", _DEFAULT_INSTALLATION_OWNER)
     token, expires_at = await _get_github_token(owner)
-    return _mcp_http_client(_GitHubTokenManager(token, expires_at, _build_mcp_headers(True), owner))
+    token_mgr = _GitHubTokenManager(token, expires_at, _build_mcp_headers(True), owner)
+    client = await stack.enter_async_context(_mcp_http_client(token_mgr))
+    transport = streamable_http_client(_GITHUB_MCP_URL, http_client=client)
+    session = await stack.enter_async_context(Client(transport))
+    return await readonly_mcp_tools(session, _GITHUB_READONLY_TOOLS, _github_mcp_parser)

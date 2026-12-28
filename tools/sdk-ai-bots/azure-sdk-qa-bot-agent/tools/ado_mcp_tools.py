@@ -16,20 +16,22 @@ from __future__ import annotations
 
 import logging
 import os
+from contextlib import AsyncExitStack
 from typing import Annotated
 from urllib.parse import quote
 
-from agent_framework import MCPStdioTool
 import httpx
+from agent_framework import MCPStdioTool
+from copilot.tools import Tool
 from mcp import StdioServerParameters
 from pydantic import BaseModel
 
 from config.app_config import get as cfg
 from models.feedback import AzureDevOpsIssueReference, parse_issue_reference
-from tools import tool, truncating_mcp_parser
+from tools import readonly_stdio_tools, tool, truncating_mcp_parser
 from utils.azure_credential import get_credential
-from utils.runtime_env import build_mcp_subprocess_env
 from utils.knowledge_config import get_kb_targets
+from utils.runtime_env import build_mcp_subprocess_env
 
 logger = logging.getLogger(__name__)
 
@@ -96,6 +98,10 @@ def ado_mcp_parameters(domains: tuple[str, ...] = ("core", "pipelines")) -> Stdi
         args=["-y", _ADO_MCP_PACKAGE, org, "-d", *domains, "-a", "env"],
         env=_build_ado_mcp_env(),
     )
+
+
+async def create_ado_mcp_tools(stack: AsyncExitStack) -> list[Tool]:
+    return await readonly_stdio_tools(stack, ado_mcp_parameters(), _ADO_ALLOWED_TOOLS)
 
 
 async def create_evolution_ado_mcp_tool() -> MCPStdioTool:

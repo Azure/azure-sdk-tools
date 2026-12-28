@@ -3,6 +3,7 @@
 import os
 from urllib.parse import quote
 
+from agent_framework import FunctionInvocationContext
 from agent_framework_foundry import FoundryToolbox
 from azure.ai.projects import AIProjectClient
 from azure.ai.projects.models import (
@@ -12,6 +13,7 @@ from azure.ai.projects.models import (
     ToolboxVersionObject,
 )
 from azure.core.exceptions import ResourceNotFoundError
+from copilot.tools import Tool, ToolInvocation, ToolResult
 
 from config.app_config import get as cfg
 from utils.azure_credential import get_credential
@@ -78,6 +80,32 @@ def connect_toolbox() -> FoundryToolbox:
         url=url,
         approval_mode="never_require",
         tool_result_content="both",
+    )
+
+
+def web_search_tool(toolbox: FoundryToolbox) -> Tool:
+    """Expose only web_search from the deployment's bound Toolbox."""
+    from middleware.tool_input_security import ToolInputSecurityMiddleware
+    from middleware.tool_output_security import spotlight
+
+    search = next((fn for fn in toolbox.functions if fn.name == "web_search"), None)
+    if search is None:
+        raise RuntimeError("The configured Foundry Toolbox does not provide web_search.")
+
+    async def invoke(call: ToolInvocation) -> ToolResult:
+        context = FunctionInvocationContext(search, call.arguments)
+        if not await ToolInputSecurityMiddleware.prepare_toolbox_call(context):
+            return ToolResult(result_type="failure", text_result_for_llm=context.result)
+        result = await search.invoke(arguments=context.arguments)
+        text = "\n".join(item.text for item in result if item.type == "text" and item.text)
+        return ToolResult(text_result_for_llm=spotlight(text))
+
+    return Tool(
+        search.name,
+        search.description or "Search approved public documentation domains.",
+        handler=invoke,
+        parameters=search.parameters(),
+        skip_permission=True,
     )
 
 

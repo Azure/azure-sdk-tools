@@ -79,6 +79,7 @@ extends:
                     services/ \
                     tools/ \
                     utils/ \
+                    middleware/ \
                     skills/
                 displayName: 'Type Check (pyright)'
                 workingDirectory: $(workingDirectory)
@@ -96,6 +97,7 @@ extends:
                     --cov=services \
                     --cov=tools \
                     --cov=utils \
+                    --cov=middleware \
                     --cov-report=term-missing \
                     --cov-report=xml:$(workingDirectory)/coverage.xml \
                     -v \

@@ -9,6 +9,7 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
 import httpx
+import httpx2
 import pytest
 from aiohttp import web
 from copilot.client import SessionInferenceOptions
@@ -204,7 +205,7 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
             api_key="offline",
             base_url="http://host.test",
             max_retries=0,
-            http_client=httpx.AsyncClient(transport=httpx.ASGITransport(app=host)),
+            http_client=httpx2.AsyncClient(transport=httpx2.ASGITransport(app=host)),
         ) as client,
         httpx.AsyncClient(
             transport=httpx.ASGITransport(app=server.app), base_url="http://bot.test"

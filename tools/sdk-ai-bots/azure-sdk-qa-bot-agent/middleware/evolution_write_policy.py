@@ -245,7 +245,8 @@ class EvolutionWritePolicyMiddleware(FunctionMiddleware):
         if not isinstance(args, MutableMapping):
             return _deny(context, "<invalid>", "ADO comment arguments must be a key-value mapping.")
 
-        project = args.get("project").strip() if isinstance(args.get("project"), str) else ""
+        project_value = args.get("project")
+        project = project_value.strip() if isinstance(project_value, str) else ""
         if not project:
             return _deny(context, "<missing-project>", "ADO work item comment requires an explicit allowlisted project.")
 

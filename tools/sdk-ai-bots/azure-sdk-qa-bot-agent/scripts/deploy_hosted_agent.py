@@ -33,18 +33,27 @@ if str(_PROJECT_DIR) not in sys.path:
 
 from azure.ai.projects import AIProjectClient
 from azure.ai.projects.models import (
-    AgentProtocol,
+    AgentEndpointProtocol,
     ContainerConfiguration,
     HostedAgentDefinition,
     ProtocolVersionRecord,
     RaiConfig,
+    WebSearchToolFilters,
+    WebSearchToolboxTool,
 )
 from azure.identity import AzureCliCredential
 from azure.core.exceptions import ResourceNotFoundError
 
 import config.app_config as app_config
 from config.app_config import get as cfg
+from utils.azure_ai_foundry import get_web_search_allowed_domains
 from utils.azure_credential import close_credential
+from utils.foundry_toolbox import (
+    TOOLBOX_NAME_ENV,
+    TOOLBOX_VERSION_ENV,
+    create_toolbox,
+    get_toolbox_name,
+)
 
 
 def _run(cmd: list[str], **kwargs) -> None:
@@ -175,6 +184,7 @@ def main() -> None:
         and not candidate_appconfig_endpoint
     ):
         sys.exit("ERROR: CANDIDATE_APPCONFIG_ENDPOINT not set in the environment")
+    toolbox_name = get_toolbox_name()
 
     print(f"Deployment config:")
     print(f"  Registry: {registry}")
@@ -274,6 +284,23 @@ def main() -> None:
         metadata = {"enableVnextExperience": "true"}
         if branch is not None:
             metadata["branchname"] = branch
+        version = create_toolbox(
+            project,
+            toolbox_name,
+            [
+                WebSearchToolboxTool(
+                    name="web_search",
+                    search_context_size="medium",
+                    filters=WebSearchToolFilters(
+                        allowed_domains=get_web_search_allowed_domains(),
+                    ),
+                )
+            ],
+            rai_policy_id,
+        )
+        env_vars[TOOLBOX_NAME_ENV] = toolbox_name
+        env_vars[TOOLBOX_VERSION_ENV] = version
+        print(f"  Foundry Toolbox: {toolbox_name} v{version}")
 
         agent = project.agents.create_version(
             agent_name=image_name,
@@ -283,7 +310,7 @@ def main() -> None:
                 container_configuration=ContainerConfiguration(image=image),
                 protocol_versions=[
                     ProtocolVersionRecord(
-                        protocol=AgentProtocol.RESPONSES, version="1.0.0"
+                        protocol=AgentEndpointProtocol.RESPONSES, version="2.0.0"
                     )
                 ],
                 environment_variables=env_vars,

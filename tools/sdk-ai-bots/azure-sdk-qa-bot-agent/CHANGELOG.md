@@ -1,10 +1,18 @@
 # Release History
 
-## 0.2.14 (2026-12-25)
+## 0.2.15 (2026-12-28)
 
 ### Features Added
 
 - Run SDK Chat with the Copilot SDK and a scoped GitHub App token on the Foundry Responses endpoint. Keep tenant routing, memory, read-only tools, and citation handling in the host.
+
+## 0.2.14 (2026-12-25)
+
+### Features Added
+
+- Route hosted-agent web search through an immutable Microsoft Foundry Toolbox version with configured domain restrictions, deterministic outbound sanitization, blocking safety checks, citation preservation, and untrusted-output spotlighting.
+- Upgrade hosted agents to the Responses 2.0 runtime with trusted caller identities and an explicit Chat Service input parser for tenant context, conversation replay, text, and inline images.
+- Use the official MCP 2 integrations for read-only GitHub and Azure DevOps tools, with `httpx2.Auth` destination validation and disabled redirects for GitHub HTTP connections.
 
 ## 0.2.13 (2026-12-23)
 

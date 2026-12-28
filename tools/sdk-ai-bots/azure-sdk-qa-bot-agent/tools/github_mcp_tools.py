@@ -24,7 +24,7 @@ import logging
 import os
 import re
 import time as _time
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from itertools import zip_longest
@@ -32,6 +32,7 @@ from typing import Any
 from urllib.parse import urlparse
 
 import httpx
+import httpx2
 from pydantic import BaseModel
 from azure.keyvault.keys.crypto.aio import CryptographyClient
 from azure.keyvault.keys.crypto import SignatureAlgorithm
@@ -183,7 +184,7 @@ _ISSUE_PATH_RE = re.compile(
 )
 
 
-class _GitHubTokenManager:
+class _GitHubTokenManager(httpx2.Auth):
     """Thread-safe GitHub installation token manager with JIT refresh."""
 
     def __init__(
@@ -211,6 +212,15 @@ class _GitHubTokenManager:
             **self._mcp_headers,
             "Authorization": f"Bearer {self._token}",
         }
+
+    async def async_auth_flow(
+        self, request: httpx2.Request
+    ) -> AsyncGenerator[httpx2.Request, httpx2.Response]:
+        """Attach the current token only to the configured GitHub MCP endpoint."""
+        if request.url != httpx2.URL(_GITHUB_MCP_URL):
+            raise ValueError("Unexpected GitHub MCP destination.")
+        request.headers.update(await self.get_headers())
+        yield request
 
     def _needs_refresh(self) -> bool:
         if self._expires_at is None:
@@ -932,7 +942,7 @@ def _serialize_job_log_overflow(overflow: dict[str, Any]) -> str:
 
 def _process_github_result(result: mcp_types.CallToolResult) -> str | None:
     """Return complete redacted JSON or explicit overflow/retry metadata."""
-    if result.isError or not result.content:
+    if result.is_error or not result.content:
         return None
     values: list[Any] = []
     for content in result.content:
@@ -983,7 +993,7 @@ def _process_github_resources(result: mcp_types.CallToolResult) -> str:
             block = {
                 "type": item.type,
                 "uri": str(item.resource.uri),
-                "mime_type": item.resource.mimeType,
+                "mime_type": item.resource.mime_type,
             }
             if not isinstance(item.resource, mcp_types.TextResourceContents):
                 blocks.append({
@@ -997,7 +1007,7 @@ def _process_github_resources(result: mcp_types.CallToolResult) -> str:
             blocks.append({
                 "type": item.type,
                 "uri": str(item.uri),
-                "mime_type": item.mimeType,
+                "mime_type": item.mime_type,
                 "complete": False,
                 "error": "Resource link only; file content has not been retrieved.",
             })
@@ -1038,8 +1048,10 @@ def _process_github_resources(result: mcp_types.CallToolResult) -> str:
                 "returned_characters": len(excerpt),
             })
         return json.dumps({
-            "is_error": bool(result.isError),
-            "complete": not result.isError and all(block["complete"] for block in content),
+            "is_error": result.is_error,
+            "complete": not result.is_error and all(
+                block["complete"] for block in content
+            ),
             "content": content,
         })
 
@@ -1052,7 +1064,7 @@ def _process_github_resources(result: mcp_types.CallToolResult) -> str:
     if len(render(lower)) > _MCP_MAX_OUTPUT_CHARS:
         return json.dumps({
             "status": "overflow",
-            "is_error": bool(result.isError),
+            "is_error": result.is_error,
             "complete": False,
             "returned_objects": 0,
             "source_content_blocks": len(blocks),
@@ -1193,10 +1205,9 @@ async def create_github_mcp_tool(
     """Create a local MCP tool for GitHub with auto-refreshing auth.
 
     The tool connects directly from the agent container to GitHub's
-    remote MCP server (``api.githubcopilot.com``).  A custom httpx client
-    with an event hook injects fresh auth and toolset headers on every
-    outbound HTTP request (including the MCP handshake), so there is no
-    reliance on Foundry-side proxy state.
+    remote MCP server (``api.githubcopilot.com``). An ``httpx2.Auth``
+    implementation injects fresh auth and toolset headers on every outbound
+    HTTP request, including the MCP handshake, and rejects other destinations.
 
     Args:
         readonly: When True (default) the ``X-MCP-Readonly`` header is
@@ -1279,19 +1290,15 @@ async def create_github_mcp_tool(
     return mcp_tool
 
 
-def _mcp_http_client(token_mgr: _GitHubTokenManager) -> httpx.AsyncClient:
-    # The handshake and tools/list need the same refreshed credentials as call_tool.
-    async def _inject_auth(request: httpx.Request) -> None:
-        request.headers.update(await token_mgr.get_headers())
-
-    return httpx.AsyncClient(
-        follow_redirects=True,
-        timeout=httpx.Timeout(_MCP_REQUEST_TIMEOUT_SECS),
-        event_hooks={"request": [_inject_auth]},
+def _mcp_http_client(token_mgr: _GitHubTokenManager) -> httpx2.AsyncClient:
+    return httpx2.AsyncClient(
+        auth=token_mgr,
+        follow_redirects=False,
+        timeout=httpx2.Timeout(_MCP_REQUEST_TIMEOUT_SECS, read=_MCP_REQUEST_TIMEOUT_SECS),
     )
 
 
-async def readonly_github_client() -> httpx.AsyncClient:
+async def readonly_github_client() -> httpx2.AsyncClient:
     owner = cfg("GITHUB_APP_INSTALLATION_OWNER", _DEFAULT_INSTALLATION_OWNER)
     token, expires_at = await _get_github_token(owner)
     return _mcp_http_client(_GitHubTokenManager(token, expires_at, _build_mcp_headers(True), owner))

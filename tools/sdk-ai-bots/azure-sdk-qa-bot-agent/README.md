@@ -33,7 +33,7 @@ The project has three independently runnable components:
 
 Run `python -m copilot download-runtime` after installing the shared requirements. The container runs this step at build time. Start `python agents/chat_agent/init.py` from this directory. Set `COPILOT_MODEL` in App Configuration to select a model available to the GitHub App installation. The default is `auto`.
 
-The configured GitHub App needs organization Copilot request access. The agent uses a separate installation token for inference, not the MCP token or a local CLI login. Each request starts an isolated session and imports its Foundry history. Only the hosted web search tool uses `AI_FOUNDRY_AGENT_COMPLETION_MODEL` in the chat loop.
+The configured GitHub App needs organization Copilot request access. The agent uses a separate installation token for inference, not the MCP token or a local CLI login. Each request starts an isolated session and imports its Foundry history. For local web search, set `AI_FOUNDRY_TOOLBOX_NAME` and `AI_FOUNDRY_TOOLBOX_VERSION` to the deployment's approved Foundry Toolbox binding.
 
 Copilot loads packaged skills through its native `skill` tool. A tenant skill enables searches for that tenant only during the current request. TypeSpec authoring uses only its preloaded skill.
 
@@ -255,11 +255,13 @@ Builds the agent container image, pushes to ACR, and deploys a new hosted agent 
 
 - **Pipeline**: [agent-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/agent-cd.yml) | [Run in ADO](https://dev.azure.com/azure-sdk/internal/_build?definitionId=8159)
 - **Deploy script**: [scripts/deploy_hosted_agent.py](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/scripts/deploy_hosted_agent.py)
-- **Parameters**: `environment` (dev/prod), `agentName` (`chat_agent` or `chatbot_evolution_agent`)
+- **Parameters**: `environment` (dev/prod), `agentName` (`chat_agent`, `azure_mcp_server_agent`, or production-only `chatbot_evolution_agent`).
 - **What it does**:
   1. Builds the Docker image from `agents/<agentName>/Dockerfile`
   2. Pushes to `azuresdkqabotcontainer.azurecr.io`
   3. Runs `deploy_hosted_agent.py` to create a new agent version via Foundry API
+
+Agent CD uses `AI_FOUNDRY_TOOLBOX_NAME` from Azure App Configuration when configured and otherwise uses the shared `azure-sdk-qa-bot-tools` default. It creates or reuses a matching Toolbox version and binds that immutable name and version to the deployed agent. All three agents use the bound Toolbox version for web search. Hosted deployments set `AI_FOUNDRY_TOOLBOX_NAME` and `AI_FOUNDRY_TOOLBOX_VERSION` automatically; local agent runs must set both variables to an existing Toolbox version.
 
 **Manual deploy** (from project root):
 

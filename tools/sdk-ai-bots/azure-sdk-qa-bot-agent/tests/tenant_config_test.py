@@ -3,9 +3,10 @@
 import asyncio
 import json
 from pathlib import Path
+from unittest.mock import MagicMock
 
 import pytest
-from agent_framework import FileSkillsSource
+from agent_framework import Agent, FileSkillsSource, SkillsSourceContext
 
 from config import tenant_config
 from config.tenant_config import (
@@ -34,6 +35,10 @@ from skills.tenant_skills import (
 )
 
 _AGENT_ROOT = Path(__file__).parents[1]
+
+
+def _skills_source_context() -> SkillsSourceContext:
+    return SkillsSourceContext(agent=Agent(MagicMock()))
 
 
 def _read_pr_review_skill() -> str:
@@ -688,6 +693,22 @@ def test_chat_skill_access_is_request_scoped_and_authoring_is_locked() -> None:
     assert authoring.active == {TenantID.AZURE_TYPESPEC_AUTHORING}
 
 
+@pytest.mark.parametrize(
+    "agent_name",
+    ["azure_mcp_server_agent", "chatbot_evolution_agent"],
+)
+def test_agent_framework_agents_auto_approve_only_trusted_skill_reads(
+    agent_name: str,
+) -> None:
+    init = (
+        _AGENT_ROOT / "agents" / agent_name / "init.py"
+    ).read_text(encoding="utf-8")
+
+    assert "disable_load_skill_approval=True" in init
+    assert "disable_read_skill_resource_approval=True" in init
+    assert "disable_run_skill_script_approval=True" not in init
+
+
 def test_azure_mcp_server_skill_contains_routing_metadata() -> None:
     content = build_skill_content(TenantID.AZURE_MCP_SERVER)
 
@@ -796,7 +817,9 @@ def test_api_spec_review_tenant_delegates_workflow_diagnosis_to_shared_guidance(
 def test_azure_mcp_server_pr_review_help_skill_is_discoverable() -> None:
     root = Path(__file__).parents[1]
     skills = asyncio.run(
-        FileSkillsSource(root / "skills" / "azure_mcp_server").get_skills()
+        FileSkillsSource(root / "skills" / "azure_mcp_server").get_skills(
+            _skills_source_context()
+        )
     )
     instruction = (
         root / "agents" / "azure_mcp_server_agent" / "instruction.md"
@@ -817,3 +840,4 @@ def test_azure_mcp_server_agent_registers_wiki_search() -> None:
 
     assert "knowledge_tools.search_knowledge_base" in agent_source
     assert "knowledge_tools.wiki_search" in agent_source
+    assert "parse_input=parse_chat_service_input" in agent_source

@@ -4,10 +4,15 @@ import json
 import logging
 import os
 import re
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
+from typing import Any
 
 import httpx
+from agent_framework import Message
+from agent_framework_foundry_hosting import FoundryRequestScope
+from agent_framework_foundry_hosting_responses import ResponsesRequest
+from azure.ai.agentserver.core import get_request_context
 from azure.ai.agentserver.responses import (
     CreateResponse,
     ResponseContext,
@@ -15,8 +20,7 @@ from azure.ai.agentserver.responses import (
     ResponsesAgentServerHost,
 )
 from azure.ai.agentserver.responses.models import (
-    OutputItem,  # pyright: ignore[reportPrivateImportUsage] -- generated public re-export
-    ResponseStreamEvent,  # pyright: ignore[reportPrivateImportUsage] -- generated public re-export
+    ResponseStreamEvent,  # pyright: ignore[reportPrivateImportUsage] -- public generated re-export
 )
 from azure.core.exceptions import AzureError
 from copilot import CopilotClient, JsonRpcError
@@ -27,22 +31,23 @@ from config.tenant_config import TenantID, get_tenant_config
 from skills.tenant_skills import ChatSkills
 from tools.knowledge_tools import KnowledgeTools, RetrievalInput
 from utils import copilot_runtime
+from utils.hosted_agent_input import chat_service_messages
 from utils.memory_context_provider import ChatMemory
 
 logger = logging.getLogger(__name__)
 
 
-def _text(item: dict) -> str:
+def _text(item: Mapping[str, Any]) -> str:
     return "\n".join(part["text"] for part in item.get("content", []) if part.get("text"))
 
 
-def _attachments(items: list[dict]) -> list[Attachment]:
+def _attachments(items: list[Message]) -> list[Attachment]:
     images: list[Attachment] = []
     for item in items:
-        for part in item.get("content", []):
-            if part.get("type") == "input_image":
+        for part in item.contents:
+            if part.type == "data":
                 match = re.fullmatch(
-                    r"data:(image/[\w.+-]+);base64,([a-zA-Z0-9+/=]+)", part["image_url"]
+                    r"data:(image/[\w.+-]+);base64,([a-zA-Z0-9+/=]+)", part.uri or ""
                 )
                 if not match:
                     raise ValueError("Expected inline image data")
@@ -50,12 +55,11 @@ def _attachments(items: list[dict]) -> list[Attachment]:
     return images
 
 
-def _history(items: Sequence[OutputItem], retrieval_names: set[str]) -> list[dict]:
+def _history(items: Sequence[Mapping[str, Any]], retrieval_names: set[str]) -> list[dict]:
     """Import completed turns without dispatching historical calls again."""
     events = []
     calls = set()
-    for index, item in enumerate(items):
-        data = item.as_dict()
+    for index, data in enumerate(items):
         if data["type"] == "function_call" and data["name"] in retrieval_names:
             calls.add(data["call_id"])
             call = {"toolCallId": data["call_id"], "arguments": json.loads(data["arguments"])}
@@ -108,7 +112,7 @@ def create_chat_host(
     async def respond(
         request: CreateResponse, context: ResponseContext, cancellation_signal: object
     ) -> AsyncIterator[ResponseStreamEvent]:
-        stream = ResponseEventStream(response_id=context.response_id, model=request.model)
+        stream = ResponseEventStream(response_id=context.response_id, request=request)
         yield stream.emit_created()
         yield stream.emit_in_progress()
         evidence: list[tuple[str, str, str, str]] = []
@@ -117,14 +121,17 @@ def create_chat_host(
             evidence.append((call.tool_name, call.tool_call_id, json.dumps(call.arguments), payload))
 
         try:
-            items = [item.as_dict() for item in await context.get_input_items()]
-            users = [item for item in items if item.get("role") == "user"]
-            question = "\n\n".join(_text(item) for item in users).strip()
+            caller = FoundryRequestScope.from_context(
+                host.config, get_request_context(), local_session_id=context.response_id
+            )
+            items = chat_service_messages(await ResponsesRequest.from_context(request, context, caller))
+            users = [item for item in items if item.role == "user"]
+            question = "\n\n".join(item.text for item in users).strip()
             if not question:
                 yield stream.emit_failed(message="Expected a user question.")
                 return
             history = await context.get_history()
-            systems = [_text(item) for item in items if item.get("role") == "system"]
+            systems = [item.text for item in items if item.role == "system"]
             # Only the current request can select a user's memory in a shared thread.
             scope = next(
                 (
@@ -134,7 +141,7 @@ def create_chat_host(
                 ),
                 "",
             )
-            systems.extend(_text(d) for h in history if (d := h.as_dict()).get("role") == "system")
+            systems.extend(_text(item) for item in history if item.get("role") == "system")
             tenant_context = next(
                 (s for s in systems if s.startswith("[tenant_context] original_tenant_id=")), ""
             )

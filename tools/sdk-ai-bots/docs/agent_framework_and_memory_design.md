@@ -97,7 +97,7 @@ The agent is configured with the following components:
 | Component | Purpose |
 | --- | --- |
 | **Instruction** | System prompt defining the agent's role, behavior, and response format. |
-| **Tools** | `KnowledgeTools.search_knowledge_base` and `KnowledgeTools.wiki_search` (AI Search), `web_search` (Foundry hosted Bing grounding with `config/web-search-domains.yaml` allowlist), ADO MCP tool, Azure SDK MCP tool, GitHub MCP tool. |
+| **Tools** | `KnowledgeTools.search_knowledge_base` and `KnowledgeTools.wiki_search` (AI Search), `web_search` (versioned Foundry Toolbox), ADO MCP tool, Azure SDK MCP tool, GitHub MCP tool. |
 | **Skills** | Tenant-specific skills auto-generated from tenant config. Each tenant becomes a `Skill` with a description (for routing) and content (QA guideline + knowledge source names). The agent self-routes to the correct tenant. |
 | **Context** | The server supplies the initial tenant skill. Copilot loads additional skills from a request-scoped provider, except for the locked TypeSpec authoring tenant. `ChatMemory` retrieves user and expert memories. The Copilot session manages context compaction. |
 
@@ -110,7 +110,7 @@ Tools are capabilities the agent can invoke during reasoning:
 | `search_knowledge_base` | `FunctionTool` | Retrieves raw source chunks with fused vector and BM25 search, plus agentic retrieval in deep mode. Automatically expands results by header hierarchy to return full section context. |
 | `wiki_search` | `FunctionTool` | Retrieves synthesized wiki pages and the bounded source chunks referenced by those pages. |
 | `azsdk_analyze_pipeline` | `FunctionTool` | Analyzes Azure SDK CI pipeline runs to diagnose failures. |
-| `web_search` | Built-in | Foundry-hosted Bing web search (with on-demand page opening on reasoning models) restricted by `config/web-search-domains.yaml`. |
+| `web_search` | Foundry Toolbox | The host sanitizes arguments before calling the deployment's bound Toolbox version. The Toolbox applies the blocking safety policy and `config/web-search-domains.yaml` domain allowlist. |
 | ADO MCP | MCP Server | Read-only Azure DevOps pipeline and build lookup. |
 | GitHub MCP | MCP Server | GitHub integration for issue/PR lookup. |
 

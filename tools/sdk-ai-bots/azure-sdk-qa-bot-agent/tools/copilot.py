@@ -25,7 +25,9 @@ logger = logging.getLogger(__name__)
 
 
 async def _read_tools(
-    session: ClientSession, allowed: tuple[str, ...], parse: Callable[[CallToolResult], str]
+    session: ClientSession,
+    allowed: tuple[str, ...],
+    parse: Callable[[CallToolResult], str] = truncating_mcp_parser,
 ) -> list[Tool]:
     await session.initialize()
     catalog = await session.list_tools()
@@ -57,38 +59,19 @@ async def _read_tools(
 @asynccontextmanager
 async def chat_mcp_tools() -> AsyncIterator[list[Tool]]:
     """Keep each MCP transport in its owning task for the server lifetime."""
-    servers = {
-        "azsdk": (
-            StdioServerParameters(command="azsdk", args=["mcp"], env=azsdk._build_azsdk_mcp_env()),
-            azsdk.AZSDK_READONLY_TOOLS,
-        ),
-        "ado": (
-            StdioServerParameters(
-                command="npx",
-                args=[
-                    "-y",
-                    ado._ADO_MCP_PACKAGE,
-                    cfg("ADO_ORG", ado._DEFAULT_ADO_ORG),
-                    "-d",
-                    "core",
-                    "pipelines",
-                    "-a",
-                    "env",
-                ],
-                env=ado._build_ado_mcp_env(),
-            ),
-            ado._ADO_ALLOWED_TOOLS,
-        ),
-    }
+    cli = StdioServerParameters(command="azsdk", args=["mcp"], env=azsdk._build_azsdk_mcp_env())
     tools: list[Tool] = []
     async with AsyncExitStack() as stack:
-        for name, (params, allowed) in servers.items():
+        for params, allowed in (
+            (cli, azsdk.AZSDK_READONLY_TOOLS),
+            (ado.ado_mcp_parameters(), ado._ADO_ALLOWED_TOOLS),
+        ):
             try:
                 read, write = await stack.enter_async_context(stdio_client(params))
                 session = await stack.enter_async_context(ClientSession(read, write))
-                tools.extend(await _read_tools(session, allowed, truncating_mcp_parser))
+                tools.extend(await _read_tools(session, allowed))
             except (OSError, RuntimeError, ValueError) as exc:
-                logger.error("%s MCP initialization failed: %s", name, type(exc).__name__)
+                logger.error("%s MCP initialization failed: %s", params.command, type(exc).__name__)
         client = await stack.enter_async_context(await github.readonly_github_client())
         read, write, _ = await stack.enter_async_context(
             streamable_http_client(github._GITHUB_MCP_URL, http_client=client)

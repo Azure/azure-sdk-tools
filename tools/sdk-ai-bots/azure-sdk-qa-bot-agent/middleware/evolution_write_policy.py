@@ -253,7 +253,7 @@ class EvolutionWritePolicyMiddleware(FunctionMiddleware):
         if work_item_id is None:
             return _deny(context, f"{project}#{args.get('workItemId')!r}", "ADO work item comment requires a positive integer workItemId.")
 
-        # Match tools/ado_mcp_tools.py::_create_ado_mcp_tool (App Config only, no env fallback).
+        # Match ado_mcp_parameters (App Config only, no env fallback).
         ado_org = (app_config.get("ADO_ORG", _DEFAULT_ADO_ORG) or _DEFAULT_ADO_ORG).strip().lower()
         destination = f"{ado_org}/{project}#{work_item_id}"
 

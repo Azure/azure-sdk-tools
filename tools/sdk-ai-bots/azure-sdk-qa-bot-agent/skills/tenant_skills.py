@@ -1,6 +1,6 @@
 """Skill definitions for the Azure SDK QA Bot Agent.
 
-Generates agent_framework Skills from the existing tenant configuration.
+Supplies Copilot and Agent Framework skills from the existing tenant configuration.
 Each tenant becomes a Skill with:
   - description: advertised in the system prompt (~100 tokens each)
   - content: the full QA guideline + tenant_id + knowledge source names
@@ -15,6 +15,7 @@ from pathlib import Path
 
 import yaml
 from agent_framework import InlineSkill, Skill, SkillFrontmatter
+from copilot import SkillProviderDescriptor
 
 from config.tenant_config import (
     TenantID,
@@ -160,8 +161,32 @@ def tenant_skill_catalog(agent_name: str) -> dict[str, tuple[str, str]]:
     return skills
 
 
+class ChatSkills:
+    """Request-scoped Copilot skill provider. Only loaded tenant skills authorize searches."""
+
+    def __init__(self, tenant: TenantID, catalog: dict[str, tuple[str, str]]):
+        self.active = {tenant}
+        self.catalog = {} if tenant == TenantID.AZURE_TYPESPEC_AUTHORING else catalog
+
+    def list_skills(self) -> list[SkillProviderDescriptor]:
+        return [
+            SkillProviderDescriptor.from_dict({"name": name, "description": desc})
+            for name, (desc, _) in self.catalog.items()
+        ]
+
+    def read_skill(self, name: str) -> str | None:
+        if name not in self.catalog:
+            return None
+        if target := get_skill_to_tenant_map().get(name):
+            self.active.add(target)
+        return self.catalog[name][1]
+
+
 def chat_skills(agent_name: str) -> dict[str, tuple[str, str]]:
     catalog = tenant_skill_catalog(agent_name)
+    # Authoring is preloaded only for its own tenant and cannot be selected by other tenants.
+    if authoring := get_skill_name_for_tenant(TenantID.AZURE_TYPESPEC_AUTHORING):
+        catalog.pop(authoring, None)
     if channels := support_channels_content():
         catalog["support-channels"] = ("Look up Teams support channels for handoffs.", channels)
     # Package references with their skill rather than granting the runtime filesystem access.

@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import asyncio
 import logging
+from collections.abc import Awaitable, Callable
 from enum import Enum
 from pathlib import PurePosixPath
-from typing import Annotated, Callable
+from typing import Annotated
 
 from azure.core.exceptions import ResourceModifiedError
 from azure.storage.blob.aio import BlobServiceClient
-from pydantic import BaseModel
+from copilot import define_tool
+from copilot.tools import Tool, ToolInvocation
+from pydantic import BaseModel, Field
 
 from config.app_config import get as cfg
 from config.tenant_config import (
@@ -19,24 +22,21 @@ from config.tenant_config import (
     get_knowledge_source,
     get_tenant_config,
 )
-from models.knowledge import Reference, SearchKnowledgeBaseResult
-from tools import tool
-from utils.azure_ai_search import SearchClient, get_search_client
-from utils.azure_storage import BlobContent, download_blob, upload_blob
-from utils.knowledge_config import (
-    KbIssueTarget,
-    get_kb_targets,
-    select_kb_target,
-)
 from models.knowledge import KnowledgeChunk, Reference, SearchKnowledgeBaseResult
 from tools import tool
 from utils.azure_ai_search import (
     NON_WIKI_FILTER,
     WIKI_FILTER,
+    SearchClient,
     _escape_odata,
     combine_source_filters,
-    SearchClient,
     get_search_client,
+)
+from utils.azure_storage import BlobContent, download_blob, upload_blob
+from utils.knowledge_config import (
+    KbIssueTarget,
+    get_kb_targets,
+    select_kb_target,
 )
 
 logger = logging.getLogger(__name__)
@@ -135,6 +135,71 @@ class ServiceType(str, Enum):
     data_plane = "data-plane"
 
 
+_SEARCH_QUERIES = (
+    "1–3 search queries to run against the knowledge base. "
+    "The index embeds the full source body, so complete natural sentences "
+    "retrieve far better than stripped keyword fragments. "
+    "The search combines semantic/vector and BM25 keyword retrieval. "
+    "Choose queries for the current question or evidence gap from the "
+    "conversation and retrieved context, preserving the user's goal. "
+    "Do not keep repeating the original request when new evidence "
+    "changes the problem to solve. "
+    "QUERY 1 (REQUIRED) — the most exact version of that question or gap. "
+    "Preserve relevant wording and concrete identifiers. If it includes "
+    "a concise title or subject plus a longer description, use the title "
+    "alone as one query and search the description separately. "
+    "QUERY 2 (optional) — a standalone normalized restatement. Resolve "
+    "follow-up context and obvious synonyms while retaining details needed "
+    "to identify the current problem. "
+    "QUERY 3 (optional) — the **most abstract / core question**: "
+    "distill to the underlying concept the docs are titled by, as one "
+    "short question or topic phrase. "
+    "At least 1, at most 3 queries."
+)
+_WIKI_QUERIES = (
+    "1-3 queries for the curated WIKI layer: per-document SUMMARY pages, "
+    "per-symbol ENTITY pages (decorators/APIs/types), per-topic CONCEPT "
+    "pages. Use symbol/concept names or short topic phrases. Returns the "
+    "top pages' full synthesized content PLUS the source-document chunks "
+    "they were built from — enough to answer most conceptual/overview "
+    "questions in one call."
+)
+_SERVICE_TYPE_DESC = (
+    "Filter results by Azure service plane. ALMOST ALWAYS use None. "
+    "Derive it ONLY from an explicit, unambiguous signal, checking in "
+    "this order and stopping at the first match: "
+    "1) PR label — azure-rest-api-specs PR carries a 'management-plane' "
+    "or 'data-plane' label. "
+    "2) File path — path contains 'resource-manager' → management-plane; "
+    "path contains 'data-plane' → data-plane. "
+    "3) Keyword — user literally says ARM / management-plane / RPaaS / "
+    "RPSaaS → management-plane; user literally says data-plane → data-plane. "
+    "4) Otherwise → None (SDK release, onboarding, pipelines, reviews, "
+    "general questions, anything ambiguous). "
+    "When in doubt, use None."
+)
+_TENANT_DESC = "The active tenant ID for the current conversation."
+_SOURCES_DESC = (
+    "Optional list of knowledge source names to scope the search. "
+    "If omitted, all sources configured for the tenant are used."
+)
+
+
+class RetrievalInput(BaseModel, extra="forbid"):
+    tenant_id: TenantID = Field(description=_TENANT_DESC)
+    sources: list[str] | None = Field(default=None, description=_SOURCES_DESC)
+    search_mode: SearchMode = Field(default=SearchMode.quick, description=_SEARCH_MODE_DESC)
+
+
+class SearchInput(RetrievalInput):
+    queries: list[str] = Field(min_length=1, max_length=3, description=_SEARCH_QUERIES)
+    service_type: ServiceType | None = Field(default=None, description=_SERVICE_TYPE_DESC)
+
+
+class WikiInput(RetrievalInput):
+    queries: list[str] = Field(min_length=1, max_length=3, description=_WIKI_QUERIES)
+
+
 class KnowledgeTools:
     """Tools for Azure SDK knowledge retrieval and search operations."""
 
@@ -151,6 +216,29 @@ class KnowledgeTools:
 
     def _get_search_client(self) -> SearchClient:
         return self._search_client or get_search_client()
+
+    def copilot_tools(
+        self,
+        authorize: Callable[[RetrievalInput], None],
+        record: Callable[[ToolInvocation, str], None],
+    ) -> list[Tool]:
+        def register(
+            search: Callable[..., Awaitable[SearchKnowledgeBaseResult]],
+            schema: type[RetrievalInput],
+        ) -> Tool:
+            async def retrieve(args: RetrievalInput, call: ToolInvocation) -> str:
+                authorize(args)
+                result = await search(**args.model_dump(mode="json"))
+                payload = result.model_dump_json()
+                record(call, payload)
+                return payload
+
+            return define_tool(
+                search.__name__, description=search.__doc__, params_type=schema,
+                handler=retrieve, skip_permission=True,
+            )
+
+        return [register(self.search_knowledge_base, SearchInput), register(self.wiki_search, WikiInput)]
 
     async def _download_blob(
         self, container: str, blob_path: str
@@ -182,28 +270,7 @@ class KnowledgeTools:
     async def search_knowledge_base(
         self,
         *,
-        queries: Annotated[
-            list[str],
-            "1–3 search queries to run against the knowledge base. "
-            "The index embeds the full source body, so complete natural sentences "
-            "retrieve far better than stripped keyword fragments. "
-            "The search combines semantic/vector and BM25 keyword retrieval. "
-            "Choose queries for the current question or evidence gap from the "
-            "conversation and retrieved context, preserving the user's goal. "
-            "Do not keep repeating the original request when new evidence "
-            "changes the problem to solve. "
-            "QUERY 1 (REQUIRED) — the most exact version of that question or gap. "
-            "Preserve relevant wording and concrete identifiers. If it includes "
-            "a concise title or subject plus a longer description, use the title "
-            "alone as one query and search the description separately. "
-            "QUERY 2 (optional) — a standalone normalized restatement. Resolve "
-            "follow-up context and obvious synonyms while retaining details needed "
-            "to identify the current problem. "
-            "QUERY 3 (optional) — the **most abstract / core question**: "
-            "distill to the underlying concept the docs are titled by, as one "
-            "short question or topic phrase. "
-            "At least 1, at most 3 queries.",
-        ],
+        queries: Annotated[list[str], _SEARCH_QUERIES],
         sources: Annotated[
             list[str] | None,
             "List of knowledge source **names** to search. "
@@ -223,21 +290,7 @@ class KnowledgeTools:
             "knowledge base across every tenant — use this to check whether the "
             "required information exists anywhere in the KB.",
         ] = None,
-        service_type: Annotated[
-            str | None,
-            "Filter results by Azure service plane. ALMOST ALWAYS use None. "
-            "Derive it ONLY from an explicit, unambiguous signal, checking in "
-            "this order and stopping at the first match: "
-            "1) PR label — azure-rest-api-specs PR carries a 'management-plane' "
-            "or 'data-plane' label. "
-            "2) File path — path contains 'resource-manager' → management-plane; "
-            "path contains 'data-plane' → data-plane. "
-            "3) Keyword — user literally says ARM / management-plane / RPaaS / "
-            "RPSaaS → management-plane; user literally says data-plane → data-plane. "
-            "4) Otherwise → None (SDK release, onboarding, pipelines, reviews, "
-            "general questions, anything ambiguous). "
-            "When in doubt, use None.",
-        ] = None,
+        service_type: Annotated[str | None, _SERVICE_TYPE_DESC] = None,
         search_mode: Annotated[str, _SEARCH_MODE_DESC] = "quick",
     ) -> SearchKnowledgeBaseResult:
         """Search the knowledge base with one or more queries and return results with full section context.
@@ -557,21 +610,9 @@ class KnowledgeTools:
     async def wiki_search(
         self,
         *,
-        queries: Annotated[
-            list[str],
-            "1-3 queries for the curated WIKI layer: per-document SUMMARY pages, "
-            "per-symbol ENTITY pages (decorators/APIs/types), per-topic CONCEPT "
-            "pages. Use symbol/concept names or short topic phrases. Returns the "
-            "top pages' full synthesized content PLUS the source-document chunks "
-            "they were built from — enough to answer most conceptual/overview "
-            "questions in one call.",
-        ],
-        tenant_id: Annotated[str, "The active tenant ID for the current conversation."],
-        sources: Annotated[
-            list[str] | None,
-            "Optional list of knowledge source names to scope the search. "
-            "If omitted, all sources configured for the tenant are used.",
-        ] = None,
+        queries: Annotated[list[str], _WIKI_QUERIES],
+        tenant_id: Annotated[str, _TENANT_DESC],
+        sources: Annotated[list[str] | None, _SOURCES_DESC] = None,
         search_mode: Annotated[str, _SEARCH_MODE_DESC] = "quick",
     ) -> SearchKnowledgeBaseResult:
         """Search wiki pages and their routed source chunks."""

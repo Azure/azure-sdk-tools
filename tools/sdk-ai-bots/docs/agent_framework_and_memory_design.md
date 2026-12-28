@@ -99,7 +99,7 @@ The agent is configured with the following components:
 | **Instruction** | System prompt defining the agent's role, behavior, and response format. |
 | **Tools** | `KnowledgeTools.search_knowledge_base` and `KnowledgeTools.wiki_search` (AI Search), `web_search` (Foundry hosted Bing grounding with `config/web-search-domains.yaml` allowlist), ADO MCP tool, Azure SDK MCP tool, GitHub MCP tool. |
 | **Skills** | Tenant-specific skills auto-generated from tenant config. Each tenant becomes a `Skill` with a description (for routing) and content (QA guideline + knowledge source names). The agent self-routes to the correct tenant. |
-| **Context** | The server supplies the tenant skill. `ChatMemory` retrieves user and expert memories. The Copilot session manages context compaction. |
+| **Context** | The server supplies the initial tenant skill. Copilot loads additional skills from a request-scoped provider, except for the locked TypeSpec authoring tenant. `ChatMemory` retrieves user and expert memories. The Copilot session manages context compaction. |
 
 #### 2.2.2 Tools
 

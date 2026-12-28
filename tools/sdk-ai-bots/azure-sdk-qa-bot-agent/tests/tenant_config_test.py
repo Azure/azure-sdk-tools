@@ -25,7 +25,9 @@ from config.tenant_config import (
     get_tenant_config,
 )
 from skills.tenant_skills import (
+    ChatSkills,
     build_skill_content,
+    chat_skills,
     create_tenant_skills,
     get_skill_name_for_tenant,
     get_skill_to_tenant_map,
@@ -92,7 +94,7 @@ def test_shared_retrieval_uses_bounded_batch_and_latency_constraints() -> None:
     ).read_text(encoding="utf-8")
 
     assert "3 dependent follow-up rounds" in instruction
-    assert "`load_skill` ALONE" in instruction
+    assert "`skill` ALONE" in instruction
 
 
 def test_pr_review_preserves_status_and_log_tool_contracts() -> None:
@@ -664,14 +666,26 @@ def test_tenant_skills_are_partitioned_by_agent() -> None:
 
 
 def test_chat_agent_pr_review_skill_is_discoverable_and_registered() -> None:
-    from skills.tenant_skills import chat_skills
-
     skills = chat_skills("azure-sdk-chat-agent")
+    assert "typespec-authoring" not in skills
     assert "pr-review" in skills
     assert "## references/support-contact.yaml" in skills["find-owner"][1]
     assert "pr-review" not in get_skill_to_tenant_map()
     assert "support-channels" not in get_skill_to_tenant_map()
 
+
+def test_chat_skill_access_is_request_scoped_and_authoring_is_locked() -> None:
+    catalog = chat_skills("azure-sdk-chat-agent")
+    general = ChatSkills(TenantID.GENERAL_QA_BOT, catalog)
+    assert general.read_skill("typespec-authoring") is None
+    assert general.read_skill("typespec")
+    assert TenantID.TYPESPEC_CHANNEL_QA_BOT in general.active
+    assert ChatSkills(TenantID.GENERAL_QA_BOT, catalog).active == {TenantID.GENERAL_QA_BOT}
+
+    authoring = ChatSkills(TenantID.AZURE_TYPESPEC_AUTHORING, catalog)
+    assert not authoring.list_skills()
+    assert authoring.read_skill("typespec") is None
+    assert authoring.active == {TenantID.AZURE_TYPESPEC_AUTHORING}
 
 
 def test_azure_mcp_server_skill_contains_routing_metadata() -> None:

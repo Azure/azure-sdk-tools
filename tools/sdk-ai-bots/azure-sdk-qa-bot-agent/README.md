@@ -35,6 +35,8 @@ Run `python -m copilot download-runtime` after installing the shared requirement
 
 The configured GitHub App needs organization Copilot request access. The agent uses a separate installation token for inference, not the MCP token or a local CLI login. Each request starts an isolated session and imports its Foundry history. Only the hosted web search tool uses `AI_FOUNDRY_AGENT_COMPLETION_MODEL` in the chat loop.
 
+Copilot loads packaged skills through its native `skill` tool. A tenant skill enables searches for that tenant only during the current request. TypeSpec authoring uses only its preloaded skill.
+
 Application Insights receives agent and tool spans plus model usage reported by Copilot `assistant.usage` events. These spans exclude prompts and tool results. They do not represent every internal runtime operation.
 
 ### Copilot SDK integration test

@@ -6,20 +6,33 @@ from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from tempfile import TemporaryDirectory
 
-from copilot import CopilotClient, SessionEvent, rpc
+from copilot import (
+    CopilotClient,
+    PreToolUseHookInput,
+    PreToolUseHookOutput,
+    SessionEvent,
+    SkillProvider,
+    rpc,
+)
 from copilot.client import RuntimeConnection
-from copilot.session import Attachment, PermissionNoResult
-from copilot.session_events import AssistantUsageData
+from copilot.session import Attachment
+from copilot.session_events import (
+    AssistantUsageData,
+    ToolExecutionCompleteData,
+    ToolExecutionStartData,
+)
 from copilot.tools import Tool
 from opentelemetry import context, trace
 
 from models.chat import ChatAgentOutput
+from tools.github_mcp_tools import get_copilot_token
 
 tracer = trace.get_tracer(__name__)
+MAX_TOOL_CALLS = 10
 
 
 @asynccontextmanager
-async def copilot_client(token: str | None) -> AsyncIterator[CopilotClient]:
+async def copilot_client() -> AsyncIterator[CopilotClient]:
     """Isolate credentials and session files for this invocation."""
     with TemporaryDirectory() as home:
         env = {key: os.environ[key] for key in ("PATH", "SYSTEMROOT") if key in os.environ}
@@ -31,7 +44,9 @@ async def copilot_client(token: str | None) -> AsyncIterator[CopilotClient]:
             working_directory=home,
         )
         async with CopilotClient(
-            mode="empty", runtime=runtime, github={"token": token, "use_logged_in_user": False}
+            mode="empty",
+            runtime=runtime,
+            github={"token": await get_copilot_token(), "use_logged_in_user": False},
         ) as client:
             yield client
 
@@ -42,16 +57,31 @@ async def run_turn(
     *,
     instructions: str,
     tools: list[Tool],
+    skills: SkillProvider | None,
     model: str,
     history: list[dict] | None = None,
     attachments: list[Attachment] | None = None,
 ) -> ChatAgentOutput:
+    calls = 0
+
+    def limit_calls(_: PreToolUseHookInput, __: dict[str, str]) -> PreToolUseHookOutput | None:
+        nonlocal calls
+        calls += 1
+        if calls > MAX_TOOL_CALLS:
+            return {"permissionDecision": "deny", "permissionDecisionReason": "Tool call limit reached."}
+        return None
+
+    available = [tool.name for tool in tools]
+    if skills:
+        available.append("skill")
     session = await client.create_session(
         model=model,
         enable_config_discovery=False,
         system_message={"mode": "replace", "content": instructions},
-        permissions={"on_request": lambda *_: PermissionNoResult()},
-        tools={"available_tools": [tool.name for tool in tools], "definitions": tools},
+        # This session has no file reader, so keep evidence inline.
+        tools={"available_tools": available, "definitions": tools, "large_output": {"enabled": False}},
+        skills={"enabled": skills is not None, "provider": skills, "included_builtin_skills": []},
+        hooks={"handlers": {"on_pre_tool_use": limit_calls}},
         state={"infinite_sessions": {"enabled": True}},
     )
     try:
@@ -62,11 +92,23 @@ async def run_turn(
         # SDK callbacks run outside the request task. Keep the Foundry parent, not the callback context.
         parent = context.get_current()
 
-        def record_usage(event: SessionEvent) -> None:
+        pending: dict[str, tuple[str, int]] = {}
+
+        def record_event(event: SessionEvent) -> None:
             usage = event.data
+            end = int(event.timestamp.timestamp() * 1e9)
+            if isinstance(usage, ToolExecutionStartData):
+                pending[usage.tool_call_id] = (usage.tool_name, end)
+            elif isinstance(usage, ToolExecutionCompleteData) and usage.tool_call_id in pending:
+                name, start = pending.pop(usage.tool_call_id)
+                tracer.start_span(
+                    f"execute_tool {name}",
+                    context=parent,
+                    start_time=start,
+                    attributes={"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name},
+                ).end(end_time=end)
             if not isinstance(usage, AssistantUsageData):
                 return
-            end = int(event.timestamp.timestamp() * 1e9)
             duration = int(usage.duration.total_seconds() * 1e9) if usage.duration else 0
             span = tracer.start_span(
                 f"chat {usage.model}",
@@ -81,13 +123,10 @@ async def run_turn(
                 span.set_attribute("gen_ai.usage.output_tokens", usage.output_tokens)
             span.end(end_time=end)
 
-        unsubscribe = session.on(record_usage)
-        try:
-            return await session.send_and_wait_typed(
-                question, ChatAgentOutput, attachments=attachments, timeout=240, max_tool_turns=8
-            )
-        finally:
-            unsubscribe()
+        session.on(record_event)
+        return await session.send_and_wait_typed(
+            question, ChatAgentOutput, attachments=attachments, timeout=240, max_tool_turns=8
+        )
     except (TimeoutError, asyncio.CancelledError):
         await session.abort()
         raise

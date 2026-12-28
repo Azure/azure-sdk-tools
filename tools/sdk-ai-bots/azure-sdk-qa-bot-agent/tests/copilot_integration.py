@@ -25,11 +25,11 @@ from config.tenant_config import TenantID
 from models.chat import ChatResponse
 from models.knowledge import KnowledgeChunk
 from services.chat_service import ChatService
-from services.copilot_chat import SEARCH, WIKI, create_chat_host
 from tools.knowledge_tools import KnowledgeTools
 from utils import copilot_runtime
 from utils.azure_ai_search import SearchClient
 from utils.background_tasks import BackgroundTaskTracker
+from utils.chat_responses import create_chat_host
 from utils.copilot_runtime import copilot_client
 
 
@@ -37,11 +37,26 @@ from utils.copilot_runtime import copilot_client
 async def test_copilot_completion(monkeypatch: pytest.MonkeyPatch):
     requests = []
 
+    def tool_call(name: str, **args):
+        return {
+            "role": "assistant",
+            "tool_calls": [
+                {
+                    "id": f"call-{len(requests)}",
+                    "type": "function",
+                    "function": {"name": name, "arguments": json.dumps(args)},
+                }
+            ],
+        }
+
     async def model(request: web.Request) -> web.Response:
         body = await request.json()
         requests.append(body)
         last = body["messages"][-1]
-        if last["role"] == "tool":
+        if len(requests) == 1:
+            message = tool_call("skill", skill="typespec")
+            reason = "tool_calls"
+        elif last["role"] == "tool" and len(requests) != 2:
             ref = json.loads(last["content"])["results"][0]
             reply = {
                 "answer": ref["content"],
@@ -53,24 +68,10 @@ async def test_copilot_completion(monkeypatch: pytest.MonkeyPatch):
             # The runtime may append a clock message after the user's question.
             text = "\n".join(m["content"] for m in body["messages"] if m["role"] == "user")
             question = re.findall("Question [1-3]", text)[-1]
-            message = {
-                "role": "assistant",
-                "tool_calls": [
-                    {
-                        "id": f"call-{len(requests)}",
-                        "type": "function",
-                        "function": {
-                            "name": SEARCH,
-                            "arguments": json.dumps(
-                                {
-                                    "queries": [question],
-                                    "tenant_id": TenantID.TYPESPEC_CHANNEL_QA_BOT.value,
-                                }
-                            ),
-                        },
-                    }
-                ],
-            }
+            tenant = (
+                TenantID.TYPESPEC_CHANNEL_QA_BOT if question == "Question 1" else TenantID.GENERAL_QA_BOT
+            )
+            message = tool_call("search_knowledge_base", queries=[question], tenant_id=tenant.value)
             reason = "tool_calls"
         return web.json_response(
             {
@@ -93,27 +94,33 @@ async def test_copilot_completion(monkeypatch: pytest.MonkeyPatch):
     finally:
         await runner.cleanup()
 
-    assert len(requests) == 6
+    assert len(requests) == 7
+    assert "TypeSpec guidance" not in str(requests[0]["messages"])
+    assert "TypeSpec guidance" in str(requests[1]["messages"])
+    tools = {t["function"]["name"]: t["function"] for t in requests[0]["tools"]}
+    assert set(tools) == {"search_knowledge_base", "wiki_search", "skill"}
+    search = tools["search_knowledge_base"]["parameters"]["properties"]
+    wiki = tools["wiki_search"]["parameters"]["properties"]
+    assert "current question or evidence gap" in search["queries"]["description"]
+    assert "curated WIKI" in wiki["queries"]["description"]
+    assert "service_type" in search and "service_type" not in wiki
     assert all(
-        {t["function"]["name"] for t in r["tools"]} == {SEARCH, WIKI, "load_skill"} for r in requests
-    )
-    assert all(
-        f"original_tenant_id={TenantID.TYPESPEC_CHANNEL_QA_BOT.value}" in json.dumps(r["messages"])
+        f"original_tenant_id={TenantID.GENERAL_QA_BOT.value}" in json.dumps(r["messages"])
         for r in requests
     )
     schema = requests[0]["response_format"]["json_schema"]["schema"]
     assert schema["additionalProperties"] is False
     assert all(m["additionalProperties"] is False for m in schema["$defs"].values())
-    follow_up = requests[2]["messages"]
+    follow_up = requests[3]["messages"]
     assert sum("Question 1" in m["content"] for m in follow_up if m["role"] == "user") == 1
     assert any(m["role"] == "tool" and "Evidence 1" in m["content"] for m in follow_up)
     assert any(m["role"] == "assistant" and "Evidence 1" in (m["content"] or "") for m in follow_up)
-    independent = json.dumps(requests[4]["messages"])
+    independent = json.dumps(requests[5]["messages"])
     assert "Evidence 1" not in independent and "Question 2" not in independent
 
 
 async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
-    tenant = TenantID.TYPESPEC_CHANNEL_QA_BOT
+    tenant = TenantID.GENERAL_QA_BOT
     search = MagicMock(spec=SearchClient)
     search.top_k = 1
     search.deduplicate_chunks = SearchClient.deduplicate_chunks
@@ -141,6 +148,7 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
     provider.add_span_processor(SimpleSpanProcessor(exporter))
     tracer = provider.get_tracer("integration")
     monkeypatch.setattr(copilot_runtime, "tracer", tracer)
+    monkeypatch.setattr(copilot_runtime, "get_copilot_token", AsyncMock(return_value=None))
 
     @asynccontextmanager
     async def client_factory():
@@ -151,7 +159,7 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
             remote = trace.get_current_span(extract(carrier))
         assert remote.get_span_context().is_remote and not remote.is_recording()
         with trace.use_span(remote):
-            async with copilot_client(None) as client:
+            async with copilot_client() as client:
                 monkeypatch.setattr(
                     client,
                     "create_session",
@@ -181,7 +189,7 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
         model="local/test",
         instructions="Use the knowledge base.",
         agent_name="azure-sdk-chat-agent",
-        skills={},
+        skills={"typespec": ("TypeSpec questions", "TypeSpec guidance")},
         tools=[],
         memory=AsyncMock(recall=AsyncMock(return_value=None)),
     )
@@ -242,7 +250,7 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
 
     spans = exporter.get_finished_spans()
     assert len([s for s in spans if s.name == "host"]) == 3
-    for root in (s for s in spans if s.name == "host"):
+    for index, root in enumerate(s for s in spans if s.name == "host"):
         assert root.context
         trace_id = root.context.trace_id
         children = [s for s in spans if s.context and s.context.trace_id == trace_id and s.parent]
@@ -252,9 +260,11 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
         assert all(
             s.parent and s.parent.span_id == agent.context.span_id for s in children if s != agent
         )
-        assert len([s for s in children if s.name.startswith("chat ")]) == 2
+        assert len([s for s in children if s.name.startswith("chat ")]) == (3 if index == 0 else 2)
+        expected = ["execute_tool skill"] if index == 0 else []
         assert [s.name for s in children if s.name.startswith("execute_tool ")] == [
-            f"execute_tool {SEARCH}"
+            *expected,
+            "execute_tool search_knowledge_base",
         ]
         assert any((s.attributes or {}).get("gen_ai.usage.input_tokens") == 37 for s in children)
         assert not any(

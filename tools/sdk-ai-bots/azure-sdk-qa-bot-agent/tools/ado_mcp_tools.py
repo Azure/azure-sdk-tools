@@ -21,6 +21,7 @@ from urllib.parse import quote
 
 from agent_framework import MCPStdioTool
 import httpx
+from mcp import StdioServerParameters
 from pydantic import BaseModel
 
 from config.app_config import get as cfg
@@ -72,33 +73,6 @@ class AzureDevOpsIssueCreateResult(BaseModel):
     issue_url: str
 
 
-async def create_ado_mcp_tool() -> MCPStdioTool:
-    """Create the general read-only Azure DevOps MCP profile."""
-    return await _create_ado_mcp_tool(
-        allowed_tools=_ADO_ALLOWED_TOOLS,
-        domains=("core", "pipelines"),
-        description=(
-            "Read-only Azure DevOps MCP tools. Use to find release/CI "
-            "pipeline definitions by name and get their links."
-        ),
-    )
-
-
-async def create_evolution_ado_mcp_tool() -> MCPStdioTool:
-    """Create the issue-only Azure DevOps MCP profile for evolution."""
-    return await _create_ado_mcp_tool(
-        allowed_tools=_ADO_EVOLUTION_TOOLS,
-        domains=("work-items",),
-        description=(
-            "Azure Boards issue tools for the chatbot evolution workflow. "
-            "May query and read work items, list comments, and add comments. "
-            "Issue creation is provided separately by a source-bound tool. "
-            "Must not access pipelines, project identities, artifacts, tags, "
-            "or assignments."
-        ),
-    )
-
-
 # Additional Node / npx runtime variables forwarded alongside the shared
 # base MCP subprocess allowlist in ``utils.runtime_env``.
 _ADO_MCP_EXTRA_ENV_VARS: frozenset[str] = frozenset({
@@ -114,34 +88,35 @@ def _build_ado_mcp_env(source: dict[str, str] | None = None) -> dict[str, str]:
     return build_mcp_subprocess_env(_ADO_MCP_EXTRA_ENV_VARS, source)
 
 
-async def _create_ado_mcp_tool(
-    *,
-    allowed_tools: tuple[str, ...],
-    domains: tuple[str, ...],
-    description: str,
-) -> MCPStdioTool:
+def ado_mcp_parameters(domains: tuple[str, ...] = ("core", "pipelines")) -> StdioServerParameters:
     org = cfg("ADO_ORG", _DEFAULT_ADO_ORG) or _DEFAULT_ADO_ORG
-    env = _build_ado_mcp_env()
-
     logger.info("ADO MCP tool configured (org=%s)", org)
+    return StdioServerParameters(
+        command="npx",
+        args=["-y", _ADO_MCP_PACKAGE, org, "-d", *domains, "-a", "env"],
+        env=_build_ado_mcp_env(),
+    )
+
+
+async def create_evolution_ado_mcp_tool() -> MCPStdioTool:
+    """Create the issue-only Azure DevOps MCP profile for evolution."""
+    params = ado_mcp_parameters(("work-items",))
     return MCPStdioTool(
         name="ado-mcp-tools",
-        command="npx",
-        args=[
-            "-y",
-            _ADO_MCP_PACKAGE,
-            org,
-            "-d",
-            *domains,
-            "-a",
-            "env",
-        ],
-        env=env,
+        command=params.command,
+        args=params.args,
+        env=params.env,
         load_prompts=False,
-        allowed_tools=list(allowed_tools),
+        allowed_tools=list(_ADO_EVOLUTION_TOOLS),
         approval_mode="never_require",
         parse_tool_results=truncating_mcp_parser,
-        description=description,
+        description=(
+            "Azure Boards issue tools for the chatbot evolution workflow. "
+            "May query and read work items, list comments, and add comments. "
+            "Issue creation is provided separately by a source-bound tool. "
+            "Must not access pipelines, project identities, artifacts, tags, "
+            "or assignments."
+        ),
     )
 
 

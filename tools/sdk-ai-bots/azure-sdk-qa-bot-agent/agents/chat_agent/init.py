@@ -4,7 +4,6 @@ import asyncio
 import logging
 import os
 import sys
-from contextlib import asynccontextmanager
 from pathlib import Path
 
 import yaml
@@ -17,22 +16,15 @@ load_dotenv(override=False)
 os.environ["ENABLE_SENSITIVE_DATA"] = "false"
 
 from config import app_config
-from services.copilot_chat import create_chat_host
-from services.copilot_tools import chat_mcp_tools, web_search_tool
 from skills.tenant_skills import chat_skills
-from tools.github_mcp_tools import get_copilot_token
+from tools.copilot import chat_mcp_tools, web_search_tool
 from tools.knowledge_tools import KnowledgeTools
 from utils.azure_ai_foundry import get_project_client
 from utils.azure_memory_store import ensure_user_memory_store
+from utils.chat_responses import create_chat_host
 from utils.content_sanitization import install_log_sanitization
 from utils.copilot_runtime import copilot_client
 from utils.memory_context_provider import ChatMemory
-
-
-@asynccontextmanager
-async def chat_client():
-    async with copilot_client(await get_copilot_token()) as client:
-        yield client
 
 
 async def main() -> None:
@@ -43,7 +35,7 @@ async def main() -> None:
     await ensure_user_memory_store(project)
     async with chat_mcp_tools() as tools, project.get_openai_client() as web:
         host = create_chat_host(
-            chat_client,
+            copilot_client,
             KnowledgeTools(),
             model=app_config.get("COPILOT_MODEL", "auto"),
             instructions=(root / "instruction.md").read_text(encoding="utf-8"),

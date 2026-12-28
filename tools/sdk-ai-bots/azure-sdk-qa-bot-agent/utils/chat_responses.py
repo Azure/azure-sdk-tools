@@ -1,14 +1,11 @@
-"""Expose Copilot chat over the native Foundry Responses protocol."""
+"""Expose Copilot chat over the Foundry Responses protocol."""
 
-import inspect
 import json
 import logging
 import os
 import re
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import replace
-from typing import Literal
 
 import httpx
 from azure.ai.agentserver.responses import (
@@ -22,37 +19,17 @@ from azure.ai.agentserver.responses.models import (
     ResponseStreamEvent,  # pyright: ignore[reportPrivateImportUsage] -- generated public re-export
 )
 from azure.core.exceptions import AzureError
-from copilot import CopilotClient, JsonRpcError, define_tool
+from copilot import CopilotClient, JsonRpcError
 from copilot.session import Attachment
-from copilot.tools import Tool, ToolInvocation, ToolResult
-from opentelemetry import context as otel_context
-from pydantic import BaseModel, Field
+from copilot.tools import Tool, ToolInvocation
 
 from config.tenant_config import TenantID, get_tenant_config
-from skills.tenant_skills import get_skill_to_tenant_map
-from tools.knowledge_tools import KnowledgeTools
+from skills.tenant_skills import ChatSkills
+from tools.knowledge_tools import KnowledgeTools, RetrievalInput
 from utils import copilot_runtime
 from utils.memory_context_provider import ChatMemory
 
 logger = logging.getLogger(__name__)
-SEARCH = "search_knowledge_base"
-WIKI = "wiki_search"
-MAX_TOOL_CALLS = 10
-
-
-class WikiInput(BaseModel, extra="forbid"):
-    queries: list[str] = Field(min_length=1, max_length=3)
-    tenant_id: TenantID
-    sources: list[str] | None = None
-    search_mode: Literal["quick", "deep"] = "quick"
-
-
-class SearchInput(WikiInput):
-    service_type: Literal["management-plane", "data-plane"] | None = None
-
-
-class SkillInput(BaseModel, extra="forbid"):
-    name: str
 
 
 def _text(item: dict) -> str:
@@ -73,13 +50,13 @@ def _attachments(items: list[dict]) -> list[Attachment]:
     return images
 
 
-def _history(items: Sequence[OutputItem]) -> list[dict]:
+def _history(items: Sequence[OutputItem], retrieval_names: set[str]) -> list[dict]:
     """Import completed turns without dispatching historical calls again."""
     events = []
     calls = set()
     for index, item in enumerate(items):
         data = item.as_dict()
-        if data["type"] == "function_call" and data["name"] in (SEARCH, WIKI):
+        if data["type"] == "function_call" and data["name"] in retrieval_names:
             calls.add(data["call_id"])
             call = {"toolCallId": data["call_id"], "arguments": json.loads(data["arguments"])}
             events.append(
@@ -135,72 +112,9 @@ def create_chat_host(
         yield stream.emit_created()
         yield stream.emit_in_progress()
         evidence: list[tuple[str, str, str, str]] = []
-        count = 0
 
-        @define_tool(
-            name=SEARCH, description="Search source documents for 1-3 questions.", skip_permission=True
-        )
-        async def retrieve(args: SearchInput) -> str:
-            validate_scope(args)
-            return (
-                await knowledge.search_knowledge_base(**args.model_dump(mode="json"))
-            ).model_dump_json()
-
-        @define_tool(
-            name=WIKI,
-            description="Search wiki overviews and their source documents.",
-            skip_permission=True,
-        )
-        async def wiki(args: WikiInput) -> str:
-            validate_scope(args)
-            return (await knowledge.wiki_search(**args.model_dump(mode="json"))).model_dump_json()
-
-        def validate_scope(args: WikiInput) -> None:
-            config = get_tenant_config(args.tenant_id)
-            if args.tenant_id not in active or not config or config.agent.name != agent_name:
-                raise ValueError("Load the tenant skill before searching")
-            if args.sources and not set(args.sources).issubset(s.name for s in config.sources):
-                raise ValueError("Unknown source for tenant")
-
-        @define_tool(
-            name="load_skill",
-            description="Load a named skill with its references.",
-            skip_permission=True,
-        )
-        async def load_skill(args: SkillInput) -> str:
-            content = skills[args.name][1]
-            if target := get_skill_to_tenant_map().get(args.name):
-                active.add(target)
-            return content
-
-        async def invoke(invocation: ToolInvocation) -> ToolResult:
-            nonlocal count
-            count += 1
-            if count > MAX_TOOL_CALLS:
-                return ToolResult(result_type="failure", text_result_for_llm="Tool call limit reached.")
-            name = invocation.tool_name
-            handler = registered[name].handler
-            if not handler:
-                raise RuntimeError("Missing tool handler")
-            with copilot_runtime.tracer.start_as_current_span(
-                f"execute_tool {name}",
-                context=parent,
-                attributes={"gen_ai.operation.name": "execute_tool", "gen_ai.tool.name": name},
-                record_exception=False,
-            ):
-                result = handler(invocation)
-                if inspect.isawaitable(result):
-                    result = await result
-            if name in (SEARCH, WIKI) and result.result_type == "success":
-                evidence.append(
-                    (
-                        name,
-                        invocation.tool_call_id,
-                        json.dumps(invocation.arguments),
-                        result.text_result_for_llm,
-                    )
-                )
-            return result
+        def record(call: ToolInvocation, payload: str) -> None:
+            evidence.append((call.tool_name, call.tool_call_id, json.dumps(call.arguments), payload))
 
         try:
             items = [item.as_dict() for item in await context.get_input_items()]
@@ -229,22 +143,18 @@ def create_chat_host(
                 if tenant_context
                 else TenantID.GENERAL_QA_BOT
             )
-            active = {tenant}
-            prompt = [
-                instructions,
-                tenant_context or f"[tenant_context] original_tenant_id={tenant.value}",
-            ]
-            registered = {tool.name: tool for tool in (retrieve, wiki, *tools)}
-            if tenant != TenantID.AZURE_TYPESPEC_AUTHORING:
-                registered[load_skill.name] = load_skill
-                prompt.append(
-                    "Available skills:\n" + "\n".join(f"{k}: {v[0]}" for k, v in skills.items())
-                )
-            if memories := await memory.recall(question, scope, tenant.value, context.response_id):
-                question_with_memory = f"{memories}\n\n{question}"
-            else:
-                question_with_memory = question
-            previous = _history(history)
+            provider = ChatSkills(tenant, skills)
+
+            def authorize(args: RetrievalInput) -> None:
+                config = get_tenant_config(args.tenant_id)
+                if args.tenant_id not in provider.active or not config or config.agent.name != agent_name:
+                    raise ValueError("Load the tenant skill before searching")
+                if args.sources and not set(args.sources).issubset(s.name for s in config.sources):
+                    raise ValueError("Unknown source for tenant")
+
+            retrieval = knowledge.copilot_tools(authorize, record)
+            tenant_context = tenant_context or f"[tenant_context] original_tenant_id={tenant.value}"
+            memories = await memory.recall(question, scope, tenant.value, context.response_id)
             async with client_factory() as client:
                 with copilot_runtime.tracer.start_as_current_span(
                     f"invoke_agent {agent_name}",
@@ -255,15 +165,15 @@ def create_chat_host(
                     },
                     record_exception=False,
                 ):
-                    parent = otel_context.get_current()
                     answer = await copilot_runtime.run_turn(
                         client,
-                        question_with_memory,
+                        f"{memories}\n\n{question}" if memories else question,
                         model=model,
-                        instructions="\n\n".join(prompt),
-                        tools=[replace(t, handler=invoke) for t in registered.values()],
+                        instructions=f"{instructions}\n\n{tenant_context}",
+                        tools=[*retrieval, *tools],
+                        skills=provider if provider.catalog else None,
                         attachments=_attachments(users),
-                        history=previous,
+                        history=_history(history, {tool.name for tool in retrieval}),
                     )
             await memory.remember(question, answer.answer, scope)
         except (AzureError, httpx.HTTPError, JsonRpcError, OSError, RuntimeError, ValueError) as exc:

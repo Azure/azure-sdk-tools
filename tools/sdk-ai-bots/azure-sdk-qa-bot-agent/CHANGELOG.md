@@ -5,6 +5,7 @@
 ### Bugs Fixed
 
 - Replace raw user messages, search queries, stream payloads, and conversation-derived agent output in application and debug logs with metadata-only diagnostics.
+- Preserve safe error codes, incomplete-response reasons, HTTP status codes, response IDs, and token counts without logging free-form error messages or payloads.
 
 ## 0.2.14 (2026-12-25)
 

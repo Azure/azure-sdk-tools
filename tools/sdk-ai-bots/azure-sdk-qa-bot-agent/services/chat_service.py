@@ -74,6 +74,11 @@ from openai.types.responses.response_input_item_param import ResponseInputItemPa
 from config.tenant_config import TenantID
 from typing import cast
 from utils.background_tasks import BackgroundTaskTracker
+from utils.logging_metadata import (
+    safe_error_code,
+    safe_incomplete_reason,
+    safe_token_usage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -301,12 +306,13 @@ class ChatService:
 
         if response.status != "completed":
             logger.warning(
-                "Agent response not completed: id=%s, status=%s, has_error=%s, "
-                "has_incomplete_details=%s, conversation=%s",
+                "Agent response not completed: id=%s, status=%s, error=%s, "
+                "incomplete_details=%s, usage=%s, conversation=%s",
                 response.id,
                 response.status,
-                response.error is not None,
-                response.incomplete_details is not None,
+                safe_error_code(response.error),
+                safe_incomplete_reason(response.incomplete_details),
+                safe_token_usage(response.usage),
                 agent_conversation_id,
             )
         else:

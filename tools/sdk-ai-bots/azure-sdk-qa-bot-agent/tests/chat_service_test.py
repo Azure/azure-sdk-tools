@@ -12,6 +12,13 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from azure.ai.projects.models import AgentVersionDetails
 from azure.core.async_paging import AsyncItemPaged
+from openai.types.responses.response import IncompleteDetails
+from openai.types.responses.response_error import ResponseError
+from openai.types.responses.response_usage import (
+    InputTokensDetails,
+    OutputTokensDetails,
+    ResponseUsage,
+)
 
 from config.app_config import AppConfigSnapshot
 from models.chat import (
@@ -184,14 +191,47 @@ async def test_backend_resolves_before_returning_and_saving_the_answer(
 
 
 @pytest.mark.asyncio
-async def test_incomplete_response_logs_metadata_without_payload(placeholder_chat, caplog):
+@pytest.mark.parametrize(
+    "code, reason, usage_kind",
+    [
+        ("server_error", "max_output_tokens", "valid"),
+        ("rate_limit_exceeded", "content_filter", "valid"),
+        ("private-chat-text", "private-chat-text", "valid"),
+        ("server_error", "max_output_tokens", "invalid"),
+        (None, None, "none"),
+    ],
+)
+async def test_incomplete_response_logs_metadata_without_payload(
+    placeholder_chat, caplog, code, reason, usage_kind,
+):
     private_text = "private-chat-text"
     state = placeholder_chat
+    usage = None
+    if usage_kind == "valid":
+        usage = ResponseUsage.model_construct(
+            input_tokens=13, output_tokens=17, total_tokens=30,
+            input_tokens_details=InputTokensDetails.model_construct(
+                cached_tokens=5, cache_write_tokens=3,
+            ),
+            output_tokens_details=OutputTokensDetails.model_construct(reasoning_tokens=7),
+        )
+    elif usage_kind == "invalid":
+        usage = ResponseUsage.model_construct(
+            input_tokens=private_text, output_tokens=True, total_tokens=-1,
+            input_tokens_details=InputTokensDetails.model_construct(
+                cached_tokens=-2, cache_write_tokens=private_text,
+            ),
+            output_tokens_details=OutputTokensDetails.model_construct(reasoning_tokens=False),
+        )
     state.invoke.return_value = ("trace-id", SimpleNamespace(
         id="response-1", status="incomplete", output=[], output_text=private_text,
-        error=SimpleNamespace(message=private_text),
-        incomplete_details=SimpleNamespace(reason=private_text),
-        usage=None,
+        error=ResponseError.model_construct(
+            code=code, message=private_text, param=private_text,
+        ) if code is not None else None,
+        incomplete_details=IncompleteDetails.model_construct(
+            reason=reason,
+        ) if reason is not None else None,
+        usage=usage,
     ))
 
     result = await state.service.chat(ChatRequest(
@@ -202,8 +242,16 @@ async def test_incomplete_response_logs_metadata_without_payload(placeholder_cha
 
     assert result.answer == private_text
     assert private_text not in caplog.text
-    assert "has_error=True" in caplog.text
-    assert "has_incomplete_details=True" in caplog.text
+    assert f"error={'unknown' if code == private_text else code}" in caplog.text
+    assert f"incomplete_details={'unknown' if reason == private_text else reason}" in caplog.text
+    if usage_kind == "valid":
+        for name, count in (
+            ("input_tokens", 13), ("output_tokens", 17), ("total_tokens", 30),
+            ("cached_tokens", 5), ("cache_write_tokens", 3), ("reasoning_tokens", 7),
+        ):
+            assert f"'{name}': {count}" in caplog.text
+    else:
+        assert f"usage={'{}' if usage_kind == 'invalid' else 'None'}" in caplog.text
 
 
 @pytest.mark.asyncio

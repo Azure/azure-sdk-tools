@@ -18,6 +18,8 @@ from openai.types.responses import (
     ResponseFunctionToolCall,
     ResponseFunctionToolCallOutputItem,
 )
+from openai.types.responses.response import IncompleteDetails
+from openai.types.responses.response_error import ResponseError
 
 _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PROJECT_ROOT not in sys.path:
@@ -34,7 +36,7 @@ from services.chatbot_evolution_agent_service import ChatbotEvolutionAgentServic
 from services.knowledge_service import KnowledgeService
 from services.thread_memory_service import ThreadMemoryService
 from tools.knowledge_tools import KnowledgeTools, _resolve_source_filters
-from utils.azure_ai_foundry_agent import HostedAgentClient
+from utils.azure_ai_foundry_agent import EmptyAgentResponseError, HostedAgentClient
 from utils.azure_ai_search import NON_WIKI_FILTER, SearchClient
 from utils.memory_context_provider import MemoryContextProvider
 from utils.text_util import preprocess_message
@@ -93,6 +95,16 @@ async def test_episode_search_logs_only_metadata(user_text, monkeypatch, caplog)
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize(
+    "code, reason, expected_code, expected_reason",
+    [
+        ("server_error", "max_output_tokens", "server_error", "max_output_tokens"),
+        ("rate_limit_exceeded", "content_filter", "rate_limit_exceeded", "content_filter"),
+        (_PRIVATE_TEXT, _PRIVATE_TEXT, "unknown", "unknown"),
+        ([_PRIVATE_TEXT], {"message": _PRIVATE_TEXT}, "unknown", "unknown"),
+        (None, None, None, None),
+    ],
+)
+@pytest.mark.parametrize(
     "event_type",
     [
         "response.output_text.delta",
@@ -101,12 +113,18 @@ async def test_episode_search_logs_only_metadata(user_text, monkeypatch, caplog)
         "response.incomplete",
     ],
 )
-async def test_stream_logs_only_metadata(event_type, caplog) -> None:
+async def test_stream_logs_only_metadata(
+    event_type, code, reason, expected_code, expected_reason, caplog,
+) -> None:
     response = SimpleNamespace(
         output_text=_PRIVATE_TEXT,
         status="completed",
-        error=SimpleNamespace(message=_PRIVATE_TEXT),
-        incomplete_details=SimpleNamespace(reason=_PRIVATE_TEXT),
+        error=ResponseError.model_construct(
+            code=code, message=_PRIVATE_TEXT,
+        ) if code is not None else None,
+        incomplete_details=IncompleteDetails.model_construct(
+            reason=reason,
+        ) if reason is not None else None,
     )
 
     async def stream():
@@ -122,6 +140,9 @@ async def test_stream_logs_only_metadata(event_type, caplog) -> None:
     assert actual.output_text == _PRIVATE_TEXT
     assert _PRIVATE_TEXT not in caplog.text
     assert f"type={event_type}" in caplog.text
+    if event_type in ("response.failed", "response.incomplete"):
+        assert f"error={expected_code}" in caplog.text
+        assert f"incomplete_details={expected_reason}" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -276,6 +297,10 @@ async def test_retriever_failure_logs_only_metadata(monkeypatch, caplog) -> None
         (BadRequestError, 400, None),
         (NotFoundError, 404, None),
         (APIStatusError, 500, None),
+        (APIStatusError, 500, "server_error"),
+        (APIStatusError, 503, "server_error"),
+        (APIStatusError, 429, "rate_limit_exceeded"),
+        (APIStatusError, 500, _PRIVATE_TEXT),
         (APIStatusError, 424, "session_not_ready"),
         (BadRequestError, 400, "content_filter"),
         (RuntimeError, None, None),
@@ -306,6 +331,71 @@ async def test_invocation_error_logs_only_metadata(error_class, status, code, ca
             await hosted.invoke(conversation_items=[], agent_ref={})
     assert _PRIVATE_TEXT not in caplog.text
     assert f"error_type={error_class.__name__}" in caplog.text
+    if status is not None:
+        assert f"status_code={status}" in caplog.text
+        expected_code = "unknown" if code in (None, _PRIVATE_TEXT) else code
+        assert f"error_code={expected_code}" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status", [_PRIVATE_TEXT, True, 700])
+async def test_invocation_rejects_untrusted_http_metadata(status, caplog) -> None:
+    error = APIStatusError(
+        _PRIVATE_TEXT,
+        response=httpx.Response(
+            500, request=httpx.Request("POST", "https://example.test"),
+        ),
+        body={"code": _PRIVATE_TEXT, "message": _PRIVATE_TEXT},
+    )
+    error.status_code = status
+    create = AsyncMock(side_effect=error)
+    client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    caplog.set_level(logging.DEBUG)
+
+    with pytest.raises(RuntimeError) as raised:
+        await HostedAgentClient(client, max_retries=1, retry_delay=0).invoke(
+            conversation_items=[], agent_ref={},
+        )
+
+    assert raised.value.__cause__ is error
+    create.assert_awaited_once()
+    assert _PRIVATE_TEXT not in caplog.text
+    assert "status_code=None, error_code=unknown" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("early_error", [False, True])
+async def test_empty_response_logs_safe_metadata_and_preserves_retries(
+    early_error, monkeypatch, caplog,
+) -> None:
+    error = EmptyAgentResponseError(_PRIVATE_TEXT)
+    response = SimpleNamespace(
+        id="empty-response-1", status="completed", output_text="",
+        private_message=_PRIVATE_TEXT,
+    )
+
+    async def stream():
+        yield SimpleNamespace(type="response.completed", response=response)
+
+    create = AsyncMock(
+        side_effect=error if early_error else lambda **kwargs: stream()
+    )
+    client = SimpleNamespace(responses=SimpleNamespace(create=create))
+    hosted = HostedAgentClient(client, max_retries=2, retry_delay=0)
+    monkeypatch.setattr(hosted, "_poll_response", AsyncMock(return_value=response))
+    caplog.set_level(logging.DEBUG)
+
+    with pytest.raises(RuntimeError) as raised:
+        await hosted.invoke(conversation_items=[], agent_ref={})
+
+    assert isinstance(raised.value.__cause__, EmptyAgentResponseError)
+    assert create.await_count == 2
+    assert _PRIVATE_TEXT not in caplog.text
+    if early_error:
+        assert raised.value.__cause__ is error
+        assert "response=None, status=None" in caplog.text
+    else:
+        assert "response=empty-response-1, status=completed" in caplog.text
 
 
 @pytest.mark.asyncio

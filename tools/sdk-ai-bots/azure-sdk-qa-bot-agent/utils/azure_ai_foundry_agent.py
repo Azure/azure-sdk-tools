@@ -27,6 +27,11 @@ from openai.types.responses import ResponseOutputMessage, ResponseOutputText
 from openai.types.responses.response_input_item_param import ResponseInputItemParam
 
 from utils.azure_ai_foundry import set_stateless_session_id
+from utils.logging_metadata import (
+    safe_error_code,
+    safe_http_status,
+    safe_incomplete_reason,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -151,6 +156,7 @@ class HostedAgentClient:
             if agent_session_id:
                 extra_body["agent_session_id"] = agent_session_id
             stream = None
+            response: OpenAIResponse | None = None
             try:
                 # Only this explicit pre-execution rejection is safe to retry
                 # independently of the invocation's side-effect retry policy.
@@ -171,10 +177,13 @@ class HostedAgentClient:
                         ):
                             raise
                         logger.warning(
-                            "Hosted agent session is not ready (attempt %d/%d): error_type=%s",
+                            "Hosted agent session is not ready (attempt %d/%d): "
+                            "error_type=%s, status_code=%s, error_code=%s",
                             ready_attempt,
                             self._session_ready_max_attempts,
                             type(ex).__name__,
+                            safe_http_status(ex),
+                            safe_error_code(ex),
                         )
                         await asyncio.sleep(self._retry_delay * ready_attempt)
                 # Bound the wait for the stream to complete.
@@ -204,9 +213,11 @@ class HostedAgentClient:
                 if isinstance(ex, BadRequestError) and _is_content_filter_error(ex):
                     logger.error(
                         "Agent request blocked by content safety policy: "
-                        "conversation=%s, error_type=%s",
+                        "conversation=%s, error_type=%s, status_code=%s, error_code=%s",
                         agent_conversation_id,
                         type(ex).__name__,
+                        safe_http_status(ex),
+                        safe_error_code(ex),
                     )
                     return None, _build_content_safety_response()
                 # Rejected cached session: drop it and retry without one.
@@ -218,22 +229,26 @@ class HostedAgentClient:
                     continue
                 logger.warning(
                     "Failed to create agent stream (attempt %d/%d): "
-                    "conversation=%s, error_type=%s",
+                    "conversation=%s, error_type=%s, status_code=%s, error_code=%s",
                     attempt,
                     self._max_retries,
                     agent_conversation_id,
                     type(ex).__name__,
+                    safe_http_status(ex),
+                    safe_error_code(ex),
                 )
             except (APIConnectionError, APITimeoutError, APIStatusError, JSONDecodeError) as ex:
                 last_error = ex
                 await self.close_stream(stream)
                 logger.warning(
                     "Failed to create agent stream (attempt %d/%d): "
-                    "conversation=%s, error_type=%s",
+                    "conversation=%s, error_type=%s, status_code=%s, error_code=%s",
                     attempt,
                     self._max_retries,
                     agent_conversation_id,
                     type(ex).__name__,
+                    safe_http_status(ex),
+                    safe_error_code(ex),
                 )
             except asyncio.TimeoutError as ex:
                 last_error = ex
@@ -253,11 +268,13 @@ class HostedAgentClient:
                     raise ConversationBrokenError(str(ex)) from ex
                 logger.warning(
                     "Agent returned no usable response (attempt %d/%d): "
-                    "conversation=%s, error_type=%s",
+                    "conversation=%s, error_type=%s, response=%s, status=%s",
                     attempt,
                     self._max_retries,
                     agent_conversation_id,
                     type(ex).__name__,
+                    getattr(response, "id", None),
+                    getattr(response, "status", None),
                 )
             except RuntimeError as ex:
                 last_error = ex
@@ -329,11 +346,11 @@ class HostedAgentClient:
             ):
                 failed = getattr(event, "response", None)
                 logger.error(
-                    "Agent stream %s: has_error=%s, has_incomplete_details=%s, status=%s, "
+                    "Agent stream %s: error=%s, incomplete_details=%s, status=%s, "
                     "conversation=%s",
                     event.type,
-                    getattr(failed, "error", None) is not None,
-                    getattr(failed, "incomplete_details", None) is not None,
+                    safe_error_code(getattr(failed, "error", None)),
+                    safe_incomplete_reason(getattr(failed, "incomplete_details", None)),
                     getattr(failed, "status", None),
                     agent_conversation_id,
                 )

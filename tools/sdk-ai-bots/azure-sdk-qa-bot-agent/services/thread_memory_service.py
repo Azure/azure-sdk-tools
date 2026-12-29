@@ -23,6 +23,7 @@ from models.episode import Episode, EpisodeDocument
 from utils.azure_ai_foundry import get_embedding_client, get_project_client
 from utils.azure_cosmosdb import save_episode
 from utils.content_sanitization import SanitizationPolicy, sanitize_text
+from utils.logging_metadata import safe_json_error, safe_validation_metadata
 from config.app_config import get as cfg
 
 logger = logging.getLogger(__name__)
@@ -183,7 +184,7 @@ class ThreadMemoryService:
             return None
 
         raw = (response.choices[0].message.content or "").strip()
-        logger.debug("Episode extraction raw response: %s", raw[:500])
+        logger.debug("Episode extraction response: response_len=%d", len(raw))
         return self._parse_episode(raw)
 
     async def _generate_embedding(self, text: str) -> list[float]:
@@ -311,21 +312,42 @@ class ThreadMemoryService:
         """Parse the LLM JSON response into an Episode or None."""
         try:
             data = json.loads(raw)
-        except json.JSONDecodeError:
-            logger.warning("Episode extraction returned invalid JSON: %s", raw[:200])
+        except json.JSONDecodeError as exc:
+            logger.warning(
+                "Episode extraction returned invalid JSON: response_len=%d, "
+                "outcome=invalid_json, error=%s",
+                len(raw),
+                safe_json_error(exc),
+            )
             return None
 
         if data is None:
+            logger.debug(
+                "Episode extraction parsed: response_len=%d, outcome=no_episode", len(raw)
+            )
             return None
 
         # The LLM might wrap the episode in a key
         if isinstance(data, dict) and "episode" in data:
             data = data["episode"]
         if data is None:
+            logger.debug(
+                "Episode extraction parsed: response_len=%d, outcome=no_episode", len(raw)
+            )
             return None
 
         try:
-            return Episode.model_validate(data)
-        except Exception:
-            logger.warning("Episode validation failed: %s", raw[:200], exc_info=True)
+            episode = Episode.model_validate(data)
+        except Exception as exc:
+            logger.warning(
+                "Episode validation failed: response_len=%d, outcome=invalid_episode, "
+                "error_type=%s, validation=%s",
+                len(raw),
+                type(exc).__name__,
+                safe_validation_metadata(exc, Episode),
+            )
             return None
+        logger.debug(
+            "Episode extraction parsed: response_len=%d, outcome=episode", len(raw)
+        )
+        return episode

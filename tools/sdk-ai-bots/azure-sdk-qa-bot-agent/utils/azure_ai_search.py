@@ -464,7 +464,11 @@ class SearchClient:
                 if isinstance(res, BaseException):
                     if isinstance(res, asyncio.CancelledError):
                         raise res
-                    logger.warning("Retriever failed for query=%r: %s", query, res)
+                    logger.warning(
+                        "Retriever failed: query_len=%d, error_type=%s",
+                        len(query),
+                        type(res).__name__,
+                    )
                     continue
                 if res:
                     ranked_lists.append(res)

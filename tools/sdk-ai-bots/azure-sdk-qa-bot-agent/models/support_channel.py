@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import logging
+from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Literal
 
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -59,6 +60,17 @@ class SupportChannelCatalog(SupportChannelModel):
         )
 
 
+@dataclass(frozen=True)
+class ChannelResolution:
+    """Resolve a key or display name without retaining the untrusted reference."""
+
+    channel: SupportChannel | None
+    status: Literal[
+        "resolved", "empty_reference", "unknown_channel", "catalog_unavailable"
+    ]
+    reference_length: int
+
+
 class _UniqueKeyLoader(yaml.SafeLoader):
     pass
 
@@ -110,15 +122,22 @@ def get_support_channel_catalog() -> SupportChannelCatalog | None:
     return catalog
 
 
-def get_support_channel(target: str | None) -> SupportChannel | None:
-    """Resolve a configured support channel by key or case-insensitive name."""
-    if not target or not target.strip():
-        return None
+def resolve_support_channel(channel_reference: str) -> ChannelResolution:
+    """Return a catalog entry or a safe reason why the reference cannot resolve."""
+    reference = channel_reference.strip()
+    reference_length = len(reference)
+    if not reference:
+        return ChannelResolution(None, "empty_reference", reference_length)
     catalog = get_support_channel_catalog()
     if catalog is None:
-        return None
-    normalized = target.strip().casefold()
+        return ChannelResolution(None, "catalog_unavailable", reference_length)
+    normalized = reference.casefold()
     for ch in catalog.support_channels:
         if ch.key.casefold() == normalized or ch.name.strip().casefold() == normalized:
-            return ch
-    return None
+            return ChannelResolution(ch, "resolved", reference_length)
+    return ChannelResolution(None, "unknown_channel", reference_length)
+
+
+def get_support_channel(target: str | None) -> SupportChannel | None:
+    """Resolve a configured support channel by key or case-insensitive name."""
+    return resolve_support_channel(target or "").channel

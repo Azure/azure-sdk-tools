@@ -5,6 +5,7 @@ from __future__ import annotations
 import logging
 from models.knowledge_retrieve import KnowledgeRetrieveResponse, KnowledgeRetrieveRequest
 from tools.knowledge_tools import KnowledgeTools
+from utils.logging_metadata import safe_exception_metadata
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,7 @@ class KnowledgeService:
             req.tenant_id.value
         )
         
+        operation = "search_knowledge_base"
         try:
             # Call the search_knowledge_base tool
             search_result = await self._knowledge_tools.search_knowledge_base(
@@ -56,6 +58,7 @@ class KnowledgeService:
             )
 
             if req.with_wiki_search:
+                operation = "wiki_search"
                 wiki_search_result = await self._knowledge_tools.wiki_search(
                     queries=queries,
                     tenant_id=req.tenant_id.value,
@@ -69,5 +72,14 @@ class KnowledgeService:
             return KnowledgeRetrieveResponse(has_result=has_result, knowledge_list=search_result.results)
             
         except Exception as e:
-            logger.error("search_knowledge_base failed: %s", str(e), exc_info=True)
+            metadata = safe_exception_metadata(e)
+            logger.error(
+                "Knowledge retrieval failed: operation=%s, tenant=%s, "
+                "error_type=%s, status_code=%s, error_code=%s",
+                operation,
+                req.tenant_id.value,
+                metadata["error_type"],
+                metadata["status_code"],
+                metadata["error_code"],
+            )
             raise

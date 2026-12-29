@@ -34,7 +34,7 @@ from models.chat import (
 )
 from models.conversation import ConversationMessage, ConversationType
 from models.knowledge import DocumentContext, Reference, SearchKnowledgeBaseResult
-from models.support_channel import get_support_channel
+from models.support_channel import resolve_support_channel
 from services.conversation_service import ConversationService
 from services.teams_mention_service import resolve_answer_mentions
 from tools import TOOL_REGISTRY
@@ -74,6 +74,11 @@ from openai.types.responses.response_input_item_param import ResponseInputItemPa
 from config.tenant_config import TenantID
 from typing import cast
 from utils.background_tasks import BackgroundTaskTracker
+from utils.logging_metadata import (
+    safe_error_code,
+    safe_incomplete_reason,
+    safe_token_usage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -305,9 +310,9 @@ class ChatService:
                 "incomplete_details=%s, usage=%s, conversation=%s",
                 response.id,
                 response.status,
-                response.error,
-                response.incomplete_details,
-                response.usage,
+                safe_error_code(response.error),
+                safe_incomplete_reason(response.incomplete_details),
+                safe_token_usage(response.usage),
                 agent_conversation_id,
             )
         else:
@@ -706,7 +711,11 @@ class ChatService:
 
         # Extract any explicit {{channel:<key>}} handoff placeholder.
         answer, route_channel_name, route_channel_link = (
-            self._extract_support_channel_from_text(answer)
+            self._extract_support_channel_from_text(
+                answer,
+                response_id=response.id,
+                conversation_id=agent_conversation_id,
+            )
         )
 
         references = (
@@ -776,6 +785,9 @@ class ChatService:
     @staticmethod
     def _extract_support_channel_from_text(
         text: str,
+        *,
+        response_id: str | None = None,
+        conversation_id: str | None = None,
     ) -> tuple[str, str | None, str | None]:
         """Resolve and strip ``{{channel:<key>}}`` handoff placeholders."""
         matches = list(_CHANNEL_PLACEHOLDER_RE.finditer(text))
@@ -785,14 +797,25 @@ class ChatService:
         resolved_name: str | None = None
         resolved_link: str | None = None
         for match in matches:
-            raw_target = match.group(1).strip()
-            channel = get_support_channel(raw_target)
+            resolution = resolve_support_channel(match.group(1))
+            channel = resolution.channel
             if channel is None:
                 logger.warning(
-                    "Ignoring unrecognized support channel placeholder: %s",
-                    raw_target,
+                    "Ignoring support channel placeholder: reason=%s, reference_len=%d, "
+                    "response=%s, conversation=%s",
+                    resolution.status,
+                    resolution.reference_length,
+                    response_id,
+                    conversation_id,
                 )
             else:
+                logger.debug(
+                    "Support channel resolved: key=%s, name=%s, response=%s, conversation=%s",
+                    channel.key,
+                    channel.name,
+                    response_id,
+                    conversation_id,
+                )
                 resolved_name = channel.name
                 resolved_link = channel.link
 
@@ -927,6 +950,10 @@ class ChatService:
                     decoded = response_model.model_validate_json(json_str)
                     results.setdefault(tool_name, []).append(decoded)
             except Exception as e:
-                logger.warning("Failed to decode tool output for %s: %s", tool_name, e)
+                logger.warning(
+                    "Failed to decode tool output for %s: error_type=%s",
+                    tool_name,
+                    type(e).__name__,
+                )
 
         return results

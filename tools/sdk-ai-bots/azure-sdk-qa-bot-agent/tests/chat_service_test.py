@@ -12,6 +12,13 @@ from unittest.mock import AsyncMock, MagicMock
 import pytest
 from azure.ai.projects.models import AgentVersionDetails
 from azure.core.async_paging import AsyncItemPaged
+from openai.types.responses.response import IncompleteDetails
+from openai.types.responses.response_error import ResponseError
+from openai.types.responses.response_usage import (
+    InputTokensDetails,
+    OutputTokensDetails,
+    ResponseUsage,
+)
 
 from config.app_config import AppConfigSnapshot
 from models.chat import (
@@ -181,6 +188,70 @@ async def test_backend_resolves_before_returning_and_saving_the_answer(
     state.service._save_bot_answer_to_conversation.assert_awaited_once_with(
         request, "response-1", expected, "trace-id",
     )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "code, reason, usage_kind",
+    [
+        ("server_error", "max_output_tokens", "valid"),
+        ("rate_limit_exceeded", "content_filter", "valid"),
+        ("private-chat-text", "private-chat-text", "valid"),
+        ("server_error", "max_output_tokens", "invalid"),
+        (None, None, "none"),
+    ],
+)
+async def test_incomplete_response_logs_metadata_without_payload(
+    placeholder_chat, caplog, code, reason, usage_kind,
+):
+    private_text = "private-chat-text"
+    state = placeholder_chat
+    usage = None
+    if usage_kind == "valid":
+        usage = ResponseUsage.model_construct(
+            input_tokens=13, output_tokens=17, total_tokens=30,
+            input_tokens_details=InputTokensDetails.model_construct(
+                cached_tokens=5, cache_write_tokens=3,
+            ),
+            output_tokens_details=OutputTokensDetails.model_construct(reasoning_tokens=7),
+        )
+    elif usage_kind == "invalid":
+        usage = ResponseUsage.model_construct(
+            input_tokens=private_text, output_tokens=True, total_tokens=-1,
+            input_tokens_details=InputTokensDetails.model_construct(
+                cached_tokens=-2, cache_write_tokens=private_text,
+            ),
+            output_tokens_details=OutputTokensDetails.model_construct(reasoning_tokens=False),
+        )
+    state.invoke.return_value = ("trace-id", SimpleNamespace(
+        id="response-1", status="incomplete", output=[], output_text=private_text,
+        error=ResponseError.model_construct(
+            code=code, message=private_text, param=private_text,
+        ) if code is not None else None,
+        incomplete_details=IncompleteDetails.model_construct(
+            reason=reason,
+        ) if reason is not None else None,
+        usage=usage,
+    ))
+
+    result = await state.service.chat(ChatRequest(
+        tenant_id="typespec_channel_qa_bot",
+        message=ChatMessage(role="user", content=private_text),
+    ))
+    await asyncio.gather(*state.tasks)
+
+    assert result.answer == private_text
+    assert private_text not in caplog.text
+    assert f"error={'unknown' if code == private_text else code}" in caplog.text
+    assert f"incomplete_details={'unknown' if reason == private_text else reason}" in caplog.text
+    if usage_kind == "valid":
+        for name, count in (
+            ("input_tokens", 13), ("output_tokens", 17), ("total_tokens", 30),
+            ("cached_tokens", 5), ("cache_write_tokens", 3), ("reasoning_tokens", 7),
+        ):
+            assert f"'{name}': {count}" in caplog.text
+    else:
+        assert f"usage={'{}' if usage_kind == 'invalid' else 'None'}" in caplog.text
 
 
 @pytest.mark.asyncio
@@ -1362,6 +1433,107 @@ def test_unrecognized_channel_placeholder_is_stripped_without_routing() -> None:
     assert result.answer == "Answer."
     assert result.route_channel_name is None
     assert result.route_channel_link is None
+
+
+@pytest.mark.parametrize(
+    "reference, status",
+    [
+        ("sdk_release_support", "resolved"),
+        ("  SDK_RELEASE_SUPPORT  ", "resolved"),
+        ("  sDK Release sUpport  ", "resolved"),
+        ("", "empty_reference"),
+        ("  ", "empty_reference"),
+        ("private-reference-text", "unknown_channel"),
+    ],
+)
+def test_channel_resolution_preserves_key_and_name_lookup(reference, status, monkeypatch):
+    from models import support_channel
+
+    channel = support_channel.SupportChannel(
+        key="sdk_release_support", name="SDK release support", description="Release help",
+        link="https://teams.microsoft.com/l/channel/test/release",
+    )
+    catalog = support_channel.SupportChannelCatalog(support_channels=[channel])
+    monkeypatch.setattr(support_channel, "get_support_channel_catalog", lambda: catalog)
+
+    resolution = support_channel.resolve_support_channel(reference)
+
+    assert resolution.status == status
+    assert resolution.reference_length == len(reference.strip())
+    assert resolution.channel is (channel if status == "resolved" else None)
+    assert support_channel.get_support_channel(reference) is resolution.channel
+    assert "private-reference-text" not in repr(resolution)
+
+
+@pytest.mark.parametrize("available", [False, True])
+def test_channel_resolution_distinguishes_unavailable_and_empty_catalog(available, monkeypatch):
+    from models import support_channel
+
+    catalog = support_channel.SupportChannelCatalog(support_channels=[]) if available else None
+    monkeypatch.setattr(support_channel, "get_support_channel_catalog", lambda: catalog)
+
+    resolution = support_channel.resolve_support_channel("release")
+
+    assert resolution.status == ("unknown_channel" if available else "catalog_unavailable")
+    assert resolution.channel is None
+    assert support_channel.get_support_channel("release") is None
+
+
+def test_empty_channel_reference_does_not_load_catalog(monkeypatch):
+    from models import support_channel
+
+    catalog = MagicMock(side_effect=AssertionError("Empty references must not load the catalog"))
+    monkeypatch.setattr(support_channel, "get_support_channel_catalog", catalog)
+
+    assert support_channel.resolve_support_channel("  ").status == "empty_reference"
+    assert support_channel.get_support_channel(None) is None
+    catalog.assert_not_called()
+
+
+def test_channel_placeholder_logs_canonical_fields_and_preserves_last_match(monkeypatch, caplog):
+    import logging
+    from models import support_channel
+
+    channels = [
+        support_channel.SupportChannel(
+            key=key, name=name, description="Support",
+            link=f"https://teams.microsoft.com/l/channel/test/{key}",
+        )
+        for key, name in (("first_channel", "First Channel"), ("last_channel", "Last Channel"))
+    ]
+    catalog = support_channel.SupportChannelCatalog(support_channels=channels)
+    monkeypatch.setattr(support_channel, "get_support_channel_catalog", lambda: catalog)
+    caplog.set_level(logging.DEBUG, logger="services.chat_service")
+    private_reference = "private-reference-text"
+    text = (
+        "Answer. {{channel: FIRST_CHANNEL }} "
+        f"{{{{channel:{private_reference}}}}} "
+        "{{channel: last channel }} {{channel:unknown_channel}}"
+    )
+
+    cleaned, name, link = ChatService._extract_support_channel_from_text(
+        text, response_id="reply-1", conversation_id="conversation-1",
+    )
+
+    assert cleaned == "Answer."
+    assert (name, link) == (channels[1].name, channels[1].link)
+    assert "key=first_channel, name=First Channel" in caplog.text
+    assert "key=last_channel, name=Last Channel" in caplog.text
+    assert "reason=unknown_channel" in caplog.text
+    assert f"reference_len={len(private_reference)}" in caplog.text
+    assert "response=reply-1, conversation=conversation-1" in caplog.text
+    assert private_reference not in caplog.text
+
+
+def test_channel_placeholder_logs_catalog_unavailability(monkeypatch, caplog):
+    from models import support_channel
+
+    monkeypatch.setattr(support_channel, "get_support_channel_catalog", lambda: None)
+
+    assert ChatService._extract_support_channel_from_text("Answer {{channel:release}}") == (
+        "Answer", None, None,
+    )
+    assert "reason=catalog_unavailable" in caplog.text
 
 
 @pytest.mark.asyncio

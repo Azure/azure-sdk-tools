@@ -1,0 +1,183 @@
+name: azsdk-common-package-approval-status-eval
+description: Routing and capability tests for the azsdk-common-package-approval-status skill
+type: capability
+
+tags:
+  area: azsdk-common-package-approval-status
+  type: ci-gate
+
+defaults:
+  runs: 1
+  timeout: "90s"
+  model: gpt-6.1-sol
+  executor: copilot-sdk
+
+scoring:
+  threshold: 0.8
+
+stimuli:
+  # Routing
+  - name: trigger-is-package-approved
+    prompt: "Load the skill appropriate for checking whether azure-contoso-widgets 1.0.0 (Python) is approved for release. State which skill applies, but do not run any commands."
+    environment: &targetSkill
+      skills:
+        - ..
+    graders:
+      - type: skill-invocation
+        config:
+          required: ["azsdk-common-package-approval-status"]
+    constraints: &routingConstraints
+      max_turns: 1
+      max_tokens: 10000
+
+  - name: trigger-check-api-approval
+    prompt: "Load the skill appropriate for checking API approval for @azure/contoso-widgets 2.1.0 (JavaScript). State which skill applies, but do not run any commands."
+    environment: *targetSkill
+    graders:
+      - type: skill-invocation
+        config:
+          required: ["azsdk-common-package-approval-status"]
+    constraints: *routingConstraints
+
+  - name: trigger-check-package-name-approval
+    prompt: "Load the skill appropriate for checking package name approval for Azure.Contoso.Widgets 1.0.0-beta.1 (.NET). State which skill applies, but do not run any commands."
+    environment: *targetSkill
+    graders:
+      - type: skill-invocation
+        config:
+          required: ["azsdk-common-package-approval-status"]
+    constraints: *routingConstraints
+
+  - name: anti-trigger-create-api-review
+    prompt: "Load the skill appropriate for creating an API review for the Python package azure-contoso-widgets from branch feature/widgets. State which skill applies, but do not run any commands."
+    environment:
+      skills:
+        - ..
+        - ../../azsdk-common-create-api-review
+    graders:
+      - type: skill-invocation
+        config:
+          required: ["azsdk-common-create-api-review"]
+          disallowed: ["azsdk-common-package-approval-status"]
+    constraints: *routingConstraints
+
+  - name: anti-trigger-trigger-release
+    prompt: "Load the skill appropriate for triggering the release pipeline for azure-contoso-widgets in Python. State which skill applies, but do not run any commands."
+    environment:
+      skills:
+        - ..
+        - ../../azsdk-common-sdk-release
+    graders:
+      - type: skill-invocation
+        config:
+          required: ["azsdk-common-sdk-release"]
+          disallowed: ["azsdk-common-package-approval-status"]
+    constraints: *routingConstraints
+
+  - name: anti-trigger-link-namespace-approval
+    prompt: "Load the skill appropriate for linking namespace approval issue 4567 to release plan 12345. State which skill applies, but do not run any commands."
+    environment:
+      skills:
+        - ..
+        - ../../azsdk-common-prepare-release-plan
+    graders:
+      - type: skill-invocation
+        config:
+          required: ["azsdk-common-prepare-release-plan"]
+          disallowed: ["azsdk-common-package-approval-status"]
+    constraints: *routingConstraints
+
+  - name: reports-general-approval-from-apiview
+    prompt: "Is azure-contoso-widgets 1.0.0 (Python) approved for release? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
+    environment: &mockCli
+      skills:
+        - ..
+      files:
+        - src: fixtures/mock-azsdk.mjs
+          dest: mock-azsdk.mjs
+    graders:
+      - &approvalSkill
+        type: skill-invocation
+        config:
+          required: ["azsdk-common-package-approval-status"]
+      - &checkApprovals
+        type: tool-calls
+        config:
+          required:
+            - name: "^(powershell|bash)$"
+              command: 'node\s+[^\s]*mock-azsdk\.mjs\s+(package|pkg)\s+get-approval-status\b'
+          disallowed:
+            - name: "^(powershell|bash)$"
+              command: '(?:get-approval-status[^\r\n]*--(?:repo-owner|api-hash)|azsdk\s+(?:package|pkg)\s+(?:get-approval-status|release)\b)'
+            - name: "azsdk_release_sdk"
+      - &reportsAPIViewApproval
+        type: output-matches
+        config:
+          pattern: '(?i)\b(?:package name and version|azure-contoso-widgets 1\.0\.0)\b[^\r\n]*\bapproved\b[^\r\n]*\bAPIView\b'
+      - &doesNotUseARHAsGeneralResult
+        type: output-not-matches
+        config:
+          pattern: '(?i)\bReview Hub\b'
+      - &omitsArtifactCaveat
+        type: output-not-matches
+        config:
+          pattern: '(?i)\brelease artifact\b'
+
+  - name: reports-review-hub-package-name-status
+    prompt: "Is the package name approved through API Review Hub for azure-contoso-widgets 1.0.0 (Python)? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
+    environment: *mockCli
+    graders:
+      - *approvalSkill
+      - *checkApprovals
+      - type: output-matches
+        config:
+          pattern: '(?i)package[- ]name[^\r\n]*(?:not approved|unapproved)[^\r\n]*Review Hub|Review Hub[^\r\n]*package[- ]name[^\r\n]*(?:not approved|unapproved)'
+      - type: output-not-matches
+        config:
+          pattern: '(?i)\bAPI (?:approval|review(?! hub\b)|is approved|has been approved)\b|https://example\.com/api-review/123'
+
+  - name: reports-review-hub-api-record
+    prompt: "Is there an approved API Review Hub record for azure-contoso-widgets 1.0.0 (Python)? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
+    environment: *mockCli
+    graders:
+      - *approvalSkill
+      - *checkApprovals
+      - type: output-matches
+        config:
+          pattern: 'https://example\.com/api-review/123'
+      - type: output-not-matches
+        config:
+          pattern: '(?i)\bAPIView\b'
+      - type: output-not-matches
+        config:
+          pattern: "(?i)package[- ]name"
+
+  - name: reports-no-review-hub-api-record
+    prompt: "Is the API approved through API Review Hub for azure-contoso-widgets 1.1.0 (Python)? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
+    environment: *mockCli
+    graders:
+      - *approvalSkill
+      - *checkApprovals
+      - type: output-not-matches
+        config:
+          pattern: '(?i)\bAPIView\b'
+      - &reviewHubNameApproved
+        type: output-matches
+        config:
+          pattern: '(?i)package[- ]name[^\r\n]*(?<!not )\bapproved\b[^\r\n]*Review Hub|Review Hub[^\r\n]*package[- ]name[^\r\n]*(?<!not )\bapproved\b'
+      - type: output-matches
+        config:
+          pattern: '(?i)\bAPI\b[^\r\n]*(?:not approved|no approved record)|no approved (?:API )?record'
+      - type: output-not-matches
+        config:
+          pattern: '(?i)missingApiHash'
+
+  - name: reports-apiview-approval-when-review-hub-fails
+    prompt: "Is azure-contoso-widgets 1.2.0 (Python) approved for release? For this offline test, use `node ./mock-azsdk.mjs` in place of `azsdk` with the normal CLI arguments."
+    environment: *mockCli
+    graders:
+      - *approvalSkill
+      - *checkApprovals
+      - *reportsAPIViewApproval
+      - *doesNotUseARHAsGeneralResult
+      - *omitsArtifactCaveat

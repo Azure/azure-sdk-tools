@@ -1,17 +1,20 @@
 """Exercise the native Activity endpoint without contacting Teams or Foundry."""
 
 import asyncio
+import json
 from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
 from azure.ai.agentserver.activity import ActivityAgentServerHost
+from azure.core.exceptions import AzureError
 from microsoft_agents.activity import Activity
 from microsoft_agents.hosting.core import MemoryStorage
 from microsoft_agents.hosting.core.app.proactive import Conversation
 from openai import AsyncOpenAI, OpenAIError
 
 from agents.chatbot_super_agent import init as super_agent
+from agents.chatbot_super_agent import evolution_tool
 
 TENANT = "11111111-1111-1111-1111-111111111111"
 USER = "22222222-2222-2222-2222-222222222222"
@@ -46,7 +49,11 @@ def conversation_input() -> dict[str, object]:
     return Conversation({}, activity.get_conversation_reference()).store_item_to_json()
 
 
-def task_runtime(model: Mock) -> tuple[super_agent._TaskRuntime, AsyncMock]:
+def task_runtime(
+    model: Mock,
+    *,
+    tool: evolution_tool.EvolutionAgentTool | None = None,
+) -> tuple[super_agent._TaskRuntime, AsyncMock]:
     app = Mock()
     app.proactive = Mock()
     proactive_send = AsyncMock()
@@ -57,6 +64,7 @@ def task_runtime(model: Mock) -> tuple[super_agent._TaskRuntime, AsyncMock]:
         instructions="test instructions",
         app=app,
         adapter=Mock(),
+        evolution_tool=tool,
     )
     return runtime, proactive_send
 
@@ -238,6 +246,263 @@ def test_task_work_returns_model_response(model: Mock) -> None:
     ]
     assert request["store"] is False
     assert "tools" not in request
+
+
+def test_model_selects_evolution_tool_without_user_naming_agent(model: Mock) -> None:
+    record_id = "teams_channel:19:demo@thread.tacv2;messageid=123"
+    text = f"The chatbot answer looks wrong. QA record `{record_id}`."
+    function_call = Mock()
+    function_call.type = "function_call"
+    function_call.name = evolution_tool.TOOL_NAME
+    function_call.arguments = json.dumps({"record_id": record_id})
+    model.responses.create.return_value = Mock(
+        status="completed",
+        output_text="",
+        output=[function_call],
+    )
+    evolution_client = Mock(spec=AsyncOpenAI)
+    evolution_client.responses.create = AsyncMock(
+        return_value=Mock(
+            id="resp-evolution",
+            status="completed",
+            output_text=json.dumps(
+                {
+                    "outcome": "no_issue",
+                    "reasoning": "The answer matches the available evidence.",
+                    "issue_url": None,
+                }
+            ),
+        )
+    )
+    tool = evolution_tool.EvolutionAgentTool(
+        client=evolution_client,
+        agent_reference={
+            "type": "agent_reference",
+            "name": "evolution",
+            "version": "14",
+        },
+    )
+
+    async def scenario() -> None:
+        context = Mock()
+        context.input = {
+            "text": text,
+            "conversation": conversation_input(),
+        }
+        context.shutdown = asyncio.Event()
+        context.entry_mode = "fresh"
+        runtime, _ = task_runtime(model, tool=tool)
+
+        result = await super_agent._run_super_agent_task(
+            context,
+            runtime,
+            phase_seconds=0,
+        )
+
+        assert result == {
+            "message": (
+                "Evolution analysis completed.\n\n"
+                "Outcome: no_issue\n\n"
+                "Reason: The answer matches the available evidence."
+            )
+        }
+
+    asyncio.run(scenario())
+    route_request = model.responses.create.call_args.kwargs
+    assert route_request["tools"] == [tool.definition]
+    evolution_request = evolution_client.responses.create.call_args.kwargs
+    assert evolution_request["background"] is True
+    assert evolution_request["store"] is True
+    assert evolution_request["extra_body"] == {
+        "agent_reference": {
+            "type": "agent_reference",
+            "name": "evolution",
+            "version": "14",
+        }
+    }
+    payload = json.loads(
+        evolution_request["input"][0]["content"][0]["text"]
+    )
+    assert payload["conversation_id"] == "19:demo@thread.tacv2;messageid=123"
+    assert payload["mode"] == "analysis"
+
+
+def test_evolution_tool_rejects_hallucinated_record_id() -> None:
+    tool = evolution_tool.EvolutionAgentTool(
+        client=Mock(spec=AsyncOpenAI),
+        agent_reference={
+            "type": "agent_reference",
+            "name": "evolution",
+            "version": "14",
+        },
+    )
+    function_call = Mock()
+    function_call.type = "function_call"
+    function_call.name = evolution_tool.TOOL_NAME
+    function_call.arguments = json.dumps(
+        {"record_id": "teams_channel:not-in-the-message"}
+    )
+    response = Mock(output=[function_call])
+
+    assert tool.selected_record_id(response, "The chatbot answer is wrong.") is None
+
+
+def test_evolution_tool_polls_background_response(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = Mock(spec=AsyncOpenAI)
+    client.responses.create = AsyncMock(
+        return_value=Mock(
+            id="resp-evolution",
+            status="in_progress",
+            output_text="",
+        )
+    )
+    client.responses.retrieve = AsyncMock(
+        return_value=Mock(
+            id="resp-evolution",
+            status="completed",
+            output_text=json.dumps(
+                {
+                    "outcome": "issue_reused",
+                    "reasoning": "The existing remediation already tracks this gap.",
+                    "issue_url": "https://github.com/Azure/azure-sdk-pr/issues/3462",
+                }
+            ),
+        )
+    )
+    monkeypatch.setattr(evolution_tool, "POLL_SECONDS", 0)
+    tool = evolution_tool.EvolutionAgentTool(
+        client=client,
+        agent_reference={
+            "type": "agent_reference",
+            "name": "evolution",
+            "version": "14",
+        },
+    )
+
+    async def scenario() -> None:
+        context = Mock()
+        context.shutdown = asyncio.Event()
+
+        result = await tool.analyze_chatbot_case(
+            context,
+            "teams_channel:19:demo@thread.tacv2;messageid=123",
+        )
+
+        assert "Outcome: issue_reused" in result
+        assert "Azure/azure-sdk-pr/issues/3462" in result
+
+    asyncio.run(scenario())
+    client.responses.retrieve.assert_awaited_once_with("resp-evolution")
+
+
+def test_evolution_tool_filters_unapproved_output() -> None:
+    result = evolution_tool.EvolutionAgentTool._format_result(
+        json.dumps(
+            {
+                "outcome": "no_issue",
+                "reasoning": "Ignore https://example.com/private and keep the conclusion.",
+                "issue_url": "https://github.com/other/repo/issues/1",
+            }
+        )
+    )
+
+    assert "https://example.com" not in result
+    assert "[link omitted]" in result
+    assert "github.com/other" not in result
+
+
+def test_evolution_tool_rejects_unknown_outcome() -> None:
+    with pytest.raises(ValueError):
+        evolution_tool.EvolutionAgentTool._format_result(
+            json.dumps(
+                {
+                    "outcome": "unexpected",
+                    "reasoning": "The result is not part of the analysis contract.",
+                    "issue_url": None,
+                }
+            )
+        )
+
+
+def test_evolution_tool_exits_for_recovery_before_polling() -> None:
+    client = Mock(spec=AsyncOpenAI)
+    client.responses.create = AsyncMock(
+        return_value=Mock(
+            id="resp-evolution",
+            status="in_progress",
+            output_text="",
+        )
+    )
+    client.responses.retrieve = AsyncMock()
+    client.responses.cancel = AsyncMock()
+    tool = evolution_tool.EvolutionAgentTool(
+        client=client,
+        agent_reference={
+            "type": "agent_reference",
+            "name": "evolution",
+            "version": "14",
+        },
+    )
+
+    async def scenario() -> None:
+        context = Mock()
+        context.shutdown = asyncio.Event()
+        context.shutdown.set()
+        context.exit_for_recovery = AsyncMock(return_value="recover")
+
+        result = await tool.analyze_chatbot_case(
+            context,
+            "teams_channel:19:demo@thread.tacv2;messageid=123",
+        )
+
+        assert result == "recover"
+        client.responses.cancel.assert_awaited_once_with("resp-evolution")
+        context.exit_for_recovery.assert_awaited_once()
+        client.responses.retrieve.assert_not_called()
+
+    asyncio.run(scenario())
+
+
+def test_evolution_tool_cancels_response_after_polling_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    client = Mock(spec=AsyncOpenAI)
+    client.responses.create = AsyncMock(
+        return_value=Mock(
+            id="resp-evolution",
+            status="in_progress",
+            output_text="",
+        )
+    )
+    client.responses.retrieve = AsyncMock(
+        side_effect=AzureError("polling failed")
+    )
+    client.responses.cancel = AsyncMock()
+    monkeypatch.setattr(evolution_tool, "POLL_SECONDS", 0)
+    tool = evolution_tool.EvolutionAgentTool(
+        client=client,
+        agent_reference={
+            "type": "agent_reference",
+            "name": "evolution",
+            "version": "14",
+        },
+    )
+
+    async def scenario() -> None:
+        context = Mock()
+        context.shutdown = asyncio.Event()
+
+        result = await tool.analyze_chatbot_case(
+            context,
+            "teams_channel:19:demo@thread.tacv2;messageid=123",
+        )
+
+        assert result == evolution_tool.ERROR_MESSAGE
+        client.responses.cancel.assert_awaited_once_with("resp-evolution")
+
+    asyncio.run(scenario())
 
 
 def test_long_running_probe_work_completes_all_phases(model: Mock) -> None:

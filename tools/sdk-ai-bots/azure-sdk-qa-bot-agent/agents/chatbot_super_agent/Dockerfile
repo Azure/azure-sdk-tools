@@ -12,7 +12,7 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 ARG AGENT_DIR=agents/chatbot_super_agent
-COPY ${AGENT_DIR}/instruction.md ${AGENT_DIR}/init.py ./
+COPY ${AGENT_DIR}/instruction.md ${AGENT_DIR}/init.py ${AGENT_DIR}/evolution_tool.py ./
 
 EXPOSE 8088
 

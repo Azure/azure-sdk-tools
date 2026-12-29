@@ -1,6 +1,6 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="960" height="460" viewBox="0 0 960 460" role="img" aria-labelledby="title desc">
   <title id="title">Chatbot Super Agent architecture</title>
-  <desc id="desc">The architecture separates three equal areas: Teams surfaces, the Chatbot Super Agent, and connected systems. Onboarded channels provide possible cases, while the internal team group assigns work and receives results. The agent investigates, coordinates, and verifies. It reads validation evidence and can reuse or create one GitHub issue.</desc>
+  <desc id="desc">The architecture separates three equal areas: Teams surfaces, the Chatbot Super Agent, and connected systems. Onboarded channels provide possible cases, while the internal team group assigns work and receives results. The agent investigates, coordinates, and verifies. It can invoke the Evolution Agent and return approved issue links.</desc>
   <defs>
     <clipPath id="surface-card"><rect width="244" height="72" rx="12"/></clipPath>
     <clipPath id="agent-card"><rect width="244" height="56" rx="11"/></clipPath>
@@ -82,8 +82,8 @@
     <rect width="5" height="72" transform="translate(666 219)" clip-path="url(#surface-card)" fill="#63a995"/>
     <circle cx="684" cy="241" r="10" fill="#e5f6f0"/>
     <path d="M679 237h10v8h-10zM681 240h6M681 243h5" fill="none" stroke="#1c8c74" stroke-width="1.2" stroke-linecap="round"/>
-    <text x="702" y="245" class="card">Validation evidence</text>
-    <text x="682" y="276" class="body">Dev and testing results.</text>
+    <text x="702" y="245" class="card">Evolution Agent</text>
+    <text x="682" y="276" class="body">Analyze a linked QA record.</text>
 
     <rect x="666" y="329" width="244" height="72" rx="12" fill="#f8f6fd" stroke="#e0d7f3"/>
     <rect width="5" height="72" transform="translate(666 329)" clip-path="url(#surface-card)" fill="#a28adc"/>

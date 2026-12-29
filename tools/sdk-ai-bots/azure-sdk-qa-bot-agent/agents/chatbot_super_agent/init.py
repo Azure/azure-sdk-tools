@@ -5,10 +5,11 @@ import hashlib
 import logging
 import os
 import re
+from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
-from typing import TypedDict
+from typing import Any, TypedDict
 from uuid import UUID
 
 from azure.ai.agentserver.activity import ActivityAgentServerHost, get_hosted_agent_env
@@ -39,6 +40,11 @@ from microsoft_agents.hosting.core.app import ProactiveOptions
 from microsoft_agents.hosting.core.app.proactive import Conversation
 from openai import AsyncOpenAI, OpenAIError
 
+if __package__:
+    from .evolution_tool import EvolutionAgentTool
+else:
+    from evolution_tool import EvolutionAgentTool
+
 logger = logging.getLogger(__name__)
 MAX_MESSAGE_CHARS = 4000
 MODEL_TIMEOUT_SECONDS = 30
@@ -68,6 +74,7 @@ class _TaskRuntime:
     instructions: str
     app: AgentApplication[TurnState]
     adapter: HttpAdapterBase
+    evolution_tool: EvolutionAgentTool | None = None
 
 
 # Host startup configures this before the resilient task manager starts recovery.
@@ -97,15 +104,30 @@ async def _run_super_agent_task(
 
         result = {"message": MODEL_ERROR}
         try:
+            request: dict[str, Any] = {
+                "model": runtime.model,
+                "instructions": runtime.instructions,
+                "input": [{"role": "user", "content": text}],
+                "max_output_tokens": 512,
+                "store": False,
+            }
+            if runtime.evolution_tool is not None:
+                request["tools"] = [runtime.evolution_tool.definition]
             async with asyncio.timeout(MODEL_TIMEOUT_SECONDS):
-                response = await runtime.client.responses.create(
-                    model=runtime.model,
-                    instructions=runtime.instructions,
-                    input=[{"role": "user", "content": text}],
-                    max_output_tokens=512,
-                    store=False,
-                )
-            if response.status == "completed" and response.output_text.strip():
+                response = await runtime.client.responses.create(**request)
+            record_id = (
+                runtime.evolution_tool.selected_record_id(response, text)
+                if runtime.evolution_tool is not None
+                else None
+            )
+            if record_id is not None and runtime.evolution_tool is not None:
+                result = {
+                    "message": await runtime.evolution_tool.analyze_chatbot_case(
+                        ctx,
+                        record_id,
+                    )
+                }
+            elif response.status == "completed" and response.output_text.strip():
                 result = {"message": response.output_text.strip()}
             else:
                 logger.warning("No complete model reply: %s", response.status)
@@ -123,7 +145,7 @@ async def _run_super_agent_task(
 
 @task(
     name="chatbot-super-agent-message",
-    timeout=timedelta(minutes=5),
+    timeout=timedelta(minutes=15),
 )
 async def run_super_agent_task(
     ctx: TaskContext[SuperAgentTaskInput],
@@ -215,7 +237,12 @@ def is_pilot_message(activity: Activity, tenant: str, users: set[str]) -> bool:
     )
 
 
-def build_host(client: AsyncOpenAI, model: str) -> ActivityAgentServerHost:
+def build_host(
+    client: AsyncOpenAI,
+    model: str,
+    *,
+    evolution_tool: EvolutionAgentTool | None = None,
+) -> ActivityAgentServerHost:
     global _task_runtime
 
     tenant = str(UUID(os.environ["TEAMS_TENANT_ID"]))
@@ -243,6 +270,7 @@ def build_host(client: AsyncOpenAI, model: str) -> ActivityAgentServerHost:
         instructions=instructions,
         app=app,
         adapter=adapter,
+        evolution_tool=evolution_tool,
     )
     _task_runtime = runtime
     host = ActivityAgentServerHost(
@@ -330,6 +358,25 @@ def build_host(client: AsyncOpenAI, model: str) -> ActivityAgentServerHost:
     return host
 
 
+async def _resolve_evolution_agent_reference(
+    project: AIProjectClient,
+    agent_name: str,
+    agent_version: str | None,
+) -> dict[str, str]:
+    if agent_version:
+        agent = await project.agents.get_version(agent_name, agent_version)
+    else:
+        details = await project.agents.get(agent_name)
+        agent = details.versions.latest if details else None
+    if agent is None:
+        raise RuntimeError("The configured Evolution Agent was not found.")
+    return {
+        "type": "agent_reference",
+        "name": agent.name,
+        "version": agent.version,
+    }
+
+
 async def main() -> None:
     logging.basicConfig(level=logging.INFO)
     endpoint = os.environ.get("FOUNDRY_PROJECT_ENDPOINT") or os.environ["AZURE_AI_PROJECT_ENDPOINT"]
@@ -337,12 +384,51 @@ async def main() -> None:
     if not model or not re.fullmatch(r"https://[\w-]+\.services\.ai\.azure\.com/api/projects/[\w.-]+/?", endpoint):
         raise ValueError("Configure a valid Foundry project endpoint and model deployment name.")
 
-    async with (
-        DefaultAzureCredential() as credential,
-        AIProjectClient(endpoint=endpoint, credential=credential) as project,
-        project.get_openai_client(max_retries=0) as client,
-    ):
-        host = build_host(client, model)
+    evolution_enabled = os.environ.get("EVOLUTION_DEMO_ENABLED", "false").strip().lower() == "true"
+    async with DefaultAzureCredential() as credential, AsyncExitStack() as stack:
+        project = await stack.enter_async_context(
+            AIProjectClient(endpoint=endpoint, credential=credential)
+        )
+        client = await stack.enter_async_context(
+            project.get_openai_client(max_retries=0)
+        )
+        evolution_tool: EvolutionAgentTool | None = None
+        if evolution_enabled:
+            evolution_endpoint = os.environ["EVOLUTION_PROJECT_ENDPOINT"].strip()
+            evolution_agent_name = os.environ["EVOLUTION_AGENT_NAME"].strip()
+            evolution_agent_version = os.environ.get("EVOLUTION_AGENT_VERSION", "").strip() or None
+            if (
+                not evolution_agent_name
+                or not re.fullmatch(
+                    r"https://[\w-]+\.services\.ai\.azure\.com/api/projects/[\w.-]+/?",
+                    evolution_endpoint,
+                )
+            ):
+                raise ValueError("Configure a valid Evolution Agent project and name.")
+            evolution_project = await stack.enter_async_context(
+                AIProjectClient(endpoint=evolution_endpoint, credential=credential)
+            )
+            evolution_agent_reference = await _resolve_evolution_agent_reference(
+                evolution_project,
+                evolution_agent_name,
+                evolution_agent_version,
+            )
+            evolution_client = await stack.enter_async_context(
+                evolution_project.get_openai_client(
+                    agent_name=evolution_agent_name,
+                    max_retries=0,
+                )
+            )
+            evolution_tool = EvolutionAgentTool(
+                client=evolution_client,
+                agent_reference=evolution_agent_reference,
+            )
+
+        host = build_host(
+            client,
+            model,
+            evolution_tool=evolution_tool,
+        )
         await host.run_async(host="0.0.0.0" if host.config.is_hosted else "127.0.0.1")
 
 

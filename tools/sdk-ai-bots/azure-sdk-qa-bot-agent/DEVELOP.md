@@ -32,12 +32,20 @@ Use the shared `requirements-dev.txt` environment from the component root. Start
 | `AZURE_AI_MODEL_DEPLOYMENT_NAME` | `AI_FOUNDRY_AGENT_COMPLETION_MODEL` |
 | `TEAMS_TENANT_ID` | `TEAMS_TENANT_ID` |
 | `TEAMS_PILOT_USER_IDS` | `CHATBOT_SUPER_AGENT_PILOT_USER_IDS` |
+| `EVOLUTION_DEMO_ENABLED` | `CHATBOT_SUPER_AGENT_EVOLUTION_ENABLED` |
+| `EVOLUTION_PROJECT_ENDPOINT` | `CHATBOT_SUPER_AGENT_EVOLUTION_PROJECT_ENDPOINT` |
+| `EVOLUTION_AGENT_NAME` | `CHATBOT_SUPER_AGENT_EVOLUTION_AGENT_NAME` |
+| `EVOLUTION_AGENT_VERSION` | `CHATBOT_SUPER_AGENT_EVOLUTION_AGENT_VERSION` |
 
 Use a model deployment that supports the Foundry Responses API and comma-separated Entra object IDs for pilot users. For local inference, set `AZURE_AI_PROJECT_ENDPOINT` to the development project endpoint and use an authorized Azure identity.
 
+Enable Evolution delegation only for the controlled pilot. Configure the fixed production Evolution project, agent name, and version. Grant the Super Agent instance identity **Foundry Agent Consumer** on that project; do not grant project management or write roles. The Evolution Agent keeps its existing write-policy controls and may update candidate knowledge or create or reuse an approved work item.
+
 Run `python -m pytest tests/chatbot_super_agent_test.py -q` for the offline Activity tests. Deploy with Agent CD using `environment=dev` and `agentName=chatbot_super_agent`. The pipeline creates the separate Foundry resource `chatbot-super-agent-activity-poc`; the existing `chatbot-super-agent` resource remains an Autopilot because Foundry does not allow changing that classification across versions. Publish the validation resource to **Teams and Microsoft Copilot** with the **Just you** scope in Foundry, then install the generated Teams app package. This validation deployment uses the standard agent instance identity and `BotServiceRbac`; it does not use an Autopilot agent user identity.
 
-Send synthetic messages at separate times in the agent's direct chat. Every accepted message runs as a resilient task. Verify that a task completing within five seconds returns one normal reply without exposing task metadata. Send `long-running-probe` and verify that the agent first acknowledges the work, then posts the result after about 75 seconds. Do not add the agent to a group for this test. See the [design](../docs/chatbot-super-agent-design.md#mvp-scope) for scope.
+Send synthetic messages at separate times in the agent's direct chat. Every accepted message runs as a resilient task. Verify that a task completing within five seconds returns one normal reply without exposing task metadata. Send `long-running-probe` and verify that the agent first acknowledges the work, then posts the result after about 75 seconds.
+
+For the Evolution demo, select a non-sensitive production QA record that the pilot team may remediate. Report naturally that the QA Bot answer for `teams_channel:<conversation-id>` looks wrong; do not mention Evolution. Verify that the Super Agent acknowledges the work, selects `analyze_chatbot_case`, waits for the production Evolution Agent, and returns its structured result and approved issue link. Do not force a container restart during this demo because the Evolution response ID is not persisted for exact continuation. Do not add the validation agent to a group. See the [design](../docs/chatbot-super-agent-design.md#mvp-scope) for scope.
 
 ## Develop the server
 

@@ -100,6 +100,39 @@ internal class CopilotAgentRunnerTests
     }
 
     [Test]
+    public async Task RunAsync_PublisherArgumentsAreNotLogged()
+    {
+        const string sentinel = "synthetic-publisher-argument";
+        sessionMock.Setup(s => s.SendAsync(It.IsAny<MessageOptions>(), It.IsAny<CancellationToken>()))
+            .Callback(() =>
+            {
+                DispatchEvent(new ToolExecutionStartEvent
+                {
+                    Id = Guid.NewGuid(),
+                    Timestamp = DateTimeOffset.UtcNow,
+                    Data = new ToolExecutionStartData
+                    {
+                        ToolCallId = "synthetic-publisher-call",
+                        ToolName = "azure-sdk-mcp-azsdk_publish_skill_result",
+                        Arguments = System.Text.Json.JsonSerializer.SerializeToElement(new { payload = sentinel })
+                    }
+                });
+                SimulateExitToolCall("synthetic");
+            })
+            .ReturnsAsync("msg-id");
+        var runner = new CopilotAgentRunner(clientMock.Object, tokenUsageHelper, loggerMock.Object);
+
+        await runner.RunAsync(new CopilotAgent<string> { Instructions = "Synthetic publisher privacy test" });
+
+        loggerMock.Verify(logger => logger.Log(
+            It.IsAny<LogLevel>(),
+            It.IsAny<EventId>(),
+            It.Is<It.IsAnyType>((state, _) => state.ToString()!.Contains(sentinel)),
+            It.IsAny<Exception?>(),
+            It.IsAny<Func<It.IsAnyType, Exception?, string>>()), Times.Never);
+    }
+
+    [Test]
     public async Task RunAsync_WithExitTool_ReturnsResult()
     {
         const string expectedResult = "Success";

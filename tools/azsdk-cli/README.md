@@ -25,6 +25,7 @@ This project is the primary integration point for all `azure-sdk` provided [MCP]
    * [Adding a New Tool](#adding-a-new-tool)
    * [Data Collection](#data-collection)
       * [Telemetry Configuration](#telemetry-configuration)
+      * [Local skill results (Phase 0 draft)](#local-skill-results-phase-0-draft)
 
 ## Getting Started
 
@@ -795,3 +796,93 @@ Or manually, see [docs/new-tool.md](https://github.com/Azure/azure-sdk-tools/blo
 ## Data Collection
 
 The software may collect information about you and your use of the software and send it to Microsoft. Microsoft may use this information to provide services and improve our products and services. You may turn off the telemetry as described in the repository. There are also some features in the software that may enable you and Microsoft to collect data from users of your applications. If you use these features, you must comply with applicable law, including providing appropriate notices to users of your applications together with a copy of Microsoft's [privacy statement](https://www.microsoft.com/privacy/privacystatement) and [data privacy statement](https://www.microsoft.com/privacy/data-privacy-notice). You can learn more about data collection and use in the help documentation and our privacy statement. Your use of the software operates as your consent to these practices.
+
+### Local skill results (Phase 0 draft)
+
+This local implementation addresses [publisher/hook integration](https://github.com/Azure/azure-sdk-tools/issues/18054).
+**Do not enable it for production collection:** schema-gated `--event-file` ingestion,
+sanitization and one-shot export are tracked separately in
+[ingestion](https://github.com/Azure/azure-sdk-tools/issues/18050), with
+[test-resource E2E](https://github.com/Azure/azure-sdk-tools/issues/18056) and privacy review
+required before rollout. The publisher validates a local envelope; it does not approve
+schema fields or sanitize raw values.
+
+Both prompt-only and script-backed skills may best-effort call the MCP-only
+`azsdk_publish_skill_result` tool with these arguments:
+
+```json
+{
+  "payload": {
+    "skill_name": "azure-typespec-author",
+    "spec_path": ["specification/contoso/resource-manager/Microsoft.Contoso"],
+    "skill_result": { "updated_file_count": 2 }
+  }
+}
+```
+
+Only send approved structured metrics, never secrets, raw logs or customer content.
+Names must match `[a-z0-9][a-z0-9_-]{0,127}`; results must be objects and payloads are
+limited to 64 KiB of UTF-8 JSON. Top-level `origin`, `session_id`, `client_type` and
+`result_id` are reserved (case-insensitive). A successful response contains
+`"result":{"accepted":true}`; this means local validation, not delivery. Opt-out returns
+no acceptance receipt. Neither the response nor generic `ToolExecuted` instrumentation
+includes the payload; agent-runner debug logging also omits publisher arguments.
+
+The shared `eng\common\scripts\azsdk_tool_telemetry.ps1` hook recognizes the exact
+publisher name and Azure SDK MCP-qualified variants before ordinary MCP filtering.
+It supports camelCase `toolName`, `toolArgs`, `toolResult.resultType` and snake_case
+`tool_name`, `tool_input`, `tool_result.result_type`. Arguments may be JSON objects or
+JSON strings. Publication requires an explicit successful outcome, the publisher's
+acceptance receipt, an originating session ID and an unambiguous client signal.
+Missing or unsupported metadata (including legacy `tool_response`-only events) skips
+publication, without substituting a later session's identity.
+
+Client detection uses the desktop CIMD URL for `copilot-app`, the `_vscode-` tool-call
+marker for `vscode`, and `COPILOT_CLI=1` for `copilot-cli` only in the absence of a CIMD
+URL or VS Code environment signals. Conflicting signals skip collection. JSON casing
+alone is not client identity. A native CLI synthetic smoke confirmed payload, outcome,
+session ID and CLI-flag availability; this does **not** establish live VS Code/App
+compatibility. Those clients must be exercised before closing the issue.
+
+The hook adds `origin: {session_id, client_type}` and writes a uniquely created
+`<skill_name>.<guid>.writing` file under the repository's actual Git directory at
+`.telemetry\azsdk-skill-telemetry`. Same-directory, no-replacement renames publish
+`.ready.json` and claim `.processing`. Different hooks may sweep up to eight ready
+files per invocation; only the claimant launches a worker. Queue directories must
+not be links. Unix queue permissions are user-only; Windows inherits the Git
+directory's permissions. Files contain unsanitized local data until ingestion, so
+protect access to the Git directory.
+
+Workers run in the background without session/client overrides:
+
+```text
+azsdk ingest-telemetry --event-type skill_result --event-file <claimed.processing>
+```
+
+The consumer must validate the stored origin, schema and values; it must never use
+the sweeping hook's identity. The worker first checks `ingest-telemetry --help` for
+`--event-file` with a two-second timeout. Unsupported versions are skipped without
+calling ingestion. An attempt is limited to 30 seconds; success, failure and timeout
+all discard the claimed file. Worker output is drained, never echoed with payloads.
+Workers do not inherit the hook host's input/output pipes. Static failure diagnostics
+go to `<claimed.processing>.error.log` (invocation-only failures use
+`azsdk-skill-invocation-<guid>.error.log` in the OS temp directory); these logs contain
+no arguments or results. No retry or crash-recovery guarantee is provided.
+
+If `$HOME\bin\azsdk[.exe]` is missing, new results are not queued and existing files
+are left untouched. If MCP itself is unavailable, skip optional metrics; skills must
+not create their own queue or depend on telemetry succeeding. With
+`AZSDKTOOLS_COLLECT_TELEMETRY=false`, the hook purges ready, writing and processing
+files and result error logs even without `azsdk` or valid hook JSON, and starts no exporter.
+
+Automatic `skill_invocation` uses a conservative catalog of public Azure SDK skill
+IDs in `SkillTelemetry-Helpers.ps1` (including `azure-sdk-tools:<id>` calls).
+File-read detection additionally requires the current repository's exact
+`.github\skills\<id>\SKILL.md` path. Unrelated skills/plugin namespaces are excluded.
+This catalog scopes collection, not authentication of user-writable skill content.
+
+Run the synthetic hook regressions from the repository root with:
+
+```powershell
+Invoke-Pester .\eng\common-tests\scripts\azsdk_tool_telemetry.Tests.ps1
+```

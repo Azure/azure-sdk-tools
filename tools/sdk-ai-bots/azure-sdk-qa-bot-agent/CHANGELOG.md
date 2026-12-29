@@ -1,5 +1,12 @@
 # Release History
 
+## 0.2.15 (2026-12-29)
+
+### Bugs Fixed
+
+- Restrict Teams history collection to the configured team and channel allowlist before the shared Teams connection reads messages.
+- Pseudonymize human sender IDs and mask display names during Teams history Cosmos backfills.
+
 ## 0.2.14 (2026-12-25)
 
 ### Features Added

@@ -28,6 +28,7 @@ from models.conversation import (
 )
 from utils.azure_cosmosdb import get_conversation_message_container
 from utils.azure_credential import get_credential
+from utils.user_identity import hash_user_id, mask_display_name
 
 MAX_HISTORY_PAGES = 1000
 logger = logging.getLogger(__name__)
@@ -174,13 +175,20 @@ def build_message_document(
     origin = message.get("from") or {}
     application = origin.get("application")
     sender = application if isinstance(application, dict) else origin.get("user") or {}
+    sender_role = Role.System if isinstance(application, dict) else Role.User
+    sender_id = sender.get("id") or ""
+    sender_name = sender.get("displayName") or ""
+    if sender_role == Role.User:
+        # Match live conversation writes so backfills never persist raw human identity.
+        sender_id = hash_user_id(sender_id)
+        sender_name = mask_display_name(sender_name)
     conversation_id = f"{request.channel_id};messageid={root_id}"
     item = ConversationMessageItem(
         id=message["id"],
         tenant_id=request.tenant_id,
-        sender_role=Role.System if isinstance(application, dict) else Role.User,
-        sender_id=sender.get("id") or "",
-        sender_name=sender.get("displayName") or "",
+        sender_role=sender_role,
+        sender_id=sender_id,
+        sender_name=sender_name,
         content=normalize_message_content(message),
         created_at=parse_timestamp(message.get("createdDateTime"), "createdDateTime"),
         conversation_id=conversation_id,

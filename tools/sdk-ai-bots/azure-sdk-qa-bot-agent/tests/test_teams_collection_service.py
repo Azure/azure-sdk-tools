@@ -26,6 +26,7 @@ from services.teams_collection_service import (
     validate_history_request,
 )
 from scripts import collect_teams_history as script
+from utils.user_identity import hash_user_id, mask_display_name
 
 PROJECT = Path(__file__).resolve().parents[1]
 MODULE = "services.teams_collection_service"
@@ -142,9 +143,29 @@ class TeamsCollectionTests(unittest.IsolatedAsyncioTestCase):
         )
         self.assertEqual([resource["type"] for resource in template["resources"]],
                          ["Microsoft.Logic/workflows"])
-        self.assertNotIn("allowedChannels", json.dumps(template))
+        self.assertEqual(template["parameters"]["allowedTeamId"]["type"], "string")
+        self.assertEqual(template["parameters"]["allowedChannelIds"]["type"], "array")
         workflow = template["resources"][0]["properties"]
+        self.assertEqual(
+            workflow["definition"]["parameters"]["allowedTeamId"]["type"], "String"
+        )
+        self.assertEqual(
+            workflow["definition"]["parameters"]["allowedChannelIds"]["type"], "Array"
+        )
+        self.assertEqual(
+            workflow["parameters"]["allowedTeamId"]["value"], "[parameters('allowedTeamId')]"
+        )
+        self.assertEqual(
+            workflow["parameters"]["allowedChannelIds"]["value"],
+            "[parameters('allowedChannelIds')]",
+        )
         actions = workflow["definition"]["actions"]["Validate_request"]["actions"]
+        validation = workflow["definition"]["actions"]["Validate_request"]
+        self.assertIn("parameters('allowedTeamId')", validation["expression"])
+        self.assertIn("parameters('allowedChannelIds')", validation["expression"])
+        rejection = validation["else"]["actions"]["Reject_request"]["inputs"]
+        self.assertIn("403", rejection["statusCode"])
+        self.assertIn("Channel is not authorized", rejection["body"]["error"])
         cases = actions["Select_operation"]["cases"]
         root_request = cases["messages"]["actions"]["GetMessagesFromChannel"]["inputs"]
         self.assertEqual(root_request["path"], "/httprequest")
@@ -175,7 +196,11 @@ class TeamsCollectionTests(unittest.IsolatedAsyncioTestCase):
                 .read_text()
             )["parameters"]
             self.assertEqual(collection["serverIdentityResourceId"], chat["serverIdentityResourceId"])
-            self.assertNotIn("allowedChannels", collection)
+            self.assertTrue(collection["allowedTeamId"]["value"])
+            channels = collection["allowedChannelIds"]["value"]
+            self.assertTrue(channels)
+            self.assertEqual(len(channels), len(set(channels)))
+            self.assertTrue(all(isinstance(channel, str) and channel for channel in channels))
 
     def test_normalization_keeps_title_forwarded_text_and_image_html(self):
         html = '<p>See <attachment id="a1"></attachment></p><img src="https://example.com/image">'
@@ -222,11 +247,16 @@ class TeamsCollectionTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(document["tenant_id"], request().tenant_id)
         self.assertEqual(document["created_at"], "2026-09-01T00:00:00Z")
         self.assertEqual(document["content"], 'title: Need help\n\n<p>body</p><img src="https://example.com/image">')
+        self.assertEqual(document["sender_id"], hash_user_id("user-id"))
+        self.assertEqual(document["sender_name"], mask_display_name("Test User"))
         self.assertEqual(document["extra_info"]["attachments"][0]["name"], "file.docx")
         self.assertNotIn("images", document["extra_info"])
         self.assertNotIn("should_reply", document)
         self.assertNotIn("trace_id", document)
-        self.assertEqual(documents[(partition, "reply")]["sender_role"], "system")
+        reply = documents[(partition, "reply")]
+        self.assertEqual(reply["sender_role"], "system")
+        self.assertEqual(reply["sender_id"], "bot-id")
+        self.assertEqual(reply["sender_name"], "QA Bot")
         container.upsert_item.assert_not_awaited()
         container.replace_item.assert_not_awaited()
 

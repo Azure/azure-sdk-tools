@@ -45,7 +45,7 @@ async def main() -> None:
         toolbox = await stack.enter_async_context(connect_toolbox())
         host = create_chat_host(
             copilot_client,
-            KnowledgeTools(),
+            KnowledgeTools(preserve_full_content=True),
             model=app_config.get("COPILOT_MODEL", "auto"),
             reasoning_effort=app_config.get("COPILOT_REASONING_EFFORT"),
             instructions=(root / "instruction.md").read_text(encoding="utf-8"),

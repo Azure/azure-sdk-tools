@@ -14,6 +14,8 @@ ARG ADO_MCP_VERSION=2.7.0
 # Install Azure SDK CLI (azsdk) used by `azsdk mcp`.
 # Node.js >=20.19 is required by yargs@18 (transitive dep of ADO MCP).
 RUN tdnf install -y ca-certificates curl tar gzip icu git \
+	&& groupadd --gid 10001 appuser \
+	&& useradd --uid 10001 --gid 10001 --create-home --shell /sbin/nologin appuser \
 	&& curl -fsSL -o /tmp/node.tar.xz "https://nodejs.org/dist/v${NODE_VERSION}/node-v${NODE_VERSION}-linux-x64.tar.xz" \
 	&& echo "${NODE_SHA256}  /tmp/node.tar.xz" | sha256sum -c - \
 	&& tar -xJf /tmp/node.tar.xz --strip-components=1 -C /usr/local \
@@ -32,8 +34,11 @@ RUN tdnf install -y ca-certificates curl tar gzip icu git \
 
 # Install dependencies first (layer caching)
 COPY requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt \
-	&& python3 -m copilot download-runtime
+RUN pip install --no-cache-dir -r requirements.txt
+
+ENV HOME=/home/appuser
+USER appuser
+RUN python3 -m copilot download-runtime
 
 # Copy shared modules
 COPY config/ ./config/

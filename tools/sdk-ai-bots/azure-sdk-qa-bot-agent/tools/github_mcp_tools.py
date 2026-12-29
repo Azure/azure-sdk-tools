@@ -24,11 +24,10 @@ import logging
 import os
 import re
 import time as _time
-from collections.abc import AsyncGenerator, Iterator
+from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from itertools import zip_longest
 from typing import Any
 from urllib.parse import urlparse
 
@@ -44,7 +43,7 @@ from mcp.client.streamable_http import streamable_http_client
 from pydantic import BaseModel
 
 from config.app_config import get as cfg
-from tools import _MCP_MAX_OUTPUT_CHARS, readonly_mcp_tools, truncating_mcp_parser
+from tools import bound_agent_framework_json_output, mcp_text_parser, readonly_mcp_tools
 from utils.azure_credential import get_credential
 from utils.runtime_env import is_static_github_token_allowed
 
@@ -96,67 +95,6 @@ _COPILOT_REVIEWER_LOGIN = "copilot-pull-request-reviewer[bot]"
 _PULL_REQUEST_REVIEW_STATES = frozenset({
     "APPROVED", "CHANGES_REQUESTED", "COMMENTED", "PENDING", "DISMISSED",
 })
-
-# Oversized job logs retain structured diagnostics and verbatim error windows.
-_LOG_ERROR_RE = re.compile(
-    r"##\[error\]|\b(?:\w*Error|\w*Exception|fatal|panic):"
-    r"|\berror\s+[A-Z]+\d+:|\[ERROR\]|\bnpm ERR!",
-    re.IGNORECASE,
-)
-_JSON_START_RE = re.compile(r"[\[{]")
-# Diagnostics need a message and a category or location.
-_DIAGNOSTIC_MESSAGE_FIELDS = (
-    "message",
-    "error",
-    "detail",
-    "reason",
-    "description",
-)
-_DIAGNOSTIC_CLASSIFIER_FIELDS = (
-    "code",
-    "rule",
-    "ruleId",
-    "id",
-    "type",
-    "severity",
-    "level",
-    "status",
-    "category",
-)
-_DIAGNOSTIC_LOCATION_FIELDS = (
-    "file",
-    "path",
-    "location",
-    "line",
-    "column",
-    "url",
-    "ref",
-    "old",
-    "new",
-)
-_DIAGNOSTIC_CONTEXT_FIELDS = frozenset(
-    _DIAGNOSTIC_CLASSIFIER_FIELDS + _DIAGNOSTIC_LOCATION_FIELDS
-)
-# Avoid copying unrelated fields into the output budget.
-_DIAGNOSTIC_OUTPUT_FIELDS = (
-    *_DIAGNOSTIC_CLASSIFIER_FIELDS,
-    *_DIAGNOSTIC_MESSAGE_FIELDS,
-    *_DIAGNOSTIC_LOCATION_FIELDS,
-    "docUrl",
-    "mode",
-)
-# Keep locations without copying nested objects.
-_DIAGNOSTIC_NESTED_LOCATOR_FIELDS = (
-    "path",
-    "file",
-    "location",
-    "ref",
-    "url",
-)
-_DIAGNOSTIC_NESTED_POSITION_FIELDS = ("line", "column")
-# Limit category counts and reserve space for log excerpts.
-_MAX_DIAGNOSTIC_CLASSIFIERS = 20
-_LOG_EXCERPT_RESERVE_CHARS = 1000
 
 
 def _build_mcp_headers(readonly: bool) -> dict[str, str]:
@@ -645,307 +583,8 @@ def _compact_copilot_reviews(value: Any) -> Any:
     }
 
 
-def _parse_embedded_json(line: str) -> dict[str, Any] | list[Any] | None:
-    """Parse the first JSON object or array after a log prefix."""
-    decoder = json.JSONDecoder()
-    for match in _JSON_START_RE.finditer(line):
-        try:
-            value, _ = decoder.raw_decode(line[match.start():])
-        except json.JSONDecodeError:
-            continue
-        if isinstance(value, (dict, list)):
-            return value
-    return None
-
-
-def _iter_diagnostic_records(value: Any) -> Iterator[dict[str, Any]]:
-    """Yield diagnostic objects in source order."""
-    pending = [value]
-    while pending:
-        current = pending.pop()
-        if isinstance(current, list):
-            pending.extend(reversed(current))
-            continue
-        if not isinstance(current, dict):
-            continue
-        has_message = any(
-            isinstance(current.get(field), str) and current[field].strip()
-            for field in _DIAGNOSTIC_MESSAGE_FIELDS
-        )
-        has_context = not _DIAGNOSTIC_CONTEXT_FIELDS.isdisjoint(current)
-        if has_message and has_context:
-            yield current
-        pending.extend(reversed(current.values()))
-
-
-def _compact_diagnostic_value(value: Any) -> Any:
-    if isinstance(value, (str, int, float, bool)) or value is None:
-        return value
-    if isinstance(value, dict):
-        compact: dict[str, Any] = {}
-        for field in _DIAGNOSTIC_NESTED_LOCATOR_FIELDS:
-            nested = value.get(field)
-            if isinstance(nested, (str, int, float, bool)):
-                compact[field] = nested
-                break
-        for field in _DIAGNOSTIC_NESTED_POSITION_FIELDS:
-            nested = value.get(field)
-            if isinstance(nested, (str, int, float, bool)):
-                compact[field] = nested
-        return compact
-    return None
-
-
-def _compact_diagnostic(record: dict[str, Any]) -> dict[str, Any]:
-    diagnostic: dict[str, Any] = {}
-    for field in _DIAGNOSTIC_OUTPUT_FIELDS:
-        if field not in record:
-            continue
-        value = _compact_diagnostic_value(record[field])
-        if value not in (None, {}, ""):
-            diagnostic[field] = value
-    return diagnostic
-
-
-def _diagnostic_classifier(diagnostic: dict[str, Any]) -> str:
-    for field in _DIAGNOSTIC_CLASSIFIER_FIELDS:
-        value = diagnostic.get(field)
-        if isinstance(value, (str, int, float, bool)):
-            return f"{field}:{value}"
-    return "unclassified"
-
-
-@dataclass(frozen=True)
-class _DiagnosticExtraction:
-    """Deduplicated records and category totals before budgeted selection."""
-
-    records: list[dict[str, Any]]
-    counts_by_classifier: dict[str, int]
-
-
-def _extract_structured_diagnostics(jobs: list[dict[str, Any]]) -> _DiagnosticExtraction:
-    """Extract unique diagnostic-shaped JSON records in source order."""
-    diagnostics: list[dict[str, Any]] = []
-    seen: set[str] = set()
-    counts: dict[str, int] = {}
-    for job in jobs:
-        for line_number, line in enumerate(
-            job["logs_content"].splitlines(),
-            start=1,
-        ):
-            value = _parse_embedded_json(line)
-            if value is None:
-                continue
-            for record in _iter_diagnostic_records(value):
-                diagnostic = _compact_diagnostic(record)
-                # Deduplicate across jobs, retaining the first source location.
-                signature = json.dumps(diagnostic, sort_keys=True)
-                if signature in seen:
-                    continue
-                seen.add(signature)
-                diagnostics.append({
-                    "job_id": job["job_id"],
-                    "source_line": line_number,
-                    **diagnostic,
-                })
-                classifier = _diagnostic_classifier(diagnostic)
-                counts[classifier] = counts.get(classifier, 0) + 1
-    return _DiagnosticExtraction(records=diagnostics, counts_by_classifier=counts)
-
-
-def _round_robin_diagnostics(
-    diagnostics: list[dict[str, Any]],
-) -> list[dict[str, Any]]:
-    """Interleave diagnostic categories in first-seen order."""
-    groups: dict[str, list[dict[str, Any]]] = {}
-    for diagnostic in diagnostics:
-        classifier = _diagnostic_classifier(diagnostic)
-        groups.setdefault(classifier, []).append(diagnostic)
-    return [
-        diagnostic
-        for batch in zip_longest(*groups.values())
-        for diagnostic in batch
-        if diagnostic is not None
-    ]
-
-
-def _select_structured_diagnostics(
-    jobs: list[dict[str, Any]],
-    envelope: dict[str, Any],
-) -> dict[str, Any]:
-    """Select diagnostic records without changing the response envelope."""
-    extraction = _extract_structured_diagnostics(jobs)
-    diagnostics = extraction.records
-    if not diagnostics:
-        return {}
-
-    ranked_counts = sorted(
-        extraction.counts_by_classifier.items(),
-        key=lambda item: (-item[1], item[0]),
-    )
-    kept_counts = ranked_counts[:_MAX_DIAGNOSTIC_CLASSIFIERS]
-    selection: dict[str, Any] = {
-        "total": len(diagnostics),
-        "returned": 0,
-        "truncated": True,
-        "counts_by_classifier": dict(kept_counts),
-    }
-    if len(ranked_counts) > len(kept_counts):
-        selection["omitted_classifier_count"] = (
-            len(ranked_counts) - len(kept_counts)
-        )
-    selected: list[dict[str, Any]] = []
-    fields = {
-        "diagnostic_selection": selection,
-        "structured_diagnostics": selected,
-    }
-    preview = {**envelope, **fields}
-    diagnostic_budget = _MCP_MAX_OUTPUT_CHARS - _LOG_EXCERPT_RESERVE_CHARS
-    for diagnostic in _round_robin_diagnostics(diagnostics):
-        selected.append(diagnostic)
-        selection["returned"] = len(selected)
-        selection["truncated"] = len(selected) < len(diagnostics)
-        if len(json.dumps(preview)) > diagnostic_budget:
-            selected.pop()
-    selection["returned"] = len(selected)
-    selection["truncated"] = len(selected) < len(diagnostics)
-    return fields if selected else {}
-
-
-def _build_job_log_overflow(
-    envelope: dict[str, Any], values: list[Any],
-) -> dict[str, Any]:
-    """Assemble overflow metadata from independently selected diagnostics and excerpts."""
-    jobs: list[dict[str, Any]] = []
-    for value in values:
-        if not isinstance(value, dict):
-            continue
-        logs = value.get("logs")
-        candidates = logs if isinstance(logs, list) else [value]
-        for candidate in candidates:
-            if (
-                isinstance(candidate, dict)
-                and isinstance(candidate.get("job_id"), int)
-                and isinstance(candidate.get("logs_content"), str)
-            ):
-                jobs.append(candidate)
-    if not jobs:
-        return dict(envelope)
-
-    response = {
-        **envelope,
-        "error": (
-            "Job logs exceed the output budget; log_excerpts are partial, "
-            "with line numbers relative to the returned log."
-        ),
-        "log_excerpts": [],
-    }
-    response.update(_select_structured_diagnostics(jobs, response))
-    response["log_excerpts"] = _select_job_log_excerpts(jobs, response)
-    return response
-
-
-def _select_job_log_excerpts(
-    jobs: list[dict[str, Any]], envelope: dict[str, Any],
-) -> list[dict[str, Any]]:
-    """Select bounded, verbatim log windows without changing the response envelope."""
-    excerpts: list[dict[str, Any]] = []
-    preview = {**envelope, "log_excerpts": excerpts}
-    for job in jobs:
-        lines = job["logs_content"].splitlines()
-        error_indices = [
-            index for index, line in enumerate(lines) if _LOG_ERROR_RE.search(line)
-        ]
-        selection = "error_context" if error_indices else "tail"
-        indices = error_indices or ([len(lines) - 1] if lines else [])
-        covered_end = 0
-        for index in indices:
-            if index < covered_end:
-                continue
-            start = max(covered_end, index - 4)
-            end = min(len(lines), index + 7)
-            for next_index in range(index + 1, end):
-                if (
-                    "##[group]" in lines[next_index]
-                    or "##[start-action" in lines[next_index]
-                ):
-                    end = next_index
-                    break
-            fragment_length: int | None = None
-            while True:
-                content = "\n".join(lines[start:end])
-                excerpt = {
-                    "job_id": job["job_id"],
-                    "selection": selection,
-                    "start_line": start + 1,
-                    "end_line": end,
-                    "content": content,
-                }
-                if fragment_length is not None:
-                    if selection == "error_context":
-                        excerpt["content"] = content[:fragment_length]
-                        excerpt["last_line_truncated"] = True
-                    else:
-                        excerpt["content"] = content[-fragment_length:]
-                        excerpt["first_line_truncated"] = True
-                excerpts.append(excerpt)
-                if len(json.dumps(preview)) <= _MCP_MAX_OUTPUT_CHARS:
-                    covered_end = end
-                    break
-                excerpts.pop()
-                if fragment_length is not None:
-                    fragment_length //= 2
-                    if fragment_length == 0:
-                        break
-                elif start == index and end == index + 1:
-                    fragment_length = min(len(content), _MCP_MAX_OUTPUT_CHARS) // 2
-                    if fragment_length == 0:
-                        break
-                elif index - start >= end - index - 1:
-                    start += 1
-                else:
-                    end -= 1
-    return excerpts
-
-
-def _serialize_job_log_overflow(overflow: dict[str, Any]) -> str:
-    """Fit a copy to the response budget, trimming diagnostics before excerpts."""
-    response = dict(overflow)
-    selection = response.get("diagnostic_selection")
-    if isinstance(selection, dict):
-        selection = dict(selection)
-        response["diagnostic_selection"] = selection
-    output = json.dumps(response)
-    for field in ("structured_diagnostics", "log_excerpts"):
-        items = response.get(field)
-        if isinstance(items, list):
-            items = list(items)
-            response[field] = items
-        while len(output) > _MCP_MAX_OUTPUT_CHARS and isinstance(items, list) and items:
-            items.pop()
-            if field == "structured_diagnostics" and isinstance(selection, dict):
-                selection["returned"] = len(items)
-                selection["truncated"] = True
-            output = json.dumps(response)
-
-    if len(output) <= _MCP_MAX_OUTPUT_CHARS:
-        return output
-
-    logger.warning("Job-log overflow metadata exceeded the output budget")
-    return json.dumps({
-        "status": "overflow",
-        "complete": False,
-        "current_page_complete": False,
-        "output_characters": overflow["output_characters"],
-        "budget_characters": _MCP_MAX_OUTPUT_CHARS,
-        "source_text_items": overflow["source_text_items"],
-        "returned_objects": 0,
-        "error": "Job logs exceed the output budget; retry with a smaller log window.",
-    })
-
-
 def _process_github_result(result: mcp_types.CallToolResult) -> str | None:
-    """Return complete redacted JSON or explicit overflow/retry metadata."""
+    """Return complete redacted JSON."""
     if result.is_error or not result.content:
         return None
     values: list[Any] = []
@@ -957,38 +596,12 @@ def _process_github_result(result: mcp_types.CallToolResult) -> str | None:
         except ValueError:
             return None
         values.append(_compact_copilot_reviews(_scrub_untrusted_authors(value)))
-    output = json.dumps(values[0] if len(values) == 1 else values)
-    if len(output) <= _MCP_MAX_OUTPUT_CHARS:
-        return output
-    logger.info("GitHub tool response exceeds output budget (%d chars)", len(output))
-    overflow = {
-        "status": "overflow",
-        "complete": False,
-        "current_page_complete": False,
-        "output_characters": len(output),
-        "budget_characters": _MCP_MAX_OUTPUT_CHARS,
-        "source_text_items": len(values),
-        "returned_objects": 0,
-        "error": (
-            "Response exceeds the output budget; retry with smaller perPage if supported, "
-            "otherwise report the limit."
-        ),
-    }
-    job_overflow = _build_job_log_overflow(overflow, values)
-    if job_overflow.get("structured_diagnostics") or job_overflow.get("log_excerpts"):
-        return _serialize_job_log_overflow(job_overflow)
-    excerpt = output[:_MCP_MAX_OUTPUT_CHARS // 3]
-    return json.dumps({
-        **overflow,
-        "returned_characters": len(excerpt),
-        "content_excerpt": excerpt,
-    })
+    return json.dumps(values[0] if len(values) == 1 else values)
 
 
 def _process_github_resources(result: mcp_types.CallToolResult) -> str:
     """Keep embedded file text and identify unavailable or partial resources."""
     blocks: list[dict[str, Any]] = []
-    texts: dict[int, str] = {}
     for item in result.content:
         if isinstance(item, mcp_types.TextContent):
             block: dict[str, Any] = {"type": item.type}
@@ -1032,59 +645,25 @@ def _process_github_resources(result: mcp_types.CallToolResult) -> str:
             protected = _compact_copilot_reviews(_scrub_untrusted_authors(value))
             if protected != value:
                 text = json.dumps(protected)
-        texts[len(blocks)] = text
-        blocks.append(block)
+        blocks.append({
+            **block,
+            "text": text,
+            "complete": True,
+        })
 
-    def render(limit: int) -> str:
-        content = []
-        for index, block in enumerate(blocks):
-            if index not in texts:
-                content.append(block)
-                continue
-            text = texts[index]
-            excerpt = text[:limit]
-            content.append({
-                **block,
-                "text": excerpt,
-                "complete": len(excerpt) == len(text),
-                "truncated": len(excerpt) < len(text),
-                "original_characters": len(text),
-                "returned_characters": len(excerpt),
-            })
-        return json.dumps({
+    return json.dumps(
+        {
             "is_error": result.is_error,
             "complete": not result.is_error and all(
-                block["complete"] for block in content
+                block["complete"] for block in blocks
             ),
-            "content": content,
-        })
-
-    upper = max((len(text) for text in texts.values()), default=0)
-    output = render(upper)
-    if len(output) <= _MCP_MAX_OUTPUT_CHARS:
-        return output
-    logger.info("GitHub resource response exceeds output budget (%d chars)", len(output))
-    lower = 0
-    if len(render(lower)) > _MCP_MAX_OUTPUT_CHARS:
-        return json.dumps({
-            "status": "overflow",
-            "is_error": result.is_error,
-            "complete": False,
-            "returned_objects": 0,
-            "source_content_blocks": len(blocks),
-            "error": "Resource metadata exceeds the output budget; narrow the request.",
-        })
-    while lower < upper:
-        midpoint = (lower + upper + 1) // 2
-        if len(render(midpoint)) <= _MCP_MAX_OUTPUT_CHARS:
-            lower = midpoint
-        else:
-            upper = midpoint - 1
-    return render(lower)
+            "content": blocks,
+        }
+    )
 
 
 def _github_mcp_parser(result: mcp_types.CallToolResult) -> str:
-    """Redact GitHub results and mark oversized pages incomplete."""
+    """Redact GitHub results while preserving complete model-facing content."""
     if any(
         isinstance(item, (mcp_types.EmbeddedResource, mcp_types.ResourceLink))
         for item in result.content
@@ -1097,7 +676,12 @@ def _github_mcp_parser(result: mcp_types.CallToolResult) -> str:
     for item in redacted.content:
         if isinstance(item, mcp_types.TextContent) and item.text:
             item.text = _redact_untrusted_authors(item.text)
-    return truncating_mcp_parser(redacted)
+    return mcp_text_parser(redacted)
+
+
+def _bounded_github_mcp_parser(result: mcp_types.CallToolResult) -> str:
+    """Apply the non-Copilot Agent Framework output safeguard after redaction."""
+    return bound_agent_framework_json_output(_github_mcp_parser(result))
 
 
 # -- public ----------------------------------------------------------------
@@ -1271,7 +855,7 @@ async def create_github_mcp_tool(
         load_prompts=False,
         request_timeout=_MCP_REQUEST_TIMEOUT_SECS,
         http_client=http_client,
-        parse_tool_results=_github_mcp_parser,
+        parse_tool_results=_bounded_github_mcp_parser,
     )
 
     if token_mgr.is_static:

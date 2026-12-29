@@ -284,8 +284,7 @@ def test_static_qa_expansion_surfaces_later_page_failure():
 
 
 @pytest.mark.parametrize("header", ["question", "Question", "QUESTION"])
-@pytest.mark.parametrize("max_chars", [1100, 3000])
-def test_question_expansion_keeps_paired_answer_before_long_logs(header, max_chars):
+def test_question_expansion_keeps_paired_answer_before_long_logs(header):
     question = KnowledgeChunk(
         chunk_id="question",
         source="static_typespec_qa",
@@ -318,9 +317,7 @@ def test_question_expansion_keeps_paired_answer_before_long_logs(header, max_cha
     client._search_client = backend
 
     expanded = asyncio.run(client.expand_by_hierarchy(question))
-    ref = _refs_from_expanded(
-        [expanded], [question], max_content_chars=max_chars
-    )[0]
+    ref = _refs_from_expanded([expanded], [question])[0]
 
     assert "## Paired answer" in ref.content
     assert "only on private repository main" in ref.content
@@ -330,8 +327,7 @@ def test_question_expansion_keeps_paired_answer_before_long_logs(header, max_cha
     assert ref.content.index("## Paired answer") < ref.content.index("## Surrounding section")
     assert ref.content.count(answers[0]["chunk"]) == 1
     assert ref.content.count(answers[1]["chunk"]) == 1
-    assert ref.content.endswith("... [truncated]")
-    assert len(ref.content) == max_chars + len("\n... [truncated]")
+    assert ref.content == expanded.content
     backend.search.assert_awaited_once()
     answer_call = backend.search.call_args
     assert "header_2" not in answer_call.kwargs["filter"]
@@ -524,7 +520,26 @@ def test_both_retrieval_tracks_expand_paired_answer_under_source_scope(track):
         assert expected_scope in wrapper.backfill_wiki_sources.call_args.kwargs["source_filter"]
 
 
-def test_wiki_references_apply_the_requested_content_limit():
+def test_wiki_references_preserve_complete_content():
+    expanded = [
+        SimpleNamespace(
+            title="Versioning",
+            header1=None,
+            header2=None,
+            header3=None,
+            source="typespec_docs",
+            link="",
+            content="x" * 2000,
+        )
+    ]
+    scored = [KnowledgeChunk(chunk_id="1", rerank_score=0.5)]
+
+    refs = _refs_from_expanded(expanded, scored)
+
+    assert refs[0].content == "x" * 2000
+
+
+def test_wiki_references_remain_bounded_for_agent_framework():
     expanded = [
         SimpleNamespace(
             title="Versioning",
@@ -541,3 +556,39 @@ def test_wiki_references_apply_the_requested_content_limit():
     refs = _refs_from_expanded(expanded, scored, max_content_chars=1100)
 
     assert refs[0].content == ("x" * 1100) + "\n... [truncated]"
+
+
+@pytest.mark.parametrize(
+    ("preserve_full_content", "expected"),
+    [
+        (False, ("x" * 3000) + "\n... [truncated]"),
+        (True, "x" * 4000),
+    ],
+)
+def test_knowledge_tools_select_content_boundary(preserve_full_content, expected):
+    chunk = KnowledgeChunk(
+        chunk_id="1",
+        title="Versioning",
+        source="typespec_docs",
+        content="x" * 4000,
+        rerank_score=0.5,
+    )
+    search = SimpleNamespace(
+        fused_search=AsyncMock(return_value=[chunk]),
+        deduplicate_chunks=lambda chunks: chunks,
+        top_k=1,
+        expand_by_hierarchy=AsyncMock(return_value=chunk),
+    )
+    tools = KnowledgeTools(
+        search_client=search,
+        preserve_full_content=preserve_full_content,
+    )
+
+    result = asyncio.run(
+        tools.search_knowledge_base(
+            queries=["versioning"],
+            sources=["typespec_docs"],
+        )
+    )
+
+    assert result.results[0].content == expected

@@ -6,7 +6,7 @@ import logging
 
 from agent_framework import MCPStreamableHTTPTool
 
-from tools import truncating_mcp_parser
+from tools import bounded_mcp_text_parser
 
 logger = logging.getLogger(__name__)
 
@@ -31,7 +31,7 @@ async def create_mslearn_mcp_tool() -> MCPStreamableHTTPTool:  # noqa: RUF029
         approval_mode="never_require",
         load_prompts=False,
         request_timeout=_MCP_REQUEST_TIMEOUT_SECS,
-        parse_tool_results=truncating_mcp_parser,
+        parse_tool_results=bounded_mcp_text_parser,
     )
     logger.info("Microsoft Learn MCP tool configured")
     return tool

@@ -13,7 +13,7 @@ from agent_framework import MCPStdioTool
 from copilot.tools import Tool
 from mcp import StdioServerParameters
 
-from tools import readonly_stdio_tools, truncating_mcp_parser
+from tools import bounded_mcp_text_parser, readonly_stdio_tools
 from utils.runtime_env import build_mcp_subprocess_env
 
 logger = logging.getLogger(__name__)
@@ -69,7 +69,7 @@ async def create_azsdk_mcp_tool() -> MCPStdioTool:
         env=params.env,
         load_prompts=False,
         allowed_tools=list(AZSDK_READONLY_TOOLS),
-        parse_tool_results=truncating_mcp_parser,
+        parse_tool_results=bounded_mcp_text_parser,
         description=(
             "Read-only Azure SDK MCP server tools. Use to analyze Azure Pipelines "
             "failures, get pipeline status and LLM artifacts, and look up "

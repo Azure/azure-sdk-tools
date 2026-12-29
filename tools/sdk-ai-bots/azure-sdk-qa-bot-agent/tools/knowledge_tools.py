@@ -42,9 +42,8 @@ from utils.knowledge_config import (
 logger = logging.getLogger(__name__)
 
 
-# Expanded content beyond this limit is truncated to control context size.
+# Agent Framework agents do not have Copilot SDK large-output files.
 _MAX_CONTENT_CHARS_PER_RESULT = 3000
-# Bound the larger wiki result while retaining every ranked page and source.
 _WIKI_PAGE_CONTENT_CHARS = 1800
 _WIKI_SOURCE_CONTENT_CHARS = 1100
 
@@ -209,10 +208,12 @@ class KnowledgeTools:
         settings: Callable[[str, str], str | None] | None = None,
         search_client: SearchClient | None = None,
         blob_client: BlobServiceClient | None = None,
+        preserve_full_content: bool = False,
     ) -> None:
         self._settings = settings or cfg
         self._search_client = search_client
         self._blob_client = blob_client
+        self._preserve_full_content = preserve_full_content
 
     def _get_search_client(self) -> SearchClient:
         return self._search_client or get_search_client()
@@ -363,7 +364,10 @@ class KnowledgeTools:
                 source=expanded[i].source,
                 blob_path=f"{expanded[i].source}/{expanded[i].title}",
                 link=expanded[i].link,
-                content=_truncate_content(expanded[i].content),
+                content=_limit_content(
+                    expanded[i].content,
+                    None if self._preserve_full_content else _MAX_CONTENT_CHARS_PER_RESULT,
+                ),
                 score=unique_chunks[i].rerank_score,
             )
             for i in range(len(expanded))
@@ -656,13 +660,17 @@ class KnowledgeTools:
         results = _refs_from_expanded(
             expanded[:page_count],
             combined[:page_count],
-            max_content_chars=_WIKI_PAGE_CONTENT_CHARS,
+            max_content_chars=(
+                None if self._preserve_full_content else _WIKI_PAGE_CONTENT_CHARS
+            ),
         )
         results.extend(
             _refs_from_expanded(
                 expanded[page_count:],
                 combined[page_count:],
-                max_content_chars=_WIKI_SOURCE_CONTENT_CHARS,
+                max_content_chars=(
+                    None if self._preserve_full_content else _WIKI_SOURCE_CONTENT_CHARS
+                ),
             )
         )
         logger.info(
@@ -774,14 +782,10 @@ def _validate_blob_path(blob_path: str) -> str:
     return path.as_posix()
 
 
-def _truncate_content(
-    content: str | None,
-    max_chars: int = _MAX_CONTENT_CHARS_PER_RESULT,
-) -> str:
-    """Truncate content to *max_chars* to control context size."""
+def _limit_content(content: str | None, max_chars: int | None) -> str:
     if not content:
         return ""
-    if len(content) <= max_chars:
+    if max_chars is None or len(content) <= max_chars:
         return content
     return content[:max_chars] + "\n... [truncated]"
 
@@ -812,7 +816,7 @@ def _refs_from_expanded(
     expanded: list[KnowledgeChunk],
     scored: list[KnowledgeChunk],
     *,
-    max_content_chars: int = _MAX_CONTENT_CHARS_PER_RESULT,
+    max_content_chars: int | None = None,
 ) -> list[Reference]:
     """Build References from expanded chunks, taking scores from *scored*."""
     return [
@@ -825,10 +829,7 @@ def _refs_from_expanded(
             ),
             source=item.source,
             link=item.link,
-            content=_truncate_content(
-                item.content,
-                max_chars=max_content_chars,
-            ),
+            content=_limit_content(item.content, max_content_chars),
             score=score.rerank_score,
         )
         for item, score in zip(expanded, scored, strict=True)

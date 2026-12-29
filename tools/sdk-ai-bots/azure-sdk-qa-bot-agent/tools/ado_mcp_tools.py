@@ -28,7 +28,7 @@ from pydantic import BaseModel
 
 from config.app_config import get as cfg
 from models.feedback import AzureDevOpsIssueReference, parse_issue_reference
-from tools import readonly_stdio_tools, tool, truncating_mcp_parser
+from tools import bounded_mcp_text_parser, readonly_stdio_tools, tool
 from utils.azure_credential import get_credential
 from utils.knowledge_config import get_kb_targets
 from utils.runtime_env import build_mcp_subprocess_env
@@ -115,7 +115,7 @@ async def create_evolution_ado_mcp_tool() -> MCPStdioTool:
         load_prompts=False,
         allowed_tools=list(_ADO_EVOLUTION_TOOLS),
         approval_mode="never_require",
-        parse_tool_results=truncating_mcp_parser,
+        parse_tool_results=bounded_mcp_text_parser,
         description=(
             "Azure Boards issue tools for the chatbot evolution workflow. "
             "May query and read work items, list comments, and add comments. "

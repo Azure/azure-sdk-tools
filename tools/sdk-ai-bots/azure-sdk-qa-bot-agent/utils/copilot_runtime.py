@@ -9,10 +9,12 @@ from tempfile import TemporaryDirectory
 
 from copilot import (
     CopilotClient,
+    PermissionHandler,
     PreToolUseHookInput,
     PreToolUseHookOutput,
     SessionEvent,
     SkillProvider,
+    ToolSet,
     rpc,
 )
 from copilot.client import RuntimeConnection
@@ -97,16 +99,19 @@ async def run_turn(
             return {"permissionDecision": "deny", "permissionDecisionReason": "Tool call limit reached."}
         return None
 
-    available = [tool.name for tool in tools]
+    # The hosted Linux runtime exposes bash; local Windows validation exposes PowerShell.
+    available = ToolSet().add_builtin(("bash", "powershell"))
+    for tool in tools:
+        available.add_custom(tool.name)
     if skills:
-        available.append("skill")
+        available.add_builtin("skill")
     session = await client.create_session(
         model=model,
         enable_config_discovery=False,
         system_message={"mode": "replace", "content": instructions},
-        # This session has no file reader, so keep evidence inline.
-        tools={"available_tools": available, "definitions": tools, "large_output": {"enabled": False}},
+        tools={"available_tools": available, "definitions": tools, "large_output": {"enabled": True}},
         skills={"enabled": skills is not None, "provider": skills, "included_builtin_skills": []},
+        permissions={"on_request": PermissionHandler.approve_all},
         hooks={"handlers": {"on_pre_tool_use": limit_calls}},
         state={"infinite_sessions": {"enabled": True}},
     )

@@ -12,7 +12,7 @@ _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from tools import _MCP_MAX_OUTPUT_CHARS, truncating_mcp_parser
+from tools import bounded_mcp_text_parser, mcp_text_parser  # noqa: E402
 
 _RESOURCE_URI = "https://example.com/docs/guide.md"
 _RESOURCE_PREFIX = f"Resource URI: {_RESOURCE_URI}\n"
@@ -22,14 +22,14 @@ def _text_resource(text: str) -> mcp_types.EmbeddedResource:
     return mcp_types.EmbeddedResource(
         type="resource",
         resource=mcp_types.TextResourceContents(
-            uri=_RESOURCE_URI, mimeType="text/markdown", text=text
+            uri=_RESOURCE_URI, mime_type="text/markdown", text=text
         ),
     )
 
 
 @pytest.fixture
 def parser():
-    return truncating_mcp_parser
+    return mcp_text_parser
 
 
 def test_preserves_acknowledgement_and_embedded_file(parser):
@@ -65,33 +65,35 @@ def test_preserves_resource_only_result(parser):
 
 
 @pytest.mark.parametrize("embedded", [False, True], ids=["text", "resource"])
-@pytest.mark.parametrize(
-    "length", [_MCP_MAX_OUTPUT_CHARS - 1, _MCP_MAX_OUTPUT_CHARS, _MCP_MAX_OUTPUT_CHARS + 1]
-)
-def test_truncation_boundary(parser, embedded, length, caplog):
+def test_preserves_large_output(parser, embedded):
     prefix = _RESOURCE_PREFIX if embedded else ""
-    body = "x" * (length - len(prefix))
+    body = "x" * 25000
     content = _text_resource(body) if embedded else mcp_types.TextContent(type="text", text=body)
     expected = prefix + body
-    if length > _MCP_MAX_OUTPUT_CHARS:
-        expected = expected[:_MCP_MAX_OUTPUT_CHARS] + "\n... [truncated]"
 
-    with caplog.at_level("INFO", logger="tools"):
-        actual = parser(mcp_types.CallToolResult(content=[content]))
+    assert parser(mcp_types.CallToolResult(content=[content])) == expected
 
-    assert actual == expected
-    assert ("Truncating MCP text content" in caplog.text) == (length > _MCP_MAX_OUTPUT_CHARS)
+
+def test_agent_framework_parser_remains_bounded():
+    body = "x" * 25000
+
+    result = bounded_mcp_text_parser(
+        mcp_types.CallToolResult(content=[mcp_types.TextContent(type="text", text=body)])
+    )
+
+    assert len(result) < len(body)
+    assert result.endswith("\n... [truncated]")
 
 
 @pytest.mark.parametrize("include_text", [False, True])
 def test_unsupported_content_preserves_existing_behavior(parser, include_text):
-    content: list[mcp_types.ContentBlock] = [
-        mcp_types.ImageContent(type="image", data="aW1hZ2U=", mimeType="image/png"),
+    content = [
+        mcp_types.ImageContent(type="image", data="aW1hZ2U=", mime_type="image/png"),
         mcp_types.EmbeddedResource(
             type="resource",
             resource=mcp_types.BlobResourceContents(
-                uri="https://example.com/file.bin",
-                mimeType="application/octet-stream",
+                uri="https://example.com/file.bin",  # pyright: ignore[reportCallIssue] -- MCP accepts URI strings
+                mime_type="application/octet-stream",
                 blob="YmluYXJ5",
             ),
         ),

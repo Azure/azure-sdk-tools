@@ -7,6 +7,7 @@ The response model is inferred from the method's return type annotation.
 from __future__ import annotations
 
 import importlib
+import json
 import logging
 import pkgutil
 import sys
@@ -22,9 +23,7 @@ from mcp.types import CallToolResult
 logger = logging.getLogger(__name__)
 
 TOOL_REGISTRY: dict[str, type] = {}
-
-# Maximum characters for a single MCP tool output text content item.
-_MCP_MAX_OUTPUT_CHARS = 8000
+_AGENT_FRAMEWORK_MAX_OUTPUT_CHARS = 8000
 
 
 def tool(fn):
@@ -44,12 +43,12 @@ def tool(fn):
     return fn
 
 
-def truncating_mcp_parser(result):
-    """Parse MCP text and embedded text resources, truncating oversized content.
+def mcp_text_parser(result):
+    """Parse complete MCP text and embedded text resources.
 
     Returns a ``str`` so the agent framework treats it as a single text
-    result. Resource URIs are retained alongside their text, and each item
-    is bounded to keep MCP tool outputs from inflating the context window.
+    result. Resource URIs are retained alongside their text. Copilot SDK
+    handles oversized model-facing results through its large-output files.
     """
     from mcp import types as mcp_types
 
@@ -60,21 +59,54 @@ def truncating_mcp_parser(result):
             text = content.text or ""
             if isinstance(content, mcp_types.TextResourceContents):
                 text = f"Resource URI: {content.uri}\n{text}"
-            if len(text) > _MCP_MAX_OUTPUT_CHARS:
-                logger.info(
-                    "Truncating MCP text content from %d to %d chars",
-                    len(text),
-                    _MCP_MAX_OUTPUT_CHARS,
-                )
-                text = text[:_MCP_MAX_OUTPUT_CHARS] + "\n... [truncated]"
             parts.append(text)
     return "\n".join(parts) if parts else "null"
+
+
+def bound_agent_framework_output(text: str) -> str:
+    """Bound MCP text for Agent Framework agents that lack SDK large-output files."""
+    if len(text) <= _AGENT_FRAMEWORK_MAX_OUTPUT_CHARS:
+        return text
+    logger.info(
+        "Truncating Agent Framework MCP output from %d to %d chars",
+        len(text),
+        _AGENT_FRAMEWORK_MAX_OUTPUT_CHARS,
+    )
+    return text[:_AGENT_FRAMEWORK_MAX_OUTPUT_CHARS] + "\n... [truncated]"
+
+
+def bound_agent_framework_json_output(text: str) -> str:
+    """Bound JSON as a valid overflow envelope for Agent Framework agents."""
+    if len(text) <= _AGENT_FRAMEWORK_MAX_OUTPUT_CHARS:
+        return text
+    response = {
+        "status": "overflow",
+        "complete": False,
+        "output_characters": len(text),
+        "content_excerpt": "",
+    }
+    lower = 0
+    upper = min(len(text), _AGENT_FRAMEWORK_MAX_OUTPUT_CHARS)
+    while lower < upper:
+        midpoint = (lower + upper + 1) // 2
+        response["content_excerpt"] = text[:midpoint]
+        if len(json.dumps(response)) <= _AGENT_FRAMEWORK_MAX_OUTPUT_CHARS:
+            lower = midpoint
+        else:
+            upper = midpoint - 1
+    response["content_excerpt"] = text[:lower]
+    return json.dumps(response)
+
+
+def bounded_mcp_text_parser(result):
+    """Parse MCP text with the Agent Framework output safeguard."""
+    return bound_agent_framework_output(mcp_text_parser(result))
 
 
 async def readonly_mcp_tools(
     session: Client,
     allowed: tuple[str, ...],
-    parse: Callable[[CallToolResult], str] = truncating_mcp_parser,
+    parse: Callable[[CallToolResult], str] = mcp_text_parser,
 ) -> list[Tool]:
     """Expose allowlisted MCP tools to Copilot without passing it the client credentials."""
     from middleware.tool_output_security import spotlight

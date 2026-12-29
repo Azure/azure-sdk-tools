@@ -5,14 +5,17 @@ import json
 import re
 from contextlib import asynccontextmanager
 from functools import partial
+from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
+from uuid import uuid4
 
 import httpx
 import httpx2
 import pytest
 from aiohttp import web
 from copilot.client import SessionInferenceOptions
+from copilot.tools import Tool, ToolResult
 from openai import AsyncOpenAI
 from opentelemetry import trace
 from opentelemetry.propagate import extract
@@ -31,7 +34,7 @@ from utils import copilot_runtime
 from utils.azure_ai_search import SearchClient
 from utils.background_tasks import BackgroundTaskTracker
 from utils.chat_responses import create_chat_host
-from utils.copilot_runtime import copilot_client
+from utils.copilot_runtime import copilot_client, run_turn
 
 
 @pytest.mark.asyncio
@@ -99,7 +102,9 @@ async def test_copilot_completion(monkeypatch: pytest.MonkeyPatch):
     assert "TypeSpec guidance" not in str(requests[0]["messages"])
     assert "TypeSpec guidance" in str(requests[1]["messages"])
     tools = {t["function"]["name"]: t["function"] for t in requests[0]["tools"]}
-    assert set(tools) == {"search_knowledge_base", "wiki_search", "skill"}
+    shell_tools = {"bash", "powershell"} & set(tools)
+    assert len(shell_tools) == 1
+    assert set(tools) - shell_tools == {"search_knowledge_base", "wiki_search", "skill"}
     search = tools["search_knowledge_base"]["parameters"]["properties"]
     wiki = tools["wiki_search"]["parameters"]["properties"]
     assert "current question or evidence gap" in search["queries"]["description"]
@@ -118,6 +123,174 @@ async def test_copilot_completion(monkeypatch: pytest.MonkeyPatch):
     assert any(m["role"] == "assistant" and "Evidence 1" in (m["content"] or "") for m in follow_up)
     independent = json.dumps(requests[5]["messages"])
     assert "Evidence 1" not in independent and "Question 2" not in independent
+
+
+@pytest.mark.asyncio
+async def test_large_tool_output_is_readable_from_shell(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    requests = []
+    output_path: Path | None = None
+
+    async def model(request: web.Request) -> web.Response:
+        nonlocal output_path
+        body = await request.json()
+        requests.append(body)
+        last = body["messages"][-1]
+        if len(requests) == 1:
+            message = {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "large-output",
+                        "type": "function",
+                        "function": {"name": "large_result", "arguments": "{}"},
+                    }
+                ],
+            }
+            reason = "tool_calls"
+        elif len(requests) == 2:
+            assert last["role"] == "tool"
+            assert "Output too large to read at once" in last["content"]
+            assert "END-MARKER" not in last["content"]
+            match = re.search(r"Saved to: (.+)\n", last["content"])
+            assert match is not None
+            output_path = Path(match.group(1))
+            shell_name = next(
+                name
+                for name in ("bash", "powershell")
+                if any(tool["function"]["name"] == name for tool in body["tools"])
+            )
+            if shell_name == "powershell":
+                path = str(output_path).replace("'", "''")
+                command = (
+                    f"(Get-Content -Raw -LiteralPath '{path}').EndsWith('END-MARKER')"
+                )
+            else:
+                path = json.dumps(str(output_path))
+                command = (
+                    'python -c "from pathlib import Path; '
+                    f"print(Path({path}).read_text().endswith('END-MARKER'))\""
+                )
+            message = {
+                "role": "assistant",
+                "tool_calls": [
+                    {
+                        "id": "read-output",
+                        "type": "function",
+                        "function": {
+                            "name": shell_name,
+                            "arguments": json.dumps(
+                                {
+                                    "command": command,
+                                    "description": "Verify spilled tool output",
+                                }
+                            ),
+                        },
+                    }
+                ],
+            }
+            reason = "tool_calls"
+        else:
+            assert last["role"] == "tool"
+            assert "true" in last["content"].lower()
+            message = {
+                "role": "assistant",
+                "content": json.dumps({"answer": "verified", "references": []}),
+            }
+            reason = "stop"
+        return web.json_response(
+            {
+                "id": f"chatcmpl-{len(requests)}",
+                "object": "chat.completion",
+                "created": 1700000000,
+                "model": body["model"],
+                "choices": [
+                    {
+                        "index": 0,
+                        "message": message,
+                        "finish_reason": reason,
+                    }
+                ],
+                "usage": {
+                    "prompt_tokens": 37,
+                    "completion_tokens": 11,
+                    "total_tokens": 48,
+                },
+            }
+        )
+
+    async def large_result(_):
+        return ToolResult(
+            text_result_for_llm="START-MARKER" + ("x" * 25000) + "END-MARKER",
+        )
+
+    app = web.Application()
+    app.router.add_post("/v1/chat/completions", model)
+    runner = web.AppRunner(app)
+    await runner.setup()
+    await web.TCPSite(runner, "127.0.0.1", 0).start()
+    try:
+        url = f"http://127.0.0.1:{runner.addresses[0][1]}/v1"
+        inference: SessionInferenceOptions = {
+            "providers": [
+                {
+                    "type": "openai",
+                    "name": "local",
+                    "wire_api": "completions",
+                    "base_url": url,
+                    "api_key": "synthetic",
+                }
+            ],
+            "models": [
+                {
+                    "id": "test",
+                    "provider": "local",
+                    "wire_model": "gpt-4o",
+                    "max_prompt_tokens": 32000,
+                }
+            ],
+        }
+        monkeypatch.setattr(
+            copilot_runtime,
+            "get_copilot_token",
+            AsyncMock(return_value=None),
+        )
+        async with copilot_client() as client:
+            monkeypatch.setattr(
+                client,
+                "create_session",
+                partial(
+                    client.create_session,
+                    inference=inference,
+                    github={"capi": {"enabled": False}},
+                ),
+            )
+            result = await run_turn(
+                client,
+                "Inspect the full tool output.",
+                instructions="Use the shell to inspect spilled tool output.",
+                tools=[
+                    Tool(
+                        "large_result",
+                        "Return a large result.",
+                        large_result,
+                        parameters={
+                            "type": "object",
+                            "properties": {},
+                            "additionalProperties": False,
+                        },
+                    )
+                ],
+                skills=None,
+                model="local/test",
+            )
+            assert result.answer == "verified"
+            assert output_path is not None and not output_path.exists()
+    finally:
+        await runner.cleanup()
+
+    assert output_path is not None
 
 
 async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -216,10 +389,11 @@ async def exercise_chat(url: str, monkeypatch: pytest.MonkeyPatch) -> None:
         )
         service = ChatService(project_client=project, openai_client=client, settings=settings.get)
         monkeypatch.setattr(server, "_chat_service", service)
+        conversation_id = f"conv_test_{uuid4().hex}"
         monkeypatch.setattr(
             service,
             "_resolve_conversation",
-            AsyncMock(side_effect=[("conv_test", True), ("conv_test", False)]),
+            AsyncMock(side_effect=[(conversation_id, True), (conversation_id, False)]),
         )
         save = AsyncMock()
         monkeypatch.setattr(service, "_conversation_service", AsyncMock(save_conversation=save))

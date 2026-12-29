@@ -69,10 +69,15 @@ export async function discoverEntrypointFile(
       );
     }
   } else {
-    entryTsp = findEntrypoint("main.tsp") ?? findEntrypoint("client.tsp");
+    entryTsp = findEntrypoint("client.tsp") ?? findEntrypoint("main.tsp");
     if (!entryTsp) {
       throw new Error(`No main.tsp or client.tsp found`);
     }
+  }
+  if (entryTsp === "client.tsp") {
+    Logger.warn(
+      `\nWARNING: Using legacy entrypoint client.tsp in ${srcDir}.\nMigrate this TypeSpec project to use main.tsp as its entrypoint, preserving any SDK customizations.\n`,
+    );
   }
   Logger.debug(`Found entry file: ${entryTsp}`);
   return entryTsp;

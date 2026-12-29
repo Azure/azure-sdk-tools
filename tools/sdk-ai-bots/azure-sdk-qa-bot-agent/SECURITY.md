@@ -164,7 +164,7 @@ The backend FastAPI server ([server.py](https://github.com/Azure/azure-sdk-tools
 
 The Teams frontend logs operational metadata and does not persist conversation content, user identity, image references, or contact-card state. The backend reports whether the current answer is confirmed as the first bot reply by querying persisted bot messages for the conversation, and defaults this signal to false when the conversation partition cannot be determined.
 
-The backend stores human participant IDs in Cosmos DB as deterministic, unkeyed SHA-256 pseudonyms. Someone with a candidate ID can verify a match. The backend masks human display names on conversation and feedback writes, for example `M** H**`. Masking is not anonymization: initials, transcripts, Teams links, mentions, and live agent requests can still identify users.
+The backend stores human participant IDs in Cosmos DB as deterministic, unkeyed SHA-256 pseudonyms. Someone with a candidate ID can verify a match. The backend masks human display names on conversation, feedback, and Teams history backfill writes, for example `M** H**`. Masking is not anonymization: initials, transcripts, Teams links, mentions, and live agent requests can still identify users.
 
 | Store | Data persisted | Retention policy | Access & privacy controls |
 | --- | --- | --- | --- |
@@ -173,6 +173,14 @@ The backend stores human participant IDs in Cosmos DB as deterministic, unkeyed 
 | **App Insights trace query (`utils/azure_monitor.py`, `tools/monitor_tools.py`)** | Read-only span lookup by OTel `trace_id` | Read-only (inherits App Insights retention) | `query_spans_by_trace_id()` and `MonitorTools.fetch_chat_trace()` strictly validate `trace_id` against `^[0-9a-fA-F]{32}$` before constructing KQL (preventing KQL injection) and recursively redact secret-bearing attribute keys, SAS URL signatures, JSON-encoded credentials, and tokens via `utils/content_sanitization.py` before returning span data to the Evolution Agent. |
 | **Microsoft Foundry project** | Hosted agent conversations, evaluation runs, and model telemetry | Managed by Foundry workspace retention | Scoped to Azure SDK project RBAC; no public endpoints |
 | **Evaluation datasets & artifacts (`azure-sdk-qa-bot-evaluation/`, Azure Storage)** | Curated JSONL questions/expected answers and per-run eval reports | Curated datasets versioned in Git; CI/storage run artifacts purged per pipeline/blob lifecycle policy | Curated datasets must contain only sanitized technical questions with no credentials, customer secrets, or raw internal PII. Storage containers use Managed Identity RBAC restricted to evaluation pipelines and maintainers. |
+
+### C15 — Teams history collection boundaries
+
+The standalone Teams history collection Logic App disables SAS authentication and requires an approved Entra caller identity. It also checks every request against the deployment's `allowedTeamId` and `allowedChannelIds` before using the shared Teams connection, so an authorized caller cannot select another team or channel that the connection can access.
+
+The collection client processes pages sequentially, limits a collection to at most 1,000 root pages, rejects repeated continuation tokens, uses a 180-second request timeout, and retries transient `408`, `429`, and `5xx` responses at most three times after the initial attempt. These controls limit runaway collection but do not replace the team and channel authorization boundary.
+
+Cosmos backfills apply the same human sender ID pseudonymization and display-name masking as live conversation writes. Explicit JSON exports preserve source message data for analysis and must be handled as sensitive operational files.
 
 ## 6. References
 

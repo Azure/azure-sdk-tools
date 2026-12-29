@@ -284,13 +284,11 @@ separate Teams History Collection Logic App.
 
 ### Teams History Collection Logic App Deploy
 
-Deploys the standalone Teams History Collection Logic App to production. It uses
-the production parameter file and variable group; the chat deployment pipeline
-cannot target this workflow.
+Deploys the standalone Teams History Collection Logic App to production. It uses the production parameter file and variable group; the chat deployment pipeline cannot target this workflow. The parameter file restricts collection to one approved team and an explicit channel allowlist.
 
 - **Pipeline**: [logicapp-teams-collection-cd.yml](https://github.com/Azure/azure-sdk-tools/blob/main/tools/sdk-ai-bots/azure-sdk-qa-bot-agent/pipelines/logicapp-teams-collection-cd.yml)
 - **Environment**: production only
-- **What it does**: Runs `az deployment group create` with the collection ARM template and production parameters.
+- **What it does**: Runs `az deployment group create` with the collection ARM template and production parameters. Requests outside `allowedTeamId` and `allowedChannelIds` receive `403`.
 
 ### Channel Mirror Logic App Deploy
 

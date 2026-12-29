@@ -8,7 +8,9 @@
     "tenantId": { "type": "string" },
     "serverIdentityResourceId": { "type": "string" },
     "localDevPrincipalId": { "type": "string", "defaultValue": "" },
-    "developerAppId": { "type": "string" }
+    "developerAppId": { "type": "string" },
+    "allowedTeamId": { "type": "string" },
+    "allowedChannelIds": { "type": "array" }
   },
   "variables": {
     "developerPolicy": {
@@ -53,7 +55,9 @@
           "$schema": "https://schema.management.azure.com/providers/Microsoft.Logic/schemas/2016-06-01/workflowdefinition.json#",
           "contentVersion": "1.0.0.0",
           "parameters": {
-            "$connections": { "type": "Object" }
+            "$connections": { "type": "Object" },
+            "allowedTeamId": { "type": "String" },
+            "allowedChannelIds": { "type": "Array" }
           },
           "triggers": {
             "manual": {
@@ -81,7 +85,7 @@
           "actions": {
             "Validate_request": {
               "type": "If",
-              "expression": "@or(equals(triggerBody()?['operation'], 'messages'), and(equals(triggerBody()?['operation'], 'replies'), not(empty(triggerBody()?['messageId']))))",
+              "expression": "@and(equals(toLower(triggerBody()?['teamId']), toLower(parameters('allowedTeamId'))), contains(parameters('allowedChannelIds'), triggerBody()?['channelId']), or(equals(triggerBody()?['operation'], 'messages'), and(equals(triggerBody()?['operation'], 'replies'), not(empty(triggerBody()?['messageId'])))))",
               "actions": {
                 "Select_operation": {
                   "type": "Switch",
@@ -189,7 +193,12 @@
                   "Reject_request": {
                     "type": "Response",
                     "kind": "Http",
-                    "inputs": { "statusCode": 400, "body": { "error": "Invalid operation request" } },
+                    "inputs": {
+                      "statusCode": "@if(and(equals(toLower(triggerBody()?['teamId']), toLower(parameters('allowedTeamId'))), contains(parameters('allowedChannelIds'), triggerBody()?['channelId'])), 400, 403)",
+                      "body": {
+                        "error": "@if(and(equals(toLower(triggerBody()?['teamId']), toLower(parameters('allowedTeamId'))), contains(parameters('allowedChannelIds'), triggerBody()?['channelId'])), 'Invalid operation request', 'Channel is not authorized')"
+                      }
+                    },
                     "runAfter": {}
                   }
                 }
@@ -200,6 +209,12 @@
           "outputs": {}
         },
         "parameters": {
+          "allowedTeamId": {
+            "value": "[parameters('allowedTeamId')]"
+          },
+          "allowedChannelIds": {
+            "value": "[parameters('allowedChannelIds')]"
+          },
           "$connections": {
             "value": {
               "teams": {

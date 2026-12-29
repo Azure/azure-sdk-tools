@@ -18,6 +18,7 @@ from typing import get_type_hints
 
 from copilot.tools import Tool, ToolInvocation, ToolResult
 from mcp import Client, StdioServerParameters
+from mcp.shared.exceptions import MCPError
 from mcp.types import CallToolResult
 
 logger = logging.getLogger(__name__)
@@ -140,11 +141,26 @@ async def readonly_stdio_tools(
 ) -> list[Tool]:
     """Keep chat available when an optional local MCP server cannot start."""
     try:
-        session = await stack.enter_async_context(Client(params))
-        return await readonly_mcp_tools(session, allowed)
-    except (OSError, RuntimeError, ValueError) as exc:
+        async with AsyncExitStack() as startup_stack:
+            session = await startup_stack.enter_async_context(Client(params))
+            tools = await readonly_mcp_tools(session, allowed)
+            await stack.enter_async_context(startup_stack.pop_all())
+            return tools
+    except (OSError, RuntimeError, ValueError, MCPError) as exc:
         logger.error("%s MCP initialization failed: %s", params.command, type(exc).__name__)
         return []
+    except ExceptionGroup as exc:
+        if not _contains_only_mcp_startup_errors(exc):
+            raise
+        logger.error("%s MCP initialization failed: ExceptionGroup", params.command)
+        return []
+
+
+def _contains_only_mcp_startup_errors(exc: BaseException) -> bool:
+    """Return whether an exception group contains only expected MCP startup failures."""
+    if isinstance(exc, BaseExceptionGroup):
+        return all(_contains_only_mcp_startup_errors(child) for child in exc.exceptions)
+    return isinstance(exc, (OSError, RuntimeError, ValueError, MCPError))
 
 
 # Auto-import all *_tools modules to trigger @tool registration.

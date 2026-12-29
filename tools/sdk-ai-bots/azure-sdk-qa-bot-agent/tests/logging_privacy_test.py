@@ -13,6 +13,7 @@ from unittest.mock import AsyncMock
 import httpx
 import pytest
 from agent_framework import Message
+from azure.core.exceptions import HttpResponseError, ODataV4Format
 from openai import APIStatusError, BadRequestError, NotFoundError
 from openai.types.responses import (
     ResponseFunctionToolCall,
@@ -20,6 +21,8 @@ from openai.types.responses import (
 )
 from openai.types.responses.response import IncompleteDetails
 from openai.types.responses.response_error import ResponseError
+from pydantic import ValidationError
+from pydantic_core import PydanticCustomError
 
 _PROJECT_ROOT = str(Path(__file__).resolve().parent.parent)
 if _PROJECT_ROOT not in sys.path:
@@ -191,6 +194,115 @@ async def test_episode_response_logs_only_metadata(raw, valid, monkeypatch, capl
     assert create.await_args.kwargs["messages"][1]["content"] == _PRIVATE_TEXT
     assert _PRIVATE_TEXT not in caplog.text
     assert f"response_len={len(raw)}" in caplog.text
+    if valid:
+        assert "outcome=episode" in caplog.text
+    elif raw in ("null", '{"episode": null}'):
+        assert "outcome=no_episode" in caplog.text
+    elif raw == json.dumps({"trigger": _PRIVATE_TEXT}):
+        assert "outcome=invalid_episode" in caplog.text
+        assert "'error_count': 3" in caplog.text
+        assert "'field': 'reasoning_chain', 'category': 'missing'" in caplog.text
+    else:
+        assert "outcome=invalid_json" in caplog.text
+        assert "'reason': 'expecting_value'" in caplog.text
+
+
+@pytest.mark.parametrize(
+    "raw, reason",
+    [
+        (f'{{"trigger":"{_PRIVATE_TEXT}","resolution":}}', "expecting_value"),
+        (f'{{"trigger" "{_PRIVATE_TEXT}"}}', "expecting_colon"),
+        (f'{{"trigger":"{_PRIVATE_TEXT}" "resolution":"text"}}', "expecting_comma"),
+        (f'{{"trigger":"{_PRIVATE_TEXT}', "unterminated_string"),
+        (f'{{"trigger":"{_PRIVATE_TEXT}","resolution":"\\q"}}', "invalid_escape"),
+        (f'{{"trigger":"{_PRIVATE_TEXT}"}} extra', "extra_data"),
+    ],
+)
+def test_episode_json_failure_retains_reason_and_position(raw, reason, caplog):
+    try:
+        json.loads(raw)
+    except json.JSONDecodeError as error:
+        line, column, offset = error.lineno, error.colno, error.pos
+    else:
+        pytest.fail("Expected invalid JSON")
+
+    assert ThreadMemoryService._parse_episode(raw) is None
+
+    assert f"'reason': '{reason}'" in caplog.text
+    assert f"'line': {line}" in caplog.text
+    assert f"'column': {column}" in caplog.text
+    assert f"'offset': {offset}" in caplog.text
+    assert _PRIVATE_TEXT not in caplog.text
+
+
+def test_episode_validation_retains_declared_fields_and_categories(caplog):
+    raw = json.dumps({
+        "trigger": _PRIVATE_TEXT,
+        "reasoning_chain": [_PRIVATE_TEXT],
+        "resolution": _PRIVATE_TEXT,
+        "key_insight": _PRIVATE_TEXT,
+        "confidence": 2,
+    })
+
+    assert ThreadMemoryService._parse_episode(raw) is None
+
+    assert "'error_count': 2" in caplog.text
+    assert "'field': 'reasoning_chain', 'category': 'too_short'" in caplog.text
+    assert "'field': 'confidence', 'category': 'less_than_equal'" in caplog.text
+    assert _PRIVATE_TEXT not in caplog.text
+
+
+def test_episode_validation_excludes_custom_error_details(monkeypatch, caplog):
+    from models.episode import Episode
+
+    error = ValidationError.from_exception_data(
+        "Episode",
+        [{
+            "type": PydanticCustomError(_PRIVATE_TEXT, _PRIVATE_TEXT, {"secret": _PRIVATE_TEXT}),
+            "loc": (_PRIVATE_TEXT,),
+            "input": _PRIVATE_TEXT,
+        }],
+    )
+    monkeypatch.setattr(
+        Episode, "model_validate", lambda data: (_ for _ in ()).throw(error),
+    )
+
+    assert ThreadMemoryService._parse_episode(json.dumps({"trigger": _PRIVATE_TEXT})) is None
+
+    assert "'field': 'unknown', 'category': 'unknown'" in caplog.text
+    assert "'error_count': 1" in caplog.text
+    assert _PRIVATE_TEXT not in caplog.text
+
+
+def test_episode_validation_bounds_details_but_preserves_error_count(caplog):
+    raw = json.dumps({
+        "trigger": _PRIVATE_TEXT, "symptoms": [42] * 20,
+        "reasoning_chain": ["Check", "Verify"], "resolution": _PRIVATE_TEXT,
+        "key_insight": _PRIVATE_TEXT,
+    })
+
+    assert ThreadMemoryService._parse_episode(raw) is None
+
+    assert "'error_count': 20" in caplog.text
+    assert caplog.text.count("'field': 'symptoms', 'category': 'string_type'") == 10
+    assert _PRIVATE_TEXT not in caplog.text
+
+
+def test_episode_json_failure_excludes_unrecognized_decoder_details(monkeypatch, caplog):
+    error = json.JSONDecodeError(_PRIVATE_TEXT, _PRIVATE_TEXT, 0)
+    error.lineno = _PRIVATE_TEXT
+    error.colno = True
+    error.pos = -1
+    monkeypatch.setattr(
+        "services.thread_memory_service.json.loads",
+        lambda raw: (_ for _ in ()).throw(error),
+    )
+
+    assert ThreadMemoryService._parse_episode(_PRIVATE_TEXT) is None
+
+    assert "'reason': 'unknown'" in caplog.text
+    assert "'line': None, 'column': None, 'offset': None" in caplog.text
+    assert _PRIVATE_TEXT not in caplog.text
 
 
 @pytest.mark.asyncio
@@ -432,7 +544,8 @@ def test_rejected_model_identifiers_log_only_metadata(caplog) -> None:
     assert name is None and link is None
     assert _PRIVATE_TEXT not in caplog.text
     assert f"source_name_len={len(_PRIVATE_TEXT)}" in caplog.text
-    assert f"target_len={len(_PRIVATE_TEXT)}" in caplog.text
+    assert f"reference_len={len(_PRIVATE_TEXT)}" in caplog.text
+    assert "reason=unknown_channel" in caplog.text
 
 
 def test_tool_output_validation_logs_only_metadata(caplog) -> None:
@@ -485,3 +598,36 @@ async def test_propagated_errors_log_only_metadata(operation, monkeypatch, caplo
     assert raised.value is error
     assert _PRIVATE_TEXT not in caplog.text
     assert "error_type=RuntimeError" in caplog.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("operation", ["search_knowledge_base", "wiki_search"])
+@pytest.mark.parametrize("code", ["server_error", _PRIVATE_TEXT])
+async def test_knowledge_error_retains_safe_sdk_diagnostics(operation, code, monkeypatch, caplog):
+    error = HttpResponseError(_PRIVATE_TEXT)
+    error.status_code = 503
+    error.error = ODataV4Format({"code": code, "message": _PRIVATE_TEXT, "target": _PRIVATE_TEXT})
+    service = KnowledgeService()
+    if operation == "wiki_search":
+        monkeypatch.setattr(
+            service._knowledge_tools, "search_knowledge_base",
+            AsyncMock(return_value=SimpleNamespace(results=[])),
+        )
+    failing = AsyncMock(side_effect=error)
+    monkeypatch.setattr(service._knowledge_tools, operation, failing)
+    request = KnowledgeRetrieveRequest(
+        tenant_id="typespec_channel_qa_bot", query=_PRIVATE_TEXT,
+        with_wiki_search=operation == "wiki_search",
+    )
+
+    with pytest.raises(HttpResponseError) as raised:
+        await service.retrieve(request)
+
+    assert raised.value is error
+    failing.assert_awaited_once()
+    assert failing.await_args.kwargs["queries"] == [_PRIVATE_TEXT]
+    assert f"operation={operation}" in caplog.text
+    assert "tenant=typespec_channel_qa_bot" in caplog.text
+    assert "error_type=HttpResponseError, status_code=503" in caplog.text
+    assert f"error_code={'server_error' if code == 'server_error' else 'unknown'}" in caplog.text
+    assert _PRIVATE_TEXT not in caplog.text

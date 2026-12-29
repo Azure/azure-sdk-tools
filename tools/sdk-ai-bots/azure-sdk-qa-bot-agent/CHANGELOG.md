@@ -6,6 +6,7 @@
 
 - Replace raw user messages, search queries, stream payloads, and conversation-derived agent output in application and debug logs with metadata-only diagnostics.
 - Preserve safe error codes, incomplete-response reasons, HTTP status codes, response IDs, and token counts without logging free-form error messages or payloads.
+- Add typed support-channel resolution diagnostics and retain knowledge-retrieval failure context, JSON error positions, and bounded schema-validation details without exposing model output.
 
 ## 0.2.14 (2026-12-25)
 

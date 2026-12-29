@@ -2,6 +2,13 @@
 
 from __future__ import annotations
 
+from json import JSONDecodeError
+from typing import get_args
+
+from azure.core.exceptions import HttpResponseError
+from pydantic import BaseModel, ValidationError
+from pydantic_core.core_schema import ErrorType
+
 _ERROR_CODES = frozenset({
     "server_error",
     "rate_limit_exceeded",
@@ -41,6 +48,19 @@ _TOKEN_DETAIL_FIELDS = (
     ("output_tokens_details", ("reasoning_tokens",)),
 )
 _UNKNOWN = "unknown"
+_JSON_ERROR_REASONS = {
+    "Expecting value": "expecting_value",
+    "Expecting property name enclosed in double quotes": "expecting_property_name",
+    "Expecting ':' delimiter": "expecting_colon",
+    "Expecting ',' delimiter": "expecting_comma",
+    "Unterminated string starting at": "unterminated_string",
+    "Invalid control character at": "invalid_control_character",
+    "Invalid \\escape": "invalid_escape",
+    "Invalid \\uXXXX escape": "invalid_unicode_escape",
+    "Extra data": "extra_data",
+}
+_VALIDATION_ERROR_TYPES = frozenset(get_args(ErrorType))
+_MAX_VALIDATION_ERRORS = 10
 
 
 def safe_error_code(error: object | None) -> str | None:
@@ -80,3 +100,43 @@ def safe_token_usage(usage: object | None) -> dict[str, int | dict[str, int]] | 
 def safe_http_status(error: object) -> int | None:
     status = getattr(error, "status_code", None)
     return status if type(status) is int and 100 <= status <= 599 else None
+
+
+def safe_exception_metadata(error: Exception) -> dict[str, str | int | None]:
+    code_source = error.error if isinstance(error, HttpResponseError) else error
+    return {
+        "error_type": type(error).__name__,
+        "status_code": safe_http_status(error),
+        "error_code": safe_error_code(code_source),
+    }
+
+
+def safe_json_error(error: JSONDecodeError) -> dict[str, str | int | None]:
+    reason = (
+        _JSON_ERROR_REASONS.get(error.msg, _UNKNOWN)
+        if type(error.msg) is str else _UNKNOWN
+    )
+    metadata: dict[str, str | int | None] = {"reason": reason}
+    for name, value in (
+        ("line", error.lineno), ("column", error.colno), ("offset", error.pos),
+    ):
+        metadata[name] = value if type(value) is int and value >= 0 else None
+    return metadata
+
+
+def safe_validation_metadata(
+    error: Exception, model: type[BaseModel],
+) -> dict[str, int | list[dict[str, str]]] | None:
+    if not isinstance(error, ValidationError):
+        return None
+    errors = []
+    for item in error.errors(
+        include_input=False, include_context=False, include_url=False,
+    )[:_MAX_VALIDATION_ERRORS]:
+        field = item["loc"][0] if item["loc"] else None
+        category = item["type"]
+        errors.append({
+            "field": field if type(field) is str and field in model.model_fields else _UNKNOWN,
+            "category": category if category in _VALIDATION_ERROR_TYPES else _UNKNOWN,
+        })
+    return {"error_count": error.error_count(), "errors": errors}

@@ -1435,6 +1435,107 @@ def test_unrecognized_channel_placeholder_is_stripped_without_routing() -> None:
     assert result.route_channel_link is None
 
 
+@pytest.mark.parametrize(
+    "reference, status",
+    [
+        ("sdk_release_support", "resolved"),
+        ("  SDK_RELEASE_SUPPORT  ", "resolved"),
+        ("  sDK Release sUpport  ", "resolved"),
+        ("", "empty_reference"),
+        ("  ", "empty_reference"),
+        ("private-reference-text", "unknown_channel"),
+    ],
+)
+def test_channel_resolution_preserves_key_and_name_lookup(reference, status, monkeypatch):
+    from models import support_channel
+
+    channel = support_channel.SupportChannel(
+        key="sdk_release_support", name="SDK release support", description="Release help",
+        link="https://teams.microsoft.com/l/channel/test/release",
+    )
+    catalog = support_channel.SupportChannelCatalog(support_channels=[channel])
+    monkeypatch.setattr(support_channel, "get_support_channel_catalog", lambda: catalog)
+
+    resolution = support_channel.resolve_support_channel(reference)
+
+    assert resolution.status == status
+    assert resolution.reference_length == len(reference.strip())
+    assert resolution.channel is (channel if status == "resolved" else None)
+    assert support_channel.get_support_channel(reference) is resolution.channel
+    assert "private-reference-text" not in repr(resolution)
+
+
+@pytest.mark.parametrize("available", [False, True])
+def test_channel_resolution_distinguishes_unavailable_and_empty_catalog(available, monkeypatch):
+    from models import support_channel
+
+    catalog = support_channel.SupportChannelCatalog(support_channels=[]) if available else None
+    monkeypatch.setattr(support_channel, "get_support_channel_catalog", lambda: catalog)
+
+    resolution = support_channel.resolve_support_channel("release")
+
+    assert resolution.status == ("unknown_channel" if available else "catalog_unavailable")
+    assert resolution.channel is None
+    assert support_channel.get_support_channel("release") is None
+
+
+def test_empty_channel_reference_does_not_load_catalog(monkeypatch):
+    from models import support_channel
+
+    catalog = MagicMock(side_effect=AssertionError("Empty references must not load the catalog"))
+    monkeypatch.setattr(support_channel, "get_support_channel_catalog", catalog)
+
+    assert support_channel.resolve_support_channel("  ").status == "empty_reference"
+    assert support_channel.get_support_channel(None) is None
+    catalog.assert_not_called()
+
+
+def test_channel_placeholder_logs_canonical_fields_and_preserves_last_match(monkeypatch, caplog):
+    import logging
+    from models import support_channel
+
+    channels = [
+        support_channel.SupportChannel(
+            key=key, name=name, description="Support",
+            link=f"https://teams.microsoft.com/l/channel/test/{key}",
+        )
+        for key, name in (("first_channel", "First Channel"), ("last_channel", "Last Channel"))
+    ]
+    catalog = support_channel.SupportChannelCatalog(support_channels=channels)
+    monkeypatch.setattr(support_channel, "get_support_channel_catalog", lambda: catalog)
+    caplog.set_level(logging.DEBUG, logger="services.chat_service")
+    private_reference = "private-reference-text"
+    text = (
+        "Answer. {{channel: FIRST_CHANNEL }} "
+        f"{{{{channel:{private_reference}}}}} "
+        "{{channel: last channel }} {{channel:unknown_channel}}"
+    )
+
+    cleaned, name, link = ChatService._extract_support_channel_from_text(
+        text, response_id="reply-1", conversation_id="conversation-1",
+    )
+
+    assert cleaned == "Answer."
+    assert (name, link) == (channels[1].name, channels[1].link)
+    assert "key=first_channel, name=First Channel" in caplog.text
+    assert "key=last_channel, name=Last Channel" in caplog.text
+    assert "reason=unknown_channel" in caplog.text
+    assert f"reference_len={len(private_reference)}" in caplog.text
+    assert "response=reply-1, conversation=conversation-1" in caplog.text
+    assert private_reference not in caplog.text
+
+
+def test_channel_placeholder_logs_catalog_unavailability(monkeypatch, caplog):
+    from models import support_channel
+
+    monkeypatch.setattr(support_channel, "get_support_channel_catalog", lambda: None)
+
+    assert ChatService._extract_support_channel_from_text("Answer {{channel:release}}") == (
+        "Answer", None, None,
+    )
+    assert "reason=catalog_unavailable" in caplog.text
+
+
 @pytest.mark.asyncio
 async def test_support_channel_catalog_loads_and_injects_into_skill() -> None:
     from models.support_channel import get_support_channel, parse_support_channel_catalog

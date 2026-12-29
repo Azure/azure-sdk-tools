@@ -59,4 +59,5 @@ COPY ${AGENT_DIR}/ ./
 
 EXPOSE 8088
 
-CMD ["python3", "-u", "init.py"]
+# Foundry overrides HOME for the session volume; restore the non-root user's writable home.
+CMD ["env", "HOME=/home/appuser", "XDG_CACHE_HOME=/home/appuser/.cache", "NPM_CONFIG_CACHE=/home/appuser/.npm", "python3", "-u", "init.py"]

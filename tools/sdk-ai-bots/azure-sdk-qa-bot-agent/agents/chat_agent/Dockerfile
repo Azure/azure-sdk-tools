@@ -37,8 +37,11 @@ COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 
 ENV HOME=/home/appuser
+ENV XDG_CACHE_HOME=/home/appuser/.cache
+ENV NPM_CONFIG_CACHE=/home/appuser/.npm
 USER appuser
-RUN python3 -m copilot download-runtime
+RUN mkdir -p "${XDG_CACHE_HOME}" "${NPM_CONFIG_CACHE}" \
+	&& python3 -m copilot download-runtime
 
 # Copy shared modules
 COPY config/ ./config/

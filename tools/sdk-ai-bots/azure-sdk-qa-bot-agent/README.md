@@ -31,7 +31,7 @@ The project has three independently runnable components:
 
 ## Chat runtime
 
-Run `python -m copilot download-runtime` after installing the shared requirements. The container runs this step at build time. Start `python agents/chat_agent/init.py` from this directory. Set `COPILOT_MODEL` in App Configuration to select a model available to the GitHub App installation. The default is `auto`.
+Run `python -m copilot download-runtime` after installing the shared requirements. The container runs this step at build time. Start `python agents/chat_agent/init.py` from this directory. Set `COPILOT_MODEL` in App Configuration to select a model available to the GitHub App installation. The default is `auto`. Set `COPILOT_ALLOWED_MODELS` to a comma-separated list of exact model IDs to apply the Copilot SDK's experimental session allowlist. When `COPILOT_MODEL=auto`, the agent keeps Auto selected and rejects the request if the runtime cannot apply the configured shortlist without changing that selection.
 
 The configured GitHub App needs organization Copilot request access. The agent uses a separate installation token for inference, not the MCP token or a local CLI login. Each request starts an isolated session and imports its Foundry history. For local web search, set `AI_FOUNDRY_TOOLBOX_NAME` and `AI_FOUNDRY_TOOLBOX_VERSION` to the deployment's approved Foundry Toolbox binding.
 

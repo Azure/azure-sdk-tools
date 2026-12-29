@@ -1,6 +1,7 @@
 """Copilot execution for a single chat turn, independent of the hosting framework."""
 
 import asyncio
+import logging
 import os
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -15,7 +16,7 @@ from copilot import (
     rpc,
 )
 from copilot.client import RuntimeConnection
-from copilot.session import Attachment
+from copilot.session import Attachment, CopilotSession
 from copilot.session_events import (
     AssistantUsageData,
     ToolExecutionCompleteData,
@@ -28,6 +29,7 @@ from models.chat import ChatAgentOutput
 from tools.github_mcp_tools import get_copilot_token
 
 tracer = trace.get_tracer(__name__)
+logger = logging.getLogger(__name__)
 MAX_TOOL_CALLS = 10
 
 
@@ -51,6 +53,34 @@ async def copilot_client() -> AsyncIterator[CopilotClient]:
             yield client
 
 
+async def _apply_model_allowlist(
+    session: CopilotSession, model: str, allowed_models: list[str] | None
+) -> None:
+    if not allowed_models:
+        return
+
+    requested = list(dict.fromkeys(allowed_models))
+    if model == "auto" and model not in requested:
+        # Keep the router selected while restricting the concrete models it may use.
+        requested.insert(0, model)
+
+    result = await session.rpc.model.set_allowed_models(
+        rpc.ModelSetAllowedModelsRequest(allowed_models=requested)  # pyright: ignore[reportCallIssue] -- generated request accepts this field at runtime
+    )
+    effective = result.effective_allowed_models
+    if effective is None or not set(requested).issubset(effective):
+        raise RuntimeError("Copilot did not apply the requested model allowlist.")
+
+    if result.model_id != model:
+        raise RuntimeError("Copilot model allowlist changed the configured model selection.")
+
+    logger.info(
+        "Applied Copilot model allowlist: selected=%s allowed_models=%d",
+        model,
+        len(requested) - (model == "auto"),
+    )
+
+
 async def run_turn(
     client: CopilotClient,
     question: str,
@@ -59,6 +89,7 @@ async def run_turn(
     tools: list[Tool],
     skills: SkillProvider | None,
     model: str,
+    allowed_models: list[str] | None = None,
     history: list[dict] | None = None,
     attachments: list[Attachment] | None = None,
 ) -> ChatAgentOutput:
@@ -85,6 +116,7 @@ async def run_turn(
         state={"infinite_sessions": {"enabled": True}},
     )
     try:
+        await _apply_model_allowlist(session, model, allowed_models)
         if history:
             await session.rpc.history.import_conversation(
                 rpc.SessionHistoryImportConversationRequest.from_dict({"events": history})  # pyright: ignore[reportPrivateImportUsage] -- public rpc re-export

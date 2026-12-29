@@ -1,5 +1,6 @@
 packages:
   - .github
+  - tools/test-proxy/typespec
 autoDedupe: true
 strictDepBuilds: true
 lockfile:

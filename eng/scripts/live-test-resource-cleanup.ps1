@@ -591,8 +591,9 @@ function Remove-RecoveryServicesVaults() {
     Write-Host "Tearing down Recovery Services vault '$($vault.Name)' in resource group '$ResourceGroupName'"
 
     # Try to unlock vault-level immutability (best-effort; a 'Locked' state cannot be reversed).
+    # Changing immutability on vaults with immutability enabled requires api-version 2026-05-01 or later.
     try {
-      $vaultPatchPath = "$($vault.ID)?api-version=2024-04-01"
+      $vaultPatchPath = "$($vault.ID)?api-version=2026-05-01"
       $vaultPatchBody = @{
         properties = @{
           securitySettings = @{
@@ -644,6 +645,16 @@ function Remove-RecoveryServicesVaults() {
       # Best-effort only; proceed regardless of success or failure
     }
 
+    # If soft delete is still on (e.g. SecureByDefault vaults), undeleting and deleting an item only
+    # restarts its soft-delete retention, so leave soft-deleted items for the service to purge.
+    $softDeleteEnabled = $true
+    try {
+      $vaultConfigResp = Invoke-AzRestMethod -Method GET -Path $vaultConfigPath -ErrorAction Stop
+      if ($vaultConfigResp.StatusCode -lt 400) {
+        $softDeleteEnabled = ($vaultConfigResp.Content | ConvertFrom-Json).properties.softDeleteFeatureState -ne 'Disabled'
+      }
+    } catch { }
+
     # Undelete any soft-deleted items and stop protection with recovery-point removal.
     $backupConfigurations = @(
       @{ BackupManagementType = 'AzureVM';       ContainerType = 'AzureVM';             WorkloadTypes = @('AzureVM') }
@@ -675,6 +686,12 @@ function Remove-RecoveryServicesVaults() {
           foreach ($item in $items) {
             try {
               if ($item.PSObject.Properties.Name -contains 'DeleteState' -and $item.DeleteState -eq 'ToBeDeleted') {
+                if ($softDeleteEnabled) {
+                  $purgeDate = if ($item.PSObject.Properties.Name -contains 'DateOfPurge') { " (purge date $($item.DateOfPurge) UTC)" } else { '' }
+                  $containerErrors += "Backup item '$($item.Name)' in vault '$($vault.Name)' is soft-deleted and soft delete cannot be disabled; it will be purged by the service after retention$purgeDate."
+                  continue
+                }
+                Write-Host "Undeleting soft-deleted backup item '$($item.Name)' in Recovery Services vault '$($vault.Name)'"
                 $undoJob = Undo-AzRecoveryServicesBackupItemDeletion -Item $item -VaultId $vault.ID -Force -ErrorAction Stop
                 $completedUndoJob = Wait-AzRecoveryServicesBackupJob -Job $undoJob -Timeout 900 -VaultId $vault.ID -ErrorAction Stop
                 if ($completedUndoJob.Status -and $completedUndoJob.Status -notin @('Completed', 'CompletedWithWarnings')) {
@@ -749,7 +766,9 @@ function Remove-RecoveryServicesVaults() {
       Set-AzRecoveryServicesAsrVaultContext -Vault $vault -ErrorAction Stop | Out-Null
       $asrContextSet = $true
     } catch {
-      $vaultErrors += "Failed setting ASR context for vault '$($vault.Name)': $($_.Exception.Message)"
+      # Vaults that never used Site Recovery can fail here (e.g. null reference); the vault delete
+      # below will still fail with a clear error if any ASR resources remain.
+      Write-Warning "Non-terminal: skipping ASR cleanup because setting ASR context for vault '$($vault.Name)' failed: $($_.Exception.Message)"
     }
 
     # Remove Site Recovery (ASR) fabrics first (cascades to protected items, containers, and mappings) then policies.
@@ -793,16 +812,35 @@ function Remove-RecoveryServicesVaults() {
     }
 
     # Remove private endpoint connections that would otherwise block the vault delete.
-    $pecs = @()
+    # Get-AzResource does not list vault private endpoint connections, so read them from the vault.
+    $pecIds = @()
     try {
-      $pecs = @(Get-AzResource -ResourceGroupName $ResourceGroupName -ErrorAction SilentlyContinue |
-        Where-Object { $_.ResourceType -ieq 'Microsoft.RecoveryServices/vaults/privateEndpointConnections' -and $_.ResourceId -like "$($vault.ID)/*" })
+      $vaultResp = Invoke-AzRestMethod -Method GET -Path "$($vault.ID)?api-version=2026-05-01" -ErrorAction Stop
+      if ($vaultResp.StatusCode -lt 400) {
+        $pecIds = @(($vaultResp.Content | ConvertFrom-Json).properties.privateEndpointConnections | Where-Object { $_ } | ForEach-Object { $_.id })
+      }
     } catch { }
-    foreach ($pec in $pecs) {
+    foreach ($pecId in $pecIds) {
+      $pecName = $pecId.Split('/')[-1]
+      Write-Host "Removing private endpoint connection '$pecName' from Recovery Services vault '$($vault.Name)'"
       try {
-        Remove-AzResource -ResourceId $pec.ResourceId -Force -ErrorAction Stop | Out-Null
+        $pecResp = Invoke-AzRestMethod -Method DELETE -Path "$($pecId)?api-version=2026-05-01" -ErrorAction Stop
+        if ($pecResp.StatusCode -ge 400) {
+          throw "Request failed with status $($pecResp.StatusCode): $($pecResp.Content)"
+        }
+        $pecDeleted = $false
+        for ($attempt = 0; $attempt -lt 60; $attempt++) {
+          if ((Invoke-AzRestMethod -Method GET -Path "$($pecId)?api-version=2026-05-01" -ErrorAction Stop).StatusCode -eq 404) {
+            $pecDeleted = $true
+            break
+          }
+          Start-Sleep -Seconds 5
+        }
+        if (!$pecDeleted) {
+          throw 'Timed out waiting for the private endpoint connection to be deleted.'
+        }
       } catch {
-        $vaultErrors += "Failed removing private endpoint connection '$($pec.Name)' from vault '$($vault.Name)': $($_.Exception.Message)"
+        $vaultErrors += "Failed removing private endpoint connection '$pecName' from vault '$($vault.Name)': $($_.Exception.Message)"
       }
     }
 

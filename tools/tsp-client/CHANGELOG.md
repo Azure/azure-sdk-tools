@@ -1,5 +1,9 @@
 # Release
 
+## 2026-12-29 - 0.34.1
+
+- Restore `client.tsp` precedence during entrypoint discovery to preserve SDK customizations. When `client.tsp` is used, warn that the project should migrate to `main.tsp`.
+
 ## 2026-12-11 - 0.34.0
 
 - **Breaking:** Require Node.js `>=22.13.0`.

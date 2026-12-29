@@ -1,5 +1,6 @@
 packages:
   - .github
+  - eng/pipelines/azure-typespec-author-eval
 autoDedupe: true
 strictDepBuilds: true
 lockfile:

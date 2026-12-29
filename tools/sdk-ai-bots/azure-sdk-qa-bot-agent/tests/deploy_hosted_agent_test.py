@@ -35,12 +35,13 @@ def test_super_agent_uses_standard_activity_contract() -> None:
     project = Mock()
     deploy_hosted_agent._create_agent_version(
         project,
-        "chatbot-super-agent",
+        config["name"],
         config,
         definition,
         {"branchname": "feature"},
     )
 
+    assert config["name"] == "chatbot-super-agent-activity-poc"
     assert definition.protocol_versions is not None
     protocol = definition.protocol_versions[0]
     assert protocol.protocol == "activity"

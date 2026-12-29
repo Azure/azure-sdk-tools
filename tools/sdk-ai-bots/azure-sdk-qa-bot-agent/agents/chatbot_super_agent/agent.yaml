@@ -1,4 +1,4 @@
-name: chatbot-super-agent
+name: chatbot-super-agent-activity-poc
 protocol: activity
 protocolVersion: 2.0.0
 appConfigEnvironment:

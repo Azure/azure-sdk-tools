@@ -81,7 +81,7 @@ async def post(host: ActivityAgentServerHost, **overrides: object) -> list[str]:
         return [item["text"] for item in response.json()["activities"]]
 
 
-def test_allowlisted_direct_chat_starts_task_then_reports_completion(
+def test_slow_task_acknowledges_then_reports_completion(
     model: Mock,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -100,16 +100,14 @@ def test_allowlisted_direct_chat_starts_task_then_reports_completion(
         fake_task = Mock()
         fake_task.start = AsyncMock(return_value=FakeRun())
         monkeypatch.setattr(super_agent, "run_super_agent_task", fake_task)
+        monkeypatch.setattr(super_agent, "FOREGROUND_WAIT_SECONDS", 0.01)
 
         host = super_agent.build_host(model, "test-deployment")
         proactive_send = AsyncMock()
         monkeypatch.setattr(host.agent_app.proactive, "send_activity", proactive_send)
 
         replies = await post(host)
-        assert replies == [
-            "Started task teams-test-task. "
-            "I will send another Teams message when it finishes."
-        ]
+        assert replies == []
         await asyncio.wait_for(started.wait(), timeout=1)
         model.responses.create.assert_not_called()
         fake_task.start.assert_awaited_once()
@@ -120,7 +118,54 @@ def test_allowlisted_direct_chat_starts_task_then_reports_completion(
         )
         assert persisted_conversation.conversation_reference.conversation.id == CHAT
         assert fake_task.start.call_args.kwargs["task_id"].startswith("teams-")
-        proactive_send.assert_not_called()
+        proactive_send.assert_awaited_once()
+        acknowledgement = proactive_send.call_args.args[2]
+        assert acknowledgement.text == super_agent.TASK_ACKNOWLEDGEMENT
+
+        finish.set()
+        for _ in range(10):
+            if proactive_send.await_count == 2:
+                break
+            await asyncio.sleep(0)
+
+        assert proactive_send.await_count == 2
+        activity = proactive_send.await_args_list[1].args[2]
+        assert isinstance(activity, Activity)
+        assert activity.text == "Engineering: retest the reported timeout in dev."
+
+    asyncio.run(scenario())
+
+
+def test_cancelled_turn_hands_completion_to_proactive_delivery(
+    model: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario() -> None:
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        class FakeRun:
+            task_id = "teams-test-task"
+
+            async def result(self) -> dict[str, str]:
+                started.set()
+                await finish.wait()
+                return {"message": "Engineering: retest the reported timeout in dev."}
+
+        fake_task = Mock()
+        fake_task.start = AsyncMock(return_value=FakeRun())
+        monkeypatch.setattr(super_agent, "run_super_agent_task", fake_task)
+        monkeypatch.setattr(super_agent, "FOREGROUND_WAIT_SECONDS", 30)
+
+        host = super_agent.build_host(model, "test-deployment")
+        proactive_send = AsyncMock()
+        monkeypatch.setattr(host.agent_app.proactive, "send_activity", proactive_send)
+
+        request = asyncio.create_task(post(host))
+        await asyncio.wait_for(started.wait(), timeout=1)
+        request.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await request
 
         finish.set()
         for _ in range(10):
@@ -130,11 +175,34 @@ def test_allowlisted_direct_chat_starts_task_then_reports_completion(
 
         proactive_send.assert_awaited_once()
         activity = proactive_send.call_args.args[2]
-        assert isinstance(activity, Activity)
-        assert activity.text == (
-            "Task teams-test-task completed.\n\n"
-            "Engineering: retest the reported timeout in dev."
-        )
+        assert activity.text == "Engineering: retest the reported timeout in dev."
+
+    asyncio.run(scenario())
+
+
+def test_quick_task_returns_one_message(
+    model: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    class FakeRun:
+        task_id = "teams-test-task"
+
+        async def result(self) -> dict[str, str]:
+            return {"message": "Engineering: retest the reported timeout in dev."}
+
+    fake_task = Mock()
+    fake_task.start = AsyncMock(return_value=FakeRun())
+    monkeypatch.setattr(super_agent, "run_super_agent_task", fake_task)
+
+    async def scenario() -> None:
+        host = super_agent.build_host(model, "test-deployment")
+        proactive_send = AsyncMock()
+        monkeypatch.setattr(host.agent_app.proactive, "send_activity", proactive_send)
+
+        replies = await post(host)
+
+        assert replies == ["Engineering: retest the reported timeout in dev."]
+        proactive_send.assert_not_called()
 
     asyncio.run(scenario())
 
@@ -216,10 +284,7 @@ def test_recovered_task_sends_completion_proactively(model: Mock) -> None:
         assert result == {"message": "All three synthetic phases completed."}
         proactive_send.assert_awaited_once()
         activity = proactive_send.call_args.args[2]
-        assert activity.text == (
-            "Task teams-recovered-task completed.\n\n"
-            "All three synthetic phases completed."
-        )
+        assert activity.text == "All three synthetic phases completed."
 
     asyncio.run(scenario())
 

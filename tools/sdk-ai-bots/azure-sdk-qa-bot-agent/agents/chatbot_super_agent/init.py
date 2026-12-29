@@ -18,7 +18,6 @@ from azure.ai.agentserver.core.tasks import (
     TaskContext,
     TaskDeferred,
     TaskFailed,
-    TaskRun,
     set_resilient_tasks_enabled,
     task,
 )
@@ -43,7 +42,10 @@ from openai import AsyncOpenAI, OpenAIError
 logger = logging.getLogger(__name__)
 MAX_MESSAGE_CHARS = 4000
 MODEL_TIMEOUT_SECONDS = 30
+FOREGROUND_WAIT_SECONDS = 5
 MODEL_ERROR = "I couldn't generate a triage suggestion. Please try again with a short, non-sensitive summary."
+TASK_ERROR = "I couldn't complete that request. Please try again."
+TASK_ACKNOWLEDGEMENT = "I'm working on this and will reply here when it's ready."
 LONG_RUNNING_COMMAND = "long-running-probe"
 LONG_RUNNING_PHASE_SECONDS = 25
 LONG_RUNNING_PHASES = ("Analyze synthetic case", "Validate synthetic fix", "Summarize result")
@@ -115,7 +117,7 @@ async def _run_super_agent_task(
     if ctx.entry_mode == "recovered":
         conversation = Conversation.from_json_to_store_item(ctx.input["conversation"])
         conversation.validate()
-        await _send_task_completion(ctx.task_id, result, runtime, conversation)
+        await _send_task_result(result, runtime, conversation)
     return result
 
 
@@ -133,32 +135,39 @@ async def run_super_agent_task(
 
 
 async def _notify_task_completion(
-    run: TaskRun[SuperAgentTaskOutput],
+    completion: asyncio.Task[SuperAgentTaskOutput],
     runtime: _TaskRuntime,
     conversation: Conversation,
 ) -> None:
     result: SuperAgentTaskOutput
     try:
-        result = await run.result()
+        result = await completion
     except TaskDeferred:
-        logger.info("Task deferred for recovery: %s", run.task_id)
+        logger.info("Task deferred for recovery.")
         return
     except (TaskCancelled, TaskFailed) as error:
         logger.warning("Task ended with %s", type(error).__name__)
-        result = {"message": f"Task {run.task_id} did not complete."}
+        result = {"message": TASK_ERROR}
     except Exception as error:
         logger.error("Task failed unexpectedly: %s", type(error).__name__)
-        result = {"message": f"Task {run.task_id} did not complete."}
+        result = {"message": TASK_ERROR}
 
     try:
-        await _send_task_completion(run.task_id, result, runtime, conversation)
+        await _send_task_result(result, runtime, conversation)
     except Exception as error:
         logger.error("Task completion delivery failed: %s", type(error).__name__)
 
 
-async def _send_task_completion(
-    task_id: str,
+async def _send_task_result(
     result: SuperAgentTaskOutput,
+    runtime: _TaskRuntime,
+    conversation: Conversation,
+) -> None:
+    await _send_proactive_message(result["message"], runtime, conversation)
+
+
+async def _send_proactive_message(
+    message: str,
     runtime: _TaskRuntime,
     conversation: Conversation,
 ) -> None:
@@ -167,19 +176,19 @@ async def _send_task_completion(
         conversation,
         Activity(
             type="message",
-            text=f"Task {task_id} completed.\n\n{result['message']}",
+            text=message,
             text_format="plain",
         ),
     )
 
 
 def _schedule_completion_notification(
-    run: TaskRun[SuperAgentTaskOutput],
+    completion: asyncio.Task[SuperAgentTaskOutput],
     runtime: _TaskRuntime,
     conversation: Conversation,
 ) -> None:
     notification = asyncio.create_task(
-        _notify_task_completion(run, runtime, conversation)
+        _notify_task_completion(completion, runtime, conversation)
     )
     # asyncio keeps only weak references, so retain the notification until it finishes.
     _completion_notifications.add(notification)
@@ -274,22 +283,46 @@ def build_host(client: AsyncOpenAI, model: str) -> ActivityAgentServerHost:
                     },
                 )
             except TaskConflictError:
-                reply = f"Task {task_id} was already started for this message."
+                reply = "I'm already working on this request."
             else:
+                logger.info("Started resilient task: %s", run.task_id)
+                completion = asyncio.create_task(run.result())
                 try:
-                    await context.send_activity(
-                        Activity(
-                            type="message",
-                            text=(
-                                f"Started task {run.task_id}. "
-                                "I will send another Teams message when it finishes."
-                            ),
-                            text_format="plain",
+                    async with asyncio.timeout(FOREGROUND_WAIT_SECONDS):
+                        # The timeout governs this Teams turn, not the resilient task.
+                        result = await asyncio.shield(completion)
+                    reply = result["message"]
+                except TimeoutError:
+                    try:
+                        await _send_proactive_message(
+                            TASK_ACKNOWLEDGEMENT,
+                            runtime,
+                            conversation,
                         )
+                    finally:
+                        _schedule_completion_notification(
+                            completion,
+                            runtime,
+                            conversation,
+                        )
+                    return
+                except asyncio.CancelledError:
+                    _schedule_completion_notification(
+                        completion,
+                        runtime,
+                        conversation,
                     )
-                finally:
-                    _schedule_completion_notification(run, runtime, conversation)
-                return
+                    raise
+                except TaskDeferred:
+                    await _send_proactive_message(
+                        TASK_ACKNOWLEDGEMENT,
+                        runtime,
+                        conversation,
+                    )
+                    return
+                except (TaskCancelled, TaskFailed) as error:
+                    logger.warning("Task ended with %s", type(error).__name__)
+                    reply = TASK_ERROR
         await context.send_activity(Activity(type="message", text=reply, text_format="plain"))
 
     # The SDK logs the message text if no route matches.

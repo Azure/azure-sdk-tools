@@ -37,7 +37,7 @@ Use a model deployment that supports the Foundry Responses API and comma-separat
 
 Run `python -m pytest tests/chatbot_super_agent_test.py -q` for the offline Activity tests. Deploy with Agent CD using `environment=dev` and `agentName=chatbot_super_agent`. The pipeline creates the separate Foundry resource `chatbot-super-agent-activity-poc`; the existing `chatbot-super-agent` resource remains an Autopilot because Foundry does not allow changing that classification across versions. Publish the validation resource to **Teams and Microsoft Copilot** with the **Just you** scope in Foundry, then install the generated Teams app package. This validation deployment uses the standard agent instance identity and `BotServiceRbac`; it does not use an Autopilot agent user identity.
 
-Send synthetic messages at separate times in the agent's direct chat. Verify that every accepted message first returns a task ID and later posts its result as a second message. Send `long-running-probe` and verify that its completion message arrives after about 75 seconds. Do not add the agent to a group for this test. See the [design](../docs/chatbot-super-agent-design.md#mvp-scope) for scope.
+Send synthetic messages at separate times in the agent's direct chat. Every accepted message runs as a resilient task. Verify that a task completing within five seconds returns one normal reply without exposing task metadata. Send `long-running-probe` and verify that the agent first acknowledges the work, then posts the result after about 75 seconds. Do not add the agent to a group for this test. See the [design](../docs/chatbot-super-agent-design.md#mvp-scope) for scope.
 
 ## Develop the server
 

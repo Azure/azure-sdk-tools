@@ -3,66 +3,51 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from utils.copilot_runtime import _apply_model_allowlist
+from utils.copilot_runtime import _apply_reasoning_effort
 
 
 @pytest.mark.asyncio
-async def test_model_allowlist_is_optional() -> None:
+async def test_reasoning_effort_is_optional() -> None:
     session = MagicMock()
-    session.rpc.model.set_allowed_models = AsyncMock()
+    session.rpc.model.set_reasoning_effort = AsyncMock()
 
-    await _apply_model_allowlist(session, "auto", None)
+    await _apply_reasoning_effort(session, None)
 
-    session.rpc.model.set_allowed_models.assert_not_awaited()
+    session.rpc.model.set_reasoning_effort.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_model_allowlist_preserves_auto_selection() -> None:
+async def test_reasoning_effort_is_applied() -> None:
     session = MagicMock()
-    session.rpc.model.set_allowed_models = AsyncMock(
-        return_value=SimpleNamespace(
-            effective_allowed_models=["auto", "gpt-6.2-sol", "gpt-6.1-sol"],
-            model_id="auto",
-        )
+    session.rpc.model.set_reasoning_effort = AsyncMock(
+        return_value=SimpleNamespace(reasoning_effort="medium")
     )
 
-    await _apply_model_allowlist(
-        session, "auto", ["gpt-6.2-sol", "gpt-6.1-sol", "gpt-6.2-sol"]
-    )
+    await _apply_reasoning_effort(session, "medium")
 
-    call = session.rpc.model.set_allowed_models.await_args
+    call = session.rpc.model.set_reasoning_effort.await_args
     assert call is not None
     request = call.args[0]
-    assert request.allowed_models == ["auto", "gpt-6.2-sol", "gpt-6.1-sol"]
+    assert request.reasoning_effort == "medium"
 
 
 @pytest.mark.asyncio
-async def test_model_allowlist_rejects_runtime_fallback() -> None:
+async def test_reasoning_effort_rejects_runtime_mismatch() -> None:
     session = MagicMock()
-    session.rpc.model.set_allowed_models = AsyncMock(
-        return_value=SimpleNamespace(
-            effective_allowed_models=["gpt-6.2-sol", "gpt-6.1-sol"],
-            model_id="gpt-6.2-sol",
-        )
+    session.rpc.model.set_reasoning_effort = AsyncMock(
+        return_value=SimpleNamespace(reasoning_effort="low")
     )
 
     with pytest.raises(RuntimeError, match="did not apply"):
-        await _apply_model_allowlist(
-            session, "auto", ["gpt-6.2-sol", "gpt-6.1-sol"]
-        )
+        await _apply_reasoning_effort(session, "medium")
 
 
 @pytest.mark.asyncio
-async def test_model_allowlist_rejects_changed_selection() -> None:
+async def test_reasoning_effort_rejects_unsupported_value() -> None:
     session = MagicMock()
-    session.rpc.model.set_allowed_models = AsyncMock(
-        return_value=SimpleNamespace(
-            effective_allowed_models=["auto", "gpt-6.2-sol", "gpt-6.1-sol"],
-            model_id="gpt-6.2-sol",
-        )
-    )
+    session.rpc.model.set_reasoning_effort = AsyncMock()
 
-    with pytest.raises(RuntimeError, match="changed the configured model"):
-        await _apply_model_allowlist(
-            session, "auto", ["gpt-6.2-sol", "gpt-6.1-sol"]
-        )
+    with pytest.raises(ValueError, match="Unsupported"):
+        await _apply_reasoning_effort(session, "banana")
+
+    session.rpc.model.set_reasoning_effort.assert_not_awaited()

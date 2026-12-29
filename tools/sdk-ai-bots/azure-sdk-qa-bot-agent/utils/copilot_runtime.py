@@ -31,6 +31,7 @@ from tools.github_mcp_tools import get_copilot_token
 tracer = trace.get_tracer(__name__)
 logger = logging.getLogger(__name__)
 MAX_TOOL_CALLS = 10
+SUPPORTED_REASONING_EFFORTS = frozenset({"medium", "high"})
 
 
 @asynccontextmanager
@@ -53,31 +54,25 @@ async def copilot_client() -> AsyncIterator[CopilotClient]:
             yield client
 
 
-async def _apply_model_allowlist(
-    session: CopilotSession, model: str, allowed_models: list[str] | None
+async def _apply_reasoning_effort(
+    session: CopilotSession, reasoning_effort: str | None
 ) -> None:
-    if not allowed_models:
+    if not reasoning_effort:
         return
+    if reasoning_effort not in SUPPORTED_REASONING_EFFORTS:
+        raise ValueError(
+            f"Unsupported Copilot reasoning effort: {reasoning_effort}"
+        )
 
-    requested = list(dict.fromkeys(allowed_models))
-    if model == "auto" and model not in requested:
-        # Keep the router selected while restricting the concrete models it may use.
-        requested.insert(0, model)
-
-    result = await session.rpc.model.set_allowed_models(
-        rpc.ModelSetAllowedModelsRequest(allowed_models=requested)  # pyright: ignore[reportCallIssue] -- generated request accepts this field at runtime
+    result = await session.rpc.model.set_reasoning_effort(
+        rpc.ModelSetReasoningEffortRequest(reasoning_effort)  # pyright: ignore[reportCallIssue] -- generated request accepts this field at runtime
     )
-    effective = result.effective_allowed_models
-    if effective is None or not set(requested).issubset(effective):
-        raise RuntimeError("Copilot did not apply the requested model allowlist.")
-
-    if result.model_id != model:
-        raise RuntimeError("Copilot model allowlist changed the configured model selection.")
+    if result.reasoning_effort != reasoning_effort:
+        raise RuntimeError("Copilot did not apply the requested reasoning effort.")
 
     logger.info(
-        "Applied Copilot model allowlist: selected=%s allowed_models=%d",
-        model,
-        len(requested) - (model == "auto"),
+        "Applied Copilot reasoning effort: %s",
+        reasoning_effort,
     )
 
 
@@ -89,7 +84,7 @@ async def run_turn(
     tools: list[Tool],
     skills: SkillProvider | None,
     model: str,
-    allowed_models: list[str] | None = None,
+    reasoning_effort: str | None = None,
     history: list[dict] | None = None,
     attachments: list[Attachment] | None = None,
 ) -> ChatAgentOutput:
@@ -116,7 +111,7 @@ async def run_turn(
         state={"infinite_sessions": {"enabled": True}},
     )
     try:
-        await _apply_model_allowlist(session, model, allowed_models)
+        await _apply_reasoning_effort(session, reasoning_effort)
         if history:
             await session.rpc.history.import_conversation(
                 rpc.SessionHistoryImportConversationRequest.from_dict({"events": history})  # pyright: ignore[reportPrivateImportUsage] -- public rpc re-export

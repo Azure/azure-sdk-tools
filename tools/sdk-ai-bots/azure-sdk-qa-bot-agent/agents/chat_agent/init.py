@@ -35,11 +35,6 @@ async def main() -> None:
     await app_config.init()
     root = Path(__file__).parent
     name = yaml.safe_load((root / "agent.yaml").read_text(encoding="utf-8"))["name"]
-    allowed_models = [
-        model.strip()
-        for model in app_config.get("COPILOT_ALLOWED_MODELS", "").split(",")
-        if model.strip()
-    ]
     project = get_project_client()
     await ensure_user_memory_store(project)
     # MCP transports must close in the same task that opened them.
@@ -52,7 +47,7 @@ async def main() -> None:
             copilot_client,
             KnowledgeTools(),
             model=app_config.get("COPILOT_MODEL", "auto"),
-            allowed_models=allowed_models,
+            reasoning_effort=app_config.get("COPILOT_REASONING_EFFORT"),
             instructions=(root / "instruction.md").read_text(encoding="utf-8"),
             skills=chat_skills(name),
             tools=[*tools, web_search_tool(toolbox)],

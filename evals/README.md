@@ -150,7 +150,8 @@ Live scenarios need a primed `azure-rest-api-specs` clone — run
 [`sync-eval-git-repo.ts`](../eng/common/scripts/eval/sync-eval-git-repo.ts)
 (`node ../eng/common/scripts/eval/sync-eval-git-repo.ts`; local-only
 helper, auto-refreshes every 24h) before invoking the
-`scenarios-live` / `nightly` suite.
+`scenarios-live` / `nightly` suite. Both need the live credentials and explicit
+executor-plugin option shown in the Quickstart.
 
 **Skill evals (already in repo, _not_ part of this PR)** — for reference:
 
@@ -206,9 +207,9 @@ The fastest path from a fresh clone to a green eval. Swap the path after
 
 ```powershell
 # From repo root
-cd eng/skill-eval
+cd eng\common\scripts\eval
 npm ci
-cd ../..
+cd ..\..\..\..
 dotnet build tools/azsdk-cli/Azure.Sdk.Tools.Cli  -c Debug -o artifacts/mcp/cli
 dotnet build tools/azsdk-cli/Azure.Sdk.Tools.Mock -c Debug -o artifacts/mcp/mock
 ```
@@ -224,8 +225,9 @@ All commands below run from here:
 
 ```powershell
 cd evals
-$vally  = '../eng/skill-eval/node_modules/.bin/vally.cmd'
+$vally  = '..\eng\common\scripts\eval\node_modules\.bin\vally.cmd'
 $skills = '../.github/skills'
+$liveExecutor = (Resolve-Path '..\eng\common\scripts\eval\live-executor.js').Path
 ```
 
 ### 3. Run a scenario
@@ -242,12 +244,21 @@ $skills = '../.github/skills'
 & $vally eval -e workflows/mock/release-planner-workflows.eval.yaml --skill-dir $skills
 ```
 
-**The release-planner live workflow** (~15 min, real DevOps writes to the
+**The release-planner live workflow** (~30 min, real DevOps writes to the
 test area; prime the spec clone once):
 
+Use Azure CLI authentication authorized for DevOps test-area writes and pipeline
+queueing. Set `COPILOT_GITHUB_TOKEN` to a Copilot-enabled token and
+`GITHUB_PERSONAL_ACCESS_TOKEN` to a separate token with `contents: read` and
+`pull_requests: write` on `Azure/azure-sdk-for-java`. A stored `gh auth login`
+session alone does not satisfy the live executor.
+Run only trusted setup and agent code: credential routing is not an OS sandbox.
+
 ```powershell
+$env:GITHUB_COPILOT_API_TOKEN = $env:COPILOT_GITHUB_TOKEN
 node ../eng/common/scripts/eval/sync-eval-git-repo.ts
-& $vally eval -e workflows/live/release-planner.eval.yaml --skill-dir $skills --workers 1
+& $vally eval -e workflows/live/release-planner.eval.yaml --skill-dir $skills --workers 1 `
+  --executor-plugin $liveExecutor
 ```
 
 ### 4. Pick a different scenario
@@ -280,14 +291,15 @@ Common swaps:
 ## Running locally (advanced)
 
 Prereqs are the same as the [Quickstart](#quickstart--run-one-scenario)
-plus Node 22+ and a .NET SDK matching `global.json`.
+plus Node >=24.14.1 and a .NET SDK matching `global.json`.
 
 Run a suite (recommended):
 
 ```powershell
 cd evals
-$vally = '../eng/skill-eval/node_modules/.bin/vally.cmd'
+$vally = '..\eng\common\scripts\eval\node_modules\.bin\vally.cmd'
 $skills = '../.github/skills'
+$liveExecutor = (Resolve-Path '..\eng\common\scripts\eval\live-executor.js').Path
 
 # Fast tiers only — PR-gate candidate
 & $vally eval --suite pr-gate --skill-dir $skills
@@ -296,8 +308,8 @@ $skills = '../.github/skills'
 & $vally eval --suite unit --skill-dir $skills
 & $vally eval --suite scenarios-mock --skill-dir $skills
 
-# By feature area (cross-cuts tiers via tag filter)
-& $vally eval --suite release-plan --skill-dir $skills
+# By feature area (release-plan includes live writes; use live credentials)
+& $vally eval --suite release-plan --skill-dir $skills --workers 1 --executor-plugin $liveExecutor
 & $vally eval --suite typespec --skill-dir $skills
 ```
 
@@ -323,7 +335,7 @@ Run the live scenarios tier (first, prime a per-user clone of
 
 ```powershell
 node ../eng/common/scripts/eval/sync-eval-git-repo.ts
-& $vally eval --suite scenarios-live --skill-dir $skills --workers 1
+& $vally eval --suite scenarios-live --skill-dir $skills --workers 1 --executor-plugin $liveExecutor
 ```
 
 ## Command cookbook
@@ -331,7 +343,7 @@ node ../eng/common/scripts/eval/sync-eval-git-repo.ts
 All recipes assume the two path variables are set first:
 
 ```powershell
-$vally  = (Resolve-Path '../eng/skill-eval/node_modules/.bin/vally.cmd').Path
+$vally  = (Resolve-Path '..\eng\common\scripts\eval\node_modules\.bin\vally.cmd').Path
 $skills = '../.github/skills'
 ```
 

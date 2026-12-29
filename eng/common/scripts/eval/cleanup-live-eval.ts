@@ -1,5 +1,6 @@
 import { spawnSync } from "node:child_process";
 import path from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
 import { pathToFileURL } from "node:url";
 
 import {
@@ -66,6 +67,28 @@ function runAzSdk(azsdk, command) {
   return runJson("dotnet", [azsdk, ...command, "--output", "json"]);
 }
 
+export async function requestWithContext(url, options, request = fetch, wait = delay) {
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try {
+      return await request(url, options);
+    } catch (error) {
+      const code = error.cause?.code ?? error.code;
+      if ((options.method ?? "GET").toUpperCase() === "GET"
+        && ["UND_ERR_SOCKET", "ECONNRESET"].includes(code)
+        && !options.signal?.aborted && attempt < 2) {
+        await wait(1000 * 2 ** attempt, undefined, { signal: options.signal });
+        continue;
+      }
+      const endpoint = new URL(url);
+      const detail = code ?? error.cause?.message;
+      throw new Error(
+        `${options.method ?? "GET"} ${endpoint.origin}${endpoint.pathname} failed: ${error.message}${detail ? ` (${detail})` : ""}`,
+        { cause: error },
+      );
+    }
+  }
+}
+
 export async function findProjectPlans(typeSpecProject, { runCommand = runJson, request = fetch } = {}) {
   const escapedPath = typeSpecProject.replaceAll("'", "''");
   const query = "SELECT [System.Id] FROM WorkItems WHERE [System.TeamProject] = 'release'"
@@ -77,16 +100,41 @@ export async function findProjectPlans(typeSpecProject, { runCommand = runJson, 
     "account", "get-access-token", "--resource", "499b84ac-1321-427f-aa17-267ca6975798",
     "--output", "json",
   ]);
-  const response = await request("https://dev.azure.com/azure-sdk/release/_apis/wit/wiql?api-version=7.1", {
+  const response = await requestWithContext("https://dev.azure.com/azure-sdk/release/_apis/wit/wiql?api-version=7.1", {
     method: "POST",
     headers: { Authorization: `Bearer ${accessToken}`, "Content-Type": "application/json" },
     body: JSON.stringify({ query }),
-  });
+  }, request);
   if (!response.ok) {
     throw new Error(`Test release-plan query failed: ${response.status}`);
   }
   const result = await response.json();
   return result.workItems.map((item) => ({ kind: "workItemId", id: item.id, pullRequestUrls: [] }));
+}
+
+export async function isGenerationPipelineMissing(pipelineUrl, { runCommand = runJson, request = fetch } = {}) {
+  const url = new URL(pipelineUrl);
+  const match = url.pathname.match(/^\/azure-sdk\/([a-z0-9_-]+)\/_build\/results\/?$/i);
+  const buildId = url.searchParams.get("buildId");
+  if (url.origin !== "https://dev.azure.com" || !match || !/^[1-9]\d*$/.test(buildId ?? "")) {
+    throw new Error("Cannot verify expiration of an unrecognized generation pipeline URL.");
+  }
+  const { accessToken } = runCommand("az", [
+    "account", "get-access-token", "--resource", "499b84ac-1321-427f-aa17-267ca6975798",
+    "--output", "json",
+  ]);
+  const response = await requestWithContext(
+    `https://dev.azure.com/azure-sdk/${match[1]}/_apis/build/builds/${buildId}?api-version=7.1`,
+    { headers: { Authorization: `Bearer ${accessToken}` }, redirect: "error", signal: AbortSignal.timeout(30_000) },
+    request,
+  );
+  if (response.status === 404) {
+    const error = await response.json().catch(() => null);
+    if (error?.typeKey === "BuildNotFoundException") return true;
+    throw new Error("Generation pipeline expiration check failed: 404 did not identify a missing build.");
+  }
+  if (!response.ok) throw new Error(`Generation pipeline expiration check failed: ${response.status}`);
+  return false;
 }
 
 function planIdentifierArgs(plan) {
@@ -114,7 +162,7 @@ async function githubRequest(pathname, options = {}) {
   if (!token) {
     throw new Error("GITHUB_TOKEN is required to clean up generated SDK pull requests.");
   }
-  const response = await fetch(`https://api.github.com${pathname}`, {
+  const response = await requestWithContext(`https://api.github.com${pathname}`, {
     ...options,
     headers: {
       Accept: "application/vnd.github+json",
@@ -129,7 +177,8 @@ async function githubRequest(pathname, options = {}) {
   return response.json();
 }
 
-async function checkPullRequest(url, evalStartedAt, includePreexisting, getPullRequest) {
+async function checkPullRequest(url, evalStartedAt, includePreexisting, getPullRequest,
+  { allowClosedMerged = false } = {}) {
   const pullRequest = parseAzureSdkPullRequestUrl(url);
   if (!pullRequest) {
     throw new Error(`Refusing to close non-Azure-SDK pull request URL: ${url}`);
@@ -140,7 +189,7 @@ async function checkPullRequest(url, evalStartedAt, includePreexisting, getPullR
   if (!["open", "closed"].includes(current.state)) {
     throw new Error(`Could not verify SDK pull request state: ${url}`);
   }
-  if (current.merged_at) {
+  if (current.merged_at && !(allowClosedMerged && current.state === "closed")) {
     throw new Error(`Refusing to clean a plan with a merged SDK pull request: ${url}`);
   }
   if (current.state !== "closed"
@@ -151,10 +200,44 @@ async function checkPullRequest(url, evalStartedAt, includePreexisting, getPullR
   return { apiPath, state: current.state };
 }
 
+async function requireCompletedGeneration(details, azsdk, runCli,
+  { allowMissingPipeline = false, isPipelineMissing } = {}) {
+  const workItemId = getCaseInsensitiveProperty(details, "workItemId");
+  const sdks = getCaseInsensitiveProperty(details, "sdkInfo") ?? [];
+  for (const sdk of sdks) {
+    const pipelineUrl = getCaseInsensitiveProperty(sdk, "generationPipelineUrl");
+    const generationStatus = getCaseInsensitiveProperty(sdk, "generationStatus");
+    if (/^pending$/i.test(generationStatus ?? "")) {
+      throw new Error(`Generation is still pending for test plan ${workItemId}.`);
+    }
+    if (pipelineUrl) {
+      let builds;
+      let lookupError;
+      try {
+        builds = getCaseInsensitiveProperty(runCli(azsdk, ["ci", "status", pipelineUrl]), "result");
+      } catch (error) {
+        lookupError = error;
+      }
+      if (Array.isArray(builds) && builds.length > 0) {
+        const statuses = builds.map((build) => getCaseInsensitiveProperty(build, "status"));
+        if (statuses.every((status) => status === "completed")) continue;
+        if (statuses.some((status) => status !== "completed" && status !== "Not available")) {
+          throw new Error(`Generation is not confirmed complete for test plan ${workItemId}: ${pipelineUrl}`);
+        }
+      }
+      if (allowMissingPipeline && await isPipelineMissing(pipelineUrl)) continue;
+      throw lookupError ?? new Error(`Generation is not confirmed complete for test plan ${workItemId}: ${pipelineUrl}`);
+    } else if (/^in progress$/i.test(generationStatus ?? "")) {
+      throw new Error(`Generation is still pending for test plan ${workItemId}.`);
+    }
+  }
+}
+
 export async function cleanupLiveEval({
   resultsDir, azsdk, typeSpecProject,
   now = Date.now(),
   runCli = runAzSdk, queryPlans = findProjectPlans, getPullRequest = githubRequest,
+  isPipelineMissing = isGenerationPipelineMissing,
 }) {
   const candidates = typeSpecProject
     ? { plans: await queryPlans(typeSpecProject), eventFiles: [] }
@@ -177,9 +260,12 @@ export async function cleanupLiveEval({
         if (getCaseInsensitiveProperty(details, "status") === "Abandoned") {
           const pullRequests = [];
           for (const url of collectPullRequestUrls(candidate, details)) {
-            pullRequests.push(await checkPullRequest(url, candidates.startedAt, true, getPullRequest));
+            pullRequests.push(await checkPullRequest(url, candidates.startedAt, true, getPullRequest,
+              { allowClosedMerged: true }));
           }
           if (pullRequests.every((pr) => pr.state === "closed")) {
+            await requireCompletedGeneration(details, azsdk, runCli,
+              { allowMissingPipeline: true, isPipelineMissing });
             continue;
           }
         }
@@ -203,7 +289,7 @@ export async function cleanupLiveEval({
       }
       verifiedPlans.set(workItemId, existing);
     } catch (error) {
-      errors.push(error.message);
+      errors.push(`Test release plan ${candidate.id}: ${error.message}`);
     }
   }
 
@@ -218,24 +304,10 @@ export async function cleanupLiveEval({
         const checked = await checkPullRequest(url, candidates.startedAt, Boolean(typeSpecProject), getPullRequest);
         pullRequests.push({ url, ...checked });
       }
+      await requireCompletedGeneration(plan.details, azsdk, runCli, { isPipelineMissing });
       if (getCaseInsensitiveProperty(plan.details, "status") === "Abandoned"
         && pullRequests.every((pr) => pr.state === "closed")) {
         continue;
-      }
-      const sdks = getCaseInsensitiveProperty(plan.details, "sdkInfo") ?? [];
-      for (const sdk of sdks) {
-        const pipelineUrl = getCaseInsensitiveProperty(sdk, "generationPipelineUrl");
-        const generationStatus = getCaseInsensitiveProperty(sdk, "generationStatus");
-        if (pipelineUrl) {
-          const response = runCli(azsdk, ["ci", "status", pipelineUrl]);
-          const builds = getCaseInsensitiveProperty(response, "result");
-          if (!Array.isArray(builds) || builds.length === 0
-            || builds.some((build) => getCaseInsensitiveProperty(build, "status") !== "completed")) {
-            throw new Error(`Generation is not confirmed complete for test plan ${workItemId}: ${pipelineUrl}`);
-          }
-        } else if (/^(pending|in progress)$/i.test(generationStatus ?? "")) {
-          throw new Error(`Generation is still pending for test plan ${workItemId}.`);
-        }
       }
       const releasePlanId = Number(getCaseInsensitiveProperty(plan.details, "releasePlanId"));
       if (!Number.isInteger(releasePlanId) || releasePlanId <= 0) {

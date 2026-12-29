@@ -25,6 +25,9 @@ parameters:
     # JSON-escape dollar signs below so agent macros cannot rewrite argument data.
     type: object
     default: []
+  - name: evalEnvironment
+    type: object
+    default: {}
 
 steps:
   - ${{ if and(parameters.UseAzSdkAuthentication, eq(trim(parameters.azureSubscription), '')) }}:
@@ -52,6 +55,7 @@ steps:
         # Copilot strips COPILOT_GITHUB_TOKEN from MCP's environment; pass it under this alias.
         AZSDK_COPILOT_GITHUB_TOKEN: $(COPILOT_GITHUB_TOKEN)
         VALLY_ARGUMENTS_JSON: ${{ replace(convertToJson(parameters.vallyArguments), '$', '\u0024') }}
+        ${{ insert }}: ${{ parameters.evalEnvironment }}
 
   - ${{ else }}:
     - script: |
@@ -67,3 +71,4 @@ steps:
         # Copilot strips COPILOT_GITHUB_TOKEN from MCP's environment; pass it under this alias.
         AZSDK_COPILOT_GITHUB_TOKEN: $(COPILOT_GITHUB_TOKEN)
         VALLY_ARGUMENTS_JSON: ${{ replace(convertToJson(parameters.vallyArguments), '$', '\u0024') }}
+        ${{ insert }}: ${{ parameters.evalEnvironment }}

@@ -348,8 +348,9 @@ try {
         $null = Disable-AzContextAutosave -Scope Process
 
         Log "Logging into service principal '$ProvisionerApplicationId'."
-        $provisionerSecret = ConvertTo-SecureString -String $ProvisionerApplicationSecret -AsPlainText -Force
-        $provisionerCredential = [System.Management.Automation.PSCredential]::new($ProvisionerApplicationId, $provisionerSecret)
+        $provisionerSecret = ConvertTo-SecureStringValue $ProvisionerApplicationSecret
+        $ProvisionerApplicationSecret = $null
+        $null = $PSBoundParameters.Remove('ProvisionerApplicationSecret')
 
         # Use the given subscription ID if provided.
         $subscriptionArgs = if ($SubscriptionId) {
@@ -358,8 +359,18 @@ try {
             @{}
         }
 
-        $provisionerAccount = Retry {
-            Connect-AzAccount -Force:$Force -Tenant $TenantId -Credential $provisionerCredential -ServicePrincipal -Environment $Environment @subscriptionArgs
+        try {
+            # Az.Accounts keeps the credential password in its session key store, so give it a copy that Az owns.
+            $credentialSecret = $provisionerSecret.Copy()
+            $credentialSecret.MakeReadOnly()
+            $provisionerCredential = [System.Management.Automation.PSCredential]::new($ProvisionerApplicationId, $credentialSecret)
+
+            $provisionerAccount = Retry {
+                Connect-AzAccount -Force:$Force -Tenant $TenantId -Credential $provisionerCredential -ServicePrincipal -Environment $Environment @subscriptionArgs
+            }
+        }
+        finally {
+            $provisionerSecret.Dispose()
         }
 
         $exitActions += {

@@ -1,4 +1,5 @@
-import { assert, describe, it } from "vitest";
+import { afterEach, assert, describe, expect, it, vi } from "vitest";
+import { Logger } from "../src/log.ts";
 import {
   compileTsp,
   discoverEntrypointFile,
@@ -7,6 +8,8 @@ import {
 import { joinPaths, resolvePath } from "@typespec/compiler";
 
 describe("Check diagnostic reporting", () => {
+  afterEach(() => vi.restoreAllMocks());
+
   it.skip("Check diagnostic format", async () => {
     const mainFile = await discoverEntrypointFile(
       resolvePath(process.cwd(), "test", "examples", "specification", "diagnostics"),
@@ -36,31 +39,12 @@ describe("Check diagnostic reporting", () => {
     }
   });
 
-  it("Check discoverEntrypointFile()", async () => {
+  it("finds explicitly specified entrypoints", async () => {
     let entrypointFile = await discoverEntrypointFile(
       joinPaths(process.cwd(), "test", "examples", "specification", "convert"),
       "Catalog.tsp",
     );
     assert.equal(entrypointFile, "Catalog.tsp");
-    entrypointFile = await discoverEntrypointFile(
-      joinPaths(process.cwd(), "test", "examples", "specification", "convert"),
-    );
-    assert.equal(entrypointFile, "main.tsp");
-    entrypointFile = await discoverEntrypointFile(
-      joinPaths(
-        process.cwd(),
-        "test",
-        "examples",
-        "specification",
-        "contosowidgetmanager",
-        "Contoso.WidgetManager",
-      ),
-    );
-    assert.equal(entrypointFile, "main.tsp");
-    entrypointFile = await discoverEntrypointFile(
-      joinPaths(process.cwd(), "test", "examples", "specification", "client-only"),
-    );
-    assert.equal(entrypointFile, "client.tsp");
     // Verify that entrypoint files specified with a forward-slash path in a
     // sub-directory are found, even on Windows where readdir returns paths
     // with back-slash separators.
@@ -75,6 +59,24 @@ describe("Check diagnostic reporting", () => {
       "batch\\batch-client.tsp",
     );
     assert.equal(entrypointFile, "batch/batch-client.tsp");
+  });
+
+  it.each(["convert", "client-only"])("uses client.tsp and warns for %s", async (project) => {
+    const warn = vi.spyOn(Logger, "warn").mockImplementation(() => {});
+    const srcDir = joinPaths(process.cwd(), "test", "examples", "specification", project);
+
+    expect(await discoverEntrypointFile(srcDir)).toBe("client.tsp");
+    expect(warn).toHaveBeenCalledWith(
+      expect.stringContaining("Migrate this TypeSpec project to use main.tsp"),
+    );
+  });
+
+  it("uses main.tsp without warning when client.tsp is absent", async () => {
+    const warn = vi.spyOn(Logger, "warn").mockImplementation(() => {});
+    const srcDir = joinPaths(process.cwd(), "test", "examples", "specification", "diagnostics");
+
+    expect(await discoverEntrypointFile(srcDir)).toBe("main.tsp");
+    expect(warn).not.toHaveBeenCalled();
   });
 
   it("Check discoverEntrypointFile() with unexpected entrypoint name", async () => {

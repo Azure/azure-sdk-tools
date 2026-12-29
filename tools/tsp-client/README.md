@@ -241,6 +241,8 @@ The file has the following properties:
 | <a id="repo-anchor"></a> repo                                   | The repo this spec lives in. This should be either `Azure/azure-rest-api-specs` or `Azure/azure-rest-api-specs-pr`. Note that pr will work locally but not in CI until we add another change to handle token based auth.                                                                              | true                  |
 | <a id="entrypointFile-anchor"></a> entrypointFile               | A specific entrypoint file used to compile the TypeSpec project. NOTE: This option should only be used with a non-standard entrypoint file name. DO NOT use this option with standard entrypoints: `client.tsp` or `main.tsp`.                                                                        | false                 |
 
+When `entrypointFile` is omitted, `tsp-client` uses `client.tsp` if present and falls back to `main.tsp` otherwise. When it uses `client.tsp`, it warns you to migrate the project to `main.tsp` without losing SDK customizations.
+
 Example:
 
 ```yml title=tsp-location.yaml

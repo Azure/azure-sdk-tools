@@ -24,6 +24,8 @@ steps:
   - task: AzureCLI@2
     displayName: 'Cleanup live eval release plans and SDK PRs'
     condition: always()
+    # Keep cleanup errors visible without failing the eval shard.
+    continueOnError: true
     inputs:
       azureSubscription: opensource-api-connection
       scriptType: bash

@@ -4,3 +4,4 @@ variables:
   skipComponentGovernanceDetection: true
   NotificationsCreatorVersion: '1.0.0-dev.20251124.1'
   PipelineOwnersExtractorVersion: '1.0.0-dev.20240920.1'
+  EvalPreTemplate: /evals/scripts/eval-pre-setup.yml

@@ -1361,7 +1361,7 @@ async def test_run_job_persists_remediation_failure() -> None:
         ),
         (
             ChatbotEvolutionAgentMode.validation,
-            ChatbotEvolutionAgentOutcome.remediation_failed,
+            ChatbotEvolutionAgentOutcome.conversation_ongoing,
         ),
     ],
 )

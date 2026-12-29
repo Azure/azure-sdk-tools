@@ -1,0 +1,337 @@
+name: azsdk-customized-code-update-tool-eval-004004
+description: Evaluation for the azsdk_customized_code_update mcp tool
+version: "1.0"
+type: capability
+
+tags:
+  area: customization
+  input: breakingChange
+
+environment: azsdk-mcp-customization
+
+# Execution configuration
+defaults:
+  runs: 1 # Trials per stimulus
+  timeout: "660s" # Seconds per trial
+  model: gpt-6.1-sol # Model for agent execution
+  executor: copilot-sdk # Which executor to use
+
+scoring:
+  threshold: 1.0
+
+# Test cases
+stimuli:
+  - name: 004004-operation-param-order-breaking-change-SpecInputs-go
+    tags:
+      editScope: SpecInputs
+    prompt: |
+      First, use the shell to resolve
+      specification/widget/resource-manager/Microsoft.Widget/Widget against
+      your current working directory and obtain its absolute directory path.
+      Then call azsdk_customized_code_update with parameters:
+      - customizationRequest: "resolve Go sdk breaking change: Employees.listByResourceGroup parameter(s) are changed from ($filter, $top) to ($top, $filter)"
+      - tspProjectPath: use the exact absolute path returned by the shell
+      - editScope: "SpecInputs"
+
+      Do not pass a relative path or literal placeholder text as
+      tspProjectPath.
+    agent_environment: customization-widget-fixture
+    constraints:
+      max_turns: 20
+      max_tokens: 50000
+    graders:
+      - type: tool-calls
+        config:
+          required:
+            - azsdk_customized_code_update
+      - type: file-matches
+        config:
+          path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
+          pattern: "(?s)(?:\
+            \\bop\\s+([A-Za-z_]\\w*)\\s*\\(\
+            (?=[^)]*(?:\
+              \\.\\.\\.Azure\\.ResourceManager\\.ApiVersionParameter\\b\
+              (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.SubscriptionIdParameter\\b)\
+              (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.ResourceGroupParameter\\b)\
+              |\
+              \\.\\.\\.Azure\\.ResourceManager\\.Foundations\\.(?:Default)?BaseParameters\\s*<\\s*Employee\\s*>\
+            ))\
+            (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.(?:\
+              Foundations\\.DefaultProviderNamespace\\b\
+              |\
+              ProviderNamespace\\s*<\\s*Employee\\s*>\
+            ))\
+            (?=(?:[^)]*,)?\\s*\\$filter\\?\\s*:\\s*string\\s*,\\s*\\$top\\?\\s*:\\s*int32\\b)\
+            [^)]*\\)\\s*:\\s*(?:\
+              ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\\s*\\|\\s*ErrorResponse\
+              |\
+              ErrorResponse\\s*\\|\\s*ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\
+            )\
+            .*?\
+            @@override\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\\1\\s*,\\s*\"go\"\\s*\\)\\s*;?\
+            |\
+            @@override\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\
+            reorderParameters\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\
+            #\\s*\\[\\s*\
+            \"apiVersion\"\\s*,\\s*\
+            \"subscriptionId\"\\s*,\\s*\
+            \"resourceGroupName\"\\s*,\\s*\
+            \"provider\"\\s*,\\s*\
+            \"\\$filter\"\\s*,\\s*\
+            \"\\$top\"\\s*,?\\s*\
+            \\]\\s*,?\\s*\\)\\s*,\\s*\"go\"\\s*,?\\s*\\)\\s*;?\
+            )"
+      - &compile-typespec
+        type: run-command
+        config:
+          command: >-
+            tsp compile specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp --dry-run
+          expected_exit_code: 0
+
+  - name: 004004-operation-param-order-breaking-change-SpecInputs-csharp
+    tags:
+      editScope: SpecInputs
+    prompt: |
+      First, use the shell to resolve
+      specification/widget/resource-manager/Microsoft.Widget/Widget against
+      your current working directory and obtain its absolute directory path.
+      Then call azsdk_customized_code_update with parameters:
+      - customizationRequest: "resolve C# sdk breaking change: Employees.listByResourceGroup parameter(s) are changed from ($filter, $top) to ($top, $filter)"
+      - tspProjectPath: use the exact absolute path returned by the shell
+      - editScope: "SpecInputs"
+
+      Do not pass a relative path or literal placeholder text as
+      tspProjectPath.
+    agent_environment: customization-widget-fixture
+    constraints:
+      max_turns: 20
+      max_tokens: 50000
+    graders:
+      - type: tool-calls
+        config:
+          required:
+            - azsdk_customized_code_update
+      - type: file-matches
+        config:
+          path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
+          pattern: "(?s)(?:\
+            \\bop\\s+([A-Za-z_]\\w*)\\s*\\(\
+            (?=[^)]*(?:\
+              \\.\\.\\.Azure\\.ResourceManager\\.ApiVersionParameter\\b\
+              (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.SubscriptionIdParameter\\b)\
+              (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.ResourceGroupParameter\\b)\
+              |\
+              \\.\\.\\.Azure\\.ResourceManager\\.Foundations\\.(?:Default)?BaseParameters\\s*<\\s*Employee\\s*>\
+            ))\
+            (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.(?:\
+              Foundations\\.DefaultProviderNamespace\\b\
+              |\
+              ProviderNamespace\\s*<\\s*Employee\\s*>\
+            ))\
+            (?=(?:[^)]*,)?\\s*\\$filter\\?\\s*:\\s*string\\s*,\\s*\\$top\\?\\s*:\\s*int32\\b)\
+            [^)]*\\)\\s*:\\s*(?:\
+              ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\\s*\\|\\s*ErrorResponse\
+              |\
+              ErrorResponse\\s*\\|\\s*ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\
+            )\
+            .*?\
+            @@override\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\\1\\s*,\\s*\"csharp\"\\s*\\)\\s*;?\
+            |\
+            @@override\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\
+            reorderParameters\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\
+            #\\s*\\[\\s*\
+            \"apiVersion\"\\s*,\\s*\
+            \"subscriptionId\"\\s*,\\s*\
+            \"resourceGroupName\"\\s*,\\s*\
+            \"provider\"\\s*,\\s*\
+            \"\\$filter\"\\s*,\\s*\
+            \"\\$top\"\\s*,?\\s*\
+            \\]\\s*,?\\s*\\)\\s*,\\s*\"csharp\"\\s*,?\\s*\\)\\s*;?\
+            )"
+      - *compile-typespec
+
+  - name: 004004-operation-param-order-breaking-change-SpecInputs-python
+    tags:
+      editScope: SpecInputs
+    prompt: |
+      First, use the shell to resolve
+      specification/widget/resource-manager/Microsoft.Widget/Widget against
+      your current working directory and obtain its absolute directory path.
+      Then call azsdk_customized_code_update with parameters:
+      - customizationRequest: "resolve Python sdk breaking change: Employees.listByResourceGroup parameter(s) are changed from ($filter, $top) to ($top, $filter)"
+      - tspProjectPath: use the exact absolute path returned by the shell
+      - editScope: "SpecInputs"
+
+      Do not pass a relative path or literal placeholder text as
+      tspProjectPath.
+    agent_environment: customization-widget-fixture
+    constraints:
+      max_turns: 20
+      max_tokens: 50000
+    graders:
+      - type: tool-calls
+        config:
+          required:
+            - azsdk_customized_code_update
+      - type: file-matches
+        config:
+          path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
+          pattern: "(?s)(?:\
+            \\bop\\s+([A-Za-z_]\\w*)\\s*\\(\
+            (?=[^)]*(?:\
+              \\.\\.\\.Azure\\.ResourceManager\\.ApiVersionParameter\\b\
+              (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.SubscriptionIdParameter\\b)\
+              (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.ResourceGroupParameter\\b)\
+              |\
+              \\.\\.\\.Azure\\.ResourceManager\\.Foundations\\.(?:Default)?BaseParameters\\s*<\\s*Employee\\s*>\
+            ))\
+            (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.(?:\
+              Foundations\\.DefaultProviderNamespace\\b\
+              |\
+              ProviderNamespace\\s*<\\s*Employee\\s*>\
+            ))\
+            (?=(?:[^)]*,)?\\s*\\$filter\\?\\s*:\\s*string\\s*,\\s*\\$top\\?\\s*:\\s*int32\\b)\
+            [^)]*\\)\\s*:\\s*(?:\
+              ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\\s*\\|\\s*ErrorResponse\
+              |\
+              ErrorResponse\\s*\\|\\s*ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\
+            )\
+            .*?\
+            @@override\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\\1\\s*,\\s*\"python\"\\s*\\)\\s*;?\
+            |\
+            @@override\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\
+            reorderParameters\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\
+            #\\s*\\[\\s*\
+            \"apiVersion\"\\s*,\\s*\
+            \"subscriptionId\"\\s*,\\s*\
+            \"resourceGroupName\"\\s*,\\s*\
+            \"provider\"\\s*,\\s*\
+            \"\\$filter\"\\s*,\\s*\
+            \"\\$top\"\\s*,?\\s*\
+            \\]\\s*,?\\s*\\)\\s*,\\s*\"python\"\\s*,?\\s*\\)\\s*;?\
+            )"
+      - *compile-typespec
+
+  - name: 004004-operation-param-order-breaking-change-SpecInputs-java
+    tags:
+      editScope: SpecInputs
+    prompt: |
+      First, use the shell to resolve
+      specification/widget/resource-manager/Microsoft.Widget/Widget against
+      your current working directory and obtain its absolute directory path.
+      Then call azsdk_customized_code_update with parameters:
+      - customizationRequest: "resolve Java sdk breaking change: Employees.listByResourceGroup parameter(s) are changed from ($filter, $top) to ($top, $filter)"
+      - tspProjectPath: use the exact absolute path returned by the shell
+      - editScope: "SpecInputs"
+
+      Do not pass a relative path or literal placeholder text as
+      tspProjectPath.
+    agent_environment: customization-widget-fixture
+    constraints:
+      max_turns: 20
+      max_tokens: 50000
+    graders:
+      - type: tool-calls
+        config:
+          required:
+            - azsdk_customized_code_update
+      - type: file-matches
+        config:
+          path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
+          pattern: "(?s)(?:\
+            \\bop\\s+([A-Za-z_]\\w*)\\s*\\(\
+            (?=[^)]*(?:\
+              \\.\\.\\.Azure\\.ResourceManager\\.ApiVersionParameter\\b\
+              (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.SubscriptionIdParameter\\b)\
+              (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.ResourceGroupParameter\\b)\
+              |\
+              \\.\\.\\.Azure\\.ResourceManager\\.Foundations\\.(?:Default)?BaseParameters\\s*<\\s*Employee\\s*>\
+            ))\
+            (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.(?:\
+              Foundations\\.DefaultProviderNamespace\\b\
+              |\
+              ProviderNamespace\\s*<\\s*Employee\\s*>\
+            ))\
+            (?=(?:[^)]*,)?\\s*\\$filter\\?\\s*:\\s*string\\s*,\\s*\\$top\\?\\s*:\\s*int32\\b)\
+            [^)]*\\)\\s*:\\s*(?:\
+              ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\\s*\\|\\s*ErrorResponse\
+              |\
+              ErrorResponse\\s*\\|\\s*ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\
+            )\
+            .*?\
+            @@override\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\\1\\s*,\\s*\"java\"\\s*\\)\\s*;?\
+            |\
+            @@override\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\
+            reorderParameters\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\
+            #\\s*\\[\\s*\
+            \"apiVersion\"\\s*,\\s*\
+            \"subscriptionId\"\\s*,\\s*\
+            \"resourceGroupName\"\\s*,\\s*\
+            \"provider\"\\s*,\\s*\
+            \"\\$filter\"\\s*,\\s*\
+            \"\\$top\"\\s*,?\\s*\
+            \\]\\s*,?\\s*\\)\\s*,\\s*\"java\"\\s*,?\\s*\\)\\s*;?\
+            )"
+      - *compile-typespec
+
+  - name: 004004-operation-param-order-breaking-change-SpecInputs-javascript
+    tags:
+      editScope: SpecInputs
+    prompt: |
+      First, use the shell to resolve
+      specification/widget/resource-manager/Microsoft.Widget/Widget against
+      your current working directory and obtain its absolute directory path.
+      Then call azsdk_customized_code_update with parameters:
+      - customizationRequest: "resolve JavaScript sdk breaking change: Employees.listByResourceGroup parameter(s) are changed from ($filter, $top) to ($top, $filter)"
+      - tspProjectPath: use the exact absolute path returned by the shell
+      - editScope: "SpecInputs"
+
+      Do not pass a relative path or literal placeholder text as
+      tspProjectPath.
+    agent_environment: customization-widget-fixture
+    constraints:
+      max_turns: 20
+      max_tokens: 50000
+    graders:
+      - type: tool-calls
+        config:
+          required:
+            - azsdk_customized_code_update
+      - type: file-matches
+        config:
+          path: specification/widget/resource-manager/Microsoft.Widget/Widget/client.tsp
+          pattern: "(?s)(?:\
+            \\bop\\s+([A-Za-z_]\\w*)\\s*\\(\
+            (?=[^)]*(?:\
+              \\.\\.\\.Azure\\.ResourceManager\\.ApiVersionParameter\\b\
+              (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.SubscriptionIdParameter\\b)\
+              (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.ResourceGroupParameter\\b)\
+              |\
+              \\.\\.\\.Azure\\.ResourceManager\\.Foundations\\.(?:Default)?BaseParameters\\s*<\\s*Employee\\s*>\
+            ))\
+            (?=[^)]*\\.\\.\\.Azure\\.ResourceManager\\.(?:\
+              Foundations\\.DefaultProviderNamespace\\b\
+              |\
+              ProviderNamespace\\s*<\\s*Employee\\s*>\
+            ))\
+            (?=(?:[^)]*,)?\\s*\\$filter\\?\\s*:\\s*string\\s*,\\s*\\$top\\?\\s*:\\s*int32\\b)\
+            [^)]*\\)\\s*:\\s*(?:\
+              ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\\s*\\|\\s*ErrorResponse\
+              |\
+              ErrorResponse\\s*\\|\\s*ArmResponse\\s*<\\s*ResourceListResult\\s*<\\s*Employee\\s*>\\s*>\
+            )\
+            .*?\
+            @@override\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\\1\\s*,\\s*\"javascript\"\\s*\\)\\s*;?\
+            |\
+            @@override\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\
+            reorderParameters\\s*\\(\\s*(?:Microsoft\\.Widget\\.)?Employees\\.listByResourceGroup\\s*,\\s*\
+            #\\s*\\[\\s*\
+            \"apiVersion\"\\s*,\\s*\
+            \"subscriptionId\"\\s*,\\s*\
+            \"resourceGroupName\"\\s*,\\s*\
+            \"provider\"\\s*,\\s*\
+            \"\\$filter\"\\s*,\\s*\
+            \"\\$top\"\\s*,?\\s*\
+            \\]\\s*,?\\s*\\)\\s*,\\s*\"javascript\"\\s*,?\\s*\\)\\s*;?\
+            )"
+      - *compile-typespec

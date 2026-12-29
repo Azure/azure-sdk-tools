@@ -47,7 +47,7 @@ class ChatAgentTools:
         ],
         target: Annotated[
             Literal["candidate", "prod"],
-            "Use 'candidate' only during analysis after updating the candidate knowledge base. Use 'prod' only during validation after the issue is closed.",
+            "Use 'candidate' after updating the candidate knowledge base during analysis or validation-mode re-remediation. Use 'prod' only during validation after the issue is closed.",
         ] = "candidate",
         conversation_type: Annotated[
             str | None,

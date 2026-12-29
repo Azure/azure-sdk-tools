@@ -13,6 +13,7 @@ from uuid import uuid4
 from models.feedback import FeedbackRequest, FeedbackResponse, Reaction
 from models.qa_record import QARecord
 from utils.azure_cosmosdb import get_feedback_container, requeue_qa_record_for_analysis
+from utils.user_identity import mask_display_name
 
 logger = logging.getLogger(__name__)
 
@@ -40,6 +41,8 @@ class FeedbackService:
     async def _save_feedback(self, req: FeedbackRequest) -> None:
         """Create a feedback document in the tenant's partition."""
         document = req.model_dump(mode="json")
+        if req.user_name is not None:
+            document["user_name"] = mask_display_name(req.user_name)
         document["id"] = str(uuid4())
         document["created_at"] = datetime.now(timezone.utc).isoformat()
 

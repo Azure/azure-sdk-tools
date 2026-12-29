@@ -1,0 +1,58 @@
+# Deployment pipeline for the Azure SDK QA Bot Teams History Collection Logic App.
+# This standalone workflow is deployed to production only.
+
+name: Deploy Azure SDK QA Bot Teams History Collection Logic App
+
+trigger: none
+pr: none
+
+variables:
+  - template: /eng/pipelines/templates/variables/globals.yml
+  - template: /eng/pipelines/templates/variables/image.yml
+  - group: 'Azure SDK QA Bot Prod Variables'
+  - name: workingDirectory
+    value: '$(System.DefaultWorkingDirectory)/tools/sdk-ai-bots/azure-sdk-qa-bot-agent'
+
+extends:
+  template: /eng/pipelines/templates/stages/1es-redirect.yml
+  parameters:
+    Use1ESOfficial: true
+    stages:
+      - stage: DeployTeamsCollectionLogicApp
+        displayName: 'Deploy Teams History Collection Logic App (prod)'
+        jobs:
+          - job: Deploy
+            displayName: 'ARM Template Deployment'
+            pool:
+              name: $(LINUXPOOL)
+              image: $(LINUXVMIMAGE)
+              os: linux
+            steps:
+              - checkout: self
+                displayName: 'Checkout repository'
+
+              - task: AzureCLI@2
+                displayName: 'Deploy Teams History Collection Logic App'
+                inputs:
+                  azureSubscription: $(SERVICE_CONNECTION)
+                  scriptType: bash
+                  scriptLocation: inlineScript
+                  workingDirectory: $(workingDirectory)
+                  inlineScript: |
+                    set -euo pipefail
+
+                    TEMPLATE_FILE="pipelines/logicapp/template.teams-collection.json"
+                    PARAMS_FILE="pipelines/logicapp/parameters.teams-collection.prod.json"
+
+                    echo "Deploying Teams History Collection Logic App to resource group: $(RESOURCE_GROUP)"
+                    echo "Template: $TEMPLATE_FILE"
+                    echo "Parameters: $PARAMS_FILE"
+
+                    az deployment group create \
+                      --resource-group "$(RESOURCE_GROUP)" \
+                      --template-file "$TEMPLATE_FILE" \
+                      --parameters "@$PARAMS_FILE" \
+                      --name "logicapp-teams-collection-$(Build.BuildId)" \
+                      --verbose
+
+                    echo "Teams History Collection Logic App deployment completed successfully."

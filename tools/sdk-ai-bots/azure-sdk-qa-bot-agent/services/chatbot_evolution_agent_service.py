@@ -58,6 +58,9 @@ _ALLOWED_OUTCOMES = {
             ChatbotEvolutionAgentOutcome.validation_passed,
             ChatbotEvolutionAgentOutcome.validation_failed,
             ChatbotEvolutionAgentOutcome.validation_skipped,
+            ChatbotEvolutionAgentOutcome.issue_created,
+            ChatbotEvolutionAgentOutcome.issue_reused,
+            ChatbotEvolutionAgentOutcome.remediation_failed,
             ChatbotEvolutionAgentOutcome.processing_failed,
         }
     ),
@@ -177,6 +180,25 @@ class ChatbotEvolutionAgentService:
                 raise ValueError(
                     f"Agent returned outcome={result.outcome.value} "
                     f"for mode={mode.value}"
+                )
+            if (
+                mode == ChatbotEvolutionAgentMode.validation
+                and result.outcome
+                in (
+                    ChatbotEvolutionAgentOutcome.issue_created,
+                    ChatbotEvolutionAgentOutcome.issue_reused,
+                )
+                and record.feedback is not None
+                and record.feedback.issue_url is not None
+                and result.issue_url is not None
+                and _same_issue_reference(
+                    record.feedback.issue_url,
+                    result.issue_url,
+                )
+            ):
+                raise ValueError(
+                    "Validation re-remediation must return a replacement "
+                    "issue_url distinct from the closed issue"
                 )
             await self._validate_issue_route(result)
             self._apply_result(record, result, mode=mode)
@@ -403,13 +425,34 @@ class ChatbotEvolutionAgentService:
 
         assert record.feedback is not None
         record.feedback.updated_at = now
+        record.feedback.error = None
+
+        if result.outcome in (
+            ChatbotEvolutionAgentOutcome.issue_created,
+            ChatbotEvolutionAgentOutcome.issue_reused,
+        ):
+            assert result.issue_url is not None
+            record.reasoning = result.reasoning
+            record.confidence = result.confidence
+            record.evaluated_at = now
+            record.feedback.status = FeedbackStatus.pending_validation
+            record.feedback.issue_url = result.issue_url
+            record.feedback.classification = result.classification
+            record.feedback.validation_reasoning = None
+            record.feedback.validated_at = None
+            return
+
         record.feedback.validation_reasoning = result.reasoning
         record.feedback.validated_at = now
-        record.feedback.error = None
 
         if result.outcome == ChatbotEvolutionAgentOutcome.processing_failed:
             record.feedback.status = FeedbackStatus.failed
             record.feedback.error = "agent_processing_failed"
+            return
+
+        if result.outcome == ChatbotEvolutionAgentOutcome.remediation_failed:
+            record.feedback.status = FeedbackStatus.failed
+            record.feedback.error = "agent_validation_remediation_failed"
             return
 
         if result.outcome == ChatbotEvolutionAgentOutcome.validation_passed:
@@ -536,6 +579,29 @@ class ChatbotEvolutionAgentService:
 
 def _now() -> datetime:
     return datetime.now(timezone.utc)
+
+
+def _same_issue_reference(left: str, right: str) -> bool:
+    left_ref = parse_issue_reference(left, canonical=False)
+    right_ref = parse_issue_reference(right, canonical=False)
+    if isinstance(left_ref, GitHubIssueReference) and isinstance(
+        right_ref, GitHubIssueReference
+    ):
+        return (
+            left_ref.owner.casefold() == right_ref.owner.casefold()
+            and left_ref.repository.casefold()
+            == right_ref.repository.casefold()
+            and left_ref.number == right_ref.number
+        )
+    if isinstance(left_ref, AzureDevOpsIssueReference) and isinstance(
+        right_ref, AzureDevOpsIssueReference
+    ):
+        return (
+            left_ref.organization.casefold()
+            == right_ref.organization.casefold()
+            and left_ref.work_item_id == right_ref.work_item_id
+        )
+    return False
 
 
 def _issue_matches_target(

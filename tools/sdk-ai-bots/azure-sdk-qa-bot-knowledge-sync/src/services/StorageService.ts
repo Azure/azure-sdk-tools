@@ -49,6 +49,27 @@ export class BlobService {
     }
 
     /**
+     * Validate that a blob path contains no traversal or absolute path segments
+     */
+    private validateBlobPath(blobPath: string): void {
+        if (
+            !blobPath ||
+            !blobPath.trim() ||
+            blobPath.includes("\0") ||
+            blobPath.startsWith("/") ||
+            blobPath.includes("\\") ||
+            /^[a-zA-Z]:/.test(blobPath)
+        ) {
+            throw new Error(`Invalid blob path: ${blobPath}`);
+        }
+
+        const segments = blobPath.split("/");
+        if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
+            throw new Error(`Invalid blob path: ${blobPath}`);
+        }
+    }
+
+    /**
      * Upload content to blob storage
      */
     async putBlob(
@@ -56,6 +77,8 @@ export class BlobService {
         content: Buffer | string,
         metadata?: Record<string, string>
     ): Promise<void> {
+        this.validateBlobPath(blobPath);
+
         try {
             const blockBlobClient =
                 this.blobContainerClient.getBlockBlobClient(blobPath);

@@ -14,7 +14,6 @@
 		<RepoToolsDir>$(RepositoryRoot)\tools</RepoToolsDir>
 		<RepoEngDir>$(RepositoryRoot)\eng</RepoEngDir>
 		<SubModuleRootDir>$(RepositoryRoot)\repos</SubModuleRootDir>
-		<RepoNugetFeedDir>$(RepoToolsDir)\LocalNugetFeed</RepoNugetFeedDir>
 		<RepoDeveloperDir>$(RepoEngDir)\alias</RepoDeveloperDir>
 		<RepoNugetDir>$(RepoToolsDir)\NugetExe</RepoNugetDir>
     	<NugPkgSrcDir>$(RepoMgmtCIToolsSrcDir)\NugetToolsPackage</NugPkgSrcDir>

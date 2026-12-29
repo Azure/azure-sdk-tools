@@ -35,9 +35,9 @@ Use the shared `requirements-dev.txt` environment from the component root. Start
 
 Use a model deployment that supports the Foundry Responses API and comma-separated Entra object IDs for pilot users. For local inference, set `AZURE_AI_PROJECT_ENDPOINT` to the development project endpoint and use an authorized Azure identity.
 
-Run `python -m pytest tests/chatbot_super_agent_test.py -q` for the offline Activity tests. Deploy with Agent CD using `environment=dev` and `agentName=chatbot_super_agent`. Then [publish the Autopilot blueprint](https://learn.microsoft.com/azure/foundry/agents/how-to/agent-365) with `publishAsAutopilot: true`, `publishScope: Tenant`, and `canRespondWithoutMention: true` so the direct-chat test does not require a mention. Use the [Foundry Python Autopilot sample](https://github.com/microsoft-foundry/foundry-samples/tree/main/samples/python/foundry-autopilot-agent) as a publication reference. Limit the hiring scope to the pilot users during tenant approval and create one instance.
+Run `python -m pytest tests/chatbot_super_agent_test.py -q` for the offline Activity tests. Deploy with Agent CD using `environment=dev` and `agentName=chatbot_super_agent`. Publish the hosted agent to **Teams and Microsoft Copilot** with the **Just you** scope in Foundry, then install the generated Teams app package. This validation deployment uses the standard agent instance identity and `BotServiceRbac`; it does not use an Autopilot agent user identity.
 
-Send synthetic messages at separate times in the instance's direct chat. Verify that an allowlisted user gets a reply without a mention. Do not add the instance to a group for this test. See the [design](../docs/chatbot-super-agent-design.md#mvp-scope) for scope.
+Send synthetic messages at separate times in the agent's direct chat. Verify that every accepted message first returns a task ID and later posts its result as a second message. Send `long-running-probe` and verify that its completion message arrives after about 75 seconds. Do not add the agent to a group for this test. See the [design](../docs/chatbot-super-agent-design.md#mvp-scope) for scope.
 
 ## Develop the server
 

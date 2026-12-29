@@ -65,11 +65,11 @@ Every accepted request or recognized concern becomes one durable task.
 
 ## MVP scope
 
-An allowlisted teammate sends the Autopilot a direct Teams message. The agent suggests who should handle the problem and one safe next check, or asks for one missing detail.
+An allowlisted teammate sends the agent a direct Teams message. The agent suggests who should handle the problem and one safe next check, or asks for one missing detail.
 
-The MVP validates the Autopilot identity and direct message delivery. It ignores group messages and does not validate continuous group monitoring.
+The Activity validation deployment uses a standard Teams agent identity to test direct delivery and long-running execution independently from Autopilot identity. It ignores group messages and does not validate continuous group monitoring.
 
-The MVP has no action tools or persistent case or conversation state. It does not create or update GitHub or Azure DevOps work items, post proactive messages, or trigger jobs. It does not observe source channels or retrieve live evidence. See [development and deployment](../azure-sdk-qa-bot-agent/DEVELOP.md#chatbot-super-agent) for setup.
+The MVP has no action tools or persistent case or conversation state. Every accepted direct message starts a one-shot resilient task, receives an immediate task acknowledgement, and gets its result through a proactive message in the same chat. The task input includes the Activity SDK's filtered proactive-conversation record so a recovered task can deliver its result after the original process exits. Normal messages run the bounded triage model call; `long-running-probe` runs a synthetic three-phase task for about 75 seconds. The agent does not create or update GitHub or Azure DevOps work items, observe source channels, or retrieve live evidence. See [development and deployment](../azure-sdk-qa-bot-agent/DEVELOP.md#chatbot-super-agent) for setup.
 
 ## Proactive discovery pilot
 

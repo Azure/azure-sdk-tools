@@ -5,7 +5,10 @@ from unittest.mock import AsyncMock, Mock
 
 import httpx
 import pytest
+from azure.ai.agentserver.activity import ActivityAgentServerHost
+from microsoft_agents.activity import Activity
 from microsoft_agents.hosting.core import MemoryStorage
+from microsoft_agents.hosting.core.app.proactive import Conversation
 from openai import AsyncOpenAI, OpenAIError
 
 from agents.chatbot_super_agent import init as super_agent
@@ -28,6 +31,37 @@ def model(monkeypatch: pytest.MonkeyPatch) -> Mock:
 
 
 def send(model: Mock, **overrides: object) -> list[str]:
+    return asyncio.run(post(super_agent.build_host(model, "test-deployment"), **overrides))
+
+
+def conversation_input() -> dict[str, object]:
+    activity = Activity.model_validate({
+        "type": "message",
+        "channelId": "msteams",
+        "serviceUrl": "https://smba.trafficmanager.net/teams/",
+        "conversation": {"id": CHAT, "tenantId": TENANT, "conversationType": "personal"},
+        "from": {"id": "sender", "aadObjectId": USER},
+        "recipient": {"id": "agent", "role": "agenticUser"},
+    })
+    return Conversation({}, activity.get_conversation_reference()).store_item_to_json()
+
+
+def task_runtime(model: Mock) -> tuple[super_agent._TaskRuntime, AsyncMock]:
+    app = Mock()
+    app.proactive = Mock()
+    proactive_send = AsyncMock()
+    app.proactive.send_activity = proactive_send
+    runtime = super_agent._TaskRuntime(
+        client=model,
+        model="test-deployment",
+        instructions="test instructions",
+        app=app,
+        adapter=Mock(),
+    )
+    return runtime, proactive_send
+
+
+async def post(host: ActivityAgentServerHost, **overrides: object) -> list[str]:
     activity = {
         "type": "message",
         "id": "turn-1",
@@ -40,26 +74,154 @@ def send(model: Mock, **overrides: object) -> list[str]:
         "deliveryMode": "expectReplies",
         **overrides,
     }
+    transport = httpx.ASGITransport(app=host)
+    async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
+        response = await client.post("/activity/messages", json=activity)
+        response.raise_for_status()
+        return [item["text"] for item in response.json()["activities"]]
 
-    async def post() -> list[str]:
+
+def test_allowlisted_direct_chat_starts_task_then_reports_completion(
+    model: Mock,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    async def scenario() -> None:
+        started = asyncio.Event()
+        finish = asyncio.Event()
+
+        class FakeRun:
+            task_id = "teams-test-task"
+
+            async def result(self) -> dict[str, str]:
+                started.set()
+                await finish.wait()
+                return {"message": "Engineering: retest the reported timeout in dev."}
+
+        fake_task = Mock()
+        fake_task.start = AsyncMock(return_value=FakeRun())
+        monkeypatch.setattr(super_agent, "run_super_agent_task", fake_task)
+
         host = super_agent.build_host(model, "test-deployment")
-        transport = httpx.ASGITransport(app=host)
-        async with httpx.AsyncClient(transport=transport, base_url="http://localhost") as client:
-            response = await client.post("/activity/messages", json=activity)
-            response.raise_for_status()
-            return [item["text"] for item in response.json()["activities"]]
+        proactive_send = AsyncMock()
+        monkeypatch.setattr(host.agent_app.proactive, "send_activity", proactive_send)
 
-    return asyncio.run(post())
+        replies = await post(host)
+        assert replies == [
+            "Started task teams-test-task. "
+            "I will send another Teams message when it finishes."
+        ]
+        await asyncio.wait_for(started.wait(), timeout=1)
+        model.responses.create.assert_not_called()
+        fake_task.start.assert_awaited_once()
+        task_input = fake_task.start.call_args.kwargs["input"]
+        assert task_input["text"] == "The chatbot timed out."
+        persisted_conversation = Conversation.from_json_to_store_item(
+            task_input["conversation"]
+        )
+        assert persisted_conversation.conversation_reference.conversation.id == CHAT
+        assert fake_task.start.call_args.kwargs["task_id"].startswith("teams-")
+        proactive_send.assert_not_called()
+
+        finish.set()
+        for _ in range(10):
+            if proactive_send.await_count:
+                break
+            await asyncio.sleep(0)
+
+        proactive_send.assert_awaited_once()
+        activity = proactive_send.call_args.args[2]
+        assert isinstance(activity, Activity)
+        assert activity.text == (
+            "Task teams-test-task completed.\n\n"
+            "Engineering: retest the reported timeout in dev."
+        )
+
+    asyncio.run(scenario())
 
 
-def test_allowlisted_direct_chat_gets_a_triage_suggestion(model: Mock) -> None:
-    assert send(model) == ["Engineering: retest the reported timeout in dev."]
+def test_task_work_returns_model_response(model: Mock) -> None:
+    async def scenario() -> None:
+        context = Mock()
+        context.input = {
+            "text": "The chatbot timed out.",
+            "conversation": conversation_input(),
+        }
+        context.shutdown = asyncio.Event()
+        context.entry_mode = "fresh"
+        runtime, _ = task_runtime(model)
+
+        result = await super_agent._run_super_agent_task(
+            context,
+            runtime,
+            phase_seconds=0,
+        )
+
+        assert result == {
+            "message": "Engineering: retest the reported timeout in dev."
+        }
+
+    asyncio.run(scenario())
     model.responses.create.assert_awaited_once()
     request = model.responses.create.call_args.kwargs
     assert request["model"] == "test-deployment"
-    assert request["input"] == [{"role": "user", "content": "The chatbot timed out."}]
+    assert request["instructions"] == "test instructions"
+    assert request["input"] == [
+        {"role": "user", "content": "The chatbot timed out."}
+    ]
     assert request["store"] is False
     assert "tools" not in request
+
+
+def test_long_running_probe_work_completes_all_phases(model: Mock) -> None:
+    async def scenario() -> None:
+        context = Mock()
+        context.input = {
+            "text": super_agent.LONG_RUNNING_COMMAND,
+            "conversation": conversation_input(),
+        }
+        context.shutdown = asyncio.Event()
+        context.entry_mode = "fresh"
+        runtime, _ = task_runtime(model)
+
+        result = await super_agent._run_super_agent_task(
+            context,
+            runtime,
+            phase_seconds=0,
+        )
+
+        assert result == {"message": "All three synthetic phases completed."}
+
+    asyncio.run(scenario())
+    model.responses.create.assert_not_called()
+
+
+def test_recovered_task_sends_completion_proactively(model: Mock) -> None:
+    async def scenario() -> None:
+        context = Mock()
+        context.task_id = "teams-recovered-task"
+        context.input = {
+            "text": super_agent.LONG_RUNNING_COMMAND,
+            "conversation": conversation_input(),
+        }
+        context.shutdown = asyncio.Event()
+        context.entry_mode = "recovered"
+        runtime, proactive_send = task_runtime(model)
+
+        result = await super_agent._run_super_agent_task(
+            context,
+            runtime,
+            phase_seconds=0,
+        )
+
+        assert result == {"message": "All three synthetic phases completed."}
+        proactive_send.assert_awaited_once()
+        activity = proactive_send.call_args.args[2]
+        assert activity.text == (
+            "Task teams-recovered-task completed.\n\n"
+            "All three synthetic phases completed."
+        )
+
+    asyncio.run(scenario())
 
 
 def test_hosted_agent_does_not_use_persistent_storage(model: Mock, monkeypatch: pytest.MonkeyPatch) -> None:
@@ -99,8 +261,32 @@ def test_model_errors_and_filtered_output_are_not_disclosed(model: Mock, caplog:
         OpenAIError("private model error"),
         Mock(status="incomplete", output_text="blocked partial content"),
     ]
-    assert send(model) == [super_agent.MODEL_ERROR]
-    assert send(model) == [super_agent.MODEL_ERROR]
+
+    async def scenario() -> None:
+        context = Mock()
+        context.input = {
+            "text": "The chatbot timed out.",
+            "conversation": conversation_input(),
+        }
+        context.shutdown = asyncio.Event()
+        context.entry_mode = "fresh"
+        runtime, _ = task_runtime(model)
+
+        first = await super_agent._run_super_agent_task(
+            context,
+            runtime,
+            phase_seconds=0,
+        )
+        second = await super_agent._run_super_agent_task(
+            context,
+            runtime,
+            phase_seconds=0,
+        )
+
+        assert first == {"message": super_agent.MODEL_ERROR}
+        assert second == {"message": super_agent.MODEL_ERROR}
+
+    asyncio.run(scenario())
     assert "private model error" not in caplog.text
 
 

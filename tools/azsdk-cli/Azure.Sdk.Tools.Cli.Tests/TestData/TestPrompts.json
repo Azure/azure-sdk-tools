@@ -43,6 +43,10 @@
     { "toolName": "azsdk_onboard_product", "prompt": "Create a product onboarding work item for this service", "category": "all" },
     { "toolName": "azsdk_onboard_product", "prompt": "Update the existing product onboarding details", "category": "all" },
 
+    { "toolName": "azsdk_publish_skill_result", "prompt": "Publish this approved structured skill result through MCP: {\"payload\":{\"skill_name\":\"azure-typespec-author\",\"skill_result\":{\"updated_file_count\":2}}}", "category": "all" },
+    { "toolName": "azsdk_publish_skill_result", "prompt": "Submit the approved result for a completed azure-typespec-author run with no edits using the local MCP publisher: {\"payload\":{\"skill_name\":\"azure-typespec-author\",\"skill_result\":{\"updated_file_count\":0}}}", "category": "all" },
+    { "toolName": "azsdk_publish_skill_result", "prompt": "Send these approved skill metrics and repo-relative spec paths to the local MCP publisher, without secrets or raw logs: {\"payload\":{\"skill_name\":\"azure-typespec-author\",\"spec_path\":[\"specification/contoso/resource-manager/Microsoft.Contoso\"],\"skill_result\":{\"updated_file_count\":1}}}", "category": "all" },
+
     { "toolName": "azsdk_analyze_log_file", "prompt": "Analyze this log file for errors", "category": "all" },
     { "toolName": "azsdk_analyze_log_file", "prompt": "What errors are in this build log?", "category": "all" },
     { "toolName": "azsdk_cleanup_ai_agents", "prompt": "Clean up AI agents in my project", "category": "all" },

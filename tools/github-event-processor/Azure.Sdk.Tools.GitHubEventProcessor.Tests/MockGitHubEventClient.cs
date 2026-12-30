@@ -28,6 +28,13 @@ namespace Azure.Sdk.Tools.GitHubEventProcessor.Tests
         public bool UserHasPermissionsReturn { get; set; } = false;
 
         /// <summary>
+        /// Optional per-user permission list. When set, DoesUserHavePermissions returns true only for
+        /// logins in this set, which lets tests distinguish between the PR author and the event sender.
+        /// When null, UserHasPermissionsReturn is used for every user.
+        /// </summary>
+        public HashSet<string>? UsersWithPermissions { get; set; } = null;
+
+        /// <summary>
         /// OwnerCanBeAssignedToIssueInRepo will check the list to see if the owner is in there
         /// returning true if so, false otherwise
         /// </summary>
@@ -177,6 +184,10 @@ namespace Azure.Sdk.Tools.GitHubEventProcessor.Tests
         /// <returns>bool, returns UserHasPermissionsReturn for testing</returns>
         public override Task<bool> DoesUserHavePermissions(long repositoryId, string user, List<string> permissionList)
         {
+            if (UsersWithPermissions != null)
+            {
+                return Task.FromResult(UsersWithPermissions.Contains(user));
+            }
             return Task.FromResult(UserHasPermissionsReturn);
         }
 

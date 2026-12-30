@@ -420,28 +420,173 @@ function Get-SkillTelemetryCli {
     return $null
 }
 
-function Start-SkillTelemetryIngestion {
+function New-SkillTelemetryProcessInfo {
+    param([string]$FilePath, [string[]]$Arguments, [switch]$Worker)
+
+    $info = [Diagnostics.ProcessStartInfo]::new()
+    $info.FileName = $FilePath
+    # ShellExecute on Windows avoids inheriting unrelated hook pipe handles.
+    $info.UseShellExecute = $Worker -and $IsWindows
+    $info.CreateNoWindow = $true
+    if ($info.UseShellExecute) {
+        $info.WindowStyle = [Diagnostics.ProcessWindowStyle]::Hidden
+    }
+    else {
+        $info.Environment['AZSDKTOOLS_SKILL_TELEMETRY_INGESTION'] = '1'
+    }
+    foreach ($argument in $Arguments) { $info.ArgumentList.Add($argument) }
+    return $info
+}
+
+function Wait-SkillTelemetryProcess {
     param(
-        [string]$CliPath,
-        [string]$ClientType,
-        [string]$SessionId,
-        [string]$SkillName
+        [Diagnostics.Process]$Process,
+        [Threading.Tasks.Task[]]$PipeTasks,
+        [Diagnostics.Stopwatch]$Timer,
+        [int]$TimeoutMilliseconds
     )
 
-    $arguments = @(
-        'ingest-telemetry',
-        '--client-type', $ClientType,
-        '--event-type', 'skill_invocation',
-        '--session-id', $SessionId,
-        '--skill-name', $SkillName
-    )
-    $previousGuard = $env:AZSDKTOOLS_SKILL_TELEMETRY_INGESTION
-    try {
-        $env:AZSDKTOOLS_SKILL_TELEMETRY_INGESTION = '1'
-        Start-Process -FilePath $CliPath -ArgumentList $arguments -NoNewWindow | Out-Null
+    $remaining = $TimeoutMilliseconds - [int]$Timer.ElapsedMilliseconds
+    if (-not $Process.HasExited -and ($remaining -le 0 -or -not $Process.WaitForExit($remaining))) {
+        try { $Process.Kill($true) }
+        catch [InvalidOperationException] {}
+        $Process.StandardOutput.Dispose()
+        $Process.StandardError.Dispose()
+        return $false
     }
-    finally {
-        $env:AZSDKTOOLS_SKILL_TELEMETRY_INGESTION = $previousGuard
+
+    $remaining = $TimeoutMilliseconds - [int]$Timer.ElapsedMilliseconds
+    if ($remaining -le 0) {
+        $Process.StandardOutput.Dispose()
+        $Process.StandardError.Dispose()
+        return $false
+    }
+    $pipes = [Threading.Tasks.Task]::WhenAll($PipeTasks)
+    $completed = [Threading.Tasks.Task]::WhenAny(
+        $pipes,
+        [Threading.Tasks.Task]::Delay($remaining)
+    ).GetAwaiter().GetResult()
+    if ($completed -ne $pipes) {
+        $Process.StandardOutput.Dispose()
+        $Process.StandardError.Dispose()
+        return $false
+    }
+    try {
+        $pipes.GetAwaiter().GetResult()
+        return $true
+    }
+    catch {
+        return $false
+    }
+}
+
+function Test-SkillTelemetryCliSupport {
+    param([string]$CliPath)
+
+    $info = New-SkillTelemetryProcessInfo $CliPath @('ingest-telemetry', '--help')
+    $info.RedirectStandardOutput = $true
+    $info.RedirectStandardError = $true
+    $process = [Diagnostics.Process]::Start($info)
+    try {
+        $timer = [Diagnostics.Stopwatch]::StartNew()
+        $output = $process.StandardOutput.ReadToEndAsync()
+        $errors = $process.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+        $capabilityTimeoutMs = 2000
+        if (-not (Wait-SkillTelemetryProcess $process @($output, $errors) $timer $capabilityTimeoutMs)) { return $false }
+        return $process.ExitCode -eq 0 -and $output.GetAwaiter().GetResult() -match '(?m)(?:^|\s)--event-file(?:\s|[=<])'
+    }
+    finally { $process.Dispose() }
+}
+
+function Start-SkillTelemetryIngestion {
+    param([string]$CliPath, [string]$EventFile, [string]$ClientType, [string]$SessionId, [string]$SkillName)
+
+    $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+    $worker = Join-Path $PSScriptRoot '..' 'azsdk_skill_telemetry_ingest.ps1'
+    $arguments = @('-NoLogo', '-NoProfile', '-NonInteractive', '-File', $worker, '-Detached', '-CliPath', $CliPath)
+    if ($EventFile) {
+        $arguments += @('-EventFile', $EventFile)
+    }
+    else {
+        $arguments += @('-ClientType', $ClientType, '-SessionId', $SessionId, '-SkillName', $SkillName)
+    }
+    $bootstrap = @'
+$ErrorActionPreference = 'Stop'
+$worker = $args[0]
+$workerArguments = @($args | Select-Object -Skip 1)
+$eventFileIndex = [Array]::IndexOf($workerArguments, '-EventFile')
+$eventFile = if ($eventFileIndex -ge 0) { $workerArguments[$eventFileIndex + 1] } else { $null }
+$diagnosticFile = if ($eventFile) {
+    "$eventFile.error.log"
+}
+else {
+    Join-Path ([IO.Path]::GetTempPath()) "azsdk-skill-invocation-$([guid]::NewGuid().ToString('D')).error.log"
+}
+try {
+    & $worker @workerArguments
+}
+catch {
+    if ($eventFile -and [IO.File]::Exists($eventFile)) {
+        try { [IO.File]::Delete($eventFile) } catch {}
+    }
+    [IO.File]::AppendAllText(
+        $diagnosticFile,
+        "$([DateTime]::UtcNow.ToString('o')) Unable to start skill telemetry ingestion; the event was discarded.$([Environment]::NewLine)"
+    )
+}
+'@
+    $workerArguments = @(
+        '-NoLogo', '-NoProfile', '-NonInteractive',
+        '-CommandWithArgs', $bootstrap, $worker
+    ) + $arguments[5..($arguments.Count - 1)]
+    $info = New-SkillTelemetryProcessInfo $pwsh $workerArguments -Worker
+    if (-not $info.UseShellExecute) {
+        $info.RedirectStandardInput = $true
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+    }
+    $process = [Diagnostics.Process]::Start($info)
+    if (-not $info.UseShellExecute) {
+        $process.StandardInput.Close()
+        $process.StandardOutput.Dispose()
+        $process.StandardError.Dispose()
+    }
+    $process.Dispose()
+}
+
+function Send-SkillTelemetryQueue {
+    param([string]$Queue, [string]$CliPath)
+
+    Assert-SkillTelemetryQueue $Queue
+    $maxResultsPerHook = 8
+    $claimedCount = 0
+    foreach ($file in Get-ChildItem -LiteralPath $Queue -Filter '*.ready.json' -File -Force) {
+        if ($claimedCount -ge $maxResultsPerHook) { break }
+        if ($env:AZSDKTOOLS_COLLECT_TELEMETRY -eq 'false') {
+            Clear-SkillTelemetryQueue $Queue
+            return
+        }
+        if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
+        if ($file.Name -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,127}\.[0-9a-f-]{36}\.ready\.json\z') { continue }
+        $processing = $file.FullName -creplace '\.ready\.json$', '.processing'
+        $claimed = $false
+        try {
+            [IO.File]::Move($file.FullName, $processing)
+            $claimed = $true
+        }
+        catch [IO.IOException] {
+            if ([IO.File]::Exists($file.FullName) -and -not [IO.File]::Exists($processing)) { throw }
+        }
+        if (-not $claimed) { continue }
+        $claimedCount++
+        try {
+            # Only the successful claimant launches ingestion; the file retains its own origin.
+            Start-SkillTelemetryIngestion -CliPath $CliPath -EventFile $processing
+        }
+        catch {
+            [IO.File]::Delete($processing)
+            [Console]::Error.WriteLine('Unable to start skill result ingestion; the claimed result was discarded.')
+        }
     }
 }
 

@@ -66,22 +66,25 @@ Describe 'Skill telemetry invocation hook' {
     }
 
     It 'only tracks exact first-party skill and plugin identifiers' {
-        foreach ($name in @('azure-typespec-author', 'azure-sdk-tools:azure-typespec-author')) {
+        foreach ($name in @(
+            'azsdk-common-typespec-naming',
+            'azure-sdk-tools:azsdk-common-typespec-naming'
+        )) {
             $script:event.toolArgs = @{ skill = $name }
             Invoke-SkillTelemetryHook -InputData $script:event
         }
         foreach ($name in @(
             'user-private-skill',
-            'other-plugin:azure-typespec-author',
+            'other-plugin:azsdk-common-typespec-naming',
             'azure-sdk-tools:unrelated',
-            'Azure-Typespec-Author'
+            'Azsdk-Common-Typespec-Naming'
         )) {
             $script:event.toolArgs = @{ skill = $name }
             Invoke-SkillTelemetryHook -InputData $script:event
         }
 
         Should -Invoke Start-SkillTelemetryIngestion -Times 2 -Exactly -ParameterFilter {
-            $SkillName -eq 'azure-typespec-author'
+            $SkillName -eq 'azsdk-common-typespec-naming'
         }
     }
 

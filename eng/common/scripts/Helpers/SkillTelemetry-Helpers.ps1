@@ -45,7 +45,7 @@ function Get-FirstPartyTelemetrySkill {
         'azsdk-common-generate-sdk-pipeline', 'azsdk-common-pipeline-analysis',
         'azsdk-common-pipeline-fixer', 'azsdk-common-prepare-release-plan',
         'azsdk-common-sdk-breaking-change', 'azsdk-common-sdk-release',
-        'azure-typespec-assessment', 'azure-typespec-author', 'azure-typespec-sdk-naming',
+        'azsdk-common-typespec-naming', 'azure-typespec-assessment', 'azure-typespec-author',
         'code-review', 'eval-authoring-skill', 'eval-authoring-tool', 'eval-authoring-workflow',
         'markdown-token-optimizer', 'sdk-ai-bot-eval-dataset', 'sdk-ai-bot-evolution-distill',
         'sdk-ai-bot-run-evaluation', 'skill-authoring'

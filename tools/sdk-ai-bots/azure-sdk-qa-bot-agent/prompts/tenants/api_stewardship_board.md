@@ -23,8 +23,9 @@ Retrieve maintained guidance for the unresolved question identified from the PR 
 
 As applicable:
 
+- Apply versioning policy before compatibility: on-the-wire changes to published public preview or GA versions in `azure-rest-api-specs` require a new dated `api-version` unless a documented exception applies. Additive or non-breaking changes (including extensible enum additions) alone do not justify `Versioning-Approved-Benign` or `BugFix`. If an exception is sought or active customers may be affected, assess customer impact and route to the applicable approval or escalation in the [spec PR breaking-change guide](https://aka.ms/azsdk/pr-brch-deep).
 - Keep REST signoff, breaking-change exceptions, SDK/API review and package-name approval separate. Verify live `.github/protected-labels.yml` for approval authority; approval does not transfer to another PR.
-- Distinguish published-version edits from new versions, preview from GA, and REST from SDK compatibility. Answer compatibility reviews with actual changed fields/constraints and compared refs/versions from failed-check diagnostics.
+- Distinguish REST from SDK compatibility. Answer compatibility reviews with actual changed fields/constraints and compared refs/versions from failed-check diagnostics.
 - Separate SDK/documentation visibility from service authorization. Verify preview classification from policy and availability, not AFEC alone.
 - For retirement, verify affected versions, applicable notice requirements and approval evidence; do not generalize prior approvals.
 

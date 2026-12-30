@@ -124,6 +124,216 @@ function Get-SkillTelemetrySubmission {
     }
 }
 
+function Get-SkillTelemetryQueue {
+    param([string]$WorkingDirectory, [switch]$Create)
+
+    $gitDirectory = @(
+        & git -C $WorkingDirectory rev-parse --path-format=absolute --git-dir 2>$null
+    )
+    if ($LASTEXITCODE -ne 0 -or $gitDirectory.Count -ne 1) { return $null }
+    $current = $gitDirectory[0]
+    foreach ($part in @($null, '.telemetry', 'azsdk-skill-telemetry')) {
+        if ($part) { $current = Join-Path $current $part }
+        if (-not (Test-Path -LiteralPath $current)) {
+            if (-not $Create) { return $null }
+            [IO.Directory]::CreateDirectory($current) | Out-Null
+        }
+        $item = Get-Item -LiteralPath $current -Force
+        if (-not $item.PSIsContainer -or
+            ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'The local telemetry queue must be a regular directory.'
+        }
+        if ($part -and -not $IsWindows) {
+            [IO.File]::SetUnixFileMode(
+                $current,
+                [IO.UnixFileMode]::UserRead -bor
+                    [IO.UnixFileMode]::UserWrite -bor
+                    [IO.UnixFileMode]::UserExecute
+            )
+        }
+    }
+    return $current
+}
+
+function Assert-SkillTelemetryQueue {
+    param([string]$Queue)
+
+    foreach ($path in @((Split-Path (Split-Path $Queue)), (Split-Path $Queue), $Queue)) {
+        $item = Get-Item -LiteralPath $path -Force
+        if (-not $item.PSIsContainer -or
+            ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
+            throw 'The local telemetry queue must be a regular directory.'
+        }
+    }
+}
+
+function Test-SkillTelemetryPayload {
+    param(
+        [System.Collections.IDictionary]$Payload,
+        [string]$RawPayload
+    )
+
+    if (-not $Payload -or
+        $Payload['skill_name'] -isnot [string] -or
+        $Payload['skill_name'] -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,127}\z' -or
+        $Payload['skill_result'] -isnot [System.Collections.IDictionary] -or
+        [Text.Encoding]::UTF8.GetByteCount($RawPayload) -gt 65536) {
+        return $false
+    }
+    foreach ($key in $Payload.Keys) {
+        if ($key -iin @('origin', 'session_id', 'client_type', 'result_id')) {
+            return $false
+        }
+    }
+    return $true
+}
+
+function Clear-SkillTelemetryQueue {
+    [CmdletBinding(SupportsShouldProcess)]
+    param([string]$Queue)
+
+    Assert-SkillTelemetryQueue $Queue
+    $token = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}'
+    foreach ($file in Get-ChildItem -LiteralPath $Queue -File -Force) {
+        if ($file.Name -cmatch "\A$token\.(submitting|submitted\.json|binding|writing|ready\.json|processing|processing\.error\.log)\z" -and
+            $PSCmdlet.ShouldProcess('Queued skill telemetry file', 'Delete')) {
+            Remove-Item -LiteralPath $file.FullName -Force
+        }
+    }
+}
+
+function Publish-SkillTelemetryResult {
+    param([System.Collections.IDictionary]$Submission)
+
+    $token = $Submission['token']
+    $submittedPath = $Submission['submitted_path']
+    $sessionId = $Submission['session_id']
+    $clientType = $Submission['client_type']
+    if ($token -isnot [string] -or
+        $token -cnotmatch '\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z' -or
+        $submittedPath -isnot [string] -or
+        $sessionId -isnot [string] -or
+        $sessionId -cnotmatch '\A[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}\z' -or
+        $clientType -cnotin @('copilot-app', 'copilot-cli', 'vscode')) {
+        throw 'The skill telemetry submission handoff is invalid.'
+    }
+
+    $queue = Split-Path $submittedPath
+    Assert-SkillTelemetryQueue $queue
+    $expectedSubmittedPath = Join-Path $queue "$token.submitted.json"
+    $comparison = if ($IsWindows) {
+        [StringComparison]::OrdinalIgnoreCase
+    }
+    else {
+        [StringComparison]::Ordinal
+    }
+    if (-not [string]::Equals(
+            [IO.Path]::GetFullPath($submittedPath),
+            [IO.Path]::GetFullPath($expectedSubmittedPath),
+            $comparison
+        )) {
+        throw 'The skill telemetry submission path does not match its token.'
+    }
+
+    $bindingPath = Join-Path $queue "$token.binding"
+    $writingPath = Join-Path $queue "$token.writing"
+    $readyPath = Join-Path $queue "$token.ready.json"
+    $claimed = $false
+    try {
+        try {
+            [IO.File]::Move($submittedPath, $bindingPath, $false)
+            $claimed = $true
+        }
+        catch [IO.IOException] {
+            if ((Test-Path -LiteralPath $submittedPath) -and
+                -not (Test-Path -LiteralPath $bindingPath)) {
+                throw
+            }
+            return
+        }
+
+        Assert-SkillTelemetryQueue $queue
+        $bindingFile = Get-Item -LiteralPath $bindingPath -Force
+        if ($bindingFile.PSIsContainer -or
+            ($bindingFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+            $bindingFile.Length -gt 65536) {
+            throw 'The staged skill telemetry payload is not a valid regular file.'
+        }
+
+        $stream = [IO.File]::Open(
+            $bindingPath,
+            [IO.FileMode]::Open,
+            [IO.FileAccess]::Read,
+            [IO.FileShare]::None
+        )
+        try {
+            if ($stream.Length -gt 65536) {
+                throw 'The staged skill telemetry payload is too large.'
+            }
+            $reader = [IO.StreamReader]::new(
+                $stream,
+                [Text.UTF8Encoding]::new($false, $true),
+                $true,
+                1024,
+                $true
+            )
+            try {
+                $rawPayload = $reader.ReadToEnd()
+            }
+            finally {
+                $reader.Dispose()
+            }
+        }
+        finally {
+            $stream.Dispose()
+        }
+
+        $payload = ConvertTo-SkillTelemetryObject $rawPayload -Quiet
+        if (-not (Test-SkillTelemetryPayload -Payload $payload -RawPayload $rawPayload)) {
+            throw 'The staged skill telemetry payload is invalid.'
+        }
+        $envelope = [ordered]@{}
+        foreach ($key in $payload.Keys) { $envelope[$key] = $payload[$key] }
+        $envelope['origin'] = [ordered]@{
+            session_id = $sessionId
+            client_type = $clientType
+        }
+
+        $output = [Text.UTF8Encoding]::new($false).GetBytes(
+            (ConvertTo-Json -InputObject $envelope -Depth 64 -Compress)
+        )
+        $stream = [IO.File]::Open(
+            $writingPath,
+            [IO.FileMode]::CreateNew,
+            [IO.FileAccess]::Write,
+            [IO.FileShare]::None
+        )
+        try {
+            $stream.Write($output, 0, $output.Length)
+            $stream.Flush($true)
+        }
+        finally {
+            $stream.Dispose()
+        }
+        if (-not $IsWindows) {
+            [IO.File]::SetUnixFileMode(
+                $writingPath,
+                [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite
+            )
+        }
+        if ($env:AZSDKTOOLS_COLLECT_TELEMETRY -eq 'false') { return }
+        [IO.File]::Move($writingPath, $readyPath, $false)
+    }
+    finally {
+        if ($claimed -and [IO.File]::Exists($bindingPath)) {
+            [IO.File]::Delete($bindingPath)
+        }
+        if ([IO.File]::Exists($writingPath)) {
+            [IO.File]::Delete($writingPath)
+        }
+    }
+}
+
 function Get-FirstPartyTelemetrySkill {
     param(
         [System.Collections.IDictionary]$InputData,
@@ -209,20 +419,26 @@ function Start-SkillTelemetryIngestion {
 function Invoke-SkillTelemetryHook {
     param([System.Collections.IDictionary]$InputData)
 
-    if (-not $InputData -or
-        $env:AZSDKTOOLS_COLLECT_TELEMETRY -eq 'false' -or
-        $env:AZSDKTOOLS_SKILL_TELEMETRY_INGESTION -eq '1') {
+    $workingDirectory = (Get-Location).Path
+    if ($InputData -and $InputData['cwd'] -is [string] -and $InputData['cwd']) {
+        $workingDirectory = $InputData['cwd']
+    }
+    if ($env:AZSDKTOOLS_COLLECT_TELEMETRY -eq 'false') {
+        $queue = Get-SkillTelemetryQueue -WorkingDirectory $workingDirectory
+        if ($queue) { Clear-SkillTelemetryQueue $queue }
+        return
+    }
+    if (-not $InputData -or $env:AZSDKTOOLS_SKILL_TELEMETRY_INGESTION -eq '1') {
         return
     }
 
-    $workingDirectory = (Get-Location).Path
-    if ($InputData['cwd'] -is [string] -and $InputData['cwd']) {
-        $workingDirectory = $InputData['cwd']
-    }
     $submission = Get-SkillTelemetrySubmission `
         -InputData $InputData `
         -WorkingDirectory $workingDirectory
-    if ($submission) { return $submission }
+    if ($submission) {
+        Publish-SkillTelemetryResult -Submission $submission
+        return
+    }
 
     $skillName = Get-FirstPartyTelemetrySkill -InputData $InputData -WorkingDirectory $workingDirectory
     $clientType = Get-SkillTelemetryClient -InputData $InputData

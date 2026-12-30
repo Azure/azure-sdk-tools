@@ -197,6 +197,18 @@ export async function updateExistingTspLocation(
 export interface TspClientConfig {
   supportedEmitters?: Array<{ name: string; path: string }>;
   generateMetadata?: boolean;
+  packageManager?: "npm" | "pnpm";
+}
+
+export async function getConfiguredPackageManager(repoRoot: string): Promise<"npm" | "pnpm"> {
+  const config = await parseTspClientRepoConfig(repoRoot);
+  const packageManager = config?.packageManager;
+  if (packageManager === undefined || packageManager === "npm" || packageManager === "pnpm") {
+    return packageManager ?? "npm";
+  }
+  throw new Error(
+    `Unsupported packageManager "${String(packageManager)}" in ${defaultTspClientConfigPath}. Expected "npm" or "pnpm".`,
+  );
 }
 
 export async function parseTspClientRepoConfig(

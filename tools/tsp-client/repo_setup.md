@@ -47,3 +47,13 @@ This file replaces the package.json checked into the `azure-rest-api-spec` repos
 The file should be checked into this location: `<root of repo>/eng/emitter-package-lock.json`
 
 > NOTE: The tool will run `npm ci` to install dependencies, so ensure that the `emitter-package-lock.json` and `emitter-package.json` files both exist and are in sync with each other.
+
+### Using pnpm for emitter dependencies (Optional)
+
+To install emitter dependencies with `pnpm` instead of `npm`, ensure `pnpm` is available on `PATH` and set `packageManager: pnpm` in `<root of repo>/eng/tsp-client-config.yaml`:
+
+```yaml
+packageManager: pnpm
+```
+
+When configured, `tsp-client generate` and `tsp-client install-dependencies` run `pnpm install --ignore-workspace --no-lockfile` against the staged `emitter-package.json` instead of `npm ci` / `npm install`.

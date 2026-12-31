@@ -2,14 +2,19 @@ Set-StrictMode -Version 4
 $ErrorActionPreference = 'Stop'
 
 function ConvertTo-SkillTelemetryObject {
-    param([object]$Value)
+    param(
+        [object]$Value,
+        [switch]$Quiet
+    )
 
     if ($Value -is [string]) {
         try {
             $Value = ConvertFrom-Json -InputObject $Value -AsHashtable -Depth 64 -ErrorAction Stop
         }
         catch {
-            [Console]::Error.WriteLine('Invalid local skill telemetry JSON; skipping the event.')
+            if (-not $Quiet) {
+                [Console]::Error.WriteLine('Invalid local skill telemetry JSON; skipping the event.')
+            }
             return $null
         }
     }
@@ -32,6 +37,91 @@ function Get-SkillTelemetryClient {
         return 'copilot-cli'
     }
     return $null
+}
+
+function Get-SkillTelemetrySession {
+    param([System.Collections.IDictionary]$InputData)
+
+    $sessionId = $InputData['sessionId']
+    if (-not $sessionId) { $sessionId = $InputData['session_id'] }
+    if ($sessionId -is [string] -and
+        $sessionId -cmatch '\A[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}\z') {
+        return $sessionId
+    }
+    return $null
+}
+
+function Get-SkillTelemetrySubmission {
+    param(
+        [System.Collections.IDictionary]$InputData,
+        [string]$WorkingDirectory
+    )
+
+    $toolName = $InputData['toolName']
+    if (-not $toolName) { $toolName = $InputData['tool_name'] }
+    if ($toolName -cnotin @('powershell', 'run_in_terminal')) { return $null }
+
+    $toolResult = ConvertTo-SkillTelemetryObject $InputData['toolResult']
+    $successful = $toolResult -and $toolResult['resultType'] -ceq 'success'
+    $output = if ($toolResult) { $toolResult['textResultForLlm'] } else { $null }
+    if (-not $toolResult) {
+        $toolResult = ConvertTo-SkillTelemetryObject $InputData['tool_result']
+        $successful = $toolResult -and $toolResult['result_type'] -ceq 'success'
+        $output = if ($toolResult) { $toolResult['text_result_for_llm'] } else { $null }
+    }
+    if (-not $successful -or
+        $output -isnot [string] -or
+        [Text.Encoding]::UTF8.GetByteCount($output) -gt 4096) {
+        return $null
+    }
+
+    $receipt = ConvertTo-SkillTelemetryObject $output.Trim() -Quiet
+    if (-not $receipt -or
+        $receipt.Count -ne 1 -or
+        -not $receipt.Contains('azsdk_skill_result')) {
+        return $null
+    }
+    $receiptValue = ConvertTo-SkillTelemetryObject $receipt['azsdk_skill_result'] -Quiet
+    if (-not $receiptValue -or
+        $receiptValue.Count -ne 1 -or
+        -not $receiptValue.Contains('token')) {
+        return $null
+    }
+    $token = $receiptValue['token']
+    if ($token -isnot [string] -or
+        $token -cnotmatch '\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\z') {
+        return $null
+    }
+
+    $clientType = Get-SkillTelemetryClient -InputData $InputData
+    $sessionId = Get-SkillTelemetrySession -InputData $InputData
+    if (-not $clientType -or -not $sessionId) { return $null }
+
+    $gitDirectory = @(
+        & git -C $WorkingDirectory rev-parse --path-format=absolute --git-dir 2>$null
+    )
+    if ($LASTEXITCODE -ne 0 -or $gitDirectory.Count -ne 1) { return $null }
+    $submissionDirectory = Join-Path $gitDirectory[0] '.telemetry' 'azsdk-skill-telemetry'
+    foreach ($directory in @($gitDirectory[0], (Split-Path $submissionDirectory), $submissionDirectory)) {
+        if (-not (Test-Path -LiteralPath $directory -PathType Container)) { return $null }
+        $item = Get-Item -LiteralPath $directory -Force
+        if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) { return $null }
+    }
+
+    $submittedPath = Join-Path $submissionDirectory "$token.submitted.json"
+    if (-not (Test-Path -LiteralPath $submittedPath -PathType Leaf)) { return $null }
+    $submittedFile = Get-Item -LiteralPath $submittedPath -Force
+    if (($submittedFile.Attributes -band [IO.FileAttributes]::ReparsePoint) -or
+        $submittedFile.Length -gt 65536) {
+        return $null
+    }
+
+    return [ordered]@{
+        token = $token
+        submitted_path = $submittedFile.FullName
+        session_id = $sessionId
+        client_type = $clientType
+    }
 }
 
 function Get-FirstPartyTelemetrySkill {
@@ -129,14 +219,17 @@ function Invoke-SkillTelemetryHook {
     if ($InputData['cwd'] -is [string] -and $InputData['cwd']) {
         $workingDirectory = $InputData['cwd']
     }
+    $submission = Get-SkillTelemetrySubmission `
+        -InputData $InputData `
+        -WorkingDirectory $workingDirectory
+    if ($submission) { return $submission }
+
     $skillName = Get-FirstPartyTelemetrySkill -InputData $InputData -WorkingDirectory $workingDirectory
     $clientType = Get-SkillTelemetryClient -InputData $InputData
-    $sessionId = $InputData['sessionId']
-    if (-not $sessionId) { $sessionId = $InputData['session_id'] }
+    $sessionId = Get-SkillTelemetrySession -InputData $InputData
     if (-not $skillName -or
         -not $clientType -or
-        $sessionId -isnot [string] -or
-        $sessionId -cnotmatch '\A[a-zA-Z0-9][a-zA-Z0-9_.:-]{0,255}\z') {
+        -not $sessionId) {
         return
     }
 

@@ -27,6 +27,25 @@ scan does not infer or repair them. A previously delivered warning is not a
 prerequisite: an already-eligible plan can be abandoned on its first scan. The
 emails do not promise a grace month after receipt.
 
+## Plans without a target month
+
+A plan whose target month is `auto` has no calendar deadline. It is timed from
+its Azure DevOps creation date instead. Both thresholds are constants
+(`AutoTargetMonthWarningDays` and `AutoTargetMonthAbandonDays` in
+`ReleasePlanWorkItem`) and are pending confirmation.
+
+- **Warning, 30 or more days after creation:** if no SDK is recorded as
+  `Released` and no linked SDK PR is merged, the plan appears in `list-overdue`
+  with a warning, gets a reminder email, and is warned about in `release-plan`
+  create and update output. Open, unmerged PRs do not prevent the warning.
+- **Abandonment, 60 or more days after creation:** the plan is eligible only if
+  no SDK is released, no linked SDK PR is merged, and the recent activity checks
+  below pass. The other eligibility rules below still apply, including approved
+  open PR protection. Preview counts younger plans under
+  `auto_target_month_not_due`.
+- A missing creation date prevents abandonment and reports an evaluation error.
+- Setting a real target month moves the plan to the month-based rules.
+
 ## Eligibility and reminder policy
 
 The following rules apply after the scope and date checks above. Reminders are

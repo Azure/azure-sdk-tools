@@ -28,13 +28,17 @@ internal sealed class ReleasePlanEmailContent
     public int Id => _plan.ReleasePlanId > 0 ? _plan.ReleasePlanId : _plan.WorkItemId;
     public string Url => WebUtility.HtmlEncode(_plan.ReleasePlanLink);
     public string Owner => WebUtility.HtmlEncode(_plan.Owner);
-    public string TargetMonth => WebUtility.HtmlEncode(_plan.SDKReleaseMonth);
+    public string TargetMonth => WebUtility.HtmlEncode(ReleasePlanWorkItem.FormatSDKReleaseMonth(_plan.SDKReleaseMonth));
     public string ServiceName => WebUtility.HtmlEncode(string.IsNullOrWhiteSpace(_plan.ProductName) ? _plan.Title : _plan.ProductName);
     public bool IsPrivatePreview => _plan.ApiReleaseType == ApiReleaseType.PrivatePreview;
     public bool IsUnknownReleaseType => _plan.ApiReleaseType == ApiReleaseType.Unknown;
     public DateTime SentOnUtc { get; }
     public DateTime? CleanupDate { get; }
     public string? GraceMonth { get; }
+    public bool IsAutoTargetMonth => ReleasePlanWorkItem.IsAutoSDKReleaseMonth(_plan.SDKReleaseMonth);
+    public bool HasCreatedDate => _plan.CreatedDate != default;
+    public string CreatedOn => _plan.CreatedDate.ToString("MMMM d, yyyy", CultureInfo.InvariantCulture);
+    public DateTime AutoAbandonDate => _plan.GetAutoTargetMonthAbandonDate();
     public string FutureMonth => SentOnUtc.AddMonths(1).ToString("MMMM yyyy", CultureInfo.InvariantCulture);
 
     public string OverviewAndDetails =>

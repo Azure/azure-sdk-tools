@@ -28,6 +28,13 @@ namespace Azure.Sdk.Tools.Cli.Models.Responses.ReleasePlanList
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public Dictionary<int, string>? EligibilityReasons { get; set; }
 
+        /// <summary>
+        /// Per-plan warnings keyed by Azure DevOps work item ID.
+        /// </summary>
+        [JsonPropertyName("plan_warnings")]
+        [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        public Dictionary<int, string>? PlanWarnings { get; set; }
+
         [JsonPropertyName("preview_summary")]
         [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
         public ReleasePlanPreviewSummary? PreviewSummary { get; set; }
@@ -75,11 +82,15 @@ namespace Azure.Sdk.Tools.Cli.Models.Responses.ReleasePlanList
                     result.AppendLine($"Title: {rp.Title}");
                     result.AppendLine($"Status: {rp.Status}");
                     result.AppendLine($"Owner: {rp.Owner}");
-                    result.AppendLine($"SDK Release Month: {rp.SDKReleaseMonth}");
+                    result.AppendLine($"SDK Release Month: {ReleasePlanWorkItem.FormatSDKReleaseMonth(rp.SDKReleaseMonth)}");
                     result.AppendLine($"Release Plan Link: {rp.ReleasePlanLink}");
                     if (EligibilityReasons?.TryGetValue(rp.WorkItemId, out var reason) == true)
                     {
                         result.AppendLine($"{(DryRun ? "Eligibility" : "Abandonment")} Reason: {reason}");
+                    }
+                    if (PlanWarnings?.TryGetValue(rp.WorkItemId, out var warning) == true)
+                    {
+                        result.AppendLine($"Warning: {warning}");
                     }
                     result.AppendLine(new string('-', 40));
                 }

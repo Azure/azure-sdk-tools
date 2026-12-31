@@ -433,6 +433,23 @@ namespace Azure.Sdk.Tools.Cli.Tests.Services
             Assert.That(plan.Fields["Custom.ProductName"], Is.EqualTo("Existing product"));
         }
 
+        [Test]
+        public async Task ListOverdueReleasePlansAsync_IncludesAutoPlansOnlyAfterWarningDays()
+        {
+            var youngPlan = CreateReleasePlanWorkItem(110, "In Progress");
+            youngPlan.Fields["Custom.SDKReleasemonth"] = "auto";
+            youngPlan.Fields["System.CreatedDate"] = DateTime.UtcNow.AddDays(-10);
+            var oldPlan = CreateReleasePlanWorkItem(120, "In Progress");
+            oldPlan.Fields["Custom.SDKReleasemonth"] = "auto";
+            oldPlan.Fields["System.CreatedDate"] = DateTime.UtcNow.AddDays(-(ReleasePlanWorkItem.AutoTargetMonthWarningDays + 1));
+            _connection.AddWorkItemToQuery(youngPlan);
+            _connection.AddWorkItemToQuery(oldPlan);
+
+            var result = await _devOpsService.ListOverdueReleasePlansAsync(CancellationToken.None);
+
+            Assert.That(result.Select(plan => plan.WorkItemId), Is.EqualTo(new[] { 120 }));
+        }
+
         [TestCase("January 2020")]
         [TestCase("Jan 2020")]
         public async Task ListOverdueReleasePlansAsync_PrivatePreviewWithoutSpecChild_IsMissing(string targetMonth)

@@ -40,6 +40,18 @@ public class ReleasePlanListResponseTests
         Assert.That(json.RootElement.GetProperty("eligibility_reasons").GetProperty("400").GetString(), Is.EqualTo(response.EligibilityReasons[400]));
     }
 
+    [TestCase("auto")]
+    [TestCase("AUTO")]
+    public void Format_AutoTargetMonth_ShowsThatNoMonthIsSet(string sdkReleaseMonth)
+    {
+        var response = new ReleasePlanListResponse
+        {
+            ReleasePlanDetailsList = [new ReleasePlanWorkItem { WorkItemId = 402, SDKReleaseMonth = sdkReleaseMonth }]
+        };
+
+        Assert.That(response.ToString(), Does.Contain("SDK Release Month: auto (no target month set)"));
+    }
+
     [TestCase(false)]
     [TestCase(true)]
     public void PartialFailure_InBothModes_PreservesSummaryAndPlanDetails(bool dryRun)

@@ -974,6 +974,44 @@ Describe 'Skill telemetry ingestion worker' {
         $diagnostic | Should -Not -Match 'synthetic-payload-sentinel'
     }
 
+    It 'reports a locked early-load claim without leaking its payload, token, or path' -Skip:(-not $IsWindows) {
+        $token = [guid]::NewGuid().ToString('D')
+        $file = Join-Path $TestDrive "$token.processing"
+        $payload = 'synthetic-private-payload-sentinel'
+        Set-Content -LiteralPath $file -NoNewline -Value $payload
+        $lock = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        $originalProcessInfo = (Get-Item Function:\New-SkillTelemetryProcessInfo).ScriptBlock
+        try {
+            function New-SkillTelemetryProcessInfo {
+                param([string]$FilePath, [string[]]$Arguments, [switch]$Worker)
+
+                $modifiedArguments = @($Arguments)
+                $modifiedArguments[5] = Join-Path $TestDrive 'missing-worker.ps1'
+                & $originalProcessInfo $FilePath $modifiedArguments -Worker:$Worker
+            }
+
+            @(& $script:StartWorker -CliPath 'synthetic-not-executed' -EventFile $file).Count |
+                Should -Be 0
+            $deadline = [DateTime]::UtcNow.AddSeconds(5)
+            while (-not [IO.File]::Exists("$file.error.log") -and
+                [DateTime]::UtcNow -lt $deadline) {
+                Start-Sleep -Milliseconds 50
+            }
+
+            Test-Path -LiteralPath $file | Should -BeTrue
+            $diagnostic = [IO.File]::ReadAllText("$file.error.log")
+            $diagnostic | Should -Match 'claimed event could not be removed'
+            $diagnostic | Should -Not -Match 'event was discarded'
+            $diagnostic | Should -Not -Match ([regex]::Escape($payload))
+            $diagnostic | Should -Not -Match ([regex]::Escape($token))
+            $diagnostic | Should -Not -Match ([regex]::Escape($file))
+        }
+        finally {
+            Set-Item Function:\New-SkillTelemetryProcessInfo $originalProcessInfo
+            $lock.Dispose()
+        }
+    }
+
     It 'bounds pipe draining by the same process deadline' {
         $info = [Diagnostics.ProcessStartInfo]::new(
             (Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' }))

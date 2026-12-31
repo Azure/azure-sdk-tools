@@ -526,12 +526,20 @@ try {
     & $worker @workerArguments
 }
 catch {
+    $cleanupFailed = $false
     if ($eventFile -and [IO.File]::Exists($eventFile)) {
-        try { [IO.File]::Delete($eventFile) } catch {}
+        try { [IO.File]::Delete($eventFile) }
+        catch { $cleanupFailed = $true }
+    }
+    $message = if ($cleanupFailed) {
+        'Unable to start skill telemetry ingestion; the claimed event could not be removed.'
+    }
+    else {
+        'Unable to start skill telemetry ingestion; the event was discarded.'
     }
     [IO.File]::AppendAllText(
         $diagnosticFile,
-        "$([DateTime]::UtcNow.ToString('o')) Unable to start skill telemetry ingestion; the event was discarded.$([Environment]::NewLine)"
+        "$([DateTime]::UtcNow.ToString('o')) $message$([Environment]::NewLine)"
     )
 }
 '@

@@ -251,7 +251,9 @@ Describe 'Skill telemetry result receipt extraction' {
             }
         }
 
-        $submission = Invoke-SkillTelemetryHook -InputData $script:event
+        $submission = Get-SkillTelemetrySubmission `
+            -InputData $script:event `
+            -WorkingDirectory $script:event.cwd
 
         $submission.token | Should -Be $script:token
         $submission.submitted_path | Should -Be (Get-Item $script:submittedPath).FullName
@@ -318,7 +320,10 @@ Describe 'Skill telemetry result receipt extraction' {
             }
         }
 
-        Invoke-SkillTelemetryHook -InputData $script:event | Should -BeNullOrEmpty
+        Get-SkillTelemetrySubmission `
+            -InputData $script:event `
+            -WorkingDirectory $script:repo |
+            Should -BeNullOrEmpty
         Should -Invoke Start-SkillTelemetryIngestion -Times 0
     }
 
@@ -326,7 +331,10 @@ Describe 'Skill telemetry result receipt extraction' {
         Remove-Item -LiteralPath $script:submittedPath
         New-Item -ItemType Directory -Path $script:submittedPath | Out-Null
 
-        Invoke-SkillTelemetryHook -InputData $script:event | Should -BeNullOrEmpty
+        Get-SkillTelemetrySubmission `
+            -InputData $script:event `
+            -WorkingDirectory $script:repo |
+            Should -BeNullOrEmpty
         Should -Invoke Start-SkillTelemetryIngestion -Times 0
     }
 
@@ -350,7 +358,9 @@ Describe 'Skill telemetry result receipt extraction' {
         Set-Content -LiteralPath $worktreeSubmittedPath -NoNewline -Value '{}'
         $script:event.cwd = $worktree
 
-        $submission = Invoke-SkillTelemetryHook -InputData $script:event
+        $submission = Get-SkillTelemetrySubmission `
+            -InputData $script:event `
+            -WorkingDirectory $worktree
 
         $submission.submitted_path | Should -Be (Get-Item $worktreeSubmittedPath).FullName
         $submission.submitted_path | Should -Not -Be (Get-Item $script:submittedPath).FullName
@@ -364,7 +374,10 @@ Describe 'Skill telemetry result receipt extraction' {
         $linkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
         New-Item -ItemType $linkType -Path $script:submissionDirectory -Target $outside | Out-Null
 
-        Invoke-SkillTelemetryHook -InputData $script:event | Should -BeNullOrEmpty
+        Get-SkillTelemetrySubmission `
+            -InputData $script:event `
+            -WorkingDirectory $script:repo |
+            Should -BeNullOrEmpty
         Should -Invoke Start-SkillTelemetryIngestion -Times 0
     }
 
@@ -372,10 +385,342 @@ Describe 'Skill telemetry result receipt extraction' {
         $stagedContent = 'not-json-private-sentinel'
         Set-Content -LiteralPath $script:submittedPath -NoNewline -Value $stagedContent
 
-        $submission = Invoke-SkillTelemetryHook -InputData $script:event
+        $submission = Get-SkillTelemetrySubmission `
+            -InputData $script:event `
+            -WorkingDirectory $script:repo
 
         $submission.submitted_path | Should -Be (Get-Item $script:submittedPath).FullName
         Get-Content -LiteralPath $script:submittedPath -Raw | Should -Be $stagedContent
+    }
+}
+
+Describe 'Skill telemetry local result binding' {
+    BeforeEach {
+        $script:savedEnvironment = @{}
+        foreach ($name in @(
+            'AZSDKTOOLS_COLLECT_TELEMETRY',
+            'AZSDKTOOLS_SKILL_TELEMETRY_INGESTION',
+            'COPILOT_MCP_CIMD_CLIENT_ID_URL',
+            'COPILOT_CLI',
+            'VSCODE_PID',
+            'TERM_PROGRAM'
+        )) {
+            $script:savedEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
+            [Environment]::SetEnvironmentVariable($name, $null)
+        }
+        $env:COPILOT_CLI = '1'
+        $script:repo = Join-Path $TestDrive ([guid]::NewGuid().ToString())
+        New-Item -ItemType Directory -Path $script:repo | Out-Null
+        & git -C $script:repo init --quiet
+        $LASTEXITCODE | Should -Be 0
+        $script:queue = Get-SkillTelemetryQueue $script:repo -Create
+        $script:token = [guid]::NewGuid().ToString('D')
+        $script:submittedPath = Join-Path $script:queue "$script:token.submitted.json"
+        $script:payload = @{
+            skill_name = 'azure-typespec-author'
+            skill_result = @{ count = 1; note = 'synthetic-private-value' }
+        }
+        Set-Content -LiteralPath $script:submittedPath -NoNewline -Value (
+            $script:payload | ConvertTo-Json -Depth 10 -Compress
+        )
+        $script:submission = [ordered]@{
+            token = $script:token
+            submitted_path = $script:submittedPath
+            session_id = 'synthetic-session'
+            client_type = 'copilot-cli'
+        }
+        $receipt = @{
+            azsdk_skill_result = @{ token = $script:token }
+        } | ConvertTo-Json -Compress
+        $script:event = @{
+            cwd = $script:repo
+            sessionId = 'synthetic-session'
+            toolName = 'powershell'
+            toolResult = @{
+                resultType = 'success'
+                textResultForLlm = $receipt
+            }
+        }
+        Mock Get-SkillTelemetryCli { throw 'result binding must not depend on the CLI' }
+        Mock Start-SkillTelemetryIngestion
+    }
+
+    AfterEach {
+        foreach ($name in $script:savedEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $script:savedEnvironment[$name])
+        }
+    }
+
+    It 'claims the exact receipt submission and atomically publishes trusted origin' {
+        Invoke-SkillTelemetryHook -InputData $script:event
+
+        $ready = Join-Path $script:queue "$script:token.ready.json"
+        $envelope = Get-Content -LiteralPath $ready -Raw | ConvertFrom-Json -AsHashtable
+        $envelope['skill_name'] | Should -Be 'azure-typespec-author'
+        $envelope['skill_result']['note'] | Should -Be 'synthetic-private-value'
+        $envelope['origin']['session_id'] | Should -Be 'synthetic-session'
+        $envelope['origin']['client_type'] | Should -Be 'copilot-cli'
+        Test-Path -LiteralPath $script:submittedPath | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $script:queue -Filter "$script:token.*").Count |
+            Should -Be 1
+        Should -Invoke Get-SkillTelemetryCli -Times 0
+        Should -Invoke Start-SkillTelemetryIngestion -Times 0
+    }
+
+    It 'allows only one concurrent hook to bind an origin to one token' {
+        $helpers = $script:Helpers
+        $jobs = foreach ($index in 1..8) {
+            Start-Job -ArgumentList $helpers, $script:token, $script:submittedPath, $index -ScriptBlock {
+                param($Helpers, $Token, $SubmittedPath, $Index)
+                . $Helpers
+                Publish-SkillTelemetryResult -Submission ([ordered]@{
+                    token = $Token
+                    submitted_path = $SubmittedPath
+                    session_id = "synthetic-$Index"
+                    client_type = 'copilot-cli'
+                })
+            }
+        }
+        try {
+            $jobs | Wait-Job -Timeout 30 | Out-Null
+            foreach ($job in $jobs) {
+                $job.State | Should -Be 'Completed'
+                Receive-Job $job -ErrorAction Stop
+            }
+        }
+        finally {
+            $jobs | Stop-Job
+            $jobs | Remove-Job -Force
+        }
+
+        $ready = @(Get-ChildItem -LiteralPath $script:queue -Filter '*.ready.json')
+        $ready.Count | Should -Be 1
+        $envelope = Get-Content -LiteralPath $ready[0].FullName -Raw |
+            ConvertFrom-Json -AsHashtable
+        $envelope['origin']['session_id'] | Should -BeIn (1..8 | ForEach-Object { "synthetic-$_" })
+        @(
+            Get-ChildItem -LiteralPath $script:queue -File |
+                Where-Object Name -Match '\.(submitted\.json|binding|writing)$'
+        ).Count | Should -Be 0
+    }
+
+    It 'never replaces an existing ready result and cleans its claimed intermediates' {
+        $ready = Join-Path $script:queue "$script:token.ready.json"
+        [IO.File]::WriteAllText($ready, 'existing-ready')
+
+        { Publish-SkillTelemetryResult -Submission $script:submission } |
+            Should -Throw
+
+        [IO.File]::ReadAllText($ready) | Should -Be 'existing-ready'
+        Test-Path -LiteralPath $script:submittedPath | Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:queue "$script:token.binding") |
+            Should -BeFalse
+        Test-Path -LiteralPath (Join-Path $script:queue "$script:token.writing") |
+            Should -BeFalse
+    }
+
+    It 'claims once and discards an invalid <reason> without publishing' -ForEach @(
+        @{ reason = 'malformed JSON' },
+        @{ reason = 'reserved origin' },
+        @{ reason = 'unsafe skill name' },
+        @{ reason = 'non-object result' },
+        @{ reason = 'oversized payload' }
+    ) {
+        switch ($reason) {
+            'malformed JSON' {
+                Set-Content -LiteralPath $script:submittedPath -NoNewline -Value (
+                    '{"skill_name":"azure-typespec-author","skill_result":{'
+                )
+            }
+            'reserved origin' {
+                Set-Content -LiteralPath $script:submittedPath -NoNewline -Value (
+                    '{"skill_name":"azure-typespec-author","skill_result":{},"Origin":{"session_id":"spoofed"}}'
+                )
+            }
+            'unsafe skill name' {
+                Set-Content -LiteralPath $script:submittedPath -NoNewline -Value (
+                    '{"skill_name":"../outside","skill_result":{}}'
+                )
+            }
+            'non-object result' {
+                Set-Content -LiteralPath $script:submittedPath -NoNewline -Value (
+                    '{"skill_name":"azure-typespec-author","skill_result":"invalid"}'
+                )
+            }
+            'oversized payload' {
+                Set-Content -LiteralPath $script:submittedPath -NoNewline -Value (
+                    '{"skill_name":"azure-typespec-author","skill_result":{"text":"' +
+                        ('x' * 65536) + '"}}'
+                )
+            }
+        }
+
+        { Publish-SkillTelemetryResult -Submission $script:submission } |
+            Should -Throw
+
+        Test-Path -LiteralPath $script:submittedPath | Should -BeFalse
+        @(Get-ChildItem -LiteralPath $script:queue -Filter "$script:token.*").Count |
+            Should -Be 0
+    }
+
+    It 'reports cleanup failure statically without replacing the original hook error' {
+        Set-Content -LiteralPath $script:submittedPath -NoNewline -Value (
+            '{"skill_name":"azure-typespec-author","skill_result":{"note":"private-payload-sentinel"},"origin":{"session_id":"spoofed"}}'
+        )
+        $helpers = $script:Helpers.Replace("'", "''")
+        $event = ($script:event | ConvertTo-Json -Depth 10 -Compress).Replace("'", "''")
+        $code = @"
+. '$helpers'
+function Remove-Item {
+    [CmdletBinding()]
+    param([string]`$LiteralPath, [switch]`$Force)
+    throw 'cleanup-private-sentinel'
+}
+try {
+    `$inputData = ConvertTo-SkillTelemetryObject '$event'
+    `$null = Invoke-SkillTelemetryHook -InputData `$inputData
+}
+catch {
+    if (`$_.Exception.Message -ne 'The staged skill telemetry payload is invalid.') {
+        [Console]::Error.WriteLine('The cleanup error replaced the original error.')
+    }
+    [Console]::Error.WriteLine(
+        'Unable to process local skill telemetry; the user turn will continue.'
+    )
+}
+Write-Output '{"continue":true}'
+"@
+
+        $output = @(
+            & pwsh -NoLogo -NoProfile -NonInteractive -EncodedCommand (
+                [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+            ) 2>&1
+        )
+
+        $LASTEXITCODE | Should -Be 0
+        $text = $output -join [Environment]::NewLine
+        $text | Should -Match 'Unable to remove a claimed local skill telemetry file'
+        $text | Should -Match 'Unable to process local skill telemetry'
+        @($output | Where-Object { $_ -eq '{"continue":true}' }).Count |
+            Should -Be 1
+        $text | Should -Not -Match (
+            'private-payload-sentinel|spoofed|cleanup-private-sentinel|' +
+                [regex]::Escape($script:token) + '|cleanup error replaced'
+        )
+    }
+
+    It 'rejects a handoff path that does not exactly match its token' {
+        $script:submission.submitted_path = Join-Path $script:queue (
+            "$([guid]::NewGuid().ToString('D')).submitted.json"
+        )
+
+        { Publish-SkillTelemetryResult -Submission $script:submission } |
+            Should -Throw '*does not match its token*'
+
+        Test-Path -LiteralPath $script:submittedPath | Should -BeTrue
+    }
+
+    It 'rejects a replacement symlink after the lower-layer handoff' -Skip:$IsWindows {
+        $outside = Join-Path $TestDrive 'outside-payload.json'
+        Set-Content -LiteralPath $outside -NoNewline -Value (
+            $script:payload | ConvertTo-Json -Depth 10 -Compress
+        )
+        Remove-Item -LiteralPath $script:submittedPath
+        New-Item -ItemType SymbolicLink -Path $script:submittedPath -Target $outside |
+            Out-Null
+
+        { Publish-SkillTelemetryResult -Submission $script:submission } |
+            Should -Throw '*valid regular file*'
+
+        Test-Path -LiteralPath $outside | Should -BeTrue
+        Test-Path -LiteralPath (Join-Path $script:queue "$script:token.binding") |
+            Should -BeFalse
+    }
+
+    It 'revalidates a replaced queue directory after the lower-layer handoff' {
+        $outside = Join-Path $TestDrive 'outside-queue'
+        New-Item -ItemType Directory -Path $outside | Out-Null
+        Move-Item -LiteralPath $script:submittedPath -Destination (
+            Join-Path $outside "$script:token.submitted.json"
+        )
+        Remove-Item -LiteralPath $script:queue -Recurse
+        $linkType = if ($IsWindows) { 'Junction' } else { 'SymbolicLink' }
+        New-Item -ItemType $linkType -Path $script:queue -Target $outside | Out-Null
+
+        { Publish-SkillTelemetryResult -Submission $script:submission } |
+            Should -Throw '*regular directory*'
+
+        Test-Path -LiteralPath (
+            Join-Path $outside "$script:token.submitted.json"
+        ) | Should -BeTrue
+    }
+
+    It 'does not sweep a staged submission for an unrelated tool event' {
+        $script:event.toolName = 'apply_patch'
+        $script:event.toolResult.textResultForLlm = 'unrelated'
+
+        Invoke-SkillTelemetryHook -InputData $script:event
+
+        Test-Path -LiteralPath $script:submittedPath | Should -BeTrue
+        @(Get-ChildItem -LiteralPath $script:queue -Filter '*.ready.json').Count |
+            Should -Be 0
+    }
+
+    It 'enforces user-only queue and ready-file permissions on Unix' -Skip:$IsWindows {
+        $telemetry = Split-Path $script:queue
+        [IO.File]::SetUnixFileMode(
+            $telemetry,
+            [IO.UnixFileMode]'OtherExecute, OtherWrite, OtherRead, GroupExecute, GroupWrite, GroupRead, UserExecute, UserWrite, UserRead'
+        )
+        [IO.File]::SetUnixFileMode(
+            $script:queue,
+            [IO.UnixFileMode]'OtherExecute, OtherWrite, OtherRead, GroupExecute, GroupWrite, GroupRead, UserExecute, UserWrite, UserRead'
+        )
+
+        Publish-SkillTelemetryResult -Submission $script:submission
+
+        $ready = Join-Path $script:queue "$script:token.ready.json"
+        [IO.File]::GetUnixFileMode($telemetry) |
+            Should -Be ([IO.UnixFileMode]'UserExecute, UserWrite, UserRead')
+        [IO.File]::GetUnixFileMode($script:queue) |
+            Should -Be ([IO.UnixFileMode]'UserExecute, UserWrite, UserRead')
+        [IO.File]::GetUnixFileMode($ready) |
+            Should -Be ([IO.UnixFileMode]'UserWrite, UserRead')
+    }
+
+    It 'purges only canonical local result files' {
+        $otherToken = [guid]::NewGuid().ToString('D')
+        $recognized = @(
+            "$otherToken.submitting",
+            "$otherToken.submitted.json",
+            "$otherToken.binding",
+            "$otherToken.writing",
+            "$otherToken.ready.json",
+            "$otherToken.processing",
+            "$otherToken.processing.error.log"
+        )
+        foreach ($name in $recognized) {
+            Set-Content -LiteralPath (Join-Path $script:queue $name) -Value 'synthetic'
+        }
+        $retained = @(
+            'keep.txt',
+            "prefix.$otherToken.ready.json",
+            "$otherToken.submitted.json.bak"
+        )
+        foreach ($name in $retained) {
+            Set-Content -LiteralPath (Join-Path $script:queue $name) -Value 'keep'
+        }
+
+        Clear-SkillTelemetryQueue $script:queue
+
+        foreach ($name in $recognized) {
+            Test-Path -LiteralPath (Join-Path $script:queue $name) |
+                Should -BeFalse
+        }
+        foreach ($name in $retained) {
+            Test-Path -LiteralPath (Join-Path $script:queue $name) |
+                Should -BeTrue
+        }
     }
 }
 
@@ -397,5 +742,116 @@ Describe 'Skill telemetry hook protocol' {
         }
         @($output | Where-Object { $_ -eq '{"continue":true}' }).Count | Should -Be 1
         $output | Should -Not -Match 'sentinel'
+    }
+
+    It 'purges opted-out results before CLI availability and reentrancy checks' {
+        $repo = Join-Path $TestDrive 'opt-out-repo'
+        New-Item -ItemType Directory -Path $repo | Out-Null
+        & git -C $repo init --quiet
+        $LASTEXITCODE | Should -Be 0
+        $queue = Get-SkillTelemetryQueue $repo -Create
+        $token = [guid]::NewGuid().ToString('D')
+        foreach ($suffix in @(
+            'submitted.json', 'binding', 'writing', 'ready.json',
+            'processing', 'processing.error.log'
+        )) {
+            Set-Content -LiteralPath (Join-Path $queue "$token.$suffix") -Value 'synthetic'
+        }
+        $unrelated = Join-Path $queue 'keep.txt'
+        Set-Content -LiteralPath $unrelated -Value 'keep'
+        $savedEnvironment = @{
+            HOME = $env:HOME
+            AZSDKTOOLS_COLLECT_TELEMETRY = $env:AZSDKTOOLS_COLLECT_TELEMETRY
+            AZSDKTOOLS_SKILL_TELEMETRY_INGESTION = $env:AZSDKTOOLS_SKILL_TELEMETRY_INGESTION
+        }
+        try {
+            $env:HOME = Join-Path $TestDrive 'missing-home'
+            $env:AZSDKTOOLS_COLLECT_TELEMETRY = 'false'
+            $env:AZSDKTOOLS_SKILL_TELEMETRY_INGESTION = '1'
+            $output = (@{ cwd = $repo } | ConvertTo-Json -Compress) |
+                & pwsh -NoLogo -NoProfile -NonInteractive -File $script:Hook
+
+            $LASTEXITCODE | Should -Be 0
+            $output | Should -Be '{"continue":true}'
+            @(Get-ChildItem -LiteralPath $queue -File).Count | Should -Be 1
+            Test-Path -LiteralPath $unrelated | Should -BeTrue
+        }
+        finally {
+            foreach ($name in $savedEnvironment.Keys) {
+                [Environment]::SetEnvironmentVariable($name, $savedEnvironment[$name])
+            }
+        }
+    }
+
+    It 'purges the current repository queue when hook input is malformed' {
+        $repo = Join-Path $TestDrive 'malformed-repo'
+        New-Item -ItemType Directory -Path $repo | Out-Null
+        & git -C $repo init --quiet
+        $LASTEXITCODE | Should -Be 0
+        $queue = Get-SkillTelemetryQueue $repo -Create
+        $token = [guid]::NewGuid().ToString('D')
+        $submitted = Join-Path $queue "$token.submitted.json"
+        Set-Content -LiteralPath $submitted -Value 'synthetic'
+        $savedOptOut = $env:AZSDKTOOLS_COLLECT_TELEMETRY
+        try {
+            $env:AZSDKTOOLS_COLLECT_TELEMETRY = 'false'
+            Push-Location $repo
+            try {
+                $output = '{bad-json' |
+                    & pwsh -NoLogo -NoProfile -NonInteractive -File $script:Hook
+            }
+            finally {
+                Pop-Location
+            }
+
+            $LASTEXITCODE | Should -Be 0
+            $output | Should -Be '{"continue":true}'
+            Test-Path -LiteralPath $submitted | Should -BeFalse
+        }
+        finally {
+            $env:AZSDKTOOLS_COLLECT_TELEMETRY = $savedOptOut
+        }
+    }
+
+    It 'discards a claimed invalid payload without leaking its contents' {
+        $repo = Join-Path $TestDrive 'invalid-payload-repo'
+        New-Item -ItemType Directory -Path $repo | Out-Null
+        & git -C $repo init --quiet
+        $LASTEXITCODE | Should -Be 0
+        $queue = Get-SkillTelemetryQueue $repo -Create
+        $token = [guid]::NewGuid().ToString('D')
+        $submitted = Join-Path $queue "$token.submitted.json"
+        Set-Content -LiteralPath $submitted -NoNewline -Value (
+            '{"skill_name":"azure-typespec-author","skill_result":{"note":"private-sentinel"},"origin":{"session_id":"spoofed"}}'
+        )
+        $event = @{
+            cwd = $repo
+            sessionId = 'synthetic-session'
+            toolName = 'powershell'
+            toolResult = @{
+                resultType = 'success'
+                textResultForLlm = (
+                    @{ azsdk_skill_result = @{ token = $token } } |
+                        ConvertTo-Json -Compress
+                )
+            }
+        } | ConvertTo-Json -Depth 10 -Compress
+        $savedCli = $env:COPILOT_CLI
+        try {
+            $env:COPILOT_CLI = '1'
+            $output = $event |
+                & pwsh -NoLogo -NoProfile -NonInteractive -File $script:Hook 2>&1
+
+            $LASTEXITCODE | Should -Be 0
+            @($output | Where-Object { $_ -eq '{"continue":true}' }).Count |
+                Should -Be 1
+            $output | Should -Not -Match 'private-sentinel|spoofed'
+            Test-Path -LiteralPath $submitted | Should -BeFalse
+            @(Get-ChildItem -LiteralPath $queue -Filter "$token.*").Count |
+                Should -Be 0
+        }
+        finally {
+            $env:COPILOT_CLI = $savedCli
+        }
     }
 }

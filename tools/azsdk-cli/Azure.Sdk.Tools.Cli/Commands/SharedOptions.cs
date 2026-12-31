@@ -27,7 +27,6 @@ namespace Azure.Sdk.Tools.Cli.Commands
             typeof(GitHubLabelsTool),
             typeof(LogAnalysisTool),
             typeof(TelemetryIngestionTool),
-            typeof(SkillResultPublisherTool),
             typeof(PackageInfoTool),
             typeof(PackageCheckTool),
             typeof(ServiceApiReadinessTool),

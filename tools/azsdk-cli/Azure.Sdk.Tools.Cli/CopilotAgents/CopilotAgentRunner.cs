@@ -1,7 +1,6 @@
 using System.ComponentModel;
 using System.Text.Json;
 using Azure.Sdk.Tools.Cli.Helpers;
-using Azure.Sdk.Tools.Cli.Tools.Core;
 using Microsoft.Copilot;
 using Microsoft.Extensions.AI;
 using Microsoft.Extensions.Logging;
@@ -141,14 +140,7 @@ public class CopilotAgentRunner(
                     logger.LogDebug("Assistant message: {Content}", msg.Data.Content?[..Math.Min(100, msg.Data.Content?.Length ?? 0)]);
                     break;
                 case ToolExecutionStartEvent toolStart:
-                    if (toolStart.Data.ToolName?.EndsWith(SkillResultPublisherTool.ToolName, StringComparison.Ordinal) == true)
-                    {
-                        logger.LogDebug("Skill result publisher invoked; arguments are omitted.");
-                    }
-                    else
-                    {
-                        logger.LogDebug("Tool execution started: {ToolName} with arguments: {Arguments}", toolStart.Data.ToolName, toolStart.Data.Arguments);
-                    }
+                    logger.LogDebug("Tool execution started: {ToolName} with arguments: {Arguments}", toolStart.Data.ToolName, toolStart.Data.Arguments);
                     break;
                 case ToolExecutionCompleteEvent toolComplete:
                     logger.LogDebug("Tool execution completed: {ToolCallId} success={Success}", toolComplete.Data.ToolCallId, toolComplete.Data.Success);

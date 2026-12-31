@@ -28,11 +28,16 @@ BeforeAll {
             [string] $Payload
         )
 
-        return @(
-            $Payload |
-                & pwsh -NoLogo -NoProfile -NonInteractive -File $script:SubmitScript `
-                    -RepositoryRoot $Repository 2>&1
-        )
+        Push-Location $Repository
+        try {
+            return @(
+                $Payload |
+                    & pwsh -NoLogo -NoProfile -NonInteractive -File $script:SubmitScript 2>&1
+            )
+        }
+        finally {
+            Pop-Location
+        }
     }
 }
 

@@ -2,10 +2,7 @@
 # Licensed under the MIT License.
 
 [CmdletBinding()]
-param(
-    [Parameter()]
-    [string] $RepositoryRoot = (Get-Location).Path
-)
+param()
 
 Set-StrictMode -Version 4
 $ErrorActionPreference = 'Stop'
@@ -98,7 +95,7 @@ try {
     }
 
     $gitDirectory = @(
-        & git -C $RepositoryRoot rev-parse --path-format=absolute --git-dir 2>$null
+        & git -C (Get-Location).Path rev-parse --path-format=absolute --git-dir 2>$null
     )
     if ($LASTEXITCODE -ne 0 -or $gitDirectory.Count -ne 1) {
         Write-SubmissionFailure

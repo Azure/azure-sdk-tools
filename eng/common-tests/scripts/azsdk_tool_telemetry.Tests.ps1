@@ -3,6 +3,7 @@ BeforeAll {
     $script:Helpers = Join-Path $PSScriptRoot '..' '..' 'common' 'scripts' 'Helpers' 'SkillTelemetry-Helpers.ps1'
     . $script:Helpers
     $script:StartIngestion = (Get-Item Function:\Start-SkillTelemetryIngestion).ScriptBlock
+    $script:StartWorker = $script:StartIngestion
 }
 
 Describe 'Skill telemetry invocation hook' {
@@ -156,30 +157,48 @@ Describe 'Skill telemetry invocation hook' {
         Should -Invoke Start-SkillTelemetryIngestion -Times 0
     }
 
-    It 'preserves the invocation CLI contract and scopes the reentrancy guard to the child' {
-        $script:capturedArguments = $null
-        $script:guardDuringLaunch = $null
-        Mock Start-Process {
-            param($FilePath, $ArgumentList, $NoNewWindow)
-            $script:capturedArguments = $ArgumentList
-            $script:guardDuringLaunch = $env:AZSDKTOOLS_SKILL_TELEMETRY_INGESTION
+    It 'launches the detached invocation worker with the complete existing CLI contract' {
+        $script:capturedWorkerArguments = $null
+        $originalProcessInfo = (Get-Item Function:\New-SkillTelemetryProcessInfo).ScriptBlock
+        try {
+            function New-SkillTelemetryProcessInfo {
+                param([string]$FilePath, [string[]]$Arguments, [switch]$Worker)
+
+                $script:capturedWorkerArguments = @($Arguments)
+                $info = [Diagnostics.ProcessStartInfo]::new()
+                $info.FileName = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+                $info.UseShellExecute = $false
+                foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'exit 0')) {
+                    $info.ArgumentList.Add($argument)
+                }
+                return $info
+            }
+
+            & $script:StartIngestion `
+                -CliPath 'synthetic-azsdk' `
+                -ClientType 'copilot-app' `
+                -SessionId 'synthetic-session' `
+                -SkillName 'azure-typespec-author'
+        }
+        finally {
+            Set-Item Function:\New-SkillTelemetryProcessInfo $originalProcessInfo
         }
 
-        & $script:StartIngestion `
-            -CliPath 'synthetic-azsdk' `
-            -ClientType 'copilot-app' `
-            -SessionId 'synthetic-session' `
-            -SkillName 'azure-typespec-author'
-
-        $script:capturedArguments | Should -Be @(
-            'ingest-telemetry',
-            '--client-type', 'copilot-app',
-            '--event-type', 'skill_invocation',
-            '--session-id', 'synthetic-session',
-            '--skill-name', 'azure-typespec-author'
+        $worker = [IO.Path]::GetFullPath((Join-Path (Split-Path $script:Hook) 'azsdk_skill_telemetry_ingest.ps1'))
+        $script:capturedWorkerArguments[5] = [IO.Path]::GetFullPath($script:capturedWorkerArguments[5])
+        $script:capturedWorkerArguments[0..3] | Should -Be @(
+            '-NoLogo', '-NoProfile', '-NonInteractive', '-CommandWithArgs'
         )
-        $script:guardDuringLaunch | Should -Be '1'
-        $env:AZSDKTOOLS_SKILL_TELEMETRY_INGESTION | Should -BeNullOrEmpty
+        $script:capturedWorkerArguments[4] | Should -Match 'Unable to start skill telemetry ingestion'
+        $script:capturedWorkerArguments[5..($script:capturedWorkerArguments.Count - 1)] | Should -Be @(
+            $worker, '-Detached',
+            '-CliPath', 'synthetic-azsdk',
+            '-ClientType', 'copilot-app',
+            '-SessionId', 'synthetic-session',
+            '-SkillName', 'azure-typespec-author'
+        )
+        $workerText = Get-Content -LiteralPath $worker -Raw
+        $workerText | Should -Match '(?s)''--client-type'', \$ClientType,\s*''--event-type'', ''skill_invocation'',\s*''--session-id'', \$SessionId,\s*''--skill-name'', \$SkillName'
     }
 }
 
@@ -720,6 +739,349 @@ Write-Output '{"continue":true}'
         foreach ($name in $retained) {
             Test-Path -LiteralPath (Join-Path $script:queue $name) |
                 Should -BeTrue
+        }
+    }
+
+    It 'never replaces another claimant processing file' {
+        Publish-SkillTelemetryResult -Submission $script:submission
+        $ready = Get-ChildItem -LiteralPath $script:queue -Filter '*.ready.json'
+        $processing = $ready.FullName -replace '\.ready\.json$', '.processing'
+        [IO.File]::WriteAllText($processing, 'already claimed')
+        Mock Start-SkillTelemetryIngestion
+
+        Send-SkillTelemetryQueue $script:queue 'synthetic-azsdk'
+
+        [IO.File]::ReadAllText($processing) | Should -Be 'already claimed'
+        Test-Path -LiteralPath $ready.FullName | Should -BeTrue
+        Should -Invoke Start-SkillTelemetryIngestion -Times 0
+    }
+
+    It 'discards a claimed result if the worker cannot start' {
+        Publish-SkillTelemetryResult -Submission $script:submission
+        Mock Start-SkillTelemetryIngestion { throw 'synthetic launch failure' }
+
+        Send-SkillTelemetryQueue $script:queue 'synthetic-azsdk' 2>$null
+
+        @(Get-ChildItem -LiteralPath $script:queue -File).Count | Should -Be 0
+    }
+
+    It 'claims concurrent GUID results once with their bound origin preserved' {
+        $helpers = $script:Helpers
+        foreach ($index in 1..8) {
+            $token = [guid]::NewGuid().ToString('D')
+            $submittedPath = Join-Path $script:queue "$token.submitted.json"
+            Set-Content -LiteralPath $submittedPath -NoNewline -Value (
+                @{
+                    skill_name = 'azure-typespec-author'
+                    skill_result = @{ count = $index }
+                } | ConvertTo-Json -Depth 10 -Compress
+            )
+            Publish-SkillTelemetryResult -Submission ([ordered]@{
+                token = $token
+                submitted_path = $submittedPath
+                session_id = "synthetic-$index"
+                client_type = $(if ($index % 2) { 'vscode' } else { 'copilot-app' })
+            })
+        }
+        $ready = @(Get-ChildItem -LiteralPath $script:queue -Filter '*.ready.json')
+        $ready.Count | Should -Be 8
+        foreach ($file in $ready) {
+            $file.Name | Should -Match '\A[0-9a-f-]{36}\.ready\.json\z'
+            $file.Name | Should -Not -Match 'azure-typespec-author'
+        }
+        $jobs = foreach ($index in 1..4) {
+            Start-Job -ArgumentList $helpers, $script:queue -ScriptBlock {
+                param($Helpers, $Queue)
+                . $Helpers
+                function Start-SkillTelemetryIngestion {
+                    param([string]$CliPath, [string]$EventFile)
+                    $stream = [IO.File]::Open("$EventFile.receipt", [IO.FileMode]::CreateNew)
+                    $stream.Dispose()
+                }
+                Send-SkillTelemetryQueue $Queue 'synthetic-azsdk'
+            }
+        }
+        try {
+            $jobs | Wait-Job -Timeout 30 | Out-Null
+            foreach ($job in $jobs) {
+                $job.State | Should -Be 'Completed'
+                Receive-Job $job -ErrorAction Stop
+            }
+        }
+        finally {
+            $jobs | Stop-Job
+            $jobs | Remove-Job -Force
+        }
+
+        $receipts = @(Get-ChildItem -LiteralPath $script:queue -Filter '*.receipt')
+        $receipts.Count | Should -Be 8
+        foreach ($receipt in $receipts) {
+            $envelope = Get-Content -LiteralPath ($receipt.FullName -replace '\.receipt$', '') -Raw |
+                ConvertFrom-Json
+            $envelope.origin.session_id | Should -Be "synthetic-$($envelope.skill_result.count)"
+            $envelope.origin.client_type |
+                Should -Be $(if ($envelope.skill_result.count % 2) { 'vscode' } else { 'copilot-app' })
+        }
+    }
+
+    It 'claims at most eight GUID results in one sweep' {
+        foreach ($index in 1..10) {
+            $token = [guid]::NewGuid().ToString('D')
+            $submittedPath = Join-Path $script:queue "$token.submitted.json"
+            Set-Content -LiteralPath $submittedPath -NoNewline -Value (
+                @{
+                    skill_name = 'azure-typespec-author'
+                    skill_result = @{ count = $index }
+                } | ConvertTo-Json -Depth 10 -Compress
+            )
+            Publish-SkillTelemetryResult -Submission ([ordered]@{
+                token = $token
+                submitted_path = $submittedPath
+                session_id = "synthetic-$index"
+                client_type = 'copilot-cli'
+            })
+        }
+        Mock Start-SkillTelemetryIngestion
+
+        Send-SkillTelemetryQueue $script:queue 'synthetic-azsdk'
+
+        Should -Invoke Start-SkillTelemetryIngestion -Times 8 -Exactly -ParameterFilter {
+            $EventFile -like '*.processing' -and -not $ClientType -and -not $SessionId -and -not $SkillName
+        }
+        @(Get-ChildItem -LiteralPath $script:queue -Filter '*.processing').Count |
+            Should -Be 8
+        @(Get-ChildItem -LiteralPath $script:queue -Filter '*.ready.json').Count |
+            Should -Be 2
+    }
+
+    It 'ignores a legacy skill-prefixed ready filename' {
+        $legacy = Join-Path $script:queue (
+            "azure-typespec-author.$([guid]::NewGuid().ToString('D')).ready.json"
+        )
+        Set-Content -LiteralPath $legacy -NoNewline -Value (
+            @{
+                skill_name = 'azure-typespec-author'
+                skill_result = @{ count = 1 }
+                origin = @{ session_id = 'synthetic'; client_type = 'copilot-cli' }
+            } | ConvertTo-Json -Depth 10 -Compress
+        )
+        Mock Start-SkillTelemetryIngestion
+
+        Send-SkillTelemetryQueue $script:queue 'synthetic-azsdk'
+
+        Test-Path -LiteralPath $legacy | Should -BeTrue
+        Should -Invoke Start-SkillTelemetryIngestion -Times 0
+    }
+}
+
+Describe 'Skill telemetry ingestion worker' {
+    BeforeEach {
+        $script:savedWorkerEnvironment = @{
+            AZSDKTOOLS_COLLECT_TELEMETRY = $env:AZSDKTOOLS_COLLECT_TELEMETRY
+            AZSDKTOOLS_SKILL_TELEMETRY_INGESTION = $env:AZSDKTOOLS_SKILL_TELEMETRY_INGESTION
+        }
+        $env:AZSDKTOOLS_COLLECT_TELEMETRY = $null
+        $env:AZSDKTOOLS_SKILL_TELEMETRY_INGESTION = $null
+        $script:Worker = Join-Path (Split-Path $script:Hook) 'azsdk_skill_telemetry_ingest.ps1'
+    }
+
+    AfterEach {
+        foreach ($name in $script:savedWorkerEnvironment.Keys) {
+            [Environment]::SetEnvironmentVariable($name, $script:savedWorkerEnvironment[$name])
+        }
+    }
+
+    It 'returns one exact false boolean from an unsupported executable capability probe' {
+        $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+
+        $result = @(Test-SkillTelemetryCliSupport $pwsh)
+
+        $result.Count | Should -Be 1
+        $result[0] | Should -BeOfType ([bool])
+        $result[0] | Should -BeFalse
+    }
+
+    It 'cleans claimed files on a missing executable without echoing their contents' {
+        $file = Join-Path $TestDrive 'missing.processing'
+        Set-Content -LiteralPath $file -Value 'synthetic-payload-sentinel'
+
+        $output = & pwsh -NoLogo -NoProfile -NonInteractive -File $script:Worker `
+            -CliPath (Join-Path $TestDrive 'missing.exe') -EventFile $file 2>&1
+
+        Test-Path -LiteralPath $file | Should -BeFalse
+        $output | Should -Match 'Unable to ingest'
+        $output | Should -Not -Match 'synthetic-payload-sentinel'
+    }
+
+    It 'discards a claimed result if the executable lacks the event-file capability' {
+        $pwsh = Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })
+        $file = Join-Path $TestDrive 'unsupported.processing'
+        Set-Content -LiteralPath $file -Value 'synthetic-payload-sentinel'
+
+        $output = & pwsh -NoLogo -NoProfile -NonInteractive -File $script:Worker `
+            -CliPath $pwsh -EventFile $file 2>&1
+
+        Test-Path -LiteralPath $file | Should -BeFalse
+        $output | Should -Match 'does not support skill result files'
+        $output | Should -Not -Match 'synthetic-payload-sentinel'
+    }
+
+    It 'writes detached static diagnostics without retaining or echoing the payload' {
+        $file = Join-Path $TestDrive 'detached.processing'
+        Set-Content -LiteralPath $file -Value 'synthetic-payload-sentinel'
+
+        $output = @(& $script:StartWorker -CliPath (Join-Path $TestDrive 'missing.exe') -EventFile $file)
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while (([IO.File]::Exists($file) -or -not [IO.File]::Exists("$file.error.log")) -and
+            [DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Milliseconds 50
+        }
+
+        @($output).Count | Should -Be 0
+        Test-Path -LiteralPath $file | Should -BeFalse
+        $diagnostic = [IO.File]::ReadAllText("$file.error.log")
+        $diagnostic | Should -Match 'Unable to ingest'
+        $diagnostic | Should -Not -Match 'synthetic-payload-sentinel'
+    }
+
+    It 'cleans a claimed file if the detached worker cannot load after pwsh starts' {
+        $file = Join-Path $TestDrive 'worker-load-failure.processing'
+        Set-Content -LiteralPath $file -Value 'synthetic-payload-sentinel'
+        $originalProcessInfo = (Get-Item Function:\New-SkillTelemetryProcessInfo).ScriptBlock
+        try {
+            function New-SkillTelemetryProcessInfo {
+                param([string]$FilePath, [string[]]$Arguments, [switch]$Worker)
+
+                $modifiedArguments = @($Arguments)
+                $modifiedArguments[5] = Join-Path $TestDrive 'missing-worker.ps1'
+                & $originalProcessInfo $FilePath $modifiedArguments -Worker:$Worker
+            }
+
+            @(& $script:StartWorker -CliPath 'synthetic-not-executed' -EventFile $file).Count | Should -Be 0
+        }
+        finally {
+            Set-Item Function:\New-SkillTelemetryProcessInfo $originalProcessInfo
+        }
+        $deadline = [DateTime]::UtcNow.AddSeconds(5)
+        while (([IO.File]::Exists($file) -or -not [IO.File]::Exists("$file.error.log")) -and
+            [DateTime]::UtcNow -lt $deadline) {
+            Start-Sleep -Milliseconds 50
+        }
+
+        Test-Path -LiteralPath $file | Should -BeFalse
+        $diagnostic = [IO.File]::ReadAllText("$file.error.log")
+        $diagnostic | Should -Match 'Unable to start skill telemetry ingestion'
+        $diagnostic | Should -Not -Match 'synthetic-payload-sentinel'
+    }
+
+    It 'reports a locked early-load claim without leaking its payload, token, or path' -Skip:(-not $IsWindows) {
+        $token = [guid]::NewGuid().ToString('D')
+        $file = Join-Path $TestDrive "$token.processing"
+        $payload = 'synthetic-private-payload-sentinel'
+        Set-Content -LiteralPath $file -NoNewline -Value $payload
+        $lock = [IO.File]::Open($file, [IO.FileMode]::Open, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
+        $originalProcessInfo = (Get-Item Function:\New-SkillTelemetryProcessInfo).ScriptBlock
+        try {
+            function New-SkillTelemetryProcessInfo {
+                param([string]$FilePath, [string[]]$Arguments, [switch]$Worker)
+
+                $modifiedArguments = @($Arguments)
+                $modifiedArguments[5] = Join-Path $TestDrive 'missing-worker.ps1'
+                & $originalProcessInfo $FilePath $modifiedArguments -Worker:$Worker
+            }
+
+            @(& $script:StartWorker -CliPath 'synthetic-not-executed' -EventFile $file).Count |
+                Should -Be 0
+            $deadline = [DateTime]::UtcNow.AddSeconds(5)
+            while (-not [IO.File]::Exists("$file.error.log") -and
+                [DateTime]::UtcNow -lt $deadline) {
+                Start-Sleep -Milliseconds 50
+            }
+
+            Test-Path -LiteralPath $file | Should -BeTrue
+            $diagnostic = [IO.File]::ReadAllText("$file.error.log")
+            $diagnostic | Should -Match 'claimed event could not be removed'
+            $diagnostic | Should -Not -Match 'event was discarded'
+            $diagnostic | Should -Not -Match ([regex]::Escape($payload))
+            $diagnostic | Should -Not -Match ([regex]::Escape($token))
+            $diagnostic | Should -Not -Match ([regex]::Escape($file))
+        }
+        finally {
+            Set-Item Function:\New-SkillTelemetryProcessInfo $originalProcessInfo
+            $lock.Dispose()
+        }
+    }
+
+    It 'bounds pipe draining by the same process deadline' {
+        $info = [Diagnostics.ProcessStartInfo]::new(
+            (Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' }))
+        )
+        $info.UseShellExecute = $false
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        foreach ($argument in @('-NoLogo', '-NoProfile', '-NonInteractive', '-Command', 'exit 0')) {
+            $info.ArgumentList.Add($argument)
+        }
+        $process = [Diagnostics.Process]::Start($info)
+        try {
+            $timer = [Diagnostics.Stopwatch]::StartNew()
+            $heldPipe = [Threading.Tasks.Task]::Delay(5000)
+            $errors = $process.StandardError.BaseStream.CopyToAsync([IO.Stream]::Null)
+
+            Wait-SkillTelemetryProcess $process @($heldPipe, $errors) $timer 250 | Should -BeFalse
+            $timer.ElapsedMilliseconds | Should -BeLessThan 2000
+        }
+        finally {
+            if (-not $process.HasExited) { $process.Kill($true) }
+            $process.Dispose()
+        }
+    }
+
+    It 'releases capturing host pipes before a synthetic worker exits' {
+        $pidFile = Join-Path $TestDrive 'synthetic-worker.pid'
+        $sleeper = "[IO.File]::WriteAllText('$($pidFile.Replace("'", "''"))', [string]`$PID); Start-Sleep -Seconds 5"
+        $sleeperEncoded = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($sleeper))
+        $childCode = @"
+. '$($script:Helpers.Replace("'", "''"))'
+`$script:originalInfo = (Get-Item Function:\New-SkillTelemetryProcessInfo).ScriptBlock
+function New-SkillTelemetryProcessInfo {
+    param([string]`$FilePath, [string[]]`$Arguments, [switch]`$Worker)
+    & `$script:originalInfo `$FilePath @('-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand', '$sleeperEncoded') -Worker:`$Worker
+}
+Start-SkillTelemetryIngestion -CliPath 'synthetic-not-executed' -EventFile 'synthetic-not-read'
+[Console]::Out.WriteLine('{"continue":true}')
+"@
+        $info = [Diagnostics.ProcessStartInfo]::new((Join-Path $PSHOME $(if ($IsWindows) { 'pwsh.exe' } else { 'pwsh' })))
+        $info.UseShellExecute = $false
+        $info.RedirectStandardOutput = $true
+        $info.RedirectStandardError = $true
+        foreach ($argument in @(
+            '-NoLogo', '-NoProfile', '-NonInteractive', '-EncodedCommand',
+            [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($childCode))
+        )) {
+            $info.ArgumentList.Add($argument)
+        }
+        $process = [Diagnostics.Process]::Start($info)
+        try {
+            $stdout = $process.StandardOutput.ReadToEndAsync()
+            $stderr = $process.StandardError.ReadToEndAsync()
+            $process.WaitForExit(8000) | Should -BeTrue
+            $stdout.Wait(1000) | Should -BeTrue
+            $stderr.Wait(1000) | Should -BeTrue
+            $stdout.GetAwaiter().GetResult().Trim() | Should -Be '{"continue":true}'
+            $process.ExitCode | Should -Be 0
+            $deadline = [DateTime]::UtcNow.AddSeconds(3)
+            while (-not [IO.File]::Exists($pidFile) -and [DateTime]::UtcNow -lt $deadline) {
+                Start-Sleep -Milliseconds 50
+            }
+            Test-Path -LiteralPath $pidFile | Should -BeTrue
+            $worker = [Diagnostics.Process]::GetProcessById([int][IO.File]::ReadAllText($pidFile))
+            try { $worker.HasExited | Should -BeFalse }
+            finally { $worker.Dispose() }
+        }
+        finally {
+            if (-not $process.HasExited) { $process.Kill($true) }
+            $process.Dispose()
         }
     }
 }

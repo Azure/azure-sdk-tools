@@ -558,16 +558,16 @@ function Send-SkillTelemetryQueue {
     param([string]$Queue, [string]$CliPath)
 
     Assert-SkillTelemetryQueue $Queue
-    $maxResultsPerHook = 8
+    $maxResultsPerSweep = 8
     $claimedCount = 0
     foreach ($file in Get-ChildItem -LiteralPath $Queue -Filter '*.ready.json' -File -Force) {
-        if ($claimedCount -ge $maxResultsPerHook) { break }
+        if ($claimedCount -ge $maxResultsPerSweep) { break }
         if ($env:AZSDKTOOLS_COLLECT_TELEMETRY -eq 'false') {
             Clear-SkillTelemetryQueue $Queue
             return
         }
         if ($file.Attributes -band [IO.FileAttributes]::ReparsePoint) { continue }
-        if ($file.Name -cnotmatch '\A[a-z0-9][a-z0-9_-]{0,127}\.[0-9a-f-]{36}\.ready\.json\z') { continue }
+        if ($file.Name -cnotmatch '\A[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}\.ready\.json\z') { continue }
         $processing = $file.FullName -creplace '\.ready\.json$', '.processing'
         $claimed = $false
         try {
@@ -584,7 +584,7 @@ function Send-SkillTelemetryQueue {
             Start-SkillTelemetryIngestion -CliPath $CliPath -EventFile $processing
         }
         catch {
-            [IO.File]::Delete($processing)
+            Remove-SkillTelemetryClaimFile $processing
             [Console]::Error.WriteLine('Unable to start skill result ingestion; the claimed result was discarded.')
         }
     }

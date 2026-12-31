@@ -743,14 +743,13 @@ Write-Output '{"continue":true}'
     }
 
     It 'never replaces another claimant processing file' {
-        $queue = Get-SkillTelemetryQueue $script:repo -Create
-        Publish-SkillTelemetryResult $queue $script:payload 'retained-session' 'vscode'
-        $ready = Get-ChildItem -LiteralPath $queue -Filter '*.ready.json'
+        Publish-SkillTelemetryResult -Submission $script:submission
+        $ready = Get-ChildItem -LiteralPath $script:queue -Filter '*.ready.json'
         $processing = $ready.FullName -replace '\.ready\.json$', '.processing'
         [IO.File]::WriteAllText($processing, 'already claimed')
         Mock Start-SkillTelemetryIngestion
 
-        Send-SkillTelemetryQueue $queue 'synthetic-azsdk'
+        Send-SkillTelemetryQueue $script:queue 'synthetic-azsdk'
 
         [IO.File]::ReadAllText($processing) | Should -Be 'already claimed'
         Test-Path -LiteralPath $ready.FullName | Should -BeTrue
@@ -758,28 +757,40 @@ Write-Output '{"continue":true}'
     }
 
     It 'discards a claimed result if the worker cannot start' {
-        $queue = Get-SkillTelemetryQueue $script:repo -Create
-        Publish-SkillTelemetryResult $queue $script:payload 'retained-session' 'vscode'
+        Publish-SkillTelemetryResult -Submission $script:submission
         Mock Start-SkillTelemetryIngestion { throw 'synthetic launch failure' }
 
-        Send-SkillTelemetryQueue $queue 'synthetic-azsdk' 2>$null
+        Send-SkillTelemetryQueue $script:queue 'synthetic-azsdk' 2>$null
 
-        @(Get-ChildItem -LiteralPath $queue -File).Count | Should -Be 0
+        @(Get-ChildItem -LiteralPath $script:queue -File).Count | Should -Be 0
     }
 
-    It 'publishes and claims concurrent results once with the original session and client' {
-        $queue = Get-SkillTelemetryQueue $script:repo -Create
+    It 'claims concurrent GUID results once with their bound origin preserved' {
         $helpers = $script:Helpers
-        $results = 1..8 | ForEach-Object -Parallel {
-            . $using:helpers
-            Publish-SkillTelemetryResult $using:queue @{
-                skill_name = 'azure-typespec-author'
-                skill_result = @{ count = $_ }
-            } "synthetic-$_" $(if ($_ % 2) { 'vscode' } else { 'copilot-app' })
-        } -ThrottleLimit 4
-        @($results).Count | Should -Be 0
+        foreach ($index in 1..8) {
+            $token = [guid]::NewGuid().ToString('D')
+            $submittedPath = Join-Path $script:queue "$token.submitted.json"
+            Set-Content -LiteralPath $submittedPath -NoNewline -Value (
+                @{
+                    skill_name = 'azure-typespec-author'
+                    skill_result = @{ count = $index }
+                } | ConvertTo-Json -Depth 10 -Compress
+            )
+            Publish-SkillTelemetryResult -Submission ([ordered]@{
+                token = $token
+                submitted_path = $submittedPath
+                session_id = "synthetic-$index"
+                client_type = $(if ($index % 2) { 'vscode' } else { 'copilot-app' })
+            })
+        }
+        $ready = @(Get-ChildItem -LiteralPath $script:queue -Filter '*.ready.json')
+        $ready.Count | Should -Be 8
+        foreach ($file in $ready) {
+            $file.Name | Should -Match '\A[0-9a-f-]{36}\.ready\.json\z'
+            $file.Name | Should -Not -Match 'azure-typespec-author'
+        }
         $jobs = foreach ($index in 1..4) {
-            Start-Job -ArgumentList $helpers, $queue -ScriptBlock {
+            Start-Job -ArgumentList $helpers, $script:queue -ScriptBlock {
                 param($Helpers, $Queue)
                 . $Helpers
                 function Start-SkillTelemetryIngestion {
@@ -802,33 +813,64 @@ Write-Output '{"continue":true}'
             $jobs | Remove-Job -Force
         }
 
-        $receipts = @(Get-ChildItem -LiteralPath $queue -Filter '*.receipt')
+        $receipts = @(Get-ChildItem -LiteralPath $script:queue -Filter '*.receipt')
         $receipts.Count | Should -Be 8
         foreach ($receipt in $receipts) {
             $envelope = Get-Content -LiteralPath ($receipt.FullName -replace '\.receipt$', '') -Raw |
                 ConvertFrom-Json
             $envelope.origin.session_id | Should -Be "synthetic-$($envelope.skill_result.count)"
-            $envelope.origin.client_type | Should -Be $(if ($envelope.skill_result.count % 2) { 'vscode' } else { 'copilot-app' })
+            $envelope.origin.client_type |
+                Should -Be $(if ($envelope.skill_result.count % 2) { 'vscode' } else { 'copilot-app' })
         }
     }
 
-    It 'claims at most eight results in one sweep' {
-        $queue = Get-SkillTelemetryQueue $script:repo -Create
+    It 'claims at most eight GUID results in one sweep' {
         foreach ($index in 1..10) {
-            Publish-SkillTelemetryResult $queue @{
-                skill_name = 'azure-typespec-author'
-                skill_result = @{ count = $index }
-            } "synthetic-$index" 'copilot-cli'
+            $token = [guid]::NewGuid().ToString('D')
+            $submittedPath = Join-Path $script:queue "$token.submitted.json"
+            Set-Content -LiteralPath $submittedPath -NoNewline -Value (
+                @{
+                    skill_name = 'azure-typespec-author'
+                    skill_result = @{ count = $index }
+                } | ConvertTo-Json -Depth 10 -Compress
+            )
+            Publish-SkillTelemetryResult -Submission ([ordered]@{
+                token = $token
+                submitted_path = $submittedPath
+                session_id = "synthetic-$index"
+                client_type = 'copilot-cli'
+            })
         }
         Mock Start-SkillTelemetryIngestion
 
-        Send-SkillTelemetryQueue $queue 'synthetic-azsdk'
+        Send-SkillTelemetryQueue $script:queue 'synthetic-azsdk'
 
         Should -Invoke Start-SkillTelemetryIngestion -Times 8 -Exactly -ParameterFilter {
             $EventFile -like '*.processing' -and -not $ClientType -and -not $SessionId -and -not $SkillName
         }
-        @(Get-ChildItem -LiteralPath $queue -Filter '*.processing').Count | Should -Be 8
-        @(Get-ChildItem -LiteralPath $queue -Filter '*.ready.json').Count | Should -Be 2
+        @(Get-ChildItem -LiteralPath $script:queue -Filter '*.processing').Count |
+            Should -Be 8
+        @(Get-ChildItem -LiteralPath $script:queue -Filter '*.ready.json').Count |
+            Should -Be 2
+    }
+
+    It 'ignores a legacy skill-prefixed ready filename' {
+        $legacy = Join-Path $script:queue (
+            "azure-typespec-author.$([guid]::NewGuid().ToString('D')).ready.json"
+        )
+        Set-Content -LiteralPath $legacy -NoNewline -Value (
+            @{
+                skill_name = 'azure-typespec-author'
+                skill_result = @{ count = 1 }
+                origin = @{ session_id = 'synthetic'; client_type = 'copilot-cli' }
+            } | ConvertTo-Json -Depth 10 -Compress
+        )
+        Mock Start-SkillTelemetryIngestion
+
+        Send-SkillTelemetryQueue $script:queue 'synthetic-azsdk'
+
+        Test-Path -LiteralPath $legacy | Should -BeTrue
+        Should -Invoke Start-SkillTelemetryIngestion -Times 0
     }
 }
 

@@ -498,8 +498,10 @@ Describe 'Skill telemetry local result binding' {
         $envelope = Get-Content -LiteralPath $ready[0].FullName -Raw |
             ConvertFrom-Json -AsHashtable
         $envelope['origin']['session_id'] | Should -BeIn (1..8 | ForEach-Object { "synthetic-$_" })
-        @(Get-ChildItem -LiteralPath $script:queue -Include '*.submitted.json', '*.binding', '*.writing' -File).Count |
-            Should -Be 0
+        @(
+            Get-ChildItem -LiteralPath $script:queue -File |
+                Where-Object Name -Match '\.(submitted\.json|binding|writing)$'
+        ).Count | Should -Be 0
     }
 
     It 'never replaces an existing ready result and cleans its claimed intermediates' {
@@ -559,6 +561,52 @@ Describe 'Skill telemetry local result binding' {
         Test-Path -LiteralPath $script:submittedPath | Should -BeFalse
         @(Get-ChildItem -LiteralPath $script:queue -Filter "$script:token.*").Count |
             Should -Be 0
+    }
+
+    It 'reports cleanup failure statically without replacing the original hook error' {
+        Set-Content -LiteralPath $script:submittedPath -NoNewline -Value (
+            '{"skill_name":"azure-typespec-author","skill_result":{"note":"private-payload-sentinel"},"origin":{"session_id":"spoofed"}}'
+        )
+        $helpers = $script:Helpers.Replace("'", "''")
+        $event = ($script:event | ConvertTo-Json -Depth 10 -Compress).Replace("'", "''")
+        $code = @"
+. '$helpers'
+function Remove-Item {
+    [CmdletBinding()]
+    param([string]`$LiteralPath, [switch]`$Force)
+    throw 'cleanup-private-sentinel'
+}
+try {
+    `$inputData = ConvertTo-SkillTelemetryObject '$event'
+    `$null = Invoke-SkillTelemetryHook -InputData `$inputData
+}
+catch {
+    if (`$_.Exception.Message -ne 'The staged skill telemetry payload is invalid.') {
+        [Console]::Error.WriteLine('The cleanup error replaced the original error.')
+    }
+    [Console]::Error.WriteLine(
+        'Unable to process local skill telemetry; the user turn will continue.'
+    )
+}
+Write-Output '{"continue":true}'
+"@
+
+        $output = @(
+            & pwsh -NoLogo -NoProfile -NonInteractive -EncodedCommand (
+                [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($code))
+            ) 2>&1
+        )
+
+        $LASTEXITCODE | Should -Be 0
+        $text = $output -join [Environment]::NewLine
+        $text | Should -Match 'Unable to remove a claimed local skill telemetry file'
+        $text | Should -Match 'Unable to process local skill telemetry'
+        @($output | Where-Object { $_ -eq '{"continue":true}' }).Count |
+            Should -Be 1
+        $text | Should -Not -Match (
+            'private-payload-sentinel|spoofed|cleanup-private-sentinel|' +
+                [regex]::Escape($script:token) + '|cleanup error replaced'
+        )
     }
 
     It 'rejects a handoff path that does not exactly match its token' {
@@ -628,14 +676,13 @@ Describe 'Skill telemetry local result binding' {
             $script:queue,
             [IO.UnixFileMode]'OtherExecute, OtherWrite, OtherRead, GroupExecute, GroupWrite, GroupRead, UserExecute, UserWrite, UserRead'
         )
-        $queue = Get-SkillTelemetryQueue $script:repo -Create
 
         Publish-SkillTelemetryResult -Submission $script:submission
 
-        $ready = Join-Path $queue "$script:token.ready.json"
+        $ready = Join-Path $script:queue "$script:token.ready.json"
         [IO.File]::GetUnixFileMode($telemetry) |
             Should -Be ([IO.UnixFileMode]'UserExecute, UserWrite, UserRead')
-        [IO.File]::GetUnixFileMode($queue) |
+        [IO.File]::GetUnixFileMode($script:queue) |
             Should -Be ([IO.UnixFileMode]'UserExecute, UserWrite, UserRead')
         [IO.File]::GetUnixFileMode($ready) |
             Should -Be ([IO.UnixFileMode]'UserWrite, UserRead')
@@ -763,6 +810,48 @@ Describe 'Skill telemetry hook protocol' {
         }
         finally {
             $env:AZSDKTOOLS_COLLECT_TELEMETRY = $savedOptOut
+        }
+    }
+
+    It 'discards a claimed invalid payload without leaking its contents' {
+        $repo = Join-Path $TestDrive 'invalid-payload-repo'
+        New-Item -ItemType Directory -Path $repo | Out-Null
+        & git -C $repo init --quiet
+        $LASTEXITCODE | Should -Be 0
+        $queue = Get-SkillTelemetryQueue $repo -Create
+        $token = [guid]::NewGuid().ToString('D')
+        $submitted = Join-Path $queue "$token.submitted.json"
+        Set-Content -LiteralPath $submitted -NoNewline -Value (
+            '{"skill_name":"azure-typespec-author","skill_result":{"note":"private-sentinel"},"origin":{"session_id":"spoofed"}}'
+        )
+        $event = @{
+            cwd = $repo
+            sessionId = 'synthetic-session'
+            toolName = 'powershell'
+            toolResult = @{
+                resultType = 'success'
+                textResultForLlm = (
+                    @{ azsdk_skill_result = @{ token = $token } } |
+                        ConvertTo-Json -Compress
+                )
+            }
+        } | ConvertTo-Json -Depth 10 -Compress
+        $savedCli = $env:COPILOT_CLI
+        try {
+            $env:COPILOT_CLI = '1'
+            $output = $event |
+                & pwsh -NoLogo -NoProfile -NonInteractive -File $script:Hook 2>&1
+
+            $LASTEXITCODE | Should -Be 0
+            @($output | Where-Object { $_ -eq '{"continue":true}' }).Count |
+                Should -Be 1
+            $output | Should -Not -Match 'private-sentinel|spoofed'
+            Test-Path -LiteralPath $submitted | Should -BeFalse
+            @(Get-ChildItem -LiteralPath $queue -Filter "$token.*").Count |
+                Should -Be 0
+        }
+        finally {
+            $env:COPILOT_CLI = $savedCli
         }
     }
 }

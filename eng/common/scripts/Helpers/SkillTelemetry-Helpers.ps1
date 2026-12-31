@@ -158,11 +158,21 @@ function Get-SkillTelemetryQueue {
 function Assert-SkillTelemetryQueue {
     param([string]$Queue)
 
-    foreach ($path in @((Split-Path (Split-Path $Queue)), (Split-Path $Queue), $Queue)) {
+    $paths = @((Split-Path (Split-Path $Queue)), (Split-Path $Queue), $Queue)
+    for ($index = 0; $index -lt $paths.Count; $index++) {
+        $path = $paths[$index]
         $item = Get-Item -LiteralPath $path -Force
         if (-not $item.PSIsContainer -or
             ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) {
             throw 'The local telemetry queue must be a regular directory.'
+        }
+        if ($index -gt 0 -and -not $IsWindows) {
+            [IO.File]::SetUnixFileMode(
+                $path,
+                [IO.UnixFileMode]::UserRead -bor
+                    [IO.UnixFileMode]::UserWrite -bor
+                    [IO.UnixFileMode]::UserExecute
+            )
         }
     }
 }
@@ -199,6 +209,22 @@ function Clear-SkillTelemetryQueue {
             $PSCmdlet.ShouldProcess('Queued skill telemetry file', 'Delete')) {
             Remove-Item -LiteralPath $file.FullName -Force
         }
+    }
+}
+
+function Remove-SkillTelemetryClaimFile {
+    param([string]$Path)
+
+    try {
+        Remove-Item -LiteralPath $Path -Force -ErrorAction Stop
+    }
+    catch [System.Management.Automation.ItemNotFoundException] {
+        return
+    }
+    catch {
+        [Console]::Error.WriteLine(
+            'Unable to remove a claimed local skill telemetry file.'
+        )
     }
 }
 
@@ -239,6 +265,7 @@ function Publish-SkillTelemetryResult {
     $writingPath = Join-Path $queue "$token.writing"
     $readyPath = Join-Path $queue "$token.ready.json"
     $claimed = $false
+    $writingCreated = $false
     try {
         try {
             [IO.File]::Move($submittedPath, $bindingPath, $false)
@@ -308,28 +335,30 @@ function Publish-SkillTelemetryResult {
             [IO.FileAccess]::Write,
             [IO.FileShare]::None
         )
+        $writingCreated = $true
         try {
+            if (-not $IsWindows) {
+                [IO.File]::SetUnixFileMode(
+                    $writingPath,
+                    [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite
+                )
+            }
             $stream.Write($output, 0, $output.Length)
             $stream.Flush($true)
         }
         finally {
             $stream.Dispose()
         }
-        if (-not $IsWindows) {
-            [IO.File]::SetUnixFileMode(
-                $writingPath,
-                [IO.UnixFileMode]::UserRead -bor [IO.UnixFileMode]::UserWrite
-            )
-        }
         if ($env:AZSDKTOOLS_COLLECT_TELEMETRY -eq 'false') { return }
         [IO.File]::Move($writingPath, $readyPath, $false)
+        $writingCreated = $false
     }
     finally {
-        if ($claimed -and [IO.File]::Exists($bindingPath)) {
-            [IO.File]::Delete($bindingPath)
+        if ($claimed) {
+            Remove-SkillTelemetryClaimFile $bindingPath
         }
-        if ([IO.File]::Exists($writingPath)) {
-            [IO.File]::Delete($writingPath)
+        if ($writingCreated) {
+            Remove-SkillTelemetryClaimFile $writingPath
         }
     }
 }

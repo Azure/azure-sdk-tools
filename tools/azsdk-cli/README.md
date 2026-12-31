@@ -799,97 +799,95 @@ The software may collect information about you and your use of the software and 
 
 ### Local skill results (Phase 0 draft)
 
-This local implementation addresses [publisher/hook integration](https://github.com/Azure/azure-sdk-tools/issues/18054).
-**Do not enable it for production collection:** schema-gated `--event-file` ingestion,
-sanitization and one-shot export remain tracked in
-[ingestion](https://github.com/Azure/azure-sdk-tools/issues/18050), with
-[test-resource E2E](https://github.com/Azure/azure-sdk-tools/issues/18056), live
+This local implementation addresses [skill result integration](https://github.com/Azure/azure-sdk-tools/issues/18054).
+It is not enabled for production collection. Schema validation, sanitization, and
+upload remain the responsibility of the future
+[`azsdk` ingestion implementation](https://github.com/Azure/azure-sdk-tools/issues/18050).
+[Test-resource E2E](https://github.com/Azure/azure-sdk-tools/issues/18056), live
 Copilot App and VS Code compatibility tests, privacy review, and rollout approval
-required before enablement. The publisher validates a local envelope; it does not
-approve schema fields or sanitize raw values.
+also remain required.
 
-Both prompt-only and script-backed skills may best-effort call the MCP-only
-`azsdk_publish_skill_result` tool with these arguments:
-
-```json
-{
-  "payload": {
-    "skill_name": "azure-typespec-author",
-    "spec_path": ["specification/contoso/resource-manager/Microsoft.Contoso"],
-    "skill_result": { "updated_file_count": 2 }
-  }
-}
-```
-
-Only send approved structured metrics, never secrets, raw logs, or customer content.
-Names must match `[a-z0-9][a-z0-9_-]{0,127}`; results must be objects and payloads are
-limited to 64 KiB of UTF-8 JSON. Top-level `origin`, `session_id`, `client_type`, and
-`result_id` are reserved case-insensitively. A successful response contains
-`"result":{"accepted":true}`; this means local validation, not delivery. Opt-out
-returns no acceptance receipt. Neither the response nor generic `ToolExecuted`
-instrumentation includes the payload; agent-runner debug logging also omits publisher
-arguments.
-
-The shared `eng\common\scripts\azsdk_tool_telemetry.ps1` hook recognizes the exact
-publisher name and supported Azure SDK MCP-qualified variants before ordinary skill
-invocation filtering. It supports camelCase `toolName`, `toolArgs`,
-`toolResult.resultType` and snake_case `tool_name`, `tool_input`,
-`tool_result.result_type`. Arguments may be JSON objects or JSON strings.
-Publication requires an explicit successful outcome, the publisher's bounded
-acceptance receipt, an originating session ID, and an unambiguous client signal.
-Missing or unsupported metadata, rejected/error receipts, and legacy
-`tool_response`-only events skip publication without substituting a later session's
-identity.
-
-Client detection uses the desktop CIMD URL for `copilot-app`, the `_vscode-` tool-call
-marker for `vscode`, and `COPILOT_CLI=1` for `copilot-cli` only in the absence of a
-CIMD URL or VS Code environment signals. Conflicting signals skip collection. JSON
-casing alone is not client identity. A native CLI synthetic smoke can confirm payload,
-outcome, session ID, and CLI-flag availability, but does **not** establish live VS Code
-or Copilot App compatibility; both live-client gates remain outstanding.
-
-The hook adds `origin: {session_id, client_type}` and writes a uniquely created
-`<skill_name>.<guid>.writing` file under the repository's actual Git directory at
-`.telemetry\azsdk-skill-telemetry`. Same-directory, no-replacement renames publish
-`.ready.json` and claim `.processing`. Different hooks may sweep up to eight ready
-files per invocation; only the claimant launches a worker. A sweeping hook never
-replaces the origin stored by the publishing call, and a sweep does not suppress
-unrelated invocation telemetry. Queue directories must not be links. Unix queue
-permissions are user-only; Windows inherits the Git directory's permissions. Files
-contain unsanitized local data until ingestion, so protect access to the Git directory.
-
-Workers run in the background without session/client overrides:
-
-```text
-azsdk ingest-telemetry --event-type skill_result --event-file <claimed.processing>
-```
-
-The consumer must validate the stored origin, schema, and values; it must never use
-the sweeping hook's identity. The worker first checks `ingest-telemetry --help` for
-`--event-file` with a two-second timeout. Unsupported versions are skipped without
-calling ingestion. An attempt is limited to 30 seconds; success, failure, and timeout
-all discard the claimed file. Worker output is drained, never echoed with payloads.
-Workers do not inherit the hook host's input/output pipes. Static failure diagnostics
-go to `<claimed.processing>.error.log` (invocation-only failures use
-`azsdk-skill-invocation-<guid>.error.log` in the OS temp directory); these logs contain
-no arguments or results. No retry or crash-recovery guarantee is provided.
-
-If `$HOME\bin\azsdk[.exe]` is missing, new results are not queued and existing files
-are left untouched. If MCP itself is unavailable, skip optional metrics; skills must
-not create their own queue or depend on telemetry succeeding. With
-`AZSDKTOOLS_COLLECT_TELEMETRY=false`, the hook purges ready, writing, and processing
-files plus result error logs even without `azsdk` or valid hook JSON, and starts no
-exporter.
-
-Automatic `skill_invocation` uses a conservative catalog of public first-party Azure
-SDK skill IDs in `SkillTelemetry-Helpers.ps1`, including
-`azure-sdk-tools:<id>` calls. File-read detection additionally requires the current
-repository's exact `.github\skills\<id>\SKILL.md` path. Unrelated skills and plugin
-namespaces are excluded. This catalog scopes collection; it does not authenticate
-user-writable skill content.
-
-Run the synthetic hook regressions from the repository root with:
+A skill constructs a schema-shaped JSON payload and pipes it through standard input
+to the repository script. The payload is never placed on the command line:
 
 ```powershell
-Invoke-Pester .\eng\common-tests\scripts\azsdk_tool_telemetry.Tests.ps1
+@{
+    skill_name = 'azure-typespec-author'
+    spec_path = @('specification/contoso/resource-manager/Microsoft.Contoso')
+    skill_result = @{ updated_file_count = 2 }
+} |
+    ConvertTo-Json -Depth 10 -Compress |
+    & eng/common/scripts/azsdk_submit_skill_result.ps1
+```
+
+The script validates only the local transport envelope: `skill_name` must match
+`[a-z0-9][a-z0-9_-]{0,127}`, `skill_result` must be an object, the UTF-8 payload is
+limited to 64 KiB, and top-level `origin`, `session_id`, `client_type`, and
+`result_id` are reserved case-insensitively. Skills must send only approved
+structured metrics, never secrets, raw logs, or customer content.
+
+Successful submission means **local staging only**. The script writes the payload
+under the current worktree's actual Git directory and emits one opaque receipt:
+
+```json
+{"azsdk_skill_result":{"token":"00000000-0000-0000-0000-000000000000"}}
+```
+
+No MCP server or publisher tool is required. The receipt contains no payload, skill,
+session, or client data. Skills must not provide session/client identity and must not
+call `azsdk`; only the framework hook and detached worker perform those actions.
+Failure is best effort and must not fail the skill task.
+
+The local state machine is contained in
+`<actual-git-dir>/.telemetry/azsdk-skill-telemetry`:
+
+```text
+<guid>.submitting
+  -> <guid>.submitted.json
+  -> <guid>.binding
+  -> <guid>.writing
+  -> <guid>.ready.json
+  -> <guid>.processing
+```
+
+The submit script atomically publishes `.submitted.json`. A successful originating
+`PostToolUse` event for the supported PowerShell/terminal tool resolves the exact
+opaque token, validates the staged file again, binds trusted
+`origin: {session_id, client_type}`, and atomically publishes the GUID-only ready
+file. Failed, malformed, ambiguous, unsupported, or unrelated tool results do not
+bind a submission. Queue directories must be regular directories, and Unix queue
+data is restricted to the current user. Windows inherits the Git directory's
+permissions.
+
+If `$HOME/bin/azsdk[.exe]` is available, the same hook sweeps the newly bound result.
+Later unrelated hooks may also sweep already origin-bound ready files; they never
+replace the stored origin. A sweep does not suppress normal first-party
+`skill_invocation` telemetry. If the CLI is missing, the ready file remains local
+for a later hook. A staged `.submitted.json` also remains local unless its exact
+successful receipt is observed. With `AZSDKTOOLS_COLLECT_TELEMETRY=false`, the hook
+purges canonical submitting, submitted, binding, writing, ready, processing, and
+result-diagnostic files even when the CLI is unavailable.
+
+Only a successful atomic claimant launches the detached worker:
+
+```text
+azsdk ingest-telemetry --event-type skill_result --event-file <guid>.processing
+```
+
+The worker checks `ingest-telemetry --help` for `--event-file` with a two-second
+deadline, limits ingestion and pipe draining to 30 seconds, suppresses payload and
+tool output, and discards the claimed file after success, failure, timeout, or an
+unsupported CLI. Static diagnostics contain no payload, command arguments, receipt,
+session, or client identifiers. Each hook claims at most eight ready files.
+
+The framework's current local checks do not prove schema validity, sanitization, or
+upload. Those remain blocked on #18050, and no live telemetry export or production
+enablement is part of Phase 0.
+
+Run the cumulative local regressions from the repository root with:
+
+```powershell
+Invoke-Pester `
+    .\eng\common-tests\scripts\azsdk_submit_skill_result.Tests.ps1, `
+    .\eng\common-tests\scripts\azsdk_tool_telemetry.Tests.ps1
 ```

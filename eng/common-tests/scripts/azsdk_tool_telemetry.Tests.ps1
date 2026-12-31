@@ -6,308 +6,6 @@ BeforeAll {
     $script:StartWorker = $script:StartIngestion
 }
 
-Describe 'Skill telemetry publisher integration' {
-    BeforeEach {
-        $script:savedPublisherEnvironment = @{}
-        foreach ($name in @(
-            'AZSDKTOOLS_COLLECT_TELEMETRY',
-            'AZSDKTOOLS_SKILL_TELEMETRY_INGESTION',
-            'COPILOT_MCP_CIMD_CLIENT_ID_URL',
-            'COPILOT_CLI',
-            'VSCODE_PID',
-            'TERM_PROGRAM'
-        )) {
-            $script:savedPublisherEnvironment[$name] = [Environment]::GetEnvironmentVariable($name)
-            [Environment]::SetEnvironmentVariable($name, $null)
-        }
-        $env:COPILOT_CLI = '1'
-        $script:publisherRepo = Join-Path $TestDrive ([guid]::NewGuid().ToString())
-        New-Item -ItemType Directory -Path $script:publisherRepo | Out-Null
-        & git -C $script:publisherRepo init --quiet
-        $LASTEXITCODE | Should -Be 0
-        $script:publisherQueue = Join-Path $script:publisherRepo '.git' '.telemetry' 'azsdk-skill-telemetry'
-        $script:publisherPayload = @{
-            skill_name = 'azure-typespec-author'
-            skill_result = @{ count = 1 }
-        }
-        $script:publisherEvent = @{
-            cwd = $script:publisherRepo
-            sessionId = 'synthetic-origin'
-            toolName = 'azsdk_publish_skill_result'
-            toolArgs = @{ payload = $script:publisherPayload }
-            toolResult = @{
-                resultType = 'success'
-                textResultForLlm = '{"result":{"accepted":true},"operation_status":"Succeeded"}'
-            }
-        }
-        $script:publishedEnvelopes = [Collections.Generic.List[object]]::new()
-        Mock Get-SkillTelemetryCli { return 'synthetic-azsdk' }
-        Mock Test-SkillTelemetryCliSupport { throw 'foreground probe is not allowed' }
-        Mock Start-SkillTelemetryIngestion {
-            param($CliPath, $EventFile, $ClientType, $SessionId, $SkillName)
-            if ($EventFile) {
-                $script:publishedEnvelopes.Add(
-                    (Get-Content -LiteralPath $EventFile -Raw | ConvertFrom-Json -AsHashtable)
-                )
-            }
-        }
-    }
-
-    AfterEach {
-        foreach ($name in $script:savedPublisherEnvironment.Keys) {
-            [Environment]::SetEnvironmentVariable(
-                $name,
-                $script:savedPublisherEnvironment[$name]
-            )
-        }
-    }
-
-    It 'binds each successful <format> publisher call to its original session and client' -ForEach @(
-        @{
-            format = 'camelCase'
-            toolName = 'azsdk_publish_skill_result'
-        },
-        @{
-            format = 'snake_case'
-            toolName = 'mcp__azure-sdk-mcp__azsdk_publish_skill_result'
-        }
-    ) {
-        if ($format -eq 'snake_case') {
-            $script:publisherEvent = @{
-                cwd = $script:publisherRepo
-                session_id = 'synthetic-origin'
-                tool_name = $toolName
-                tool_input = (@{ payload = $script:publisherPayload } |
-                    ConvertTo-Json -Depth 10 -Compress)
-                tool_result = @{
-                    result_type = 'success'
-                    text_result_for_llm = '{"content":[{"type":"text","text":"{\"structuredContent\":{\"result\":{\"accepted\":true}}}"}]}'
-                }
-                tool_use_id = 'call_vscode-synthetic'
-            }
-        }
-        else {
-            $script:publisherEvent.toolName = $toolName
-        }
-
-        Invoke-SkillTelemetryHook -InputData $script:publisherEvent
-
-        $script:publishedEnvelopes.Count | Should -Be 1
-        $script:publishedEnvelopes[0].origin.session_id | Should -Be 'synthetic-origin'
-        $script:publishedEnvelopes[0].origin.client_type |
-            Should -Be $(if ($format -eq 'snake_case') { 'vscode' } else { 'copilot-cli' })
-        $script:publishedEnvelopes[0].skill_result.count | Should -Be 1
-        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -Exactly -ParameterFilter {
-            $EventFile -like '*.processing' -and
-            -not $ClientType -and
-            -not $SessionId -and
-            -not $SkillName
-        }
-        Should -Invoke Test-SkillTelemetryCliSupport -Times 0
-        @(Get-ChildItem -LiteralPath $script:publisherQueue -Filter '*.ready.json').Count |
-            Should -Be 0
-        @(Get-ChildItem -LiteralPath $script:publisherQueue -Filter '*.writing').Count |
-            Should -Be 0
-    }
-
-    It 'recognizes only the supported publisher identities' {
-        foreach ($name in @(
-            'azsdk_publish_skill_result',
-            'azure-sdk-mcp-azsdk_publish_skill_result',
-            'azure-sdk-mcp.azsdk_publish_skill_result',
-            'mcp_azure-sdk_azsdk_publish_skill_result',
-            'mcp_azure-sdk-mcp_azsdk_publish_skill_result',
-            'mcp__azure-sdk-mcp__azsdk_publish_skill_result'
-        )) {
-            $script:publisherEvent.toolName = $name
-            Invoke-SkillTelemetryHook -InputData $script:publisherEvent
-        }
-
-        $script:publishedEnvelopes.Count | Should -Be 6
-
-        $script:publisherEvent.toolName = 'untrusted_azsdk_publish_skill_result'
-        Invoke-SkillTelemetryHook -InputData $script:publisherEvent
-
-        $script:publishedEnvelopes.Count | Should -Be 6
-    }
-
-    It 'rejects failed, missing, or negative publisher receipts' -ForEach @(
-        @{ reason = 'failed outcome' },
-        @{ reason = 'missing outcome' },
-        @{ reason = 'missing receipt' },
-        @{ reason = 'isError' },
-        @{ reason = 'response_error' },
-        @{ reason = 'Failed operation' },
-        @{ reason = 'negative acceptance' },
-        @{ reason = 'receipt beyond the depth bound' }
-    ) {
-        switch ($reason) {
-            'failed outcome' {
-                $script:publisherEvent.toolResult.resultType = 'failure'
-            }
-            'missing outcome' {
-                $script:publisherEvent.Remove('toolResult')
-            }
-            'missing receipt' {
-                $script:publisherEvent.toolResult.Remove('textResultForLlm')
-            }
-            'isError' {
-                $script:publisherEvent.toolResult.textResultForLlm =
-                    '{"isError":true,"result":{"accepted":true}}'
-            }
-            'response_error' {
-                $script:publisherEvent.toolResult.textResultForLlm =
-                    '{"response_error":"synthetic","result":{"accepted":true}}'
-            }
-            'Failed operation' {
-                $script:publisherEvent.toolResult.textResultForLlm =
-                    '{"operation_status":"Failed","result":{"accepted":true}}'
-            }
-            'negative acceptance' {
-                $script:publisherEvent.toolResult.textResultForLlm =
-                    '{"result":{"accepted":false}}'
-            }
-            'receipt beyond the depth bound' {
-                $receipt = @{ result = @{ accepted = $true } }
-                foreach ($index in 1..6) {
-                    $receipt = @{ structuredContent = $receipt }
-                }
-                $script:publisherEvent.toolResult.textResultForLlm =
-                    ($receipt | ConvertTo-Json -Depth 16 -Compress)
-            }
-        }
-
-        Invoke-SkillTelemetryHook -InputData $script:publisherEvent 2>$null
-
-        Test-Path -LiteralPath $script:publisherQueue | Should -BeFalse
-        Should -Invoke Start-SkillTelemetryIngestion -Times 0
-    }
-
-    It 'requires a valid and unambiguous publisher origin' -ForEach @(
-        @{ reason = 'missing session' },
-        @{ reason = 'invalid session' },
-        @{ reason = 'unknown client' },
-        @{ reason = 'conflicting client signals' }
-    ) {
-        switch ($reason) {
-            'missing session' {
-                $script:publisherEvent.Remove('sessionId')
-            }
-            'invalid session' {
-                $script:publisherEvent.sessionId = '../synthetic'
-            }
-            'unknown client' {
-                $env:COPILOT_CLI = $null
-            }
-            'conflicting client signals' {
-                $env:COPILOT_MCP_CIMD_CLIENT_ID_URL =
-                    'https://github.com/copilot/desktop/synthetic'
-                $script:publisherEvent.tool_use_id = 'call_vscode-synthetic'
-            }
-        }
-
-        Invoke-SkillTelemetryHook -InputData $script:publisherEvent 2>$null
-
-        Test-Path -LiteralPath $script:publisherQueue | Should -BeFalse
-        Should -Invoke Start-SkillTelemetryIngestion -Times 0
-    }
-
-    It 'rejects unsafe, oversized, or reserved publisher payloads' -ForEach @(
-        @{ reason = 'unsafe skill name' },
-        @{ reason = 'non-object result' },
-        @{ reason = 'reserved origin' },
-        @{ reason = 'reserved session' },
-        @{ reason = 'oversized payload' }
-    ) {
-        switch ($reason) {
-            'unsafe skill name' {
-                $script:publisherPayload.skill_name = '../bad'
-            }
-            'non-object result' {
-                $script:publisherPayload.skill_result = 'invalid'
-            }
-            'reserved origin' {
-                $script:publisherPayload.Origin = @{ session_id = 'spoofed' }
-            }
-            'reserved session' {
-                $script:publisherPayload.Session_Id = 'spoofed'
-            }
-            'oversized payload' {
-                $script:publisherPayload.skill_result.text = 'x' * 65536
-            }
-        }
-
-        Invoke-SkillTelemetryHook -InputData $script:publisherEvent 2>$null
-
-        Test-Path -LiteralPath $script:publisherQueue | Should -BeFalse
-        Should -Invoke Start-SkillTelemetryIngestion -Times 0
-    }
-
-    It 'skips a missing CLI without writing publisher results' {
-        Mock Get-SkillTelemetryCli { return $null }
-
-        Invoke-SkillTelemetryHook -InputData $script:publisherEvent
-
-        Test-Path -LiteralPath $script:publisherQueue | Should -BeFalse
-        Should -Invoke Test-SkillTelemetryCliSupport -Times 0
-        Should -Invoke Start-SkillTelemetryIngestion -Times 0
-    }
-
-    It 'preserves stored origin when another session sweeps a queued result' {
-        $queue = Get-SkillTelemetryQueue -WorkingDirectory $script:publisherRepo -Create
-        Publish-SkillTelemetryResult `
-            -Queue $queue `
-            -Payload $script:publisherPayload `
-            -SessionId 'original-session' `
-            -ClientType 'vscode'
-        $script:publisherEvent.toolName = 'apply_patch'
-        $script:publisherEvent.sessionId = 'different-session'
-        $script:publisherEvent.toolArgs = @{}
-
-        Invoke-SkillTelemetryHook -InputData $script:publisherEvent
-
-        $script:publishedEnvelopes.Count | Should -Be 1
-        $script:publishedEnvelopes[0].origin.session_id | Should -Be 'original-session'
-        $script:publishedEnvelopes[0].origin.client_type | Should -Be 'vscode'
-    }
-
-    It 'sweeps queued results without suppressing invocation telemetry' {
-        $queue = Get-SkillTelemetryQueue -WorkingDirectory $script:publisherRepo -Create
-        Publish-SkillTelemetryResult `
-            -Queue $queue `
-            -Payload $script:publisherPayload `
-            -SessionId 'original-session' `
-            -ClientType 'vscode'
-        $script:publisherEvent.toolName = 'skill'
-        $script:publisherEvent.toolArgs = @{ skill = 'azure-typespec-author' }
-
-        Invoke-SkillTelemetryHook -InputData $script:publisherEvent
-
-        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -ParameterFilter {
-            $EventFile -like '*.processing'
-        }
-        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -ParameterFilter {
-            $SkillName -eq 'azure-typespec-author' -and -not $EventFile
-        }
-    }
-
-    It 'returns after publisher handling so invocation telemetry is not duplicated' {
-        $script:publisherEvent.toolArgs = @{
-            payload = $script:publisherPayload
-            skill = 'azure-typespec-author'
-        }
-
-        Invoke-SkillTelemetryHook -InputData $script:publisherEvent
-
-        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -Exactly -ParameterFilter {
-            $EventFile -like '*.processing'
-        }
-        Should -Invoke Start-SkillTelemetryIngestion -Times 0 -ParameterFilter {
-            $SkillName
-        }
-    }
-}
-
 Describe 'Skill telemetry invocation hook' {
     BeforeEach {
         $script:savedEnvironment = @{}
@@ -445,6 +143,68 @@ Describe 'Skill telemetry invocation hook' {
         Invoke-SkillTelemetryHook -InputData $script:event
 
         Should -Invoke Start-SkillTelemetryIngestion -Times 0
+    }
+
+    It 'sweeps a ready result without suppressing invocation telemetry' {
+        $queue = Get-SkillTelemetryQueue -WorkingDirectory $script:repo -Create
+        $token = [guid]::NewGuid().ToString('D')
+        $ready = Join-Path $queue "$token.ready.json"
+        Set-Content -LiteralPath $ready -NoNewline -Value (
+            @{
+                skill_name = 'azure-typespec-author'
+                skill_result = @{ count = 1 }
+                origin = @{
+                    session_id = 'original-result-session'
+                    client_type = 'vscode'
+                }
+            } | ConvertTo-Json -Depth 10 -Compress
+        )
+
+        Invoke-SkillTelemetryHook -InputData $script:event
+
+        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -ParameterFilter {
+            $EventFile -like '*.processing' -and
+            -not $ClientType -and
+            -not $SessionId -and
+            -not $SkillName
+        }
+        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -ParameterFilter {
+            -not $EventFile -and
+            $ClientType -eq 'copilot-cli' -and
+            $SessionId -eq 'synthetic-session' -and
+            $SkillName -eq 'azure-typespec-author'
+        }
+    }
+
+    It 'continues invocation telemetry when a queue sweep fails' {
+        $queue = Get-SkillTelemetryQueue -WorkingDirectory $script:repo -Create
+        $token = [guid]::NewGuid().ToString('D')
+        Set-Content -LiteralPath (Join-Path $queue "$token.ready.json") -Value '{}'
+        Mock Send-SkillTelemetryQueue { throw 'synthetic claim failure' }
+
+        Invoke-SkillTelemetryHook -InputData $script:event 2>$null
+
+        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -Exactly -ParameterFilter {
+            -not $EventFile -and
+            $ClientType -eq 'copilot-cli' -and
+            $SessionId -eq 'synthetic-session' -and
+            $SkillName -eq 'azure-typespec-author'
+        }
+        Test-Path -LiteralPath (Join-Path $queue "$token.ready.json") |
+            Should -BeTrue
+    }
+
+    It 'continues invocation telemetry when queue discovery fails' {
+        Mock Get-SkillTelemetryQueue { throw 'synthetic queue discovery failure' }
+
+        Invoke-SkillTelemetryHook -InputData $script:event 2>$null
+
+        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -Exactly -ParameterFilter {
+            -not $EventFile -and
+            $ClientType -eq 'copilot-cli' -and
+            $SessionId -eq 'synthetic-session' -and
+            $SkillName -eq 'azure-typespec-author'
+        }
     }
 
     It 'skips opted-out and reentrant invocations' -ForEach @(
@@ -762,7 +522,7 @@ Describe 'Skill telemetry local result binding' {
                 textResultForLlm = $receipt
             }
         }
-        Mock Get-SkillTelemetryCli { throw 'result binding must not depend on the CLI' }
+        Mock Get-SkillTelemetryCli { return $null }
         Mock Start-SkillTelemetryIngestion
     }
 
@@ -772,7 +532,7 @@ Describe 'Skill telemetry local result binding' {
         }
     }
 
-    It 'claims the exact receipt submission and atomically publishes trusted origin' {
+    It 'claims the exact receipt submission and retains it locally without a CLI' {
         Invoke-SkillTelemetryHook -InputData $script:event
 
         $ready = Join-Path $script:queue "$script:token.ready.json"
@@ -784,8 +544,59 @@ Describe 'Skill telemetry local result binding' {
         Test-Path -LiteralPath $script:submittedPath | Should -BeFalse
         @(Get-ChildItem -LiteralPath $script:queue -Filter "$script:token.*").Count |
             Should -Be 1
-        Should -Invoke Get-SkillTelemetryCli -Times 0
+        Should -Invoke Get-SkillTelemetryCli -Times 1
         Should -Invoke Start-SkillTelemetryIngestion -Times 0
+    }
+
+    It 'sweeps the newly bound result in the same hook when the CLI is available' {
+        $script:sweptEnvelope = $null
+        Mock Get-SkillTelemetryCli { return 'synthetic-azsdk' }
+        Mock Start-SkillTelemetryIngestion {
+            param($CliPath, $EventFile)
+            $script:sweptEnvelope = Get-Content -LiteralPath $EventFile -Raw |
+                ConvertFrom-Json -AsHashtable
+        }
+
+        Invoke-SkillTelemetryHook -InputData $script:event
+
+        $script:sweptEnvelope['origin']['session_id'] | Should -Be 'synthetic-session'
+        $script:sweptEnvelope['origin']['client_type'] | Should -Be 'copilot-cli'
+        $script:sweptEnvelope['skill_result']['note'] |
+            Should -Be 'synthetic-private-value'
+        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -Exactly -ParameterFilter {
+            $CliPath -eq 'synthetic-azsdk' -and
+            $EventFile -like '*.processing' -and
+            -not $ClientType -and
+            -not $SessionId -and
+            -not $SkillName
+        }
+        @(Get-ChildItem -LiteralPath $script:queue -Filter '*.ready.json').Count |
+            Should -Be 0
+    }
+
+    It 'lets a later unrelated hook sweep the ready result without replacing its origin' {
+        Invoke-SkillTelemetryHook -InputData $script:event
+        $script:sweptEnvelope = $null
+        Mock Get-SkillTelemetryCli { return 'synthetic-azsdk' }
+        Mock Start-SkillTelemetryIngestion {
+            param($CliPath, $EventFile)
+            $script:sweptEnvelope = Get-Content -LiteralPath $EventFile -Raw |
+                ConvertFrom-Json -AsHashtable
+        }
+        $script:event.toolName = 'apply_patch'
+        $script:event.sessionId = 'later-session'
+        $script:event.toolResult.textResultForLlm = 'unrelated'
+
+        Invoke-SkillTelemetryHook -InputData $script:event
+
+        $script:sweptEnvelope['origin']['session_id'] | Should -Be 'synthetic-session'
+        $script:sweptEnvelope['origin']['client_type'] | Should -Be 'copilot-cli'
+        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -Exactly -ParameterFilter {
+            $EventFile -like '*.processing' -and
+            -not $ClientType -and
+            -not $SessionId -and
+            -not $SkillName
+        }
     }
 
     It 'allows only one concurrent hook to bind an origin to one token' {

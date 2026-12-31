@@ -145,6 +145,68 @@ Describe 'Skill telemetry invocation hook' {
         Should -Invoke Start-SkillTelemetryIngestion -Times 0
     }
 
+    It 'sweeps a ready result without suppressing invocation telemetry' {
+        $queue = Get-SkillTelemetryQueue -WorkingDirectory $script:repo -Create
+        $token = [guid]::NewGuid().ToString('D')
+        $ready = Join-Path $queue "$token.ready.json"
+        Set-Content -LiteralPath $ready -NoNewline -Value (
+            @{
+                skill_name = 'azure-typespec-author'
+                skill_result = @{ count = 1 }
+                origin = @{
+                    session_id = 'original-result-session'
+                    client_type = 'vscode'
+                }
+            } | ConvertTo-Json -Depth 10 -Compress
+        )
+
+        Invoke-SkillTelemetryHook -InputData $script:event
+
+        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -ParameterFilter {
+            $EventFile -like '*.processing' -and
+            -not $ClientType -and
+            -not $SessionId -and
+            -not $SkillName
+        }
+        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -ParameterFilter {
+            -not $EventFile -and
+            $ClientType -eq 'copilot-cli' -and
+            $SessionId -eq 'synthetic-session' -and
+            $SkillName -eq 'azure-typespec-author'
+        }
+    }
+
+    It 'continues invocation telemetry when a queue sweep fails' {
+        $queue = Get-SkillTelemetryQueue -WorkingDirectory $script:repo -Create
+        $token = [guid]::NewGuid().ToString('D')
+        Set-Content -LiteralPath (Join-Path $queue "$token.ready.json") -Value '{}'
+        Mock Send-SkillTelemetryQueue { throw 'synthetic claim failure' }
+
+        Invoke-SkillTelemetryHook -InputData $script:event 2>$null
+
+        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -Exactly -ParameterFilter {
+            -not $EventFile -and
+            $ClientType -eq 'copilot-cli' -and
+            $SessionId -eq 'synthetic-session' -and
+            $SkillName -eq 'azure-typespec-author'
+        }
+        Test-Path -LiteralPath (Join-Path $queue "$token.ready.json") |
+            Should -BeTrue
+    }
+
+    It 'continues invocation telemetry when queue discovery fails' {
+        Mock Get-SkillTelemetryQueue { throw 'synthetic queue discovery failure' }
+
+        Invoke-SkillTelemetryHook -InputData $script:event 2>$null
+
+        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -Exactly -ParameterFilter {
+            -not $EventFile -and
+            $ClientType -eq 'copilot-cli' -and
+            $SessionId -eq 'synthetic-session' -and
+            $SkillName -eq 'azure-typespec-author'
+        }
+    }
+
     It 'skips opted-out and reentrant invocations' -ForEach @(
         @{ guard = 'AZSDKTOOLS_COLLECT_TELEMETRY'; value = 'false' },
         @{ guard = 'AZSDKTOOLS_SKILL_TELEMETRY_INGESTION'; value = '1' }
@@ -460,7 +522,7 @@ Describe 'Skill telemetry local result binding' {
                 textResultForLlm = $receipt
             }
         }
-        Mock Get-SkillTelemetryCli { throw 'result binding must not depend on the CLI' }
+        Mock Get-SkillTelemetryCli { return $null }
         Mock Start-SkillTelemetryIngestion
     }
 
@@ -470,7 +532,7 @@ Describe 'Skill telemetry local result binding' {
         }
     }
 
-    It 'claims the exact receipt submission and atomically publishes trusted origin' {
+    It 'claims the exact receipt submission and retains it locally without a CLI' {
         Invoke-SkillTelemetryHook -InputData $script:event
 
         $ready = Join-Path $script:queue "$script:token.ready.json"
@@ -482,8 +544,59 @@ Describe 'Skill telemetry local result binding' {
         Test-Path -LiteralPath $script:submittedPath | Should -BeFalse
         @(Get-ChildItem -LiteralPath $script:queue -Filter "$script:token.*").Count |
             Should -Be 1
-        Should -Invoke Get-SkillTelemetryCli -Times 0
+        Should -Invoke Get-SkillTelemetryCli -Times 1
         Should -Invoke Start-SkillTelemetryIngestion -Times 0
+    }
+
+    It 'sweeps the newly bound result in the same hook when the CLI is available' {
+        $script:sweptEnvelope = $null
+        Mock Get-SkillTelemetryCli { return 'synthetic-azsdk' }
+        Mock Start-SkillTelemetryIngestion {
+            param($CliPath, $EventFile)
+            $script:sweptEnvelope = Get-Content -LiteralPath $EventFile -Raw |
+                ConvertFrom-Json -AsHashtable
+        }
+
+        Invoke-SkillTelemetryHook -InputData $script:event
+
+        $script:sweptEnvelope['origin']['session_id'] | Should -Be 'synthetic-session'
+        $script:sweptEnvelope['origin']['client_type'] | Should -Be 'copilot-cli'
+        $script:sweptEnvelope['skill_result']['note'] |
+            Should -Be 'synthetic-private-value'
+        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -Exactly -ParameterFilter {
+            $CliPath -eq 'synthetic-azsdk' -and
+            $EventFile -like '*.processing' -and
+            -not $ClientType -and
+            -not $SessionId -and
+            -not $SkillName
+        }
+        @(Get-ChildItem -LiteralPath $script:queue -Filter '*.ready.json').Count |
+            Should -Be 0
+    }
+
+    It 'lets a later unrelated hook sweep the ready result without replacing its origin' {
+        Invoke-SkillTelemetryHook -InputData $script:event
+        $script:sweptEnvelope = $null
+        Mock Get-SkillTelemetryCli { return 'synthetic-azsdk' }
+        Mock Start-SkillTelemetryIngestion {
+            param($CliPath, $EventFile)
+            $script:sweptEnvelope = Get-Content -LiteralPath $EventFile -Raw |
+                ConvertFrom-Json -AsHashtable
+        }
+        $script:event.toolName = 'apply_patch'
+        $script:event.sessionId = 'later-session'
+        $script:event.toolResult.textResultForLlm = 'unrelated'
+
+        Invoke-SkillTelemetryHook -InputData $script:event
+
+        $script:sweptEnvelope['origin']['session_id'] | Should -Be 'synthetic-session'
+        $script:sweptEnvelope['origin']['client_type'] | Should -Be 'copilot-cli'
+        Should -Invoke Start-SkillTelemetryIngestion -Times 1 -Exactly -ParameterFilter {
+            $EventFile -like '*.processing' -and
+            -not $ClientType -and
+            -not $SessionId -and
+            -not $SkillName
+        }
     }
 
     It 'allows only one concurrent hook to bind an origin to one token' {

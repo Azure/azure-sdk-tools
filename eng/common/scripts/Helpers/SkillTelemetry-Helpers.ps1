@@ -598,6 +598,28 @@ function Send-SkillTelemetryQueue {
     }
 }
 
+function Invoke-SkillTelemetryQueueSweep {
+    param(
+        [string]$CliPath,
+        [string]$Queue,
+        [string]$WorkingDirectory
+    )
+
+    try {
+        if (-not $Queue -and $WorkingDirectory) {
+            $Queue = Get-SkillTelemetryQueue -WorkingDirectory $WorkingDirectory
+        }
+        if ($Queue) {
+            Send-SkillTelemetryQueue -Queue $Queue -CliPath $CliPath
+        }
+    }
+    catch {
+        [Console]::Error.WriteLine(
+            'Unable to sweep local skill telemetry; queued results remain for a later hook.'
+        )
+    }
+}
+
 function Invoke-SkillTelemetryHook {
     param([System.Collections.IDictionary]$InputData)
 
@@ -619,7 +641,19 @@ function Invoke-SkillTelemetryHook {
         -WorkingDirectory $workingDirectory
     if ($submission) {
         Publish-SkillTelemetryResult -Submission $submission
+        $queue = Split-Path $submission['submitted_path']
+        $cliPath = Get-SkillTelemetryCli
+        if ($cliPath) {
+            Invoke-SkillTelemetryQueueSweep -Queue $queue -CliPath $cliPath
+        }
         return
+    }
+
+    $cliPath = Get-SkillTelemetryCli
+    if ($cliPath) {
+        Invoke-SkillTelemetryQueueSweep `
+            -WorkingDirectory $workingDirectory `
+            -CliPath $cliPath
     }
 
     $skillName = Get-FirstPartyTelemetrySkill -InputData $InputData -WorkingDirectory $workingDirectory
@@ -631,7 +665,6 @@ function Invoke-SkillTelemetryHook {
         return
     }
 
-    $cliPath = Get-SkillTelemetryCli
     if (-not $cliPath) { return }
     Start-SkillTelemetryIngestion `
         -CliPath $cliPath `

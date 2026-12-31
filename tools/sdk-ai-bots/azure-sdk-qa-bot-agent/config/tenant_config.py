@@ -592,9 +592,14 @@ _TENANT_CONFIG_MAP: dict[TenantID, TenantConfig] = {
             "API documentation publishing",
             "AzSDK agent, Azure MCP tool usage guidance",
             "Creating new service based on TypeSpec or OpenAPI (Swagger)",
+            "Authorization for protected ARM labels (who can apply labels such as "
+            "ARMSignedOff or suppression-approval labels, or why a reviewer cannot "
+            "apply one), including when mentioned with a PR or merge blocker",
         ],
         exclusions=[
-            "API specification authoring, PR review, validation, or merge questions — route to api_spec_review_bot",
+            "API specification authoring, PR review, validation, or merge questions "
+            "— route to api_spec_review_bot, except protected ARM label "
+            "authorization, which stays in sdk-onboarding",
         ],
         sources=_sources(
             SRC_AZURE_SDK_DOCS_ENG,
@@ -628,6 +633,8 @@ _TENANT_CONFIG_MAP: dict[TenantID, TenantConfig] = {
             "Language-specific SDK generation/validation errors — route to that language's SDK tenant",
             "TypeSpec validation errors — route to typespec_channel_qa_bot",
             "API design or spec authoring questions — route to typespec_channel_qa_bot",
+            "Protected ARM label authorization — route to azure_sdk_onboarding, "
+            "even when mentioned with a PR or merge blocker",
         ],
         sources=_sources(
             SRC_STATIC_AZURE_DOCS,
